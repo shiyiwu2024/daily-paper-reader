@@ -1,0 +1,2831 @@
+Title: Circularly Sliced Transport Couplings for Riemannian Flow Matching
+
+URL Source: https://arxiv.org/pdf/2612.01362v1
+
+Published Time: Wed, 02 Dec 2026 03:17:05 GMT
+
+Number of Pages: 43
+
+Markdown Content:
+# CIRCULARLY SLICED TRANSPORT COUPLINGS FOR 
+
+# RIEMANNIAN FLOW MATCHING 
+
+Kento Kaetsu 1 Noboru Isobe 2 Masaaki Imaizumi 1,2,31The University of Tokyo 2RIKEN 3Kyoto University 
+
+kaetsu@g.ecc.u-tokyo.ac.jp, noboru.isobe@riken.jp, imaizumi@g.ecc.u-tokyo.ac.jp 
+
+# ABSTRACT 
+
+Riemannian conditional flow matching (RCFM) regresses velocities along geodesics determined by endpoint couplings. Within this framework, the choice of endpoint coupling has been key to improving RCFM performance, but finding an endpoint coupling with low squared geodesic cost can be computationally expensive. In this study, we introduce Geodesic-Cost-Selected Circular Slicing on Manifolds ( GeoSliM ), an efficient coupling-search method for manifold-valued data. GeoSliM 
+
+utilizes slice maps for manifold-valued data to circles, constructs a coupling on each slice by circular optimal transport, and selects the candidate with the lowest squared geodesic cost on the original manifold. For a batch of size N and L slices in fixed dimension, GeoSliM takes O(LN log N ) time to construct the candidate couplings and evaluate their squared geodesic costs. We also prove that, under some conditions, GeoSliM can realize any permutation coupling, and we show that the cost on a finite batch converges to its population counterpart at a rate independent of the dimension. In large-batch experiments, GeoSliM constructed couplings faster than the Sinkhorn algorithm, and those couplings had lower squared geodesic cost than the independent coupling. On both protein-torsion and text-embedding tasks, replacing Sinkhorn with GeoSliM allowed RCFM to match the target distribution more closely in less training time. 
+
+# 1 Introduction 
+
+Generative modeling aims to learn an unknown data-generating distribution from observed samples and to generate new samples from it. Among modern continuous-time generative approaches, flow matching has emerged as a flexible and scalable framework: it trains a continuous normalizing flow by regressing a time-dependent vector field along prescribed probability paths, thereby avoiding simulation of the generative dynamics during training (Lipman et al., 2023). Many scientifically important data types, however, are intrinsically non-Euclidean, including unit-normalized vectors, directional observations on spheres, periodic variables on tori, and configurations involving rotations and rigid motions. Riemannian flow matching , typically trained through the Riemannian conditional flow matching (RCFM) objective, extends flow matching to such manifold-valued data by constructing probability paths and target vector fields in accordance with the underlying geometry (Chen and Lipman, 2024). This geometric extension has recently found applications in protein-backbone and peptide generation, crystalline-material generation, and robot-motion learning (Bose et al., 2024; Lin et al., 2024; Miller et al., 2024; Braun et al., 2024). A central choice in RCFM is the endpoint coupling between the source and target distributions. The coupling specifies which endpoint pairs are connected and thereby determines the geodesic conditional paths and their associated velocity targets in the regression objective (Chen and Lipman, 2024). Consequently, different couplings can induce different learning problems and affect the complexity of the resulting flow. This observation has motivated a growing line of research on coupling design in flow matching. Examples include Multisample Flow Matching and optimal-transport conditional flow matching (Pooladian et al., 2023; Tong et al., 2024), Riemannian applications such as FoldFlow-OT (Bose et al., 2024) and spherical flow matching with an angular-cost minibatch OT coupling (Lee et al., 2026), semidiscrete couplings fitted to the whole training set (Mousavi-Hosseini et al., 2026), and recent sliced-transport arXiv:2612.01362v1 [cs.LG] 1 Dec 2026 Circularly Sliced Transport Couplings for Riemannian Flow Matching methods (Chapel et al., 2025). Selecting an effective endpoint coupling is therefore a fundamental component of RCFM rather than merely an implementation detail. Identifying an effective endpoint coupling is nevertheless nontrivial. First, it is difficult to define a criterion for choosing a coupling: short geodesic displacements, simple velocity targets, and downstream generative performance need not favor the same coupling (Lin et al., 2026). Second, even with a specific criterion such as squared geodesic transport cost (Tong et al., 2024), finding a minimizing coupling can be expensive. For size-N batches in fixed dimension, a standard implementation requires O(N 2) time to construct the pairwise cost matrix and O(N 2) memory, followed by O(N 3)
+
+time for exact assignment or O(N 2) work per Sinkhorn iteration (Chewi et al., 2019; Cuturi, 2013; Altschuler et al., 2019). Practical RCFM therefore requires an efficient way to search for couplings under an explicitly chosen criterion. In this study, we develop Geodesic-Cost-Selected Circular Slicing on Manifolds ( GeoSliM ) to search for endpoint couplings at low computational cost. The method can be applied to general Riemannian manifolds; here we focus on spheres and tori. For each of L sampled slice maps, GeoSliM constructs an endpoint coupling by solving optimal transport on the circle. It selects the candidate with the lowest squared geodesic cost on the original manifold. Related work in Euclidean space includes Sliced Wasserstein Generalized Geodesics (SWGG) (Mahey et al., 2023) and Generalized Sliced Wasserstein Plans (GSWP) (Chapel et al., 2025). Their respective variants, min-SWGG and min-GSWP, select slice parameters by minimizing the cost of the induced coupling in the original space. Our contributions are fourfold: • Efficient manifold coupling construction. We introduce GeoSliM , a method for constructing endpoint couplings on manifolds, with a particular focus on spheres and tori. For size-N batches in fixed dimension, 
+
+GeoSliM constructs and evaluates L candidate couplings in O(LN log N ) time without forming the full pairwise cost matrix, which takes O(N 2) time to construct. • Realizability guarantees. For general Riemannian manifolds, we prove the existence of a fixed family of smooth circle-valued slices that realizes every permutation coupling for any pair of finite batches whose 2N
+
+source and target points are all distinct. Likewise, we prove that the specific slice families that GeoSliM uses on the sphere and the torus realize every permutation coupling under their respective geometric and sampling assumptions, and hence can realize an empirical optimal-transport coupling for the squared geodesic cost on the original manifold. • Sampling error and sample complexity. Under regularity assumptions, we bound the absolute difference between the empirical and population minimum costs over the same L slices, both in expectation and with high probability. For specified distribution families, the sufficient sample size for a prescribed absolute error is independent of dimension. • Empirical validation. On natural protein-torsion data, GeoSliM attains lower endpoint cost than linear slicing controls using the same number of slices. In large-batch comparisons on high-dimensional spheres and tori, it lies between independent pairing and hardened Sinkhorn (Section 5.2) in both endpoint cost and coupling-construction time. When the couplings are used to train RCFM, however, GeoSliM-RCFM can surpass hardened Sinkhorn RCFM: on two real-data tasks, it reaches its selected checkpoint sooner and attains lower test W2.
+
+Basic notation. Let (M, g ) be a complete, connected Riemannian manifold with metric tensor g and geodesic distance dM. For endpoints x, y ∈ M , we call dM(x, y )2 their endpoint cost. We use the tangent space TxM, the exponential map Exp x : TxM → M , and a logarithm Log x(y) ∈ TxM. Let D denote the dimension parameter. We use the unit hypersphere SD−1 = {x ∈ RD : ∥x∥2 = 1 }, D ≥ 2. For D = 2 , we write S1 = R/(2 πZ) with geodesic distance dS1 (θ, ϕ ) = min k∈Z |θ − ϕ + 2 πk | for θ, ϕ ∈ S1. We define the flat torus TD = RD /(2 πZ)D for D ≥ 1.Thus D is the ambient dimension of the sphere and the intrinsic dimension of the torus. For a Borel map f , write 
+
+f#μ for the pushforward of μ by f . For Borel probability measures μ and ν on M, a coupling of μ and ν is a Borel probability measure π on M × M whose first and second marginals are μ and ν, respectively. We write Π( μ, ν ) for the set of their couplings. When μ and ν have finite second moments, define their 2-Wasserstein distance W2,M(μ, ν ) by 
+
+W 22,M(μ, ν ) := inf π∈Π( μ,ν )
+
+R 
+
+> M×M
+
+dM(x, y )2dπ (x, y ). We write W2 when the underlying space is clear and U[0 , 1] 
+
+for the uniform probability distribution on [0 , 1] .
+
+# 2 Preliminaries and Setup 
+
+Let the source and target distributions q0 and q1 be Borel probability laws on M with finite second moments. We vary the endpoint coupling in Π( q0, q 1) while keeping q0 and q1 fixed. 2Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Riemannian conditional flow matching. We review RCFM (Chen and Lipman, 2024), which is designed to generate samples from a distribution on M. With a coupling π ∈ Π( q0, q 1), we sample (x0, x 1) ∼ π. For each (x0, x 1) and 
+
+t ∈ [0 , 1] , we define xt = Exp x1 ((1 − t) Log x1 (x0)) . Let ˙xt denote the derivative of this selected geodesic. For 
+
+0 < t < 1, ˙xt = Log xt (x1)/1−t. Thus, xt follows the geodesic from x0 to x1. Let θ denote the model parameters. RCFM samples the training time t independently of the endpoints and trains the tangent vector field vt(x; θ) ∈ TxM
+
+by minimizing the loss 
+
+LRCFM (θ) = E(x0,x 1)∼π,t ∼U [0 ,1] 
+
+∥vt(xt; θ) − ˙xt∥2
+
+> g
+
+.
+
+In RCFM, the coupling π determines the geodesic paths and their velocity targets, so its choice affects the regression problem. Several methods have been proposed for choosing π (Pooladian et al., 2023; Tong et al., 2024). 
+
+Problem setup: selecting endpoint couplings. We consider the problem of choosing a coupling π ∈ Π( q0, q 1). Its endpoint cost is 
+
+C(π) := E(x0,x 1)∼π [dM(x0, x 1)2]. (1) We seek to minimize (1) efficiently over couplings π.A common baseline uses the independent product coupling π = q0 ⊗ q1. Since directly minimizing the cost (1) requires substantial computation time, several approximation methods have been proposed. For example, Pooladian et al. (2023) and Tong et al. (2024) construct π using optimal transport, and Mahey et al. (2023), Liu et al. (2025c), and Chapel et al. (2025) develop methods based on sliced optimal transport. 
+
+# 3 GeoSliM: Geodesic-Cost-Selected Circular Slicing on Manifolds 
+
+3.1 Slicing to the circle 
+
+GeoSliM (i) maps the endpoints to the circle on each slice, (ii) constructs one candidate coupling per slice by circular optimal transport, and (iii) selects the candidate coupling with the lowest squared geodesic endpoint cost on the original manifold. We first define the slice maps and the circular optimal transport problem. 
+
+Slice map for reduction to the circle. Assume that the manifold M is known. Let ΩM be a standard Borel slice parameter space, and let sω : M → S1 be a circle-valued slice map for each ω ∈ ΩM such that (ω, x ) 7 → sω (x)
+
+is jointly Borel measurable. We call (sω )ω∈ΩM a slice family . Slice families are circle-valued counterparts of the nonlinear real-valued slices used in generalized sliced-Wasserstein distances (Kolouri et al., 2019). Sampling ω from a probability measure ρM on ΩM selects the map sω ; we call ρM a slice parameter law for this family. The family specifies the maps, while the law assigns probabilities to sets of their parameters. Examples follow. 
+
+Example 1 (Sphere) . For M = SD−1, set (Ω M, ρ M) = ( VD, 2, σ ), where VD, 2 = {U ∈ RD×2 : U ⊤U = I2}
+
+and σ is the rotation-invariant slice parameter law on VD, 2. For U ∈ VD, 2, we use the great-circle slice of Bonet et al. (2023), identifying S1 with the unit circle in R2: sU (x) = U ⊤x/ ∥U ⊤x∥2, U ⊤x̸ = 0 . At U ⊤x = 0 , we set 
+
+sU (x) = (1 , 0) ∈ S1.
+
+Example 2 (Torus) . For M = TD, set (Ω M, ρ M) = ( PD , ρ ), where PD consists of the nonzero integer vectors 
+
+m = ( m1, . . . , m D ) ∈ ZD whose coordinates are jointly coprime and whose first nonzero entry is positive. For 
+
+m ∈ P D , define sm : TD → S1 by sm(x) = m · x mod 2 π. Let ρ be any slice parameter law on PD . We choose PD
+
+in this way to ensure realizability: if D ≥ 2 and ρ assigns positive mass to every m ∈ P D, then every finite-batch permutation coupling is realizable under the batch conditions of Theorem 4.2. Appendix H.6 gives the slice parameter law used in the experiments. These sphere and torus slice families induce sliced-Wasserstein metrics under the conditions of Section 4.3. 
+
+Remark 1 (Beyond spheres and tori) . For general Riemannian manifolds M, it is always possible to construct slice maps for reduction to S1. Appendix B provides constructions of S1-valued slice maps for M, and for special cases such as closed Riemannian manifolds and compact homogeneous spaces. 
+
+Circular optimal transport (OT). We recall circular OT following Delon et al. (2010). For a fixed ω ∈ ΩM,we measure the difference between q0 and q1 using the transport cost between their sliced measures (sω )#q0 and 
+
+(sω )#q1 on S1. Choose an arbitrary point on S1 as the cut point 0. For i = 0 , 1, let F = F(sω )#qi denote the cumulative distribution function of (sω )#qi, extended to R by F (z + 2 π) = F (z) + 1 . Its quantile function satisfies 3Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Figure 1: Schematic of Geodesic-Cost-Selected Circular Slicing on Manifolds ( GeoSliM ) for source and target batches of size N . For each parameter ω sampled from the slice parameter law ρM, the corresponding circle-valued slice map 
+
+sω : M → S1 maps both batches to S1. Circular optimal transport matches the sliced sample indices, and the same matching defines a candidate coupling on M. Repeating this construction for L independent slices, GeoSliM selects the candidate with the smallest squared geodesic endpoint cost on M.
+
+F −1(t + 1) = F −1(t) + 2 π. The circular OT cost is 
+
+inf  
+
+> π∈Π( q0,q 1)
+
+E(x,y )∼π
+
+h
+
+dS1 (sω (x), s ω (y)) 2i
+
+= inf 
+
+> α∈R
+
+Z 10
+
+F −1(sω )#q0 (t) − F −1(sω )#q1 (t + α) 2
+
+dt. (2) The right-hand side simplifies computing the left-hand side and reduces computational cost by replacing coupling optimization with a scalar search over α.Circular OT also yields a coupling. Let α⋆ω be any minimizer of the right-hand side of (2). Then the pair 
+
+(F −1(sω )#q0 (t) mod 2 π, F −1(sω )#q1 (t + α⋆ω ) mod 2 π) with t ∼ U [0 , 1] defines an optimal coupling of the projected source and target laws on S1.Delon et al. (2010) provide a binary-search algorithm for the scalar shift α in (2). For empirical measures formed from N samples each, their algorithm computes exact circular OT in O(N log N ) time. By contrast, standard exact assignment for multidimensional samples takes O(N 3) time given the cost matrix (Chewi et al., 2019; Cuturi, 2013). 
+
+3.2 Proposed method Step I: Generate candidate couplings. For each ω ∈ ΩM, GeoSliM uses the candidate coupling πω obtained by lifting an optimal coupling on S1 to M, drawing the two endpoints independently from the fibers of their slice values. This extends the Monge–Independent plan of Muzellec and Cuturi (2019), defined from a transport map between linear subspace projections in Euclidean space, to optimal circle couplings of circle-valued slices; Tanguy et al. (2025) use the same lift for sliced plans. Its pushforward (sω , s ω )#πω is an optimal coupling on S1, so 
+
+πω ∈ argmin 
+
+> π∈Π( q0,q 1)
+
+E(x,y )∼π [dS1 (sω (x), s ω (y)) 2]. (3) 
+
+Step II: Select the candidate coupling. For a finite number L of slices, GeoSliM draws ω1, . . . , ω L
+
+> i.i.d.
+
+∼ ρM. It then selects the coupling with the smallest endpoint cost on the original manifold: 
+
+πL ∈ argmin   
+
+> π∈{ πω1,...,π ωL}
+
+E(x,y )∼π [dM(x, y )2].
+
+4Circularly Sliced Transport Couplings for Riemannian Flow Matching Ties are resolved by taking the first minimizer in sampled order. 
+
+Finite-batch procedure. For a sampled batch B = (( xi)Ni=1 , (yj )Nj=1 ), each sampled slice ωℓ induces a candidate coupling bπB,ω ℓ on M via an optimal matching of the sliced samples. GeoSliM returns bπL, the candidate attaining the minimum squared geodesic endpoint cost on M. After slicing, constructing one candidate takes O(N log N ) time. On the sphere and torus, computing its endpoint cost takes O(N ) time at fixed dimension D. Thus constructing and scoring all L candidates takes O(LN log N ) time in total. Figure 1 illustrates this finite-batch procedure. 
+
+# 4 Coupling Realizability and Sliced-Wasserstein Metricity 
+
+We investigate theoretical properties of the slice-induced coupling used by GeoSliM . Under the conditions below, any given permutation coupling on a finite batch is the unique circular OT solution with positive probability over the choice of slice. Consequently, a suitable slice can realize an empirical optimal-transport coupling on the original manifold. The sphere and torus slice families also distinguish population distributions and define sliced-Wasserstein metrics (Theorem 4.3). In this section, for finite batches with distinct points, we restrict attention to permutation couplings ,those induced by permutations of the batch indices. We say that a permutation coupling π is realizable by the slice family (sω )ω∈ΩM with slice parameter law ρM if π is the unique minimizer in the empirical-measure version of (3) with positive probability over ω ∼ ρM.
+
+4.1 Realizability on general Riemannian manifolds 
+
+We first establish realizability on general Riemannian manifolds. 
+
+Theorem 4.1 (General realizability of all permutation couplings) . On every Riemannian manifold M, a slice family of smooth circle-valued maps and a slice parameter law can be fixed independently of the batch size and the batches. With this family and law, every permutation coupling is realizable on every pair of size-N batches whose 2N points are all distinct. 
+
+The proof constructs a slice that sends the two points of each matched pair to the same point on the circle and sends different pairs to different points. The target permutation is then the unique optimal coupling on the circle, and it remains so for every slice in an open neighborhood of positive probability. Theorem B.2 in Appendix B gives the complete construction and proof. 
+
+Role of circles on unbounded manifolds. This construction does not require the manifold M to be compact; it can be applied, for example, to Euclidean and hyperbolic manifolds. The circle is the codomain of a smooth slice map; no closed geodesic in M is required. The circle provides a common one-dimensional OT problem, and the slice family with its slice parameter law can realize every empirical permutation coupling under the theorem’s conditions. Consequently, the family can realize an empirical optimal-transport coupling on the original manifold. Distinct measures have different slice pushforwards with positive probability, so the resulting sliced-Wasserstein distance is a metric on the Borel probability measures on M (Corollary B.3). 
+
+4.2 Realizability on spheres and tori 
+
+We next establish the corresponding result for the fixed sphere and torus slice families from Section 3.1, with slice parameter law ρM. For a linear subspace E ⊂ RD , proj E denotes the orthogonal projection of RD onto E.
+
+Theorem 4.2 (Realizability of all permutation couplings) . Fix batches (xi)Ni=1 and (yi)Ni=1 with N ≥ 2; the case 
+
+N = 1 is trivial. 1. For M = SD−1, suppose D ≥ N + 2 . For every permutation P of {1, . . . , N }, set EP = span {xi − yP (i) :1 ≤ i ≤ N }⊥. Assume that the vectors proj EP xi, 1 ≤ i ≤ N , are nonzero and pairwise linearly independent for every P . Then every permutation coupling is realizable by the great-circle slice family with the rotation-invariant slice parameter law σ of Example 1 in Section 3. 2. For M = TD with D ≥ 2, let xir , y ir ∈ [0 , 2π) denote the r-th coordinates of xi and yi, respectively. Suppose there is a coordinate index r ∈ { 1, . . . , D } for which the numbers 2π, x 1r , . . . , x N r , y 1r , . . . , y N r 
+
+are rationally independent. Assume that the slice parameter law ρ on PD satisfies ρ(m) > 0 for every 
+
+m ∈ P D . Then every permutation coupling is realizable by the torus slice family with this slice parameter law 
+
+ρ of Example 2 in Section 3. 
+
+5Circularly Sliced Transport Couplings for Riemannian Flow Matching It follows immediately that a slice can realize an empirical optimal-transport coupling on the original manifold. Appendix C gives the proofs. On the sphere, a suitable slice maps the two points of each matched pair to the same point on the circle. On the torus, Kronecker’s approximation theorem gives slices mapping each matched pair arbitrarily close to its own point on the circle. Tanguy et al. (2025) proved the Euclidean counterpart of this theorem for linear projections: if the 2N points of the two batches are in general position (no k + 2 of them lie in a common k-dimensional affine subspace) in RD and 
+
+D ≥ 2N − 1, then any prescribed pairing of source and target points can be realized by a single linear projection (their Definition 7 and Proposition 11). Our Theorem 4.2 is its counterpart on the sphere and the torus, with a lower sufficient dimension except for very small N . On the sphere SD−1, under the theorem’s condition, D ≥ N + 2 suffices for great-circle slices to realize every permutation, and N + 2 < 2N − 1 (Tanguy et al.’s bound) for N ≥ 4. For the torus 
+
+TD embedded in R2D , Tanguy et al.’s bound gives D ≥ N . Under the assumptions of Theorem 4.2, the torus slices sm
+
+realize every permutation for D ≥ 2, regardless of the finite batch size N .
+
+4.3 Sliced-Wasserstein metricity 
+
+Under the conditions below, the spherical and torus slice families define metrics on the respective spaces of probability measures. We define these distances as follows. Let W2,S1 denote the 2-Wasserstein distance induced by the geodesic distance dS1 defined in Section 1. Using the slice parameter laws σ and ρ from Section 3, define the spherical sliced-Wasserstein (SSW) and torus sliced-Wasserstein (TSW) distances by 
+
+SSW 22(μ, ν ) = 
+
+Z
+
+> VD, 2
+
+W 22,S1
+
+ (sU )#μ, (sU )#νdσ (U ),
+
+TSW 22,ρ (μ, ν ) = X
+
+> m∈P D
+
+ρ(m)W 22,S1
+
+ (sm)#μ, (sm)#ν.
+
+Then, we obtain the following result on the metricity of the distances: 
+
+Theorem 4.3 (Metrics induced by the sphere and torus slice families) .
+
+1. If D ≥ 3, then SSW 2 is a metric on the Borel probability measures on SD−1.2. Let D ≥ 1, and let ρ be any slice parameter law on PD, as defined in Example 2. Then TSW 2,ρ is a metric on the Borel probability measures on TD if and only if ρ(m) > 0 for every m ∈ P D; equivalently, 
+
+supp( ρ) = PD .
+
+Appendix D proves the theorem for every Wasserstein exponent p with 1 ≤ p < ∞. The extension to general manifolds is given in Appendix B. As a related result, Bonet et al. (2023) proved that SSW is a pseudometric on absolutely continuous probability measures and left open whether SSW( μ, ν ) = 0 implies μ = ν. This question has since been answered in two special cases. Quellmalz et al. (2023, Theorem 5.1) proved metricity on S2 for all probability measures, and Liu et al. (2025b, Theorem D.3) proved it in general dimension for probability measures with continuous densities. Theorem 4.3 extends these results to all probability measures on SD−1 for every D ≥ 3 (Appendix D). 
+
+4.4 Sample complexity of the GeoSliM endpoint cost 
+
+GeoSliM uses a finite batch to find the lowest endpoint cost among L sampled slices. We bound the expected absolute difference between this empirical minimum cost and the population minimum cost over the same slices. Under the density assumptions below, a sample size independent of dimension suffices to achieve a given accuracy. On the unit sphere, we use the pointwise cost c(x, y ) = dM(x, y )2. On the flat torus, we use the normalized pointwise cost c(x, y ) = dTD (x, y )2/D . In both cases, the maximum endpoint cost is Mc = π2 in every dimension. We draw N
+
+i.i.d. samples from each endpoint distribution and L i.i.d. slice parameters from ρM. The two batches and the sampled slices are mutually independent. Let bπL be the empirical candidate with the lowest empirical endpoint cost, and let πL
+
+be the population candidate with the lowest population endpoint cost over the same slices. We additionally introduce an assumption on probability densities of the endpoint distributions. 
+
+Assumption 1 (Probability densities) . Let M be SD−1 or TD. Suppose that the endpoint distributions q0, q 1 have strictly positive C1 densities p0, p 1 with respect to Riemannian volume, and that, for j = 0 , 1, the following bounds hold with a common constant Λ independent of D:
+
+sup 
+
+> x∈SD−1
+
+∥∇ S log pj (x)∥ ≤ Λ (M = SD−1), max  
+
+> 1≤c≤D
+
+sup 
+
+> x∈TD
+
+|∂xc log pj (x)| ≤ Λ (M = TD ),
+
+6Circularly Sliced Transport Couplings for Riemannian Flow Matching where ∇S denotes the Riemannian gradient on SD−1. The norm ∥∇ S log pj (x)∥ is the largest absolute rate of change of log pj over all unit tangent directions at x. On the torus, xc denotes the c-th angular coordinate. Under this assumption, we obtain the following upper bound on the sample complexity. 
+
+Theorem 4.4 (Error bound for the minimum endpoint cost) . Let M be the unit sphere SD−1 with the great-circle slices of Example 1, or the flat torus TD with the slices of Example 2. Suppose Assumption 1 holds with Λ. Then, there is a constant K depending only on Λ such that, for all N, L ≥ 1,
+
+E
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y ) 
+
+≤ π2K
+
+r log(6 L) + 1 2N . (4) 
+
+The outer expectation is over the two batches and the sampled slices. 
+
+Importantly, the order of the upper bound is O(N −1/2) with fixed L, which does not depend on the dimension under the condition above. This result implies that the sample complexity is free from the dimensionality of the data, while the original Wasserstein distance suffers from the curse of dimensionality (Weed and Bach, 2019). Appendix E gives the full proof of Theorem 4.4 and a corresponding sampling-error bound for compact Riemannian manifolds under the regularity conditions of Theorem E.1. 
+
+# 5 Experiments 
+
+We compare GeoSliM with baseline methods in several settings to verify its performance and advantages. In all experiments on tori, GeoSliM samples its slice directions from the random-walk distribution described in Appendix H.6. 
+
+5.1 Endpoint cost by GeoSliM on real-world data 
+
+We test whether GeoSliM yields a lower endpoint cost than each of three linear slicing baselines. To construct one candidate coupling per slice, GeoSliM matches the projected samples on the circle, whereas the baselines match them on the real line, as in Mahey et al. (2023). For each method, we select the candidate with the lowest endpoint cost on the original torus (Section 3.2), so we can compare the effects of circular and linear slicing on endpoint cost. We use two groups of residues from the SidechainNet dataset (King and Koes, 2021), General residues , which are not followed by a proline, and Pre-Pro residues , which are; both exclude glycine and proline (Appendix G.4). We use General residues as the source and Pre-Pro residues as the target. For each batch size N ∈ { 256 , 512 }, we draw N
+
+points from each group. Each point z = ( z1, z 2) ∈ T2 represents a pair of protein backbone torsion angles. The three baselines use different linear slices. For a point z = ( z1, z 2) ∈ T2, the periodic-linear baseline uses 
+
+a⊤(cos z1, sin z1, cos z2, sin z2) with a ∈ S3, and the raw-angle linear baseline uses b⊤z with b ∈ S1. The third baseline uses the same directions m as GeoSliM and computes m⊤z without reduction modulo 2π. The first two baselines draw their directions independently and uniformly. All four methods use L = 128 slices per batch. Appendix G.4 describes the data and the evaluation protocol. For each batch B, the set of couplings of its two empirical measures is ΠB := Π  N −1 PNi=1 δxi , N −1 PNj=1 δyj
+
+.
+
+Let C⋆(B) := min πB ∈ΠB C(πB ), and let Cunif (B) := N −2 PNi,j =1 dM(xi, y j )2 be the expected cost of a uniformly random one-to-one coupling on this batch. When Cunif (B) > C ⋆(B), we report the normalized empirical-OT excess cost RB (bπB ) := C(bπB )−C⋆(B)  
+
+> Cunif (B)−C⋆(B)
+
+. We report RB as a percentage: 0% denotes exact empirical OT and 100% denotes the expected cost of a uniformly random one-to-one coupling; lower is better. Method N = 256 N = 512 
+
+GeoSliM 27 .81 ± 1.71 % 27 .40 ± 1.86 %
+
+Periodic-linear 37 .75 ± 1.83% 37 .77 ± 2.46% 
+
+Raw-angle linear 45 .68 ± 3.47% 47 .83 ± 2.80% 
+
+Same-slice-direction linear 51 .22 ± 5.20% 52 .93 ± 2.90% 
+
+Table 1: Normalized empirical-OT excess cost RB of the coupling returned by each method. Values are means ± one sample standard deviation across five seeds at each batch size. Lower is better. At both batch sizes, GeoSliM achieves a lower RB than all three linear slicing baselines on each of the five batches (Table 1). 7Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+5.2 Coupling construction time 
+
+We empirically study the computing time of GeoSliM by comparing it with the following baselines: (i) independent pairing : it follows the RCFM formulation of Chen and Lipman (2024), who draw source and target endpoints independently. (ii) hardened Sinkhorn : we compute a minibatch entropic OT coupling with the Sinkhorn algorithm (Cuturi, 2013), as in Pooladian et al. (2023) and Tong et al. (2024), and convert it into a one-to-one coupling by greedy matching. We use entropic regularization ε = 0 .05 and T = 200 Sinkhorn iterations. For data, we use manifold analogues of Gaussian mixtures: On the sphere, we use four-component von Mises–Fisher (vMF) mixtures, and on the torus, we use four-component low-rank wrapped-Gaussian (LRWG) mixtures. For each family, we generate the source and target distributions independently, then compute a coupling between them. We evaluate endpoint cost using the normalized empirical-OT excess cost RB defined in Section 5.1 and measure the computing time required to construct each coupling. Appendix G.2 describes the timing protocol and solver settings, and Appendix H.4 gives the data generation procedure. Figure 2 plots RB against construction time at D = 1024 and N = 8192 . On both the sphere and the torus, the independent pairing is the fastest of the three methods, and hardened Sinkhorn attains the lowest RB . GeoSliM achieves a lower endpoint cost than independent pairing while constructing couplings faster than hardened Sinkhorn. 10 −3 10 −2 10 −1 10 0 10 1 10 2      
+
+> Construction time (s)
+> 020 40 60 80 100
+> Empirical-OT excess  RB (%)
+> Sphere: vMF to vMF
+> 10 −3 10 −2 10 −1 10 010 110 2
+> Construction time (s)
+> Torus: LRWG to LRWG
+> Independent GeoSliM ( L= 256) Hardened Sinkhorn Exact assignment
+
+Figure 2: Normalized empirical-OT excess cost RB (%) versus coupling construction time on the sphere and torus at 
+
+D = 1024 and N = 8192 . Points show means over six endpoint batches per distribution pair, and error bars indicate 
+
+±1 sample standard deviation. Lower values on both axes are better. 
+
+5.3 Quality of flows learned with GeoSliM 
+
+We test whether training RCFM with GeoSliM couplings yields a closer fit to the target distribution. We train RCFM with three couplings: GeoSliM , independent pairing, and hardened Sinkhorn (Section 5.2). We refer to the resulting models as GeoSliM-RCFM , independent RCFM, and hardened Sinkhorn RCFM. As a setup, on T1024 , we generate two LRWG mixture distributions, as in Section 5.2, and train each model to transport samples from one to another. All three methods use a batch size of N = 1024 , and GeoSliM samples L = 1024 slice directions per batch. Following Chen and Lipman (2024), we represent the velocity field with a six-layer multilayer perceptron of width 512 . We train each model at a fixed learning rate of 10 −4 for at most 500 ,000 updates. We repeat data generation and training using the same five random seeds for all three methods. RCFM variant Test coord-sNLL Test W2
+
+Independent RCFM 7729 .8 ± 551 .5 13 .321 ± 1.337 
+
+Hardened Sinkhorn RCFM 6124 .5 ± 374 .5 12 .310 ± 0.650 
+
+GeoSliM-RCFM , L = 1024 5275 .8 ± 161 .7 12 .012 ± 1.082 
+
+Table 2: Test coord-sNLL and empirical W2 for three RCFM variants trained on the LRWG-to-LRWG task ( T1024 ,batch size N = 1024 ). Values are means ± one sample standard deviation across five seeds. Lower is better for both metrics. 8Circularly Sliced Transport Couplings for Riemannian Flow Matching We measure the distance between generated and target samples using empirical W2, computed by exact assignment with squared geodesic costs on the torus. For each run, we select the checkpoint with the lowest recorded validation W2. On the test set, we evaluate the selected model using both W2 and a coordinate surrogate negative-log score (coord-sNLL). We use an approximation to the wrapped source density to compute this score, which assesses the model’s fit to held-out target samples. Lower values are better for both metrics. Appendix H.1 describes the stopping rule, and Appendix H.2 gives the evaluation formulas. Table 2 summarizes both test metrics across seeds. GeoSliM-RCFM achieved the lowest test coord-sNLL for each of the five seeds, and also had the lowest mean test W2.
+
+5.4 RCFM with GeoSliM on real-world data 
+
+We extend the comparison in Section 5.3 to two real-data tasks and ask whether flows trained with GeoSliM couplings reproduce the target distributions more closely than those trained with hardened Sinkhorn couplings. We select hardened Sinkhorn as the baseline, since it attained a lower endpoint cost than GeoSliM on both synthetic tasks in Section 5.2. On SidechainNet (King and Koes, 2021), we learn a flow from the uniform distribution to the distribution of protein backbone angles on T512 . On AG News (Zhang et al., 2015), we learn a flow from the distribution of Business article embeddings to that of Sports article embeddings. We encode each article with BGE-large-en-v1.5 (Xiao et al., 2024; BAAI, 2023) and normalize its embedding to unit length, yielding a point on S1023 . Appendix H.3 describes the data splits and preprocessing. For each task, we train both models for 500,000 updates with a batch size of N = 1024 , using the same five seeds. 
+
+GeoSliM samples L = 512 slices per batch. For each run, we select the checkpoint with the lowest recorded validation 
+
+W2. We then compute the empirical W2 between samples generated by the selected model and target samples from the test set. Figure 3 plots validation W2 against cumulative time spent in the training loop without compilation and periodic evaluation. For all five seeds on each task, GeoSliM-RCFM achieved a lower test W2 than hardened Sinkhorn RCFM and reached its best validation W2 in less wall-clock time: 1.21 versus 1.76 hours on SidechainNet and 0.38 versus 
+
+0.71 hours on AG News (Table 3). 0.00 0.25 0.50 0.75 1.00 1.25 1.50 1.75         
+
+> Cumulative train time only (hours)
+> 34 36 38
+> Validation  W2
+> SidechainNet
+> GeoSliM-RCFM ( L= 512) Hardened Sinkhorn RCFM
+> (a) SidechainNet backbone angles ( T512 ). 0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7
+> Cumulative train time only (hours)
+> 0.86 0.88 0.90
+> Validation  W2
+
+AG News/BGE: business to sports   
+
+> GeoSliM-RCFM ( L= 512) Hardened Sinkhorn RCFM (b) AG News/BGE embeddings ( S1023 , Business to Sports).
+
+Figure 3: Validation W2 versus cumulative training time (hours) for GeoSliM-RCFM and hardened Sinkhorn RCFM. Thin curves show individual runs, and thick curves show the mean across five seeds for each method. Lower W2 is better. 
+
+# 6 Related Work 
+
+Sliced transport plans and endpoint coupling. Min-SWGG selects projection-induced transport maps by original-space cost (Mahey et al., 2023). Differentiable Generalized Sliced Wasserstein Plans (DGSWP) use a differentiable approximation of min-GSWP and provide optimized slice-induced plans as endpoint couplings in Euclidean conditional flow matching (CFM) (Chapel et al., 2025). GeoSliM applies this principle to circle-valued manifold slices, scoring candidates by squared geodesic endpoint cost. 
+
+Manifold slice constructions. SSW compares great-circle pushforwards, and Non-Euclidean Sliced Optimal Trans-port Sampling (NESOTS) uses the same projections with circular assignments in iterative particle updates (Bonet et al., 9Circularly Sliced Transport Couplings for Riemannian Flow Matching 2023; Genest et al., 2024). On the sphere, GeoSliM uses the same great-circle projections and selects the circular OT assignment with the lowest squared geodesic cost on the sphere as its endpoint coupling. Torus two-sample testing uses rational-slope closed-geodesic projections on T2 (González-Delgado et al., 2023); GeoSliM instead uses the circle-valued torus slices sm in arbitrary dimension to construct endpoint couplings. 
+
+Large-scale coupling methods. When the full dense cost matrix ( N 2 entries) exceeds the memory available to standard Sinkhorn, minibatch OT constructs flow-matching endpoint couplings within each minibatch (Pooladian et al., 2023; Tong et al., 2024). Boïté et al. (2026) study the population coupling induced by repeated minibatch OT, the expected batch OT plan, and show that it converges to the OT plan as the batch size grows. Large Sinkhorn constructs entropically regularized couplings on larger batches by computing costs on demand at each iteration (Zhang et al., 2026). Mousavi-Hosseini et al. (2026) avoid minibatch OT by first fitting the dual potential of a semidiscrete OT problem between the source distribution and the training set, and then assigning each source sample to a data point through this potential. On the hypersphere, Lee et al. (2026) construct flow-matching couplings by minibatch OT with an angular cost, which still requires the N × N cost matrix. GeoSliM avoids the O(N 2) cost matrix by constructing 
+
+L one-dimensional transport plans on the circle, each in O(N log N ) time, and requires no precomputation over the training set. 
+
+Sampling and convergence for sliced methods. The sliced-Wasserstein (SW) distance and SSW differ from our method in where they measure transport costs. Sampling-error bounds for SW and SSW concern costs measured in the projected space (Nadjahi et al., 2020; Bonet et al., 2023). We lift circular OT plans and, under regularity assumptions, bound the absolute difference between the empirical and population minima of original-manifold cost over the same slices. 
+
+# 7 Conclusion and Limitations 
+
+GeoSliM selects slice-induced permutation couplings by original-manifold endpoint cost while retaining the RCFM objective. Its theory treats finite-batch realizability, sampling error, and candidate search separately. We bound the sampling error after selection in expectation and with high probability, and give dimension-independent sufficient sample sizes for specified distribution families. The experiments show benefits over linear slicing controls with the same number of slices and a cost–time trade-off against hardened Sinkhorn, while endpoint cost alone does not determine model rankings by coord-sNLL or W2. On SidechainNet and AG News, GeoSliM-RCFM achieved lower test W2 than hardened Sinkhorn RCFM and reached its best validation W2 in 31–47% less wall-clock time. Three limitations remain. First, realizability guarantees only that a slice realizing a given coupling is drawn with positive probability. How large this probability is depends on the slice parameter law, and we have no complete analysis of it. For example, low-cost candidates can be exponentially rare in N when the source and target laws are uniform on the torus (Proposition F.2). Second, the sampling-error analysis compares the selected cost with the minimum population cost over the same slices, not with the true OT cost, and a positive gap to the true OT cost can remain (Appendix F.2, Proposition F.4). Third, hardened Sinkhorn attains a lower endpoint cost than GeoSliM in the large-batch synthetic comparison (Figure 2), yet GeoSliM-RCFM attains lower test W2 on SidechainNet and AG News. We do not know why 
+
+GeoSliM-RCFM surpasses hardened Sinkhorn RCFM on these tasks. 
+
+# Acknowledgments 
+
+This work was supported by JST ACT-X (JPMJAX25C2), JSPS KAKENHI (24K02904), (25K24910), JST FOREST (JPMJFR216I), ERATO (JPMJER2601), ARiSE (JPMJAR2633), and BOOST (JPMJBY24A9). 
+
+# References 
+
+Jason Altschuler, Francis Bach, Alessandro Rudi, and Jonathan Niles-Weed. Massively Scalable Sinkhorn Distances via the Nyström Method. In Advances in Neural Information Processing Systems , volume 32, pages 4427–4437, 2019. Beijing Academy of Artificial Intelligence (BAAI). bge-large-en-v1.5 . Hugging Face model repository, 2023. https://huggingface.co/BAAI/bge-large-en-v1.5. Vladimir I. Bogachev. Measure Theory . Volumes I–II, Springer, 2007. doi:10.1007/978-3-540-34514-5. Samuel Boïté, Julie Delon, and Kimia Nadjahi. Expected Batch Optimal Transport Plans and Consequences for Flow Matching. In Advances in Neural Information Processing Systems , 2026. 10 Circularly Sliced Transport Couplings for Riemannian Flow Matching Clément Bonet, Paul Berg, Nicolas Courty, François Septier, Lucas Drumetz, and Minh-Tan Pham. Spherical Sliced-Wasserstein. In The Eleventh International Conference on Learning Representations , 2023. Avishek Joey Bose, Tara Akhound-Sadegh, Guillaume Huguet, Kilian Fatras, Jarrid Rector-Brooks, Cheng-Hao Liu, Andrei Cristian Nica, Maksym Korablyov, Michael M. Bronstein, and Alexander Tong. SE(3)-Stochastic Flow Matching for Protein Backbone Generation. In The Twelfth International Conference on Learning Representations ,2024. Max Braun, Noémie Jaquier, Leonel Rozo, and Tamim Asfour. Riemannian Flow Matching Policy for Robot Motion Learning. In 2024 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS) , pages 5144–5151. IEEE, 2024. doi:10.1109/IROS58592.2024.10801521. Laetitia Chapel, Romain Tavenard, and Samuel Vaiter. Differentiable Generalized Sliced Wasserstein Plans. In Advances in Neural Information Processing Systems , volume 38, pages 162905–162929, 2025. doi:10.52202/085713-5439. Ricky T. Q. Chen and Yaron Lipman. Flow Matching on General Geometries. In The Twelfth International Conference on Learning Representations , 2024. Sinho Chewi, Forest Yang, Avishek Ghosh, Abhay Parekh, and Kannan Ramchandran. Matching Observations to Distributions: Efficient Estimation via Sparsified Hungarian Algorithm. In 2019 57th Annual Allerton Conference on Communication, Control, and Computing (Allerton) , pages 368–375, 2019. doi:10.1109/ALLERTON.2019.8919825. Marco Cuturi. Sinkhorn Distances: Lightspeed Computation of Optimal Transport. In Advances in Neural Information Processing Systems , volume 26, pages 2292–2300, 2013. Marco Cuturi, Laetitia Meng-Papaxanthos, Yingtao Tian, Charlotte Bunne, Geoff Davis, and Olivier Teboul. Optimal Transport Tools (OTT): A JAX Toolbox for all things Wasserstein. arXiv preprint arXiv:2201.12324 , 2022. Julie Delon, Julien Salomon, and Andrei Sobolevski. Fast Transport Optimization for Monge Costs on the Circle. 
+
+SIAM Journal on Applied Mathematics , 70(7):2239–2258, 2010. doi:10.1137/090772708. Gerald B. Folland. A Course in Abstract Harmonic Analysis . CRC Press, 1995. Baptiste Genest, Nicolas Courty, and David Coeurjolly. Non-Euclidean Sliced Optimal Transport Sampling. Computer Graphics Forum , 43(2):e15020, 2024. doi:10.1111/cgf.15020. Javier González-Delgado, Alberto González-Sanz, Juan Cortés, and Pierre Neuvial. Two-Sample Goodness-of-Fit Tests on the Flat Torus Based on Wasserstein Distance and Their Relevance to Structural Biology. Electronic Journal of Statistics , 17(1):1547–1586, 2023. doi:10.1214/23-EJS2135. Paul Goodey, Markus Kiderlen, and Wolfgang Weil. Spherical Projections and Liftings in Geometric Tomography. 
+
+Advances in Geometry , 11(1):1–47, 2011. doi:10.1515/ADVGEOM.2010.037. Wassily Hoeffding. Probability inequalities for sums of bounded random variables. Journal of the American Statistical Association , 58(301):13–30, 1963. Shayan Hundrieser, Marcel Klatt, and Axel Munk. The Statistics of Circular Optimal Transport. In Ashis SenGupta and Barry C. Arnold, editors, Directional Statistics for Innovative Applications: A Bicentennial Tribute to Florence Nightingale , Forum for Interdisciplinary Mathematics, pages 57–82. Springer, 2022. doi:10.1007/978-981-19-1044-9_4. Olav Kallenberg. Foundations of Modern Probability . Probability Theory and Stochastic Modelling 99, Springer, third edition, 2021. doi:10.1007/978-3-030-61871-1. Alexander S. Kechris. Classical Descriptive Set Theory . Graduate Texts in Mathematics 156, Springer, 1995. doi:10.1007/978-1-4612-4190-4. Jonathan Edward King and David Ryan Koes. SidechainNet: An All-Atom Protein Structure Dataset for Machine Learning. Proteins: Structure, Function, and Bioinformatics , 89(11):1489–1496, 2021. doi:10.1002/prot.26169. Soheil Kolouri, Kimia Nadjahi, Umut Simsekli, Roland Badeau, and Gustavo K. Rohde. Generalized Sliced Wasserstein Distances. In Advances in Neural Information Processing Systems , volume 32, pages 261–272, 2019. Junho Lee, Kwanseok Kim, and Joonseok Lee. Geometry-Aware Image Flow Matching. In Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pages 64046–64063. PMLR, 2026. Haitao Lin, Odin Zhang, Huifeng Zhao, Dejun Jiang, Lirong Wu, Zicheng Liu, Yufei Huang, and Stan Z. Li. PPFLOW: Target-Aware Peptide Design with Torsional Flow Matching. In Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pages 30510–30528. PMLR, 2024. 11 Circularly Sliced Transport Couplings for Riemannian Flow Matching Yexiong Lin, Yu Yao, Yang Zhou, and Tongliang Liu. Beyond Optimal Transport: Model-Aligned Coupling for Flow Matching. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) Findings , pages 3955–3964, 2026. Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le. Flow Matching for Generative Modeling. In The Eleventh International Conference on Learning Representations , 2023. Qiang Liu. Rectified Flow: A Marginal Preserving Approach to Optimal Transport. arXiv preprint arXiv:2209.14577 ,2022. Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow. In The Eleventh International Conference on Learning Representations , 2023. Xinran Liu, Elaheh Akbari, Rocío Díaz Martín, Navid NaderiAlizadeh, and Soheil Kolouri. Efficient Transferable Optimal Transport via Min-Sliced Transport Plans. arXiv preprint arXiv:2511.19741 , 2025. Xinran Liu, Yikun Bai, Rocío Díaz Martín, Kaiwen Shi, Ashkan Shahbazi, Bennett A. Landman, Catie Chang, and Soheil Kolouri. Linear Spherical Sliced Optimal Transport: A Fast Metric for Comparing Spherical Data. In The Thirteenth International Conference on Learning Representations , 2025. Xinran Liu, Rocío Díaz Martín, Yikun Bai, Ashkan Shahbazi, Matthew Thorpe, Akram Aldroubi, and Soheil Kolouri. Expected Sliced Transport Plans. In The Thirteenth International Conference on Learning Representations , 2025. Guillaume Mahey, Laetitia Chapel, Gilles Gasso, Clément Bonet, and Nicolas Courty. Fast Optimal Transport through Sliced Generalized Wasserstein Geodesics. In Advances in Neural Information Processing Systems , volume 36, pages 35350–35385, 2023. doi:10.52202/075280-1536. Guillaume Mahey. Unbalanced and Linear Optimal Transport for Reliable Estimation of the Wasserstein Distance .PhD thesis, INSA Rouen Normandie, 2024. HAL: tel-04928927. Pascal Massart. The tight constant in the Dvoretzky–Kiefer–Wolfowitz inequality. The Annals of Probability , 18(3):1269– 1283, 1990. Benjamin Kurt Miller, Ricky T. Q. Chen, Anuroop Sriram, and Brandon M. Wood. FlowMM: Generating Materials with Riemannian Flow Matching. In Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pages 35664–35686. PMLR, 2024. Boris Muzellec and Marco Cuturi. Subspace Detours: Building Transport Plans that are Optimal on Subspace Projections. In Advances in Neural Information Processing Systems , volume 32, 2019. Alireza Mousavi-Hosseini, Stephen Y. Zhang, Michal Klein, and Marco Cuturi. Flow Matching with Semidiscrete Couplings. In The Fourteenth International Conference on Learning Representations , 2026. Kimia Nadjahi, Alain Durmus, Lénaïc Chizat, Soheil Kolouri, Shahin Shahrampour, and Umut ¸ Sim¸ sekli. Statistical and Topological Properties of Sliced Probability Divergences. In Advances in Neural Information Processing Systems ,volume 33, 2020. Aram-Alexandre Pooladian, Heli Ben-Hamu, Carles Domingo-Enrich, Brandon Amos, Yaron Lipman, and Ricky T. Q. Chen. Multisample Flow Matching: Straightening Flows with Minibatch Couplings. In Proceedings of the 40th International Conference on Machine Learning , volume 202 of Proceedings of Machine Learning Research , pages 28100–28127, 2023. Michael Quellmalz, Robert Beinert, and Gabriele Steidl. Sliced Optimal Transport on the Sphere. Inverse Problems ,39(10):105005, 2023. doi:10.1088/1361-6420/acf156. Julien Rabin, Julie Delon, and Yann Gousseau. Transportation Distances on the Circle. Journal of Mathematical Imaging and Vision , 41(1–2):147–167, 2011. doi:10.1007/s10851-011-0284-0. Raif M. Rustamov and Subhabrata Majumdar. Intrinsic Sliced Wasserstein Distances for Comparing Collections of Probability Distributions on Manifolds and Graphs. In Proceedings of the 40th International Conference on Machine Learning , volume 202 of Proceedings of Machine Learning Research , pages 29388–29415, 2023. Eloi Tanguy, Laetitia Chapel, and Julie Delon. Sliced Transport Plans. arXiv preprint arXiv:2508.01243 , 2025. v3 (3 July 2026). Alexander Tong, Kilian Fatras, Nikolay Malkin, Guillaume Huguet, Yanlei Zhang, Jarrid Rector-Brooks, Guy Wolf, and Yoshua Bengio. Improving and Generalizing Flow-Based Generative Models with Minibatch Optimal Transport. 
+
+Transactions on Machine Learning Research , 2024. Cédric Villani. Optimal Transport: Old and New , volume 338 of Grundlehren der mathematischen Wissenschaften .Springer, 2009. 12 Circularly Sliced Transport Couplings for Riemannian Flow Matching Jonathan Weed and Francis Bach. Sharp asymptotic and finite-sample rates of convergence of empirical measures in Wasserstein distance. Bernoulli , 25(4A):2620–2648, 2019. Hassler Whitney. Differentiable manifolds. Annals of Mathematics , 37(3):645–680, 1936. doi:10.2307/1968482. Shitao Xiao, Zheng Liu, Peitian Zhang, Niklas Muennighoff, Defu Lian, and Jian-Yun Nie. C-Pack: Packed Resources For General Chinese Embeddings. In Proceedings of the 47th International ACM SIGIR Conference on Research and Development in Information Retrieval , pages 641–649, 2024. doi:10.1145/3626772.3657878. Xiang Zhang, Junbo Zhao, and Yann LeCun. Character-level Convolutional Networks for Text Classification. In 
+
+Advances in Neural Information Processing Systems , volume 28, pages 649–657, 2015. Stephen Y. Zhang, Alireza Mousavi-Hosseini, Michal Klein, and Marco Cuturi. On Fitting Flow Models with Large Sinkhorn Couplings. Transactions on Machine Learning Research , 2026. 13 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+# A Extended Related Work and Attribution 
+
+Minimum selection by original-space cost and lifting by products of conditional distributions have precedents. We inherit both and claim no novelty for them. Our results are realizability of permutation couplings and metricity for circle-valued slices (Section 4), together with cost guarantees after candidate construction and selection on the same samples and the dimension dependence of sufficient sample sizes for specified distribution families (Section 4.4). For each prior work, we state the part related to this paper, the difference in construction and setting, and the difference in claims, in this order. 
+
+Metricity of spherical sliced Wasserstein. Bonet et al. (2023, Proposition 5) established that SSW is a pseudometric on absolutely continuous probability measures and left open whether SSW p(μ, ν ) = 0 implies μ = ν. For the two-dimensional sphere, Quellmalz et al. (2023, Theorem 5.1) proved metricity of the semicircular sliced Wasserstein distance on all probability measures. Their semicircular slice records azimuth about the normal to the great-circle plane. Changing the frame in that plane applies the same circle isometry to both projected measures and preserves the circular transport cost. In general dimension, Liu et al. (2025b, Theorem D.3) proved metricity of Bonet et al.’s SSW p for probability measures with continuous densities. Appendix D gives a proof for all Borel probability measures on SD−1
+
+for D ≥ 3. For almost every frame, both measures assign zero mass to the zero-projection set. Away from that set the slice agrees, up to a circle isometry, with the unweighted spherical projection. Injectivity of the mean lifted projection then applies (Goodey et al., 2011, Definition 4.1 and Corollary 8.2). 
+
+Endpoint-coupling methods. Minibatch OT constructs endpoint couplings by exact assignment or entropically regularized OT within each minibatch (Pooladian et al., 2023; Tong et al., 2024). Large Sinkhorn constructs entropically regularized couplings on larger batches by recomputing cost blocks at each iteration, without storing the dense cost matrix (Zhang et al., 2026). These methods evaluate a prescribed ground cost on endpoint pairs. A batch of size N has 
+
+N 2 such pairs, so each pass over them takes O(N 2) cost computations. With the squared geodesic ground cost used here on spheres and tori, they require pairwise evaluations of that cost, and each pass takes O(N 2D) time. GeoSliM 
+
+evaluates only the endpoint costs of L permutation couplings, and constructing and scoring the L candidates takes 
+
+O(LN (D + log N )) time (Appendix F.1). 
+
+Population comparators for sampling error. Comparing sampling-error results requires aligning both the statistic computed from samples and its population target. The SW analysis transfers one-dimensional expected-error bounds to slice averages (Nadjahi et al., 2020); SSW uses the same argument assuming an error bound on the circle (Bonet et al., 2023). Both concern averages of projected OT costs. Here, we obtain a correspondence by circular OT and evaluate its cost on the original manifold. Different couplings within a fiber—the set of points mapped to the same phase—can lift the same projected plan with different original-space costs, so the population lift must be specified. 
+
+Distinction from the SWGG population value. For SWGG, Mahey (2024, Corollary 3.6.2) states an expected-error rate of order N −1/2 for a fixed direction. Corollary 3.6.7 concerns minimization over directions. The population value in Mahey (2024, Section 3.6) minimizes original-space cost over gluings consistent with the projection. Our comparator couples the two conditional distributions independently within each pair of fibers (Muzellec and Cuturi, 2019; Tanguy et al., 2025). In the following example, Mahey’s population value is 0 and our comparator is 1/6, so the two values indeed differ. Consider two independent batches of N uniform points on [0 , 1] 2, paired by first-coordinate rank. The identity coupling gives population cost zero among admissible gluings. In the rank matching, the second coordinates in each pair remain independent uniforms, so their expected squared difference is 1/6. The two first coordinates at rank i are independent order statistics, each with variance i(N + 1 − i)/[( N + 1) 2(N + 2)] . Thus the expected mean squared Euclidean cost is 16 + 2
+
+> N
+
+PNi=1     
+
+> i(N+1 −i)(N+1) 2(N+2)
+
+= 16 + 13( N +1) . Its limit is the conditional-product cost 1/6. The fixed-direction rate therefore cannot be applied to the error of this rank statistic relative to the minimum gluing cost. This calculation keeps the direction fixed throughout. 
+
+# B General Smooth Slice Families 
+
+We construct one family of smooth circle-valued slices with two properties. Linear functions of an embedding, reduced modulo 2π, suffice to separate Borel probability measures by their characteristic functions. Polynomial interpolation on the 2N distinct batch points realizes any prescribed matching on an open set of positive probability (Theorems B.1 and 4.1). For the concrete sphere and torus families, Appendix C proves the realizability of all permutation couplings and Appendix D proves population metricity. 14 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Theorem B.1 (General measure separation) . Let M be a Riemannian manifold. There exists a probability space 
+
+(Ω M, ρ M) and smooth maps sω : M → S1 such that, for all Borel probability measures μ, ν on M, if (sω )#μ =(sω )#ν for ρM-almost every ω, then μ = ν.
+
+Write SN for the permutation group of {1, . . . , N }. The next theorem states the main-text Theorem 4.1 using the slice family and slice parameter law from Theorem B.1. 
+
+Theorem B.2 (General realizability of all permutation couplings) . Let M be a Riemannian manifold. The probability space and slice family in Theorem B.1 can be chosen so that, for every batch B = (( xi)Ni=1 , (yj )Nj=1 ) whose pooled points x1, . . . , x N , y 1, . . . , y N are pairwise distinct, and every P ∈ SN , the permutation coupling N −1 P 
+
+> i
+
+δ(xi,y P (i))
+
+is the unique circular OT optimizer on a set of slice parameters with positive ρM-probability. 
+
+For 1 ≤ p < ∞, this slice family and its slice parameter law define 
+
+SW pp,ρ M (μ, ν ) = 
+
+Z
+
+W pp, S1
+
+ (sω )#μ, (sω )#νdρ M(ω).
+
+Corollary B.3 (Sliced-Wasserstein distance on a general manifold) . SW p,ρ M is a metric on all Borel probability measures on M. The same family also realizes every permutation coupling as stated above. 
+
+Since the circle is bounded, neither compactness of M nor moment conditions on the measures are required. The proof below establishes this corollary after measure separation. 
+
+Proof of Theorem B.1. By the Whitney embedding theorem, a d-dimensional Hausdorff second-countable smooth manifold admits a smooth embedding Φ : M ,→ R2d+1 (Whitney, 1936). Let Vr be the finite-dimensional space of functions p◦Φ, where p ranges over real polynomials on R2d+1 of degree at most r. Equip Vr with its finite-dimensional topology and choose a full-support Borel probability measure ρr on the function space Vr. That is, ρr is a law for drawing a random function f ∈ Vr , not a law of points of M. For example, fix a basis of Vr and draw the coefficients in that basis from a nondegenerate Gaussian law. Equip the countable disjoint union with its disjoint-union Borel 
+
+σ-algebra and define the parameter space and the slice parameter law by 
+
+ΩM = G
+
+> r≥1
+
+{r} × Vr , ρM = X
+
+> r≥1
+
+2−r (δr ⊗ ρr ).
+
+An element of ΩM is a pair (r, f ) of a degree bound r ≥ 1 and a function f ∈ Vr. The set {r} consists of the single integer r; it records the space Vr from which f is drawn, because Vr ⊂ Vr+1 and the same function therefore belongs to several of these spaces. The measure δr is the point mass (Dirac measure) at r, and δr ⊗ ρr is the copy of ρr on 
+
+{r} × Vr. Since P 
+
+> r≥1
+
+2−r = 1 , ρM is a probability measure, and sampling from it takes two steps: draw r with probability 2−r , then draw f from ρr . For (r, f ) ∈ ΩM, set s(r,f )(x) = eif (x). Each slice is smooth and circle-valued. 
+
+Measure separation. For fixed Borel probability measures μ, ν and r ≥ 1, the subset of Vr on which (eif )#μ =(eif )#ν is closed: convergence in Vr gives pointwise convergence of the slices, and dominated convergence gives weak convergence of both pushforwards. Suppose now that the equality holds for ρM-almost every (r, f ). Because every mixture weight 2−r is positive, the closed set has full ρr -measure for every r. Full support therefore forces the closed set to equal Vr , so the pushforwards agree for every f ∈ S 
+
+> r
+
+Vr .For every a ∈ R2d+1 , the function x 7 → ⟨ a, Φ( x)⟩ lies in V1. Equality of the first Fourier moments of the corresponding circle pushforwards gives Z
+
+ei⟨a, Φ( x)⟩dμ (x) = 
+
+Z
+
+ei⟨a, Φ( x)⟩dν (x) for every a ∈ R2d+1 .
+
+These are the characteristic functions of Φ#μ and Φ#ν, so uniqueness gives Φ#μ = Φ #ν (Bogachev, 2007). A Hausdorff second-countable smooth manifold is Polish; the Lusin–Souslin theorem therefore makes the continuous injection Φ a Borel isomorphism onto its image (Kechris, 1995). Equality of the pushforwards then implies μ = ν.This proves Theorem B.1. 
+
+Proof of Corollary B.3. Each slice is continuous in (r, f, x ), so the integrand is measurable; it is bounded by πp,hence finite for all Borel probability measures. Nonnegativity, symmetry, and the triangle inequality follow from circular 
+
+Wp and Minkowski’s inequality. If SW p,ρ M (μ, ν ) = 0 , circular Wp vanishes for almost every slice, so the pushforwards agree and the theorem gives μ = ν. This is a consequence of the established principle that a measure-separating slice transform induces a metric (cf. Kolouri et al., 2019). Realization of permutation couplings by the same family is Theorem B.2, proved next. 15 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Proof of Theorems 4.1 and B.2. Let m ≥ 2 be the number of points to interpolate (it is applied below to the 2N
+
+points of the two batches), let z1, . . . , z m be distinct points of M, and write ui = Φ( zi) ∈ R2d+1 for their coordinates after the embedding. Injectivity of Φ makes the ui distinct, so the polynomials 
+
+Li(u) = Y 
+
+> j̸=i
+
+⟨u − uj , u i − uj ⟩∥ui − uj ∥22
+
+are well defined and satisfy Li(uk) = 1{i = k}. Consequently, arbitrary real values a1, . . . , a m are interpolated by 
+
+f = P 
+
+> i
+
+ai(Li ◦ Φ) ∈ Vm−1.For N = 1 , there is only one feasible coupling, so it is the unique circular OT minimizer for every slice and the set of slices realizing it has probability one. Let N ≥ 2, and apply the interpolation to the 2N pairwise-distinct batch points. Fix any one-to-one coupling and relabel the target points so that xi is paired with yi. Choose distinct phases 
+
+α1, . . . , α N ∈ [0 , 2π) and set f (xi) = f (yi) = αi for i = 1 , . . . , N . The resulting f ∈ V2N −1 maps each matched pair to the same circle value. Every unmatched source–target pair has positive circular cost because these values are distinct. Hence any zero-cost feasible coupling is supported on the matched pairs, and the marginal constraints force it to be the chosen coupling. For each competing one-to-one coupling, the difference between its cost and that of the chosen coupling is continuous in f and positive at the constructed f . Since there are finitely many competitors, these inequalities remain strict on a nonempty open neighborhood in V2N −1. By the Birkhoff–von Neumann theorem, the chosen coupling remains the unique minimizer over all feasible couplings throughout this neighborhood. Full support of ρ2N −1 and the mixture weight 2−(2 N −1) give the neighborhood positive ρM-probability. This proves Theorems 4.1 and B.2. 
+
+A compact dense-subspace criterion. The preceding construction has geometry-adapted specializations on compact manifolds. Let V1 ⊂ V2 ⊂ · · · ⊂ C(M; R) be finite-dimensional spaces with uniformly dense union. Choose weights 
+
+wk > 0 summing to one and a full-support Borel probability measure γk on each Vk. Use the circle-valued slices 
+
+s(k,f ) = eif with slice parameter law P 
+
+> k
+
+wk(δk ⊗ γk). These slices satisfy both conclusions proved above. For measure separation, closedness and full support extend almost-everywhere equality of the circle pushforwards to every f ∈ S 
+
+> k
+
+Vk. Since tf ∈ Vk for every t ∈ R, comparison of the first Fourier moments of eitf identifies the real pushforwards; uniform density then identifies the measures. For finite-batch realizability, take any distinct z1, . . . , z m. The image of f 7 → (f (z1), . . . , f (zm)) on C(M; R) is all of Rm, because continuous functions can interpolate arbitrary values on a finite set of distinct points. Uniform density therefore makes the image of S 
+
+> k
+
+Vk a dense linear subspace of Rm, hence all of Rm. The required preimages lie in a common finite level, so the finite-interpolation and positive-probability argument above applies unchanged. 
+
+Closed Riemannian manifolds. Let (M, g ) be closed, and let Eλ = ker( −∆g − λI ) be the real Laplace–Beltrami eigenspace for eigenvalue λ. For spectral cutoffs Λk ↑ ∞ , define the nested spectral subspaces 
+
+Vk = M
+
+> λ≤Λk
+
+Eλ,
+
+including every repeated-eigenvalue block in full. Each Vk is finite dimensional and consists of smooth functions, and standard elliptic spectral theory makes S 
+
+> k
+
+Vk uniformly dense in C(M; R). Thus the compact dense-subspace criterion gives measure separation and realizability of all permutation couplings. The full-support law γk on each Vk can be taken, for example, to be the following Gaussian law. In each eigenspace Eλ, choose a basis {φλ,j }j that is orthonormal for the L2 inner product of the Riemannian volume measure, take independent coefficients ξλ,j ∼ N (0 , c k,λ ) with 
+
+ck,λ > 0, and set 
+
+f = X
+
+> λ≤Λk
+
+X
+
+> j
+
+ξλ,j φλ,j .
+
+The law of f is a centered Gaussian on Vk with covariance operator L 
+
+> λ≤Λk
+
+ck,λ IEλ . Here the covariance operator is the linear operator Σ on Vk with E[⟨f, g ⟩⟨ f, h ⟩] = ⟨Σg, h ⟩ for g, h ∈ Vk, where the inner product is the L2 inner product above. Because every ck,λ is positive, the coefficient vector (ξλ,j ) has a density that is positive on the whole coordinate space, so every nonempty open subset of Vk has positive probability; that is, the law has full support. The law is also invariant under the pullback f 7 → f ◦ ϕ by every isometry ϕ. Laplace–Beltrami eigenfunctions have also been used as intrinsic real-valued slices on manifolds (Rustamov and Majumdar, 2023). Compared with the construction in the proof of Theorem B.1, the spectral subspaces Vk replace the embedding Φ and the polynomial spaces Vr, the weights wk
+
+replace 2−r , and the Gaussian law γk above replaces the full-support measure ρr . A slice is obtained as follows. First draw the level k with probability wk. Next multiply the eigenfunctions with eigenvalues at most Λk by independent 16 Circularly Sliced Transport Couplings for Riemannian Flow Matching Gaussian coefficients and sum them to form the real-valued function f in the display above. Finally exponentiate to obtain the circle-valued slice s(k,f )(x) = eif (x). The eigenfunctions are real-valued, so this exponentiation supplies the circle-valued family needed by circular OT. 
+
+Compact homogeneous spaces. Let M = G/H , where G is a compact Lie group and H is a closed subgroup. For an irreducible unitary representation τ : G → U (Hτ ), let HHτ = {v : τ (h)v = v for all h ∈ H}, and define the real coefficient block 
+
+Aτ = span R
+
+Re ⟨u, τ (g)v⟩, Im ⟨u, τ (g)v⟩ : u ∈ H τ , v ∈ H Hτ ⊂ C∞(G/H ; R).
+
+The H-fixed right vector makes each coefficient independent of the representative of gH . Enumerate the irreducible representations with HHτ̸ = {0} and let Vk be cumulative finite sums of their complete coefficient blocks. Uniform density of S 
+
+> k
+
+Vk in C(G/H ; R) follows from the Peter–Weyl theorem (Folland, 1995). By this theorem, finite linear combinations of the matrix coefficients g 7 → ⟨ u, τ (g)v⟩ of irreducible unitary representations approximate every continuous function on G uniformly. Regard a real-valued continuous function F on G/H as the function g 7 → F (gH )
+
+on G, approximate it uniformly by such a linear combination ψ, and take the right average ψH (g) = R 
+
+> H
+
+ψ(gh )dh ,where dh is the normalized Haar probability measure on H. Because F (gH ) is unchanged when g is multiplied on the right by an element of H, right averaging does not increase the approximation error. Right averaging replaces the vector 
+
+v in each matrix coefficient by R 
+
+> H
+
+τ (h)vdh ∈ H Hτ , so the real part of ψH lies in S 
+
+> k
+
+Vk; since F is real-valued, this real part approximates F with the same accuracy. Hence, as for closed Riemannian manifolds, the compact dense-subspace criterion applies: a nested sequence of finite-dimensional spaces Vk with uniformly dense union, equipped with positive weights wk summing to one and full-support laws γk, again gives measure separation and finite-batch interpolation for the slices s(k,f ) = eif . Each Vk is G-invariant; an invariant inner product and its isotropic Gaussian therefore give a full-support slice parameter law compatible with the homogeneous-space symmetry. For example, on the sphere 
+
+SD−1 = SO( D)/SO( D − 1) with D ≥ 3, the irreducible representations with HHτ̸ = {0} are the spaces of spherical harmonics of degree ℓ = 0 , 1, 2, . . . , and the coefficient block Aτ is the space Yℓ of real spherical harmonics of degree 
+
+ℓ. Enumerate them by degree, take Vk = L 
+
+> ℓ≤k
+
+Yℓ, and let {Yℓ,j }j be a basis of Yℓ that is orthonormal for the L2 inner product of the normalized rotation-invariant measure. With independent standard Gaussian coefficients ξℓ,j ∼ N (0 , 1) ,set 
+
+f = X
+
+> ℓ≤k
+
+X
+
+> j
+
+ξℓ,j Yℓ,j , s(k,f )(x) = eif (x).
+
+Then the law of f has full support on Vk, and f ◦ R has the same law as f for every rotation R ∈ SO( D). For k = 1 ,
+
+f (x) = ξ0 + √D⟨ξ, x ⟩ with independent ξ0 ∼ N (0 , 1) and ξ ∼ N (0 , I D ).These two specializations establish qualitative existence. They do not provide a uniform bound on the required cutoff or on the probability of sampling a slice that realizes a prescribed coupling. 
+
+# C Realizability of Permutation Couplings on Spheres and Tori 
+
+Recall that SN is the permutation group of {1, . . . , N }. Fix a batch B. For any bπB ∈ ΠB , its squared geodesic endpoint cost is C(bπB ), and the minimum over ΠB is C⋆(B). Circular OT here uses squared circular ground cost with 
+
+p = 2 . For N = 1 , there is only one feasible coupling, and it is the unique circular OT optimizer for every slice. Thus the realizability and empirical-OT conclusions hold trivially. We henceforth assume N ≥ 2.For the sphere arguments, let VD, 2 = {U ∈ RD×2 : U ⊤U = I2}. For U ∈ VD, 2, the completed great-circle slice is 
+
+sU (x) = U ⊤x/ ∥U ⊤x∥2 when U ⊤x̸ = 0 , and sU (x) = z0 ∈ S1 otherwise, for a fixed z0. Set ρM = σ, where σ is the rotation-invariant slice parameter law on VD, 2; thus supp( σ) = VD, 2 in the usual Stiefel-manifold topology. For the torus, use the direction set PD defined in Example 2, and let ρ be a slice parameter law on this discrete set. For the realizability statement in Theorem 4.2 and its empirical-OT consequence, assume supp( ρ) = PD. Equivalently, 
+
+ρ(m) > 0 for every m ∈ P D. Appendices E–F specify support conditions in each statement; this full-support assumption is not imposed throughout those appendices. This section proves Theorem 4.2. The sphere proof constructs a frame orthogonal to the chosen pair differences. The torus proof instead uses Kronecker’s approximation theorem to reach a stable configuration of matched phases. In both cases, a permutation P encodes the chosen one-to-one coupling, whereas each circular OT problem ranges over all feasible couplings. Because transport cost is linear, the Birkhoff–von Neumann theorem reduces uniqueness over the full coupling polytope to strict optimality among its permutation vertices. Every feasible coupling is a convex combination of these vertices, so any mixture with positive weight on a competing vertex is strictly more costly. 17 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+C.1 Sphere case 
+
+For each P ∈ SN , define the matching subspace and projected vectors by 
+
+EP = span {xi − yP (i) : 1 ≤ i ≤ N }⊥, wi = proj EP xi = proj EP yP (i).
+
+We call (wi)Ni=1 the projected source–target matching configuration associated with P , and call it nondegenerate if the 
+
+wi are nonzero and pairwise linearly independent; that is, if 
+
+wi̸ = 0 (1 ≤ i ≤ N ), wi̸ = cw j (1 ≤ i < j ≤ N, c ∈ R).
+
+Part (1) of Theorem 4.2 assumes D ≥ N + 2 and that this configuration is nondegenerate for every P ∈ SN .
+
+Proof of the sphere part of Theorem 4.2. Fix any one-to-one coupling and encode its matched pairs by P ∈ SN . Let 
+
+AP ∈ RN ×D have i-th row (xi − yP (i))⊤. Since D ≥ N + 2 ,
+
+EP = ker AP , dim EP = D − rank( AP ) ≥ D − N ≥ 2.
+
+The theorem’s assumption also makes this configuration nondegenerate. 
+
+Matching subspace and a nondegenerate frame. The ordered orthonormal two-frames contained in EP form 
+
+VEP ,2 = {U ∈ RD×2 : U ⊤U = I2, range( U ) ⊆ EP },
+
+which is nonempty. For every U ∈ VEP ,2, orthogonal projection and the definition of EP give U ⊤xi = U ⊤wi =
+
+U ⊤yP (i).Choose a unit vector u1 ∈ EP that is not orthogonal to any wi. This is possible for the following reason. Since wi is a nonzero vector of EP , the set w⊥ 
+
+> i
+
+∩ EP = {u ∈ EP : ⟨u, w i⟩ = 0 } of vectors of EP orthogonal to wi is a linear subspace of dimension dim EP − 1. We call such a linear subspace, which is not the whole space and has dimension one less, a proper hyperplane. A proper hyperplane has zero volume (Lebesgue measure) in EP , so a finite union of them cannot cover EP . For each i < j , the vector ⟨u1, w i⟩wj − ⟨ u1, w j ⟩wi is nonzero: otherwise wi and wj would be proportional. It lies in EP ∩ u⊥ 
+
+> 1
+
+, whose dimension is at least one, and there are only finitely many such vectors. Choose a unit u2 ∈ EP ∩ u⊥ 
+
+> 1
+
+that is not orthogonal to any of them; this is again possible because finitely many proper hyperplanes cannot cover EP ∩ u⊥ 
+
+> 1
+
+. When dim EP = 2 , this space is one-dimensional and each forbidden hyperplane is {0}, so the same argument applies. Set U0 = [ u1 u2]. Then every U ⊤ 
+
+> 0
+
+wi is nonzero and 
+
+det[ U ⊤ 
+
+> 0
+
+wi U ⊤ 
+
+> 0
+
+wj ] = ⟨u2, ⟨u1, w i⟩wj − ⟨ u1, w j ⟩wi⟩̸ = 0 (i < j ).
+
+Thus the normalized source projections are pairwise distinct, while each matched source–target pair has the same slice value. 
+
+Open-set uniqueness. The chosen coupling has zero circular cost at U0. If Q̸ = P , choose i with Q(i)̸ = P (i). The target yQ(i) shares its slice value with xP −1(Q(i)) , which differs from the slice value of xi; hence every competing permutation has positive cost. In a neighborhood of U0 in the full Stiefel manifold, all batch projections remain nonzero and every permutation cost is continuous. The finitely many strict inequalities therefore persist on a nonempty open neighborhood. By the Birkhoff–von Neumann consequence stated above, the chosen coupling encoded by P is the unique minimizer over all feasible couplings in the circular OT problem throughout this neighborhood. The rotation-invariant slice parameter law on frames assigns positive probability to every nonempty open subset of the Stiefel manifold. Hence the coupling encoded by P is realizable. Since P was arbitrary, every permutation coupling is realizable, proving the sphere part. The same matching configuration also yields a real-valued linear slice for the prescribed P . Since the wi are distinct, choose a unit u ∈ EP outside the finitely many hyperplanes (wi − wj )⊥ ∩ EP , i < j . Then u⊤xi = u⊤yP (i) and these values are distinct across pairs, so rank matching along u uniquely realizes P . Thus D ≥ N + 2 suffices here when only the matching is prescribed. Prescribing both within-batch rank orders, as in Tanguy et al. (2025, Proposition 11), imposes an additional requirement. 
+
+Proposition C.1 (A sufficient distributional condition for nondegeneracy) . Let D ≥ N + 2 , let σD−1 denote the normalized Riemannian surface measure on SD−1, and let PB denote the joint law of (x1, . . . , x N , y 1, . . . , y N ). If PB
+
+is absolutely continuous with respect to the product measure σ⊗2ND−1 , that is, 
+
+PB ≪ σ⊗2ND−1 ,
+
+then, PB -almost surely, the projected source–target matching configuration is nondegenerate for every P ∈ SN .
+
+18 Circularly Sliced Transport Couplings for Riemannian Flow Matching Here σ⊗2ND−1 is the 2N -fold product of σD−1, the law of 2N points drawn independently from the uniform distribution on the sphere. The symbol ≪ denotes absolute continuity: every set of σ⊗2ND−1 -measure zero has PB -probability zero. Equivalently, PB has a density with respect to σ⊗2ND−1 . No independence among the batch points is required in Proposition C.1; absolute continuity is used only to ensure that the degenerate configurations below have probability zero. 
+
+Proof. Fix P ∈ SN , and let AP ∈ RN ×D have i-th row (xi − yP (i))⊤. Set HP = AP A⊤ 
+
+> P
+
+and define the polynomial matrix eQP = det( HP )ID − A⊤ 
+
+> P
+
+adj( HP )AP ,
+
+which equals det( HP ) times the orthogonal projector onto EP whenever HP is invertible. It suffices to exclude the following algebraic superset of the bad event: rank-deficient batches and, on the full-row-rank set, zero or pairwise-dependent projected vectors. These cases are covered, respectively, by 
+
+det( HP ) = 0 , ∥ eQP xi∥22 = 0 , ∥ eQP xi∥22∥ eQP xj ∥22 − ⟨ eQP xi, eQP xj ⟩2 = 0 (i < j ).
+
+These polynomial restrictions are nontrivial. Indeed, choose pairwise linearly independent unit vectors z1, . . . , z N ∈
+
+span {eN +1 , e N +2 }, fix c ∈ (0 , 1) , set s = √1 − c2, and take 
+
+xi = ce i + sz i, yP (i) = −ce i + sz i.
+
+Then the batch lies on SD−1 and 
+
+xi − yP (i) = 2 ce i, EP = span {eN +1 , . . . , e D }, proj EP xi = sz i,
+
+so all required conditions hold. Because D ≥ N + 2 ≥ 4, the product of sphere factors is a connected real-analytic manifold. The zero set of each nontrivial real-analytic function above has σ⊗2ND−1 -measure zero. Taking the finite union over i, j and P ∈ SN , and using PB ≪ σ⊗2ND−1 , shows that the deterministic nondegeneracy conditions hold simultaneously for every P , PB -almost surely. 
+
+C.2 Torus case and the empirical-OT consequence 
+
+For each torus point, we use coordinate representatives in [0 , 2π); in particular, xir , y ir ∈ [0 , 2π). Part (2) of Theorem 4.2 assumes D ≥ 2, linear independence over the rationals of 2π, x 1r , . . . , x N r , y 1r , . . . , y N r for some coordinate r, and that ρ assigns positive probability to every element of PD. This rational-independence condition is unchanged if a representative is shifted by an integer multiple of 2π.
+
+Proof of the torus part of Theorem 4.2. Identify the output circle with R/Z by dividing angles by 2π; this rescales all circular costs by the same positive constant. On this representation, write dR/Z(a, b ) := min k∈Z |a − b + k|.
+
+Stable matched phases. Fix any one-to-one coupling P ∈ SN and pairwise distinct phases τ1, . . . , τ N ∈ R/Z. In source–target order, set 
+
+zP = ( τ1, . . . , τ N , τ P −1(1) , . . . , τ P −1(N )) ∈ (R/Z)2N .
+
+For z = ( a, b ) ∈ (R/Z)N × (R/Z)N , let 
+
+FQ(z) = 1
+
+N
+
+> N
+
+X
+
+> i=1
+
+dR/Z(ai, b Q(i))2, Q ∈ SN .
+
+At zP , FP (zP ) = 0 , while FQ(zP ) > 0 for every Q̸ = P : an index with Q(i)̸ = P (i) couples two distinct matched phases. Continuity and finiteness therefore give a nonempty open neighborhood OP of zP on which 
+
+FP (z) < F Q(z) (z ∈ O P , Q ̸ = P ).
+
+The Birkhoff–von Neumann consequence stated above makes the chosen coupling encoded by P the unique minimizer over all feasible couplings in the circular OT problem throughout OP .19 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+A primitive direction reaching the stable region. Use the representatives specified above. Choose t̸ = r, which is possible because D ≥ 2. Write 
+
+α = 12π (x1r , . . . , x N r , y 1r , . . . , y N r ) ∈ R2N , β = 12π (x1t, . . . , x N t , y 1t, . . . , y N t ) ∈ R2N .
+
+For q ∈ Z, the primitive vector mq = qe r + et produces the joint phase vector qα + β (mod 1) . The theorem’s condition is equivalent to h · α / ∈ Z for every nonzero h ∈ Z2N . Kronecker’s approximation theorem makes {qα + β
+
+(mod 1) : q ∈ Z} dense in (R/Z)2N , so some q sends the joint phase vector into OP . The t-th coefficient of mq is one, so its coordinates are jointly coprime. Let emq be the unique member of {mq , −mq } that belongs to PD. Both orientations preserve every circle-distance cost. Full support gives ρ( emq ) > 0. Consequently, the chosen coupling is the unique minimizer of the circular OT problem. Since P was arbitrary, every one-to-one coupling is realizable by the torus slice family. 
+
+Empirical-OT consequence. The Birkhoff–von Neumann argument above shows that the exact empirical OT optimum is attained by at least one one-to-one coupling. Since every one-to-one coupling is realizable, slices in the support of the slice parameter law can generate an exact empirical-OT optimizer. This proves the empirical-OT consequence of Theorem 4.2. Under the respective batch conditions of the theorem, the rotation-invariant slice parameter law on the sphere has full support and assigns positive probability to the open frame set realizing the coupling, while every full-support slice parameter law on the discrete direction set PD assigns positive mass to a direction realizing it. Every slice-induced coupling is feasible, so its cost is at least C⋆(B). Equality holds with positive probability under the slice parameter law. Equivalently, the full-support slice parameter law described above and exact Circular OT solver satisfy ess inf ω∼ρM C(bπB,ω ) = C⋆(B).
+
+Relation to the experimental settings. The learned-flow experiments and endpoint cost comparisons on the sphere for which we report results (Section 5 and Appendix G) use D = 1024 and N ≥ 1024 . These settings do not satisfy 
+
+D ≥ N + 2 , so we do not claim the conclusion of part (1) of Theorem 4.2 for the experimental settings. For torus data the rational-independence assumption concerns angles before rounding. Finite binary floating-point angles are rational, so two or more recorded angles in a coordinate are linearly dependent over Q. Individual matchings may still be realized for the stored arrays, but the theorem gives no guarantee for them. Even for ideal batches satisfying the assumptions, the probability of drawing an optimal matching can depend on the batch and on N (Appendix F.1). 
+
+# D Population Metricity of the Sphere and Torus Families 
+
+This section proves Theorem 4.3 for every Wasserstein exponent 1 ≤ p < ∞. Let Wp, S1 be the p-Wasserstein distance induced by the circular distance in Section 1. Using the slice maps and slice parameter laws σ and ρ of Section 4.3, define 
+
+SSW pp(μ, ν ) = 
+
+Z
+
+> VD, 2
+
+W pp, S1
+
+ (sU )#μ, (sU )#νdσ (U ), TSW pp,ρ (μ, ν ) = X
+
+> m∈P D
+
+ρ(m)W pp, S1
+
+ (sm)#μ, (sm)#ν.
+
+For every 1 ≤ p < ∞, SSW p is a metric on the Borel probability measures on SD−1 when D ≥ 3. For D ≥ 1, TSW p,ρ 
+
+is a metric on the Borel probability measures on TD if and only if supp( ρ) = PD. Here, separation of two distinct measures requires their projected laws to differ on a set of directions of positive probability. Finite-batch realizability in Appendix C asks which directions induce a prescribed matching. The case p = 2 gives the main-text theorem. Nonnegativity, symmetry, and the triangle inequality follow from circular Wasserstein distance and Minkowski’s inequality; it remains to establish nondegeneracy. For the sphere, a null-fiber argument connects the completed great-circle slices to the injective mean lifted projection of Goodey et al. (2011). For the torus, a slice parameter law with full support on PD detects every integer Fourier frequency, while a missing slice direction m ∈ P D yields an explicit pair of measures that the remaining slices cannot distinguish. Appendix D.3 bounds the error of estimating TSW from samples and finitely many slices. 
+
+D.1 Sphere metricity 
+
+The great-circle construction of Bonet et al. (2023) gives the spherical sliced-Wasserstein pseudometric on their absolutely continuous measure class. We first verify that the completed slice in Section 3.1 is well defined for arbitrary Borel probability measures, and then use the spherical projection and lifting theory of Goodey et al. (2011) to prove 20 Circularly Sliced Transport Couplings for Riemannian Flow Matching nondegeneracy. Recall that σ is the rotation-invariant slice parameter law on VD, 2, and write ZU = {x ∈ SD−1 :
+
+U ⊤x = 0 }.
+
+Lemma D.1 (Null zero-projection fibers) . Let D ≥ 3. For every finite signed Borel measure τ on SD−1, |τ |(ZU ) = 0 
+
+for σ-almost every U ∈ VD, 2.Proof. For fixed x ∈ SD−1, the frames satisfying U ⊤x = 0 form V2(x⊥) ∼= VD−1,2, a codimension-two submanifold of VD, 2. Since σ is the normalized invariant Riemannian volume on VD, 2, this codimension-two submanifold has zero 
+
+σ-measure. The incidence set {(U, x ) : U ⊤x = 0 } is closed, so U 7 → | τ |(ZU ) is Borel measurable. Tonelli’s theorem gives Z
+
+> VD, 2
+
+|τ |(ZU )dσ (U ) = 
+
+Z
+
+> SD−1
+
+σ  {U : U ⊤x = 0 } d|τ |(x) = 0 .
+
+The nonnegative integrand therefore vanishes for σ-almost every frame. The completed sphere slice is 
+
+sU (x) = 
+
+U ⊤x/ ∥U ⊤x∥2, x / ∈ ZU ,z0, x ∈ ZU ,
+
+where z0 ∈ S1 is fixed. The map (U, x ) 7 → sU (x) is Borel. By Lemma D.1, for every finite input measure the choice on ZU affects only a σ-null set of frames. Thus the integrated cost is independent of z0 and agrees with the original great-circle construction wherever that construction is defined. 
+
+Proof of Theorem 4.3, part (1) and its general-order extension. Because the completed slice is jointly Borel, for every Borel probability measure α, U 7 → (sU )#α is Borel for the weak topology on probability measures on the compact circle; this follows by testing against a countable determining family in C(S1). Continuity of Wp, S1 on that space makes the integrand defining SSW p Borel. Nonnegativity, symmetry, and vanishing on the diagonal follow slice by slice. The circle triangle inequality followed by Minkowski’s inequality gives, for arbitrary Borel probability measures 
+
+μ, ν, ξ on SD−1,
+
+SSW p(μ, ξ ) ≤ SSW p(μ, ν ) + SSW p(ν, ξ ).
+
+Hence SSW p is a pseudometric on all Borel probability measures. It remains to prove nondegeneracy. Suppose SSW p(μ, ν ) = 0 and set τ = μ − ν. The nonnegative integrand vanishes for σ-almost every U , and Lemma D.1 applied to μ + ν gives, on the same full-measure set, (sU )#μ = ( sU )#ν and 
+
+μ(ZU ) = ν(ZU ) = 0 .Let E = im( U ). In the notation of Goodey et al. (2011, Definition 4.1), the unweighted spherical projection πE, 0τ
+
+pushes τ , restricted away from E⊥, through x 7 → Proj E x/ ∥ Proj E x∥. The circle isometry z 7 → U z sends sU (x) to this normalized projection for x / ∈ ZU = SD−1 ∩ E⊥. The preceding statement therefore gives πim( U ),0τ = 0 for 
+
+σ-almost every U .This frame-level statement passes to the Grassmannian. A countable uniformly dense family in C(SD−1) determines finite signed measures, and the integral of each test function against πE, 0τ is Borel in E: the associated test-function integrand is continuous off the closed incidence set x ∈ E⊥ and may be assigned value zero on that set. Hence the set of two-dimensional subspaces E satisfying πE, 0τ = 0 is Borel. Write LD 
+
+> 2
+
+for the Grassmannian of two-dimensional subspaces and ν2 for its invariant probability measure. Since the image of σ under U 7 → im( U ) is ν2, we obtain πE, 0τ = 0 for ν2-almost every E.Definition 6.1 of Goodey et al. (2011) now gives the mean lifted projection, where π∗ 
+
+> E, 0
+
+is the adjoint lift defined there: 
+
+π(2) 0,0 τ =
+
+Z
+
+> LD
+> 2
+
+π∗
+
+> E, 0
+
+πE, 0τ dν 2(E) = 0 .
+
+Their Corollary 8.2, applied with k = 2 and j = 0 , states that π(2) 0,0 is injective on finite signed Borel measures on SD−1.Hence τ = 0 , so μ = ν, which completes the sphere proof. 21 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+D.2 Torus metricity 
+
+The set PD ⊂ ZD \ { 0} from Example 2 consists of primitive integer sign representatives. Because the codomain is 
+
+S1 = R/(2 πZ), integer coordinates make sm(x) = m · x well defined on TD. Replacing m by −m composes the slice with the circle isometry t 7 → − t and preserves the slice cost, while PD retains the orientation whose first nonzero entry is positive. 
+
+Proof of Theorem 4.3, part (2) and its general-order extension. For any slice parameter law ρ on PD , all slice distances are bounded by the diameter of the compact circle. Nonnegativity, symmetry, and vanishing on the diagonal therefore pass to TSW p,ρ , and Minkowski’s inequality in the weighted ℓp(ρ) space gives 
+
+TSW p,ρ (μ, ξ ) ≤ TSW p,ρ (μ, ν ) + TSW p,ρ (ν, ξ ).
+
+Thus TSW p,ρ is a pseudometric for every ρ.First suppose ρ(m) > 0 for every m ∈ P D , and let TSW p,ρ (μ, ν ) = 0 . Every nonnegative summand then vanishes, so 
+
+(sm)#μ = ( sm)#ν for every m ∈ P D . With τ = μ − ν, equality of the circular Fourier coefficients yields 
+
+bτ (km) := 
+
+Z
+
+> TD
+
+e−ik m·xdτ (x) = 
+
+Z
+
+> S1
+
+e−ikt d (sm)#τ (t) = 0 
+
+for every m ∈ P D and k ∈ Z. Every nonzero n ∈ ZD has a unique representation n = km with m ∈ P D and k̸ = 0 ,obtained by dividing by the greatest common divisor of the absolute values of its components and applying the sign convention; the zero-frequency coefficient also vanishes because τ has total mass zero. Hence all Fourier coefficients of 
+
+τ vanish. Trigonometric polynomials are uniformly dense in C(TD ), so τ integrates every continuous function to zero. The uniqueness part of the Riesz–Markov theorem gives τ = 0 , and therefore μ = ν.Conversely, suppose m0 ∈ P D has ρ(m0) = 0 . Let λ be Haar probability measure on TD , fix 0 < ε < 1, and define 
+
+dμ (x) =  1 + ε cos( m0 · x)dλ (x), dν (x) =  1 − ε cos( m0 · x)dλ (x).
+
+The bound on ε makes both densities positive, Haar orthogonality gives unit mass, and the nonzero cosine mode makes the measures distinct. For every m with ρ(m) > 0 and every k ∈ Z, the difference of the corresponding circular Fourier coefficients is Z
+
+> S1
+
+eikt d (sm)#μ − (sm)#ν(t) = ε1{km+m0=0 } + ε1{km−m0=0 } = 0 .
+
+Indeed, either indicator can be nonzero only when two primitive directions are integer multiples; primitivity forces 
+
+|k| = 1 , and because both directions belong to PD, the orientation convention then forces m = m0, contrary to 
+
+ρ(m) > 0. Fourier uniqueness on S1 therefore gives (sm)#μ = ( sm)#ν for every positive-mass slice. Consequently 
+
+TSW p,ρ (μ, ν ) = 0 although μ̸ = ν, so TSW p,ρ is not a metric. Full support on PD is therefore both sufficient and necessary for torus metricity; a missing slice direction leaves its Fourier ray undetected. 
+
+D.3 Sampling and slice errors of torus sliced Wasserstein 
+
+We bound the error in estimating the TSW defined in Section 4.3 from N samples per distribution and L slices. Sampling error replaces the original distributions by empirical ones; slice error replaces the weighted average over all directions by an average over L sampled directions. We bound them separately and then combine them. The argument transfers SW sampling error to slice averages and bounds the variance of a Monte Carlo average (Nadjahi et al., 2020), as in Propositions 9 and 10 for SSW (Bonet et al., 2023). Bounded circular distance also gives explicit constants here. The object is an average of projected OT costs, distinct from the original-space cost after candidate selection in Section 4.4. Let D ≥ 1, 1 ≤ p < ∞, and let ρ be a slice parameter law on the primitive integer sign representatives PD . The slice is 
+
+sm(x) = m · x mod 2 π. For Borel probability measures α, β on TD , define 
+
+Hm(α, β ) := W pp, S1
+
+ (sm)#α, (sm)#β,Tp,ρ (α, β ) := TSW pp,ρ (α, β ) = X
+
+> m∈P D
+
+ρ(m)Hm(α, β ),
+
+bTp,L (α, β ) := 1
+
+L
+
+> L
+
+X
+
+> ℓ=1
+
+Hmℓ (α, β ), m1, . . . , mL
+
+> i.i.d.
+
+∼ ρ (5) Here Hm is the cost in one direction, Tp,ρ its weighted average over all directions, and bTp,L the average over L sampled directions. Since circular geodesic distance is at most π, 0 ≤ Hm ≤ πp.22 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Proposition D.2 (TSW sampling error and slice-average error) . Let μ, ν be arbitrary Borel probability measures on 
+
+TD, and form bμN , bνN from two independent groups of N i.i.d. samples from the respective measures. Draw the slice sequence independently of the samples, using the same two sample groups for all slices. For N, L ≥ 1, the mean absolute error over sample draws satisfies 
+
+E |Tp,ρ (bμN , bνN ) − Tp,ρ (μ, ν )| ≤ 2pπ p
+
+√N (6) 
+
+Next fix arbitrary α, β to isolate error due to the slice count. The mean squared error over slice draws satisfies 
+
+Eρ bTp,L (α, β ) − Tp,ρ (α, β ) 2
+
+= Var m∼ρ
+
+ Hm(α, β )
+
+L ≤ π2p
+
+4L (7) 
+
+Consequently, averaging over both samples and slices gives 
+
+E bTp,L (bμN , bνN ) − Tp,ρ (μ, ν ) ≤ πp
+
+ 2p
+
+√N + 12√L
+
+
+
+(8) 
+
+These bounds are independent of D and ρ, with no assumptions of density existence, positivity, or smoothness. Proof. For any probability measure a on the circle, let baN be its empirical measure from N i.i.d. samples. Let F , FN
+
+be their distribution functions on [0 , 2π) after cutting the circle at a point. The circular geodesic distance is at most the line distance after cutting. The one-dimensional W1 distribution-function formula and the variance of FN (t) give 
+
+EW1,S1 (baN , a ) ≤
+
+Z 2π
+
+> 0
+
+E|FN (t) − F (t)|dt ≤
+
+Z 2π
+
+> 0
+
+r F (t)(1 − F (t)) 
+
+N dt ≤ π
+
+√N (9) This argument also covers atomic distributions. The cost dS1 (u, v )p is pπ p−1-Lipschitz in each variable. For probability measures a, a ′, b, b ′ on the circle, glue an optimal plan between (a′, b ′) with W1-optimal plans from a to a′ and from 
+
+b′ to b to obtain a plan between (a, b ). Bounding its cost increase by this Lipschitz constant and applying the same argument in reverse yields 
+
+W pp, S1 (a, b ) − W pp, S1 (a′, b ′) ≤ pπ p−1 W1,S1 (a, a ′) + W1,S1 (b, b ′) (10) The projected samples in each direction are i.i.d. from the corresponding pushforward. The two bounds give 
+
+E|Hm(bμN , bνN ) − Hm(μ, ν )| ≤ 2pπ p/√N . Averaging under ρ, the triangle inequality and Tonelli’s theorem prove (6). Sampling errors in different directions need not be independent. For fixed α, β , the Hmℓ (α, β ) are i.i.d. with mean Tp,ρ (α, β ), so the mean squared error of their average equals the variance divided by L. A variable in [0 , π p] has variance at most π2p/4, proving (7). Since the slices are independent of the samples, their conditional law given the samples is unchanged. Apply the bound conditionally with α = bμN ,
+
+β = bνN and use Cauchy–Schwarz: 
+
+Eρ
+
+h bTp,L (bμN , bνN ) − Tp,ρ (bμN , bνN ) bμN , bνN
+
+i
+
+≤ πp
+
+2√L .
+
+Inserting Tp,ρ (bμN , bνN ) bounds the total error by this slice error plus the sampling error in (6). Taking expectation over the samples proves (8). Equation (8) bounds the pth-power cost. In particular, for p = 2 , the mean absolute error of squared TSW is 
+
+O(N −1/2 + L−1/2). For the distance itself, |u1/p − v1/p | ≤ | u − v|1/p for u, v ≥ 0 and Jensen’s inequality give 
+
+E bTp,L (bμN , bνN )1/p − TSW p,ρ (μ, ν ) ≤ π
+
+ 2p
+
+√N + 12√L
+
+1/p 
+
+(11) For p = 2 , this bound for the distance itself is O(N −1/4 + L−1/4). These error bounds do not require the full-support condition on ρ used for metricity. They concern exact circular OT costs and do not include error of the implemented approximate solver. 
+
+# E Sampling Error and Dimension Dependence 
+
+The expected sampling-error bound in Section 4.4 follows by controlling fixed-slice cost errors simultaneously over the sampled candidates. We derive two bounds for a fixed slice and use them to obtain a dimension-independent coefficient on the sphere and the normalized torus. The comparator is the minimum cost of the conditional-product population candidates over the same slice set. 23 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+E.1 Setup and cost scale 
+
+Let M be a compact, connected Riemannian manifold without boundary and with positive diameter. This appendix uses the standard-scale squared geodesic cost c(x, y ) = dM(x, y )2 and its maximum Mc = diam( M)2. Let q0, q 1 be Borel probability measures. Form empirical measures bq0,N , bq1,N from two independent groups of N i.i.d. samples, and let B denote the batch formed by these samples. Let π⋆ ∈ Π( q0, q 1) and bπ⋆ ∈ Π( bq0,N , bq1,N ) be optimal couplings. Write C⋆ = C(π⋆) = W 22,M(q0, q 1) for the true OT cost and C⋆(B) = C(bπ⋆) for the empirical OT cost of the same batch. The slice parameter law ρ is ρM from the main text, and candidates use directions ω1, . . . , ω L independent of the samples. On the torus, ω = m ∈ P D and the slice parameter law ρ on this set is arbitrary. Results requiring positive mass on every direction state this condition separately. Unless stated otherwise, directions are also i.i.d. Each candidate uses exact squared circular OT, with ties resolved using only the phases for that direction and fixed labels. Candidates, minimizers, and tie-breaking rules are fixed measurably; failure-probability parameters lie in (0 , 1) . Subscripts data on probabilities and expectations denote sampling of data. For a slice sω , we call sω (x) ∈ S1 the phase of x ∈ M , and we represent it by its angle in [0 , 2π) after cutting the circle at 0. Let μω = ( sω )#q0 and νω = ( sω )#q1 be the phase distributions, and let quj,ω be the conditional distribution of qj
+
+given sω = u (Kallenberg, 2021, Theorem 9.27). Let πS1 
+
+> ω
+
+be the circular OT coupling of μω and νω defined after (2), with α⋆ω taken as the smallest minimizer. The population candidate is the conditional-product lift of Step I in Section 3, 
+
+πω (dx, dy ) = 
+
+Z
+
+qu 
+
+> 0,ω
+
+(dx ) qv 
+
+> 1,ω
+
+(dy ) πS1 
+
+> ω
+
+(du, dv ).
+
+As in the main text, write bπB,ω for the empirical candidate and bπL for the GeoSliM output. Write πL for the population candidate of minimum original-space cost over the same direction sequence. The two minimum costs are 
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) = min  
+
+> ℓ≤L
+
+E
+
+> (x,y )∼bπB,ω ℓ
+
+c(x, y ), E
+
+> (x,y )∼πL
+
+c(x, y ) = min  
+
+> ℓ≤L
+
+E
+
+> (x,y )∼πωℓ
+
+c(x, y ). (12) They generally select different slices because the minimizations use different costs. Let ˆℓ be the index selected by empirical cost and ˆω = ωˆℓ its direction. The population candidate πˆω for this direction generally differs from πL,selected by population cost. Compare E(x,y )∼πL
+
+c(x, y ) and E(x,y )∼bπL
+
+c(x, y ) using the same direction sequence. The quantity ess inf ω E(x,y )∼πω
+
+c(x, y ) is the essential infimum of the population candidate costs under ρ; it depends on both the slice family and the slice parameter law. We do not assume that a candidate attains this infimum. 
+
+E.2 Simultaneous sampling-error bounds for all candidates 
+
+Represent phases in [0 , 2π) using the fixed cut at 0. Define the conditional mean cost given the phases by 
+
+¯cω (u, v ) = 
+
+Z
+
+c(x, y )qu 
+
+> 0,ω
+
+(dx )qv 
+
+> 1,ω
+
+(dy )
+
+Assumption 2 (Regularity of phase distributions and conditional mean cost) . For ρ-almost every ω, assume the following two conditions. (R1) Both phase distributions μω , ν ω have positive continuous densities on the entire circle. (R2) There are phase sets T0,ω , T1,ω of full measure under the respective marginals such that, on their entire product, 
+
+¯cω agrees with a continuous function on [0 , 2π]2. Denoting this function also by ¯cω , there is a finite signed measure χω such that 
+
+¯cω (u, v ) − ¯cω (u, 0) − ¯cω (0 , v ) + ¯ cω (0 , 0) = χω ((0 , u ] × (0 , v ]) (13) holds. Define the mixed variation by Vω = |χω |((0 , 2π)2) and assume ess sup ω∼ρ Vω < ∞.Condition (R1) requires a positive density on the entire phase circle, so the theorem does not cover discrete phase laws or laws supported on a proper arc. If ¯cω is twice continuously differentiable, then Vω = R 2π
+
+> 0
+
+R 2π 
+
+> 0
+
+|∂u∂v ¯cω |dudv . Adding a function of u alone or v alone to ¯cω does not change Vω . Thus Vω captures only the cost component that varies with the phase coupling, excluding components determined solely by the phase marginals. Write osc( f ) = sup f − inf f , and set aω (u) = ¯ cω (u, 0) and bω (v) = ¯ cω (0 , v ). Since ¯cω takes values in [0 , M c],
+
+osc( aω ), osc( bω ) ≤ Mc.For the mixed-variation bound, define KD = √3 + 4 ess sup ω∼ρ(Vω /M c) < ∞.24 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Theorem E.1 (Convergence to the population cost of the proposed method) . Assume (R1) and (R2), and let 
+
+Aω = pM 2 
+
+> c
+
++ osc( aω )2 + osc( bω )2 + 4 Vω ≤ √3Mc + 4 Vω , ¯A = ess sup 
+
+> ω∼ρ
+
+Aω < ∞
+
+For N, L ≥ 1 and δ ∈ (0 , 1) , define sN,L (δ) = ¯A
+
+q log(6 L/δ )2N Then, with probability at least 1 − δ over the data and directions, simultaneously 
+
+max  
+
+> ℓ≤L
+
+E
+
+> (x,y )∼bπB,ω ℓ
+
+c(x, y ) − E
+
+> (x,y )∼πωℓ
+
+c(x, y ) ≤ sN,L (δ), E
+
+> (x,y )∼bπL
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y ) ≤ sN,L (δ),
+
+0 ≤ E
+
+> (x,y )∼πˆω
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y ) ≤ 2sN,L (δ)
+
+(14) 
+
+The costs of all candidates may be computed using the same samples. 
+
+The first inequality in (14) bounds all candidates simultaneously, so the same error radius applies to the minimum empirical cost. The population cost of the empirically selected slice is within twice this radius of the best population candidate. Since ¯A ≤ McKD, for every N, L ≥ 1 and δ ∈ (0 , 1) , with probability at least 1 − δ over the data and directions, 
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y ) ≤ McKD
+
+r log(6 L/δ )2N . (15) Consequently, for an absolute-error tolerance ε > 0,
+
+N ≥ M 2 
+
+> c
+
+K2
+
+> D
+
+2ε2 log 6Lδ =⇒ P
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y ) ≤ ε
+
+
+
+≥ 1 − δ. (16) On the same event, the population cost of the empirically selected slice also satisfies 
+
+0 ≤ E
+
+> (x,y )∼πˆω
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y ) ≤ 2McKD
+
+r log(6 L/δ )2N . (17) 
+
+Expected sampling error. Set Z = E(x,y )∼bπL
+
+c(x, y ) − E(x,y )∼πL
+
+c(x, y ) and a = McKD /√2N > 0. For 
+
+u > log(6 L), substitute δ = 6 Le −u into (15) to obtain P{Z > a √u} ≤ 6Le −u. Integrating this tail gives 
+
+E[Z2] = a2
+
+Z ∞
+
+> 0
+
+P{Z2 > a 2u}du ≤ a2 log(6 L) + 
+
+Z ∞
+
+> log(6 L)
+
+6Le −udu 
+
+!
+
+= a2{log(6 L) + 1 }.
+
+Cauchy–Schwarz gives E[Z] ≤ aplog(6 L) + 1 . Both expectation and probability are over the data and slices, so no additional independence between candidate costs is needed. 
+
+E.3 Proofs of sampling-error bounds 
+
+We separate cost sampling error into fluctuations of points conditional on phases and the discrepancy of the plan formed from empirical phase distributions. Conditional independence gives concentration for the former. For the latter, we control the circular OT mass shift by CDF errors, then transfer these errors to the original-space cost through mixed variation. A union bound over fixed-slice estimates gives the guarantee after candidate selection. Lemmas E.2, E.3, and E.4 are proved in this order and yield Theorem E.1. Lemma E.5 is used in Proposition E.9 on the sphere, and Lemma E.6 is used in the one-sided bounds of Appendix F.2. 
+
+E.3.1 Mass shifts and CDF stability of circular plans 
+
+Fix ω and omit the direction subscript. For positive continuous phase densities, use the cut at 0 and the periodic CDFs 
+
+F0, F 1 of μω , ν ω and their quantiles, with Fj (0) = 0 :
+
+Fj (u + 2 π) = Fj (u) + 1 , Qj = F −1 
+
+> j
+
+, Qj (t + 1) = Qj (t) + 2 π
+
+Here t is a probability rank, not flow-matching time. In this notation, the shift objective is 
+
+Eω (α) = 
+
+Z 10
+
+F −1 
+
+> μω
+
+(t) − F −1 
+
+> νω
+
+(t + α) 2 dt =
+
+Z 10
+
+|Q0(t) − Q1(t + α)|2dt, α ∈ R (18) 25 Circularly Sliced Transport Couplings for Riemannian Flow Matching and α⋆ω is its smallest minimizer. The law of (Q0(t), Q 1(t + α⋆ω )) (mod 2 π) for a uniform rank t ∈ [0 , 1] is the population circular OT plan πS1 
+
+> ω
+
+(Delon et al., 2010). Write bFj for the empirical periodic CDFs at the same cut. For a batch B, let ui = sω (xi) and vj = sω (yj ) be the phases of the source and target points. Sort them as u(r) = uir
+
+and v(r) = vjr so that u(1) ≤ · · · ≤ u(N ) and v(1) ≤ · · · ≤ v(N ), breaking ties by the original index, and set 
+
+v(r+kN ) = v(r) + 2 πk for k ∈ Z. Let q⋆B,ω be the smallest q ∈ Z minimizing N −1 PNr=1 |u(r) − v(r+q)|2, which is the empirical shift objective at α = q/N . Define PB,ω (ir ) = j1+(( r+q⋆B,ω −1) mod N ) and 
+
+bπS1 
+
+> B,ω
+
+= 1
+
+N
+
+> N
+
+X
+
+> i=1
+
+δ(sω (xi), s ω (yPB,ω (i))) , bπB,ω = 1
+
+N
+
+> N
+
+X
+
+> i=1
+
+δ(xi, y PB,ω (i)).
+
+Equivalently, bπS1 
+
+> B,ω
+
+is the law of ( bQ0(τ ), bQ1(τ + q⋆B,ω /N )) mod 2 π for τ ∼ U (0 , 1) , where bQj (τ ) = inf {u : bFj (u) ≥
+
+τ }. Since the empirical shift objective is convex and affine between points of N −1Z (proof of Lemma E.2), q⋆B,ω /N 
+
+minimizes it over R. For equal weights, an exact cyclic permutation can be selected from a minimizer on N −1Z. The periodic-quantile shift representation of circular OT and convexity of the shift objective are known (Delon et al., 2010; Rabin et al., 2011). Using this representation, the next lemma gives stability of the shift under CDF error with constants independent of a density lower bound. For circular W1, similar stability is known for the level median in its CDF representation, the smallest minimizer α of R 2π 
+
+> 0
+
+|F0(u) − F1(u) − α|du (Hundrieser et al., 2022). 
+
+Lemma E.2 (Stability of the mass shift) . Under the phase-density condition (R1), Eω has a unique minimizer α⋆ω . Set 
+
+ϵj = ∥ bFj − Fj ∥∞ and e = ϵ0 + ϵ1. Every empirical minimizer bα satisfies 
+
+|bα − α⋆ω | ≤ e. (19) 
+
+Proof. Omit the direction subscript. Positive continuous densities make Qj continuously differentiable. Differentiating (18), substituting v = Q1(t + α), and using periodicity gives 
+
+E′(α) = 2 
+
+Z 2π
+
+> 0
+
+{v − Q0(F1(v) − α)}dv. (20) Since Q0 is strictly increasing, so is E′. The function Q0(t) − 2πt is bounded and periodic, so E′(α) → ±∞ as 
+
+α → ±∞ . Therefore E′ has one zero, the unique minimizer α⋆ω .Write bQ− 
+
+> j
+
+and bQ+ 
+
+> j
+
+for the left- and right-continuous empirical quantiles. They satisfy bQ− 
+
+> j
+
+≤ bQ+ 
+
+> j
+
+and both lie between 
+
+Qj (t − ϵj ) and Qj (t + ϵj ). The empirical objective is convex and linear between grid points, with one-sided derivatives 
+
+bE′−(α) = 2 
+
+Z 2π
+
+> 0
+
+{v − bQ+0 ( bF1(v) − α)}dv, (21) 
+
+bE′
+
+> +
+
+(α) = 2 
+
+Z 2π
+
+> 0
+
+{v − bQ− 
+
+> 0
+
+( bF1(v) − α)}dv. (22) These correspond to the discrete-objective derivative formulas in Delon et al. (2010, Section 6.1). For equal weights, they follow directly. Let ξi, η i be the sorted phases and extend ηi+N = ηi + 2 π. The slope for r/N < α < (r + 1) /N 
+
+is NX
+
+> i=1
+
+{(ηi+r+1 − ξi)2 − (ηi+r − ξi)2} = 2 
+
+> N
+
+X
+
+> i=1
+
+Z ηi+r+1 
+
+> ηi+r
+
+(v − ξi)dv. 
+
+On this interval, bQ− 
+
+> 0
+
+and bQ+0 both equal ξi at bF1(v) − α for v ∈ (ηi+r , η i+r+1 ); periodicity then gives the integral formula. At grid points, take one-sided limits. The integrand is nondecreasing in α, which also proves convexity. Combine quantile bracketing with | bF1 − F1| ≤ ϵ1. For example, bQ+0 (s) ≤ Q0(s + ϵ0) and monotonicity of Q0 imply 
+
+bQ+0 ( bF1(v) − α) ≤ Q0(F1(v) − (α − e)) . Substituting into (21) and treating the right derivative similarly gives 
+
+E′(α − e) ≤ bE′−(α) ≤ bE′
+
+> +
+
+(α) ≤ E′(α + e).
+
+At an empirical minimizer, bE′−(bα) ≤ 0 ≤ bE′
+
+> +
+
+(bα), hence E′(bα − e) ≤ 0 ≤ E′(bα + e). Strict monotonicity of E′ yields 
+
+|bα − α⋆ω | ≤ e.The positive density lower bound justifies differentiation, but the final constant is not divided by that lower bound. 26 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+E.3.2 Sampling-error proof via mixed variation 
+
+We now transfer CDF discrepancies to original-manifold cost discrepancies. Lemma E.3 controls the mass of phase-plan rectangles, and Lemma E.4 combines this control with mixed variation. Fix ω and omit its subscript. Set ϵj = ∥ bFj − Fj ∥∞ and e = ϵ0 + ϵ1.
+
+Concentration inequalities used in the proofs. We use three standard facts. (i) Hoeffding’s lemma and inequality (Hoeffding, 1963): if X ∈ [a, b ] almost surely, then Eeλ(X−EX) ≤ exp {λ2(b − a)2/8} for every λ ∈ R; if X1, . . . , X n
+
+are independent with Xi ∈ [ai, b i] and Pni=1 (bi − ai)2 > 0, then for every r > 0,
+
+P
+
+n nX
+
+> i=1
+
+(Xi − EXi) > r 
+
+o
+
+≤ 2 exp 
+
+n
+
+− 2r2
+
+Pni=1 (bi − ai)2
+
+o
+
+.
+
+(ii) Chernoff’s bound: if EeλZ ≤ exp( λ2σ2/2) for some σ > 0 and every λ ∈ R, then applying Markov’s inequality to eλZ and minimizing over λ > 0 gives P{Z > r } ≤ exp {− r2/(2 σ2)} for every r > 0; applying the same bound to −Z gives P{| Z| > r } ≤ 2 exp {− r2/(2 σ2)}. (iii) The Dvoretzky–Kiefer–Wolfowitz (DKW) inequality (Massart, 1990): if X1, . . . , X N are i.i.d. real random variables with distribution function F and empirical distribution function 
+
+bFN , then P{sup u | bFN (u) − F (u)| > r } ≤ 2e−2N r 2
+
+for every r > 0.
+
+Lemma E.3 (Mass of upper rectangles) . Under (R1), for Rs,t = [ s, 2π) × [t, 2π) with s, t ∈ [0 , 2π), it holds that 
+
+sup s,t |bπS1 
+
+> B,ω
+
+(Rs,t ) − πS1 
+
+> ω
+
+(Rs,t )| ≤ 2e. 
+
+Proof. The population plan πS1 
+
+> ω
+
+is the law of (Q0(τ ), Q 1(τ + α⋆ω ) mod 2 π) for τ ∼ U (0 , 1) . By Q1(τ + 1) = Q1(τ ) + 2π, its second component equals Q1 evaluated at the fractional part of τ + α⋆ω . Positive continuous phase densities imply that Qj is strictly increasing and continuous, so Q0(τ ) ≥ s is equivalent to τ ≥ F0(s). Let I0 = [ F0(s), 1) and 
+
+I1 = [ F1(t), 1) be arcs on the mass-coordinate circle R/Z, and let | · | denote arc length (Lebesgue measure) on this circle. Then πS1 
+
+> ω
+
+(Rs,t ) = |I0 ∩ (I1 − α⋆ω )|.Under (R1), the sampled phases avoid the cut almost surely. Use the grid shift bα = q⋆B,ω /N and the corresponding permutation P = PB,ω . The empirical plan bπS1 
+
+> B,ω
+
+uses this empirical minimizer bα on N −1Z and replaces Qj in the same formula by bQj (τ ) = inf {u : bFj (u) ≥ τ }. Except on a Lebesgue-null set, bQ0(τ ) ≥ s is equivalent to τ > bF0(s−).Continuity of F0 gives | bF0(s−) − F0(s)| ≤ ϵ0, and similarly for the target. Moving one endpoint of an arc by η changes its intersection length with another arc by at most |η|. Rotating the whole arc by η also changes this length by at most |η|, because the change is bounded by the length of either one-sided set difference between the original and rotated arcs. Write the empirical arcs as bI0 = ( bF0(s−), 1) and bI1 = ( bF1(t−), 1) .By the equivalence above, bπS1 
+
+> B,ω
+
+(Rs,t ) = |bI0 ∩ (bI1 − bα)|. Compare this with |I0 ∩ (I1 − α⋆ω )| in three steps. First, replace bI0 by I0: the two arcs share their right endpoint and their left endpoints differ by | bF0(s−) − F0(s)| ≤ ϵ0, so the intersection length changes by at most ϵ0. Second, replace bI1 by I1: for the same reason the change is at most ϵ1.Third, replace the rotation bα by α⋆ω : this rotates the arc by bα − α⋆ω , so the change is at most |bα − α⋆ω |. The triangle inequality gives 
+
+|bπS1 
+
+> B,ω
+
+(Rs,t ) − πS1 
+
+> ω
+
+(Rs,t )| ≤ ϵ0 + ϵ1 + |bα − α⋆ω | ≤ 2e. 
+
+The final step uses |bα − α⋆ω | ≤ e from Lemma E.2. 
+
+Lemma E.4 (Fixed-slice sampling error via mixed variation) . Fix a direction satisfying (R1) and (R2), and let 
+
+S = pM 2 
+
+> c
+
++ osc( a)2 + osc( b)2 and A = S + 4 V . For every t > 0,
+
+Pdata 
+
+(
+
+E
+
+> (x,y )∼bπB,ω
+
+c(x, y ) − E
+
+> (x,y )∼πω
+
+c(x, y ) > At 
+
+)
+
+≤ 6e−2N t 2
+
+.
+
+Proof. Let G be the σ-algebra generated by all phases. The permutation P depends only on phases and fixed labels, so it is G-measurable. Conditional on G, distinct pairs (xi, y P (i)) are independent, with laws qui 
+
+> 0
+
+⊗ qvP (i) 
+
+> 1
+
+. Since phases belong to T0, T1 almost surely, ¯mB := E[E(x,y )∼bπB,ω 
+
+c(x, y ) | G ] = N −1 P 
+
+> i
+
+¯c(ui, v P (i)) = R ¯cd bπS1 
+
+> B,ω
+
+. Decompose the cost error into the fiber term Ef = E(x,y )∼bπB,ω 
+
+c(x, y ) − ¯mB , the marginal term 
+
+Em = 1
+
+N
+
+X
+
+> i
+
+{a(ui) − Ea(ui)} + 1
+
+N
+
+X
+
+> i
+
+{b(vi) − Eb(vi)}
+
+27 Circularly Sliced Transport Couplings for Riemannian Flow Matching and a remainder Er , so that 
+
+E
+
+> (x,y )∼bπB,ω
+
+c(x, y ) − E
+
+> (x,y )∼πω
+
+c(x, y ) = Ef + Em + Er .
+
+Here Ef describes point fluctuations conditional on phases, Em describes sampling error in the two marginals, and Er describes the cost error from the discrepancy of the phase coupling. This follows by integrating ¯c(u, v ) = 
+
+a(u) + b(v) − ¯c(0 , 0) + χ((0 , u ] × (0 , v ]) from (13) against bπS1 
+
+> B,ω
+
+− πS1 
+
+> ω
+
+. Both plans assign full mass to T0 × T 1, so the continuous version in (R2) applies. Bound the fiber and marginal terms jointly. Conditional on G, Ef is a sum of N independent centered terms 
+
+{c(xi, y P (i)) − ¯c(ui, v P (i))}/N , each taking values in an interval of length Mc/N . Applying Hoeffding’s lemma (i) to each term and multiplying gives, for every λ ∈ R, E[eλE f | G ] ≤ exp {λ2M 2 
+
+> c
+
+/(8 N )}. Also, Em is G-measurable and is a sum of 2N independent centered terms from the two groups, with ranges of length osc( a)/N and osc( b)/N , so the same lemma gives EeλE m ≤ exp {λ2(osc( a)2 + osc( b)2)/(8 N )}. By the tower property, 
+
+Eeλ(Ef +Em) = E eλE m E[eλE f | G ] ≤ exp 
+
+ λ2S2
+
+8N
+
+
+
+.
+
+No independence between Ef and Em is used. This is the assumption of Chernoff’s bound (ii) with Z = Ef + Em
+
+and σ2 = S2/(4 N ). Taking r = St gives r2/(2 σ2) = 2 N t 2, hence P{| Ef + Em| > St } ≤ 2e−2N t 2
+
+.For Rs,t ′ = {(u, v ) : s ≤ u, t ′ ≤ v}, Fubini’s theorem writes the remainder as 
+
+Er =
+
+Z
+
+{bπS1 
+
+> B,ω
+
+(Rs,t ′ ) − πS1 
+
+> ω
+
+(Rs,t ′ )}χ(ds, dt ′)
+
+Lemma E.3 gives |Er | ≤ 2V (ϵ0 + ϵ1). For each group j, the phase representatives in [0 , 2π) are N i.i.d. real random variables whose distribution function and empirical distribution function agree with Fj and bFj on one period, so the DKW inequality (iii) with r = t gives P{ϵj > t } ≤ 2e−2N t 2
+
+. Hence ϵ0 ≤ t and ϵ1 ≤ t hold together except with probability at most 4e−2N t 2
+
+. On the event where |Ef + Em| ≤ St , ϵ0 ≤ t, and ϵ1 ≤ t all hold, |Er | ≤ 4V t 
+
+and therefore E(x,y )∼bπB,ω 
+
+c(x, y ) − E(x,y )∼πω
+
+c(x, y ) ≤ | Ef + Em| + |Er | ≤ (S + 4 V )t. This event fails with probability at most 2e−2N t 2
+
++ 4 e−2N t 2
+
+= 6 e−2N t 2
+
+.
+
+Proof of Theorem E.1. Fix the direction sequence and apply Lemma E.4 to its L directions using Aω ≤ ¯A. Taking 
+
+t = plog(6 L/δ )/(2 N ) bounds the union probability by 6Le −2N t 2
+
+= δ. Directions are independent of the data, so integrating over direction sequences preserves the first inequality in (14) with probability at least 1 − δ. The difference of the minima of two finite sequences is bounded by their maximum componentwise difference, giving the second inequality. With s = sN,L (δ) and ℓ∗ ∈ argmin ℓ E(x,y )∼πωℓ
+
+c(x, y ), we have E(x,y )∼πˆω
+
+c(x, y ) ≤
+
+E(x,y )∼bπB, ˆω
+
+c(x, y ) + s ≤ E(x,y )∼bπB,ω ℓ∗
+
+c(x, y ) + s ≤ E(x,y )∼πL
+
+c(x, y ) + 2 s, giving the third. Independence between candidate costs is not used. 
+
+E.3.3 Direct bounds via variation in each phase 
+
+For periodic conditional mean costs, integrated variation along each phase directly controls the circular-plan discrepancy. On the sphere, this avoids a product of the fiber variations of the two groups. 
+
+Lemma E.5 (Fixed-slice sampling error via phasewise variation) . Fix a slice satisfying (R1). Suppose ¯c(u, v ) is continuous and 2π-periodic in both variables, and there are nonnegative 2π-periodic functions g0, g 1, integrable over a period, such that ¯c is absolutely continuous in each variable and, for every u ≤ u′ and v ≤ v′,
+
+|¯c(u′, v ) − ¯c(u, v )| ≤ 
+
+Z u′
+
+> u
+
+g0(s)ds, |¯c(u, v ′) − ¯c(u, v )| ≤ 
+
+Z v′
+
+> v
+
+g1(s)ds. 
+
+Let V ph  
+
+> j
+
+= R 2π 
+
+> 0
+
+gj (s)ds be an upper bound on the total variation over one period in phase j, and set Aph =
+
+Mc + V ph 0 + V ph 1 + 2 min( V ph 0 , V ph 1 ). For every t > 0,
+
+Pdata 
+
+(
+
+E
+
+> (x,y )∼bπB,ω
+
+c(x, y ) − E
+
+> (x,y )∼πω
+
+c(x, y ) > A ph t
+
+)
+
+≤ 6e−2N t 2
+
+28 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Thus, if these assumptions hold for ρ-almost every slice ω, with Aph  
+
+> ω
+
+the corresponding value of Aph , and 
+
+ess sup ω∼ρ Aph  
+
+> ω
+
+< ∞, then Aph  
+
+> ω
+
+can replace Aω in all-candidate, minimum-cost, and post-selection bounds of Theorem E.1. Proof. Let ϵj = ∥ bFj − Fj ∥∞. Integrate gj between the empirical and population quantiles. With representatives in 
+
+[0 , 2π) at the same cut, Fubini’s theorem gives 
+
+Z 10
+
+Z max( Qj (τ ), bQj (τ )) min( Qj (τ ), bQj (τ )) 
+
+gj (s)dsdτ =
+
+Z 2π
+
+> 0
+
+gj (s)|Fj (s) − bFj (s)|ds ≤ V ph  
+
+> j
+
+ϵj .
+
+Values at quantile discontinuities do not affect the integral. By periodicity, the same bound holds when both quantile ranks are shifted by the same real number. Hence replacing both quantiles in the empirical plan by their population counterparts while keeping the mass shift bα fixed changes cost by at most V ph 0 ϵ0 + V ph 1 ϵ1.Next change the mass shift in the population-quantile plan from bα to α⋆ω . For any real a, b , quantile monotonicity and periodicity give Z 10
+
+Z max( Qj (τ +a),Q j (τ +b)) min( Qj (τ +a),Q j (τ +b)) 
+
+gj (s)dsdτ = |a − b|V ph  
+
+> j
+
+.
+
+Indeed, a primitive Gj of gj satisfies Gj (Qj (τ + 1)) = Gj (Qj (τ )) + V ph  
+
+> j
+
+. The ordering of the two quantiles is the same for all τ , so one may remove the absolute value and apply this periodicity. Assigning the shift difference to the second variable bounds the change by V ph 1 |bα − α⋆ω |; shifting the rank variable and assigning it to the first gives 
+
+V ph 0 |bα − α⋆ω |. Lemma E.2 yields 
+
+Z
+
+¯cd (bπS1 
+
+> B,ω
+
+− πS1 
+
+> ω
+
+) ≤ V ph 0 ϵ0 + V ph 1 ϵ1 + min( V ph 0 , V ph 1 )( ϵ0 + ϵ1).
+
+Conditional on all phases, the N point pairs matched by the permutation determined from phases and fixed labels are independent. Each pair has cost in [0 , M c] with conditional mean ¯c. Hence the fiber term Ef = E(x,y )∼bπB,ω 
+
+c(x, y ) −
+
+R ¯cd bπS1 
+
+> B,ω
+
+is, conditionally on the phases, a sum of N independent centered terms, each taking values in an interval of length Mc/N . Hoeffding’s inequality (i) in Appendix E.3.2 with n = N , bi − ai = Mc/N , and r = Mct
+
+gives, conditionally and hence unconditionally, P{| Ef | > M ct} ≤ 2 exp {− 2( Mct)2/(N · M 2 
+
+> c
+
+/N 2)} = 2 e−2N t 2
+
+.As in the proof of Lemma E.4, the DKW inequality (iii) gives ϵ0 ≤ t and ϵ1 ≤ t except with probability at most 
+
+4e−2N t 2
+
+. On the event where these three bounds hold, the display above bounds the phase-plan discrepancy by 
+
+{V ph 0 + V ph 1 + 2 min( V ph 0 , V ph 1 )}t. Since E(x,y )∼πω
+
+c(x, y ) = R ¯cdπ S1 
+
+> ω
+
+,
+
+E
+
+> (x,y )∼bπB,ω
+
+c(x, y ) − E
+
+> (x,y )∼πω
+
+c(x, y ) ≤ | Ef | +
+
+Z
+
+¯cd (bπS1 
+
+> B,ω
+
+− πS1 
+
+> ω
+
+) ≤ Aph t. 
+
+This event fails with probability at most 6e−2N t 2
+
+. All-candidate and post-selection bounds use the same union bound and finite-sequence comparison as Theorem E.1. 
+
+E.3.4 Selecting a comparator independently of the data 
+
+The union bound over all candidates controls how far the empirical minimum falls below the population minimum. The opposite error can be bounded using one comparator selected solely from the direction sequence. 
+
+Lemma E.6 (A comparator selected independently of the data) . Consider a candidate sequence drawn independently of the data. Suppose that for each fixed candidate a candidate-independent nonnegative number rN (η) satisfies 
+
+Pdata 
+
+(
+
+E
+
+> (x,y )∼bπB,ω
+
+c(x, y ) − E
+
+> (x,y )∼πω
+
+c(x, y ) > r N (η)
+
+)
+
+≤ η, 0 < η < 1
+
+Then, without assuming independence between candidates, 
+
+P
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y ) > r N (η)
+
+
+
+≤ η
+
+29 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Furthermore, suppose candidates are i.i.d. and a measurable candidate set A has probability p = ρ(A) > 0 under the slice parameter law and satisfies E(x,y )∼πω
+
+c(x, y ) ≤ cref + t for ω ∈ A . Here cref ∈ R and t ≥ 0 are fixed before drawing data and candidates. If the fixed-candidate error bound holds uniformly on A, then 
+
+P
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) > c ref + t + rN (η)
+
+
+
+≤ (1 − p)L + η. (23) 
+
+Proof. Fix the candidate sequence and use fixed labels to choose one candidate of minimum population cost. Its index is independent of the data, and E(x,y )∼bπL
+
+c(x, y ) ≤ E(x,y )∼bπB,ω ℓ∗
+
+c(x, y ), so the conditional fixed-candidate bound proves the first claim. For the second, select the first candidate in A. The probability of no such candidate is (1 − p)L.Otherwise, even conditional on the candidate sequence, the selected candidate’s sampling error exceeds rN (η) with probability at most η. Add the two bounds. This comparator is used only in the proof; the algorithm still minimizes empirical cost. Lemma E.4 supplies the fixed-candidate bound in Lemma E.6 with rN (η) = sN, 1(η) ≤ McKD
+
+plog(6 /η )/(2 N ).
+
+E.4 Sufficient sample sizes uniform in dimension 
+
+The next corollary gives an explicit coefficient for the normalized torus cost d2 
+
+> TD
+
+/D . Theorem E.1 and Proposition E.8 give the bound for every slice direction. 
+
+Corollary E.7 (Dimension-independent sample complexity on the torus) . This corollary uses the normalized cost 
+
+c = d2 
+
+> TD
+
+/D and Mc = π2 from the main text. For each dimension D ≥ 1, let qj have a positive C1 density pj with respect to the uniform measure on TD. Suppose the same constants Λ0, Λ1 ≥ 0, independent of dimension, satisfy 
+
+max 1≤c≤D sup x∈TD |∂xc log pj (x)| ≤ Λj fot j = 0 , 1. Here xc is angular coordinate c. Let ρ be any slice parameter law on PD . No independence between coordinates is assumed. Set Ktor = √3 + 64 + 8 π2Λ0Λ1. Then Assumption 2 holds and KD ≤ Ktor in every dimension. Consequently, over the sampling of data and slices in Theorem 4.4, 
+
+E
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y ) 
+
+≤ π2Ktor 
+
+r log(6 L) + 1 2N . (24) 
+
+For ε > 0, L ≥ 1, and δ ∈ (0 , 1) , the condition N ≥ π4K2tor  
+
+> 2ε2
+
+log 6Lδ ensures E(x,y )∼bπL
+
+c(x, y ) −
+
+E(x,y )∼πL
+
+c(x, y ) ≤ ε with probability at least 1 − δ. This sufficient sample size is independent of D.
+
+For the LRWG mixtures in Appendix H.4, the density condition holds if the independent coordinate noise in each group j has a fixed standard deviation σj > 0 across dimensions. Given the mixture component and the low-rank latent variable, the joint density is a product of translates of the one-dimensional wrapped Gaussian density wσj . Averaging these products over the component and latent variable preserves the bound |∂xc log pj (x)| ≤ ∥ (log wσj )′∥∞ in every coordinate. The right-hand side is finite because wσj is smooth and positive on the circle, and it is independent of dimension. The density condition bounds the absolute rate of change of the log density in each angular coordinate by a common constant. Densities may vary with dimension. The sharper coefficient is 
+
+KD ≤ √3 + 64 
+
+D + 8 π2Λ0Λ1. (25) Proposition E.8 gives this bound for any slice parameter law on PD, including the random-walk law used in the experiments. The constants in this sufficient condition need not give a useful error radius at the experimental sample sizes. For the setting σ0 = σ1 = 0 .08 in Appendix H.4, ∥(log w0.08 )′∥∞ is about 4.9 × 10 2, and using this value for Λ0, Λ1 gives 
+
+Ktor > 10 7. Since log(6 L/δ ) > 1, the error radius π2Ktor 
+
+plog(6 L/δ )/(2 N ) exceeds the maximum cost π2 for 
+
+N ≤ 16384 . The same holds with the coefficient in (25). 
+
+E.5 Variation and sampling error for general integer directions 
+
+Corollary E.7 requires regularity bounds valid for dependent coordinates and slices mixing several coordinates. We bound Vm for every direction m ∈ P D . Decomposing cost into coordinatewise terms and bounding each coordinate’s conditional distribution as the phase changes avoids any need for coordinate independence. The random-walk slice 30 Circularly Sliced Transport Couplings for Riemannian Flow Matching parameter law assigns positive probability to every primitive direction, so ¯A is a supremum over all such directions. The following uniform bounds apply to any slice parameter law, including the one used in the experiments. For a direction m and coordinate c with m̸ = ec, the set 
+
+Vc(m) = {v ∈ RD : vc = 0 , m⊤v = 1 }
+
+is nonempty: m has a nonzero entry mc′′ with c′′ ̸ = c, so v = ec′′ /m c′′ belongs to it. Translation x 7 → x + tv with 
+
+v ∈ V c(m) changes the phase by t while keeping coordinate c fixed. For the density pj of group j, define 
+
+Λj,c (m) = inf  
+
+> v∈V c(m)
+
+sup 
+
+> x∈TD
+
+|v⊤∇ log pj (x)|, Λj = max  
+
+> 1≤c≤D
+
+sup 
+
+> x∈TD
+
+|∂c log pj (x)|
+
+Choosing v = ec′′ /m c′′ gives Λj,c (m) ≤ Λj . The constants assumed in Corollary E.7 are upper bounds on these Λj ;the bounds below are nondecreasing in Λ0, Λ1 and hence remain valid with those constants. 
+
+Proposition E.8 (Variation and sampling error for general integer directions) . Suppose q0, q 1 on TD have positive 
+
+C1 densities p0, p 1, without assuming coordinate independence. For a direction m ∈ P D, let I(m) be the set of coordinates c such that xc and sm(x) are dependent under both x ∼ qj , j = 0 , 1, and m̸ = ec. Then sm satisfies (R1) and (R2), and 
+
+Vm ≤ 16 π21[m ∈ { e1, . . . , e D }] + 2 π4 X
+
+> c∈I(m)
+
+Λ0,c (m)Λ 1,c (m) ≤ 16 π2 + 2 π4Λ0Λ1D
+
+Consequently, for any slice parameter law, it holds that ¯A ≤ Mc
+
+ √3 + 64  
+
+> D
+
++ 8 π2Λ0Λ1
+
+.Proof. Let f (w) = dS1 (w, 0) 2, so c(x, y ) = PDk=1 f (xk − yk). The cost is additive, and the population lift couples the two endpoints independently given their phases. Thus the conditional mean cost decomposes into coordinatewise terms, 
+
+¯cm(u, v ) = 
+
+> D
+
+X
+
+> c=1
+
+hc(u, v ), hc(u, v ) = 
+
+Z Z 
+
+f (x − y)λ0 
+
+> c
+
+(dx | u)λ1 
+
+> c
+
+(dy | v)
+
+where λjc(· | u) is the conditional law of coordinate c in group j given sm = u. This decomposition does not use coordinate independence. If xc and sm(x) are independent under either qj , hc depends on u alone or v alone and contributes no mixed variation. For coordinate r when m = er, λjr (· | u) = δu and hr (u, v ) = f (u − v). The periodic distributional second derivative of f is 2dw − 4πδ π over one period, so the mixed variation of f (u − v) is 
+
+2(2 π)2 + 4 π(2 π) = 16 π2. For a coordinate direction the phase density is a positive continuous marginal of pj , so (R1) holds. We now bound the phase derivative of the conditional distribution for any coordinate c with m̸ = ec. For a noncoordinate direction every c satisfies this condition, including when I(m) = ∅. For continuous g, let ϕ[g]( xc, u ) denote the density of the pushforward of g(x)dx under Fc(x) = ( xc, s m(x)) . Since m̸ = ec, Fc : TD → T2 is a submersion; 
+
+ϕ[g] is continuous and |ϕ[g]| ≤ ϕ[|g|]. Fix v ∈ V c(m) and set Tt(x) = x + tv . This preserves Lebesgue measure and satisfies Fc(Ttx) = Fc(x) + (0 , t ), giving ϕ[g ◦ Tt]( xc, u ) = ϕ[g]( xc, u + t). Differentiating at t = 0 yields 
+
+∂uϕ[pj ] = ϕ[v⊤∇pj ]
+
+The function Pj (u) = R 2π 
+
+> 0
+
+ϕ[pj ]( x, u )dx , proportional to the phase density, likewise satisfies P ′ 
+
+> j
+
+= R ϕ[v⊤∇pj ]dx 
+
+and is continuous with Pj (u) ≥ (2 π)D−1 min pj > 0. Thus (R1) holds. Set λjc(x | u) = ϕ[pj ]( x, u )/P j (u) and 
+
+Bj (v) = sup x |v⊤∇ log pj (x)|, and aj (t, u ) = Ej [v⊤∇ log pj (x) | xc = t, s m(x) = u]. The derivative formula becomes 
+
+∂uλjc(x | u) = λjc(x | u){aj (x, u ) − Ej [aj (xc, u ) | sm = u]}
+
+Since |aj | ≤ Bj (v), Cauchy–Schwarz gives 
+
+Z 2π
+
+> 0
+
+|∂uλjc(x | u)|dx ≤
+
+q
+
+Var j (aj (xc, u ) | sm = u) ≤ Bj (v).
+
+Taking the infimum over v replaces the right-hand side by Λj,c (m).Both λjc and its phase derivative are continuous and bounded on a compact domain, so successive differentiation under the integral gives the continuous mixed partial derivative 
+
+∂u∂v hc(u, v ) = 
+
+Z Z 
+
+f (x − y)∂uλ0 
+
+> c
+
+(x | u)∂v λ1 
+
+> c
+
+(y | v)dxdy 
+
+31 Circularly Sliced Transport Couplings for Riemannian Flow Matching Because R ∂uλ0 
+
+> c
+
+(x | u)dx = 0, replace f by f − π2/2. Then |f − π2/2| ≤ π2/2 gives |∂u∂v hc| ≤
+
+(π2/2)Λ 0,c (m)Λ 1,c (m). Hence the mixed variation of hc is at most (2 π)2(π2/2)Λ 0,c (m)Λ 1,c (m) =2π4Λ0,c (m)Λ 1,c (m).The function ¯cm = P 
+
+> c
+
+hc is continuous, and the measure in (13) is the sum of the measures for its terms. Thus (R2) holds and mixed variation is bounded by the sum over coordinates. The second inequality follows from |I(m)| ≤ D, or 
+
+|I(m)| ≤ D − 1 for a coordinate direction. Since ¯cm ∈ [0 , M c], Am ≤ √3Mc + 4 Vm; using Mc = Dπ 2 gives the bound on ¯A/M c.For product distributions, coordinates outside the support of m are independent of the phase and do not belong to 
+
+I(m). For nonproduct distributions, such coordinates can contribute through phase dependence, and Vm can grow proportionally to D; division by Mc = Dπ 2 removes this dependence from the bound. 
+
+E.6 Phasewise variation of spherical circular slices 
+
+On the sphere, controlling changes in cost and conditional distributions along rotations within the frame plane bounds sampling error through phasewise variation. This yields the spherical coefficient in Theorem 4.4 under its log-density gradient bound. On SD−1 (D ≥ 3), let c = d2 and Mc = π2. Fix an orthonormal two-column frame U and phase 
+
+u = arg( sU (x)) , excluding the null set U ⊤x = 0 . Here and in subsequent proofs using these coordinates, U specifies the slice and z the fiber coordinate. Write e(u) = U (cos u, sin u)⊤ and parameterize points by 
+
+x(z, u ) = re (u) + p1 − r2ξ, z = ( r, ξ ), r = ∥U ⊤x∥ ∈ (0 , 1] , ξ ∈ SD−1 ∩ U ⊥
+
+with arbitrary ξ on the null set r = 1 . Rotation Rθ by angle θ in the plane spanned by U , fixing U ⊥, is an isometry satisfying Rθ x(z, u ) = x(z, u + θ). Under uniform probability measure, phase is uniform and independent of z. Write 
+
+γ for the law of z.Suppose qj , j = 0 , 1, have positive C1 densities pj relative to uniform measure. The phase density relative to 
+
+du/ 2π is Zj (u) = R pj (x(z, u )) γ(dz), and the conditional fiber-coordinate density given phase u, relative to γ, is 
+
+ςju(z) = pj (x(z,u ))   
+
+> Zj(u)
+
+. Define the total-variation length of the conditional fiber law by Tj = R 2π
+
+> 0
+
+R |∂uςju(z)|γ(dz)du. 
+
+Proposition E.9 (Variation and sampling error of spherical circular slices) . In the above setup, the slice associated with 
+
+U satisfies (R1), and its conditional mean cost satisfies the continuity and absolute-continuity conditions of Lemma E.5. With dj = 4 + Tj /2, the coefficient in Lemma E.5 satisfies Aph  
+
+> U
+
+≤ π2{1 + d0 + d1 + 2 min( d0, d 1)}.
+
+Proof. The phase densities Zj are positive and continuous, giving (R1). By rotational isometry, d(x(z, u ), x (z′, v )) = d(x(z, u − v), x (z′, 0)) . Setting φz,z′ (w) = d(x(z, w ), x (z′, 0)) 2 gives 
+
+¯c(u, v ) = 
+
+Z Z 
+
+φz,z′ (u − v)ς0
+
+> u
+
+(z)ς1 
+
+> v
+
+(z′)γ(dz)γ(dz′).
+
+Dominated convergence makes ¯c continuous. Since pj is positive and C1 on the sphere, pj (x(z, u )) and its phase derivative r⟨∇ pj (x(z, u )) , e ′(u)⟩ extend continuously to the compact set [0 , 1] × (SD−1 ∩ U ⊥) × S1, which includes 
+
+r = 0 . Hence Zj is C1 with Zj ≥ min pj > 0, and ςju and its phase derivative are bounded and continuous, with R ∂uςjudγ = 0 . The curve u 7 → x(z, u ) has speed r. Since distance is 1-Lipschitz and d ≤ π, we have 
+
+|∂ud(x(z, u ), y )2| ≤ 2πr almost everywhere for every fixed y.For phasewise variation, ¯c is periodic in both phases. Moving the first phase gives a point-motion derivative at most 
+
+2πE[r | u] ≤ 2π. The conditional density derivative integrates to zero, allowing subtraction of π2/2 from the cost in that term. A bound on first-phase variation uniform in the second phase is therefore 
+
+g0(u) = 2 π + π2
+
+2
+
+Z
+
+|∂uς0
+
+> u
+
+|dγ. 
+
+Similarly for the second phase, V ph  
+
+> j
+
+= R gj ≤ 4π2 + ( π2/2) Tj = π2dj in Lemma E.5. The cost is Lipschitz in each phase and the density is C1, giving the lemma’s absolute continuity and integrated bounds. 32 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Proof of Theorem 4.4. On the torus, Proposition E.8 and Theorem E.1 give the dimension-independent coefficient 
+
+Ktor = √3 + 64 + 8 π2Λ2 for the normalized cost d2 
+
+> TD
+
+/D .On the sphere, first suppose that D ≥ 3 and fix a frame U . Changing the phase by rotation moves each point at speed at most one, so the derivative of log pj along the rotation is bounded in absolute value by Λ. The logarithmic derivative of the fiber normalizing factor Zj (u) is a conditional average of the same derivative and satisfies the same bound. Thus ςju = pj /Z j (u) in fiber coordinates satisfies |∂u log ςju| ≤ 2Λ . Integrating |∂uςju| ≤ 2Λ ςju over the fiber and one full period gives Tj ≤ 4πΛ, uniformly in U and D. Proposition E.9 and Lemma E.5 then give Ksph = 17 + 8 πΛ.For D = 2 , each slice is a circle isometry, and the conditional mean cost dS1 (u, v )2 is 2π-Lipschitz in each phase. Lemma E.5 gives the coefficient 17 in this case. Take K = max {Ktor , K sph }. With Mc = π2 in both geometries, a union bound over the L sampled slices and comparison of the two minima give the high-probability bound with radius π2Kplog(6 L/δ )/(2 N ). The tail integration above with a = π2K/ √2N gives (4). 
+
+# F Candidate Search and the Gap to OT Cost 
+
+Under the assumptions of Section 4, a slice can realize an empirical OT optimizer on a finite batch. How close can a search with a limited number of candidates come to its cost? As batches grow, how close can the selected cost come to population OT? Appendix F.1 examines the search budget for a fixed batch, and Appendix F.2 examines the approximation gap at the population level. 
+
+F.1 Finite-search and candidate-class gaps 
+
+For repeated draws on the same batch, the budget depends on the probability that one draw meets the target cost. We express the required number of candidates in terms of this probability, then use a uniform torus to quantify how rare low-cost draws can be. For a fixed batch B, the expected cost Cunif (B) = N −2 P 
+
+> i,j
+
+dM(xi, y j )2 of a uniformly random one-to-one coupling is the average of the permutation-coupling costs, so ∆B = Cunif (B) − C⋆(B) ≥ 0. If ∆B = 0 , equality with the minimum makes every permutation coupling, and hence every feasible coupling by Birkhoff–von Neumann, optimal. We therefore assume ∆B > 0 when using the normalized gap and define RB (bπB ) :=  C(bπB ) − C⋆(B)/∆B . Here 
+
+RB = 0 corresponds to the exact empirical-OT cost and RB = 1 to the random-pairing expectation; values above one are retained. Fix a measurable circular OT rule, including its tie rule, that returns a feasible coupling. Let Z be the rule’s auxiliary-randomness space (a singleton when the rule is deterministic), and set eΩM = Ω M × Z . Let ϱ be their joint law on 
+
+eΩM, with ΩM-marginal ρM. For eω ∼ ϱ, let bπB, eω denote the resulting candidate. Independent draws from ϱ make the candidates conditionally i.i.d. given B. Let εR ≥ 0 be a normalized cost-gap tolerance and, suppressing solver dependence, define 
+
+pB,ϱ (εR) = Pϱ{RB (bπB, eω ) ≤ εR | B}, C∞(B, ϱ ) = essinf  
+
+> eω∼ϱ
+
+C(bπB, eω ).
+
+For fixed B, couple all budgets through one infinite sequence of i.i.d. draws from ϱ, and let bπB, min ,L minimize C
+
+over its first L candidates; any measurable outer tie rule gives the same selected cost. Under the GeoSliM rule, with deterministic exact circular OT and the first minimizer in sampled order, bπB, min ,L is the output bπL of Section 3.2. 
+
+Proposition F.1 (Finite-search convergence and calibration) . As L → ∞ ,
+
+C(bπB, min ,L ) ↓ C∞(B, ϱ ) a.s. , E[C(bπB, min ,L ) | B] ↓ C∞(B, ϱ ).
+
+For finite L ≥ 1 and εR ≥ 0, the exact calibration identity is P{RB (bπB, min ,L ) ≤ εR | B} = 1 − { 1 − pB,ϱ (εR)}L.Proof. For every ϵ > 0, the definition of the essential infimum gives positive probability to a cost at most C∞(B, ϱ ) + ϵ,so independence makes the probability that all first L costs exceed this level decay geometrically. The prefix minimum is nonincreasing and lies above the essential infimum almost surely; rational ϵ > 0 therefore give the almost-sure limit. Feasible-coupling costs are bounded by max i,j dM(xi, y j )2, so bounded convergence gives the conditional-mean limit. Taking the complement of the event that all L candidates have RB > ε R gives the calibration identity. Both terms in the following decomposition are nonnegative almost surely: 
+
+C(bπB, min ,L ) − C⋆(B) = C(bπB, min ,L ) − C∞(B, ϱ )
+
+| {z }
+
+> finite-search gap
+
++ C∞(B, ϱ ) − C⋆(B)
+
+| {z }
+
+> candidate-class gap
+
+.
+
+33 Circularly Sliced Transport Couplings for Riemannian Flow Matching The first vanishes almost surely and in conditional mean as L → ∞ ; the second is the gap that remains under the fixed slice parameter law and solver even with infinitely many candidates. 
+
+Complexity and required candidate probability. A dense sphere or torus cost matrix takes O(N 2D) time; including exact assignment gives O(N 2D + N 3), and including T Sinkhorn iterations gives O(N 2(D + T )) (Chewi et al., 2019; Cuturi, 2013). Exact circular OT for N equal-weight points takes O(N log N ) (Delon et al., 2010). The fixed-parameter approximate solver in Appendix H.7 has the same order, so one candidate, including projection and original-cost scoring, takes O(N (D + log N )) . On a fixed batch class, assume pB,ϱ (εR) ≥ pεR
+
+> 0 and a uniform per-candidate complexity constant. Since (1 − pεR
+
+)L ≤ e−Lp εR , Proposition F.1 gives, for 0 < η < 1,
+
+L =
+
+&
+
+log(1 /η )
+
+pεR
+
+'
+
+, P{RB (bπB, min ,L ) ≤ εR | B} ≥ 1 − η
+
+with total time O
+
+
+
+N (D + log N ){1 + log(1 /η )/p εR
+
+}
+
+
+
+. A sufficient condition for asymptotically smaller cost than matrix construction is (D + log N ){1 + log(1 /η )/p εR
+
+} = o(N D ); in particular, in fixed dimension, L = o(N/ log N )
+
+suffices. A probability lower bound uniform over the batch class is an additional assumption, not a consequence of finite-batch realizability alone. As the batch grows, how many candidates can it take to find one with low cost? The following example sets a threshold on the unnormalized cost c(x, y ) = PDk=1 dS1 (xk, y k)2 and takes the success probability over both batches and directions. 
+
+Proposition F.2 (Probability of low-cost candidates on the uniform torus) . Draw two independent batches of N i.i.d. uniform points on TD , D ≥ 2, and choose directions from PD independently of the data. If each candidate permutation depends only on its direction’s phases and fixed labels, then for every N, L ≥ 1,
+
+P
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) ≤ (D − 1) π2/6
+
+
+
+≤ L exp {− N (D − 1) /18 }.
+
+Consequently, success probability at least a fixed p ∈ (0 , 1) requires L ≥ p exp {N (D − 1) /18 }.Proof. Fix m and all phases in both groups, and choose c0 with mc0̸ = 0 . The conditional law of each point is uniform on a coset of ker sm. Projection away from c0 maps this kernel homomorphically onto TD−1, so the remaining coordinates are conditionally independent and uniform. The permutation P is phase-determined, so Tic =
+
+dS1 (xi,c , y P (i),c ) for c̸ = c0 are conditionally independent U [0 , π ] variables. Candidate cost is at least N −1 P 
+
+> i,c ̸=c0
+
+T 2
+
+> ic
+
+,with ET 2 
+
+> ic
+
+= π2/3 and 0 ≤ T 2 
+
+> ic
+
+≤ π2. Hoeffding bounds the probability that this average is at most (D − 1) π2/6 by 
+
+e−N (D−1) /18 . Integrate over directions and phases and take a union bound over L candidates. 
+
+F.2 Candidate search and the gap to true OT cost 
+
+Section 4.4 controls the discrepancy between the selected empirical cost and the minimum population cost over the same directions. To compare with true OT, we separate the search error that decreases with more candidates from the approximation gap that can remain even for the best population candidate. The output-cost gap decomposes as 
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) − C⋆ =
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y )| {z }
+
+> sampling error
+
++
+
+
+
+E
+
+> (x,y )∼πL
+
+c(x, y ) − ess inf  
+
+> ω
+
+E
+
+> (x,y )∼πω
+
+c(x, y )| {z }
+
+> slice-candidate error
+
++
+
+
+
+ess inf  
+
+> ω
+
+E
+
+> (x,y )∼πω
+
+c(x, y ) − C⋆
+
+| {z }
+
+> approximation gap
+
+.
+
+(26) The first term can be negative; Theorem 4.4 bounds its expected absolute value. The second is finite-candidate search error, and the third is an approximation gap that can persist when the slice family and slice parameter law are fixed. For population-candidate costs, these two terms correspond to the finite-search gap and the candidate-class gap for a fixed batch in Appendix F.1. In the finite-batch realizability result of Section 4, the probability of drawing a suitable slice may depend on the batch and on N , consistently with a persistent population approximation gap. Write 34 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+G∞ = ess inf ω E(x,y )∼πω
+
+c(x, y )−C⋆ ≥ 0 for the approximation gap. Let pε = ρ{ω : E(x,y )∼πω
+
+c(x, y )−C⋆ ≤ ε}
+
+be the probability that one population candidate has OT-cost gap at most ε ≥ 0. Independence gives 
+
+P
+
+
+
+E
+
+> (x,y )∼πL
+
+c(x, y ) − C⋆ > ε 
+
+
+
+= (1 − pε)L (27) Unlike the fixed-batch probability pB,ϱ , this concerns exact population candidates. If G∞ > ε , then pε = 0 ; increasing the candidate count cannot reach a population candidate with the prescribed OT-cost gap. 
+
+Finite-sample output cost. Under Theorem 4.4, set rN (δ) = McKplog(6 /δ )/(2 N ). For δ ∈ (0 , 1) ,
+
+P
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) − C⋆ > ε + rN (δ)
+
+
+
+≤ (1 − pε)L + δ (28) For pε > 0, apply Lemma E.6 with A = {ω : E(x,y )∼πω
+
+c(x, y ) − C⋆ ≤ ε}, cref = C⋆, and t = ε. For pε = 0 , the right-hand side is at least 1. When a good population candidate is drawn, one may choose it as a comparator without observing the data. Thus a single-candidate sampling error suffices for the upper bound, and rN does not involve L.
+
+Expected cost. Let ¯πN,L := E[bπL] ∈ Π( q0, q 1) average empirical outputs over batches and slices. Outside the event in (28), the cost gap is at most ε + rN (δ); for every realization, E(x,y )∼bπL
+
+c(x, y ) − C⋆ ≤ Mc. Taking expectation over data and slices gives 
+
+E
+
+> (x,y )∼¯πN,L
+
+c(x, y ) − C⋆ = E
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y )
+
+− C⋆ ≤ ε + rN (δ) + Mc{(1 − pε)L + δ} (29) For the normalized torus cost in the main text, divide the cost gap by D.
+
+Proposition F.3 (Slice-candidate error) . Let F (t) = ρ{ω : E(x,y )∼πω
+
+c(x, y ) − ess inf ω E(x,y )∼πω
+
+c(x, y ) ≤ t}.For every t ≥ 0,
+
+P
+
+
+
+E
+
+> (x,y )∼πL
+
+c(x, y ) − ess inf  
+
+> ω
+
+E
+
+> (x,y )∼πω
+
+c(x, y ) > t 
+
+
+
+= (1 − F (t)) L.
+
+Under Theorem E.1, for a fixed distribution pair and a fixed slice parameter law, LN → ∞ and log LN = o(N ) imply 
+
+E(x,y )∼bπLN
+
+c(x, y ) → ess inf ω E(x,y )∼πω
+
+c(x, y ) in probability. Proof. The search-probability formula is the independent-draw identity with single-candidate success probabil-ity F (t). The essential-infimum definition gives F (t) > 0 for every t > 0, so E(x,y )∼πLN
+
+c(x, y ) →
+
+ess inf ω E(x,y )∼πω
+
+c(x, y ) in probability. Set δN = e−√N in Theorem E.1. Since log LN = o(N ), sN,L N (δN ) → 0,proving the claim. Combining (26) and Theorem E.1, with s = sN,L (δ), gives, with probability at least 1 − δ − (1 − F (t)) L,
+
+G∞ − s ≤ E
+
+> (x,y )∼bπL
+
+c(x, y ) − C⋆ ≤ G∞ + s + t (30) The lower bound alone holds with probability at least 1 − δ. For the upper bound alone, when F (t) > 0, apply Lemma E.6 to A = {ω : E(x,y )∼πω
+
+c(x, y ) − ess inf ω E(x,y )∼πω
+
+c(x, y ) ≤ t}, giving a candidate-count-independent sampling error. If F (t) = 0 , the following bound is trivial because its right-hand side is at least one: 
+
+P
+
+
+
+E
+
+> (x,y )∼bπL
+
+c(x, y ) − C⋆ > G ∞ + t + sN, 1(δ)
+
+
+
+≤ (1 − F (t)) L + δ
+
+For example, the additional condition F (t) ≥ ct α for 0 < t ≤ t0, with c, α, t 0 > 0, makes L ≥ (ct α)−1 log(1 /η )
+
+sufficient for search failure at most η. This is extra information about the distribution pair and the slice parameter law, not a consequence of dimension-uniform sampling error alone. 
+
+A uniform-torus example. Can the approximation gap in (26) be strictly positive? Take identical uniform laws, so that true OT costs zero. The two orders of limits show how a positive population gap is compatible with finite-batch realizability in Section 4. 35 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+Proposition F.4 (Population cost and order of limits on the uniform torus) . Let D ≥ 2, let q0 be uniform on TD, and let q1 be any Borel probability measure. With the unnormalized cost, a conditional-product population candidate can improve on the independent cost Dπ 2/3 by at most one coordinate’s contribution, π2/3.Now take q1 = q0. Draw two independent batches of N i.i.d. points each and, independently of the data, draw i.i.d. primitive directions from a fixed full-support law. With exact circular OT, the selected empirical cost CN,L =
+
+E(x,y )∼bπL
+
+c(x, y ) satisfies 
+
+lim   
+
+> N→∞
+
+lim  
+
+> L→∞
+
+ECN,L = 0 , lim  
+
+> L→∞
+
+lim   
+
+> N→∞
+
+ECN,L = ( D − 1) π2/3.
+
+Proof. For a noncoordinate direction, the conditional source law at a given phase is Haar probability on a coset of 
+
+ker sm. The kernel projects onto every coordinate circle because another coordinate with a nonzero coefficient can be adjusted to preserve the phase. Each conditional coordinate marginal is therefore uniform, giving expected cost 
+
+π2/3 per coordinate under the conditional-product lift. For er, only coordinate r changes to the circular OT cost 
+
+W 22,S1 (U◦, q 1,r ), where U◦ is uniform on the circle and q1,r is the target marginal. If every coordinate direction has positive mass, the one minimizing this circular cost attains the best population cost. With both laws uniform and N fixed, the rational-independence condition of Theorem 4.2 holds almost surely because each of the countably many nontrivial integer relations has probability zero. Thus as L → ∞ the search almost surely attains empirical OT, whose cost tends to zero as N → ∞ by W2 convergence of both empirical laws. Conversely, at fixed L, Theorem 4.4 gives L1 convergence to the minimum population cost over those directions. As L grows, a coordinate direction is eventually drawn almost surely and attains the minimum (D − 1) π2/3. All costs are bounded by 
+
+Dπ 2, so expectations pass through the limits. 
+
+# G Additional Experimental Results 
+
+The following subsections give experiment-specific conditions and results for Section 5. Shared settings, metrics, and data construction are in Appendix H. 
+
+G.1 Real-data protocols and fixed-training-budget results 
+
+This subsection evaluates whether the learned-flow comparison extends to two real-data geometries. All methods use batch size 1024 , a 500 ,000 -step training ceiling, and validation W2 for checkpoint selection; GeoSliM-RCFM uses 
+
+L = 512 . All 20 method–seed runs in Table 3 reached the step ceiling and completed final evaluation; none triggered early stopping. Elapsed time is treated as an outcome rather than a matched resource. Data splits and preprocessing are in Appendix H.3, definitions of coord-sNLL and empirical W2 in Appendix H.2, and Sinkhorn settings in Appendix G.3. Table 3: Real-data learned-flow results. All Sinkhorn rows use ε = 0 .05 and T = 200 . Both tasks use five paired seeds; values are means ± sample standard deviations. Validation/test W2 use 901/923 samples on SidechainNet and 2048/1900 samples on AG News/BGE; SidechainNet test coord-sNLL uses a 762-sample evaluation, selected as described in Appendix H.2. Logged time includes compilation, training, and periodic evaluation through the minimum-validation-W2 checkpoint. For AG News/BGE, N/A marks its sample-based W2-only evaluation. Lower is better; bold marks the smallest observed mean within each dataset and metric.                                                             
+
+> Dataset Method Dseeds Setting test coord-sNLL test W2logged time to selected checkpoint (h) SidechainNet torsion windows Hardened Sinkhorn RCFM 512 5ε= 0 .05 753 .64 ±5.68 34 .33 ±0.08 1.764 ±0.021
+> SidechainNet torsion windows GeoSliM-RCFM 512 5L= 512 734 .76 ±7.55 34 .09 ±0.13 1.213 ±0.008
+> AG News/BGE business →sports Hardened Sinkhorn RCFM 1024 5ε= 0 .05 N/A 0.85533 ±0.00097 0.706 ±0.007
+> AG News/BGE business →sports GeoSliM-RCFM 1024 5L= 512 N/A 0.85194 ±0.00076 0.377 ±0.009
+
+Figures 3a and 3b use cumulative training-loop time, with means computed by linear interpolation over the time range shared by all five seeds. Figure 4 plots the same runs against update count. The times in Table 3 differ from these: they also include compilation and periodic evaluation. On SidechainNet, GeoSliM-RCFM has lower test coord-sNLL and lower test W2 than hardened Sinkhorn RCFM in all five paired seeds. On AG News/BGE, its test W2 is also lower in all five seeds; the paired difference ( GeoSliM 
+
+minus hardened Sinkhorn) is −0.00340 ± 0.00126 (mean ± sample SD; seed-level results in Table 4). On both tasks, GeoSliM-RCFM reached the selected checkpoint in less logged time than hardened Sinkhorn RCFM for every one of the five paired seeds. These are descriptive, task-specific comparisons under the shared training-step ceiling. SidechainNet uses a uniform source on T512 , so a population candidate can reduce endpoint cost by at most 1/512 of the independent-coupling cost (Proposition F.4). 36 Circularly Sliced Transport Couplings for Riemannian Flow Matching Seed G test W2 H test W2 ∆ Selected updates G / H Logged hours G / H 42 0.852254 0.854870 -0.002616 487,512 / 500,000 0.362 / 0.709 43 0.852740 0.854434 -0.001694 500,000 / 500,000 0.377 / 0.703 44 0.852288 0.856178 -0.003890 500,000 / 500,000 0.376 / 0.706 45 0.851613 0.856561 -0.004948 500,000 / 487,512 0.385 / 0.695 46 0.850784 0.854632 -0.003848 500,000 / 500,000 0.383 / 0.715 Table 4: AG News/BGE seed-level results. G and H denote GeoSliM-RCFM and hardened Sinkhorn RCFM; ∆ = 
+
+W2(G) − W2(H) . Times cover the same range as in Table 3. 0 100 200 300 400 500 
+
+Training updates (×10 3)
+
+> 0.86 0.88 0.90
+> Validation  W2
+
+## AG News/BGE: business to sports  
+
+> GeoSliM-RCFM ( L= 512) Hardened Sinkhorn RCFM
+
+Figure 4: AG News/BGE validation W2 against training updates. Thin curves show individual seeds, and thick curves show the five-seed mean at common logged updates. These are the same five seeds as in Figure 3b, with update count on the horizontal axis. The mean is lower for hardened Sinkhorn RCFM early in training; at 500,000 updates, it is 0.8507 for GeoSliM-RCFM and 0.8532 for hardened Sinkhorn RCFM. 
+
+G.2 A100 measurements and batch-size extension 
+
+Figure 2 compares six batches per distribution at D = 1024 , N = 8192 on the same VM with an NVIDIA A100-SXM4 40 GB GPU and a 2.20 GHz Intel Xeon CPU. GeoSliM uses L = 256 , and hardened Sinkhorn uses ε = 0 .05 , T = 200 .The regularization parameter ε is absolute for squared geodesic costs on the sphere and relative to the batch mean cost on the torus. The approximate methods run on the A100. Sphere slices are Haar frames and torus directions follow the random-walk slice parameter law (Appendix H.6). SciPy and POT solve on the CPU, using one thread per solver and numerical library. Exact methods use float64 cost matrices. The environment uses JAX 0.4.30, SciPy 1.15.3, POT 0.9.7 and OTT-JAX 0.5.0. POT uses an iteration cap of 10 12 .
+
+Timing and validation. Timing starts with float32 endpoint arrays resident on the GPU and ends with a synchronized GPU permutation. It includes cost construction, precision conversion, and CPU transfers, assignment and extraction when required. Data loading, JIT compilation, validation and result I/O are excluded. For the three approximate methods, we record a first call, perform another untimed warm-up, and take the median of three timed calls. For each exact solver, the cost builder is compiled and warmed before one timed call per batch. Figure 2 reports means and sample standard deviations across endpoint batches, rather than across technical repeats. Every reported output passes a permutation check and float64 original-cost validation. POT additionally passes convergence, marginal, dual feasibility and primal–dual-gap checks. At N = 8192 , total construction times were 55 .65 ± 4.98 s on the sphere and 58 .17 ± 4.92 s on the torus for POT, and 197 .56 ± 58 .66 s and 237 .48 ± 46 .03 s for SciPy, respectively. We therefore use POT as the main-text exact reference. At N = 8192 , the POT solve alone on the precomputed cost matrices took 55 .27 ± 4.98 s on the sphere and 56 .64 ± 4.92 s on the torus (mean ± sample SD across six batches), using one CPU thread and excluding cost construction and device transfers. Torus GeoSliM gives RB = 15 .07 ± 5.82% and 24 .66 ± 0.28 ms. 
+
+Size extension. For larger batches, we generate the 100,000-point pool of each family with the same seed and data-generation procedure as in the N = 8192 comparison. The first 8192 endpoints of each batch are those of the corresponding N = 8192 batch; additional endpoints are drawn without replacement from this pool, excluding 37 Circularly Sliced Transport Couplings for Riemannian Flow Matching those already selected. Source and target indices are sampled independently. The larger batches are nested prefixes. This transport-only comparison combines the original training, validation and test portions of the pool; it makes no learned-model generalization claim. The settings D, L, ε, T and the slice parameter laws remain fixed. Sizes were selected by a resource check using preliminary runtime and validation, not endpoint quality. At N = 16384 ,six batches per distribution were run; POT took 341 .12 ± 32 .29 s on the sphere and 343 .04 ± 42 .90 s on the torus. Torus GeoSliM gave RB = 15 .82 ± 5.42% and 53 .85 ± 5.57 ms. Figure 5 shows the results at both sizes. 020 40 60 80 100      
+
+> Empirical-OT excess  RB (%)  Sphere: vMF to vMF
+> 020 40 60 80 100
+> Torus: LRWG to LRWG
+> 8,192 16,384
+> Batch size N
+> 10 −3
+> 10 −2
+> 10 −1
+> 10 0
+> 10 1
+> 10 2
+> Construction time (s)
+> 8,192 16,384
+> Batch size N
+> 10 −3
+> 10 −2
+> 10 −1
+> 10 0
+> 10 1
+> 10 2
+> Independent GeoSliM ( L= 256) Hardened Sinkhorn Exact assignment
+
+Figure 5: Batch-size extension on the same VM with an A100 GPU, with D = 1024 and fixed method settings, including the random-walk slice parameter law at both sizes. Markers show mean ± SD across six batches per law and size. Top: normalized empirical-OT excess RB in percent. Bottom: coupling-construction time under the same timing boundary as Figure 2. Lines connect the two measured sizes. The N = 16384 batches contain the endpoints of the corresponding N = 8192 batches as their prefixes. 
+
+G.3 Coupling objects and feasibility conventions 
+
+Coupling-level results use the exact same-batch assignment cost C⋆(B) as the reference and evaluate RB (bπB ) on the one-to-one coupling returned by each method. The GeoSliM and same-batch independent baselines return one-to-one couplings. Hardened Sinkhorn first computes a numerical Sinkhorn plan and then converts it to a one-to-one coupling by processing rows in decreasing order of their maximum plan mass and assigning each row to its largest-mass unused target. Ties between row maxima are resolved by the smaller source index, and ties between unused target masses by the smaller target index. For a fixed plan, this conversion is therefore deterministic. Endpoint cost concerns the feasible returned coupling. 
+
+Sinkhorn baselines. The Sinkhorn baselines solve entropically regularized OT on the full matrix of pairwise squared geodesic costs with OTT-JAX (Cuturi et al., 2022), uniform marginals, a 200-iteration budget, and ε = 0 .05 . On the sphere, ε is applied to the unscaled squared geodesic cost matrix; on the flat torus, OTT-JAX’s relative_epsilon 
+
+mode sets the regularization scale relative to the batch mean cost. For pre-sampled equal-size batches, the independent baseline pairs independently obtained source and target samples at the same batch index. 38 Circularly Sliced Transport Couplings for Riemannian Flow Matching 
+
+G.4 Construction of low-dimensional SidechainNet controls Data and batches. We use the SidechainNet CASP12 data at 30% sequence-identity thinning (King and Koes, 2021) and the chain split described in Appendix H.3. From the union of validation and test chains, we exclude every Protein Data Bank (PDB) accession appearing in the training split. This leaves 3879 of 5008 chains. PDB accessions are assigned to source or target by the parity of their lowercase identifier’s CRC32 value: even for General and odd for Pre-Pro. Thus the endpoint pools share no PDB accession; this is not a separate homology split. Eligible residues are internal, are neither glycine nor proline, have finite (ϕ, ψ ), and have observed central and adjacent residues. A General residue is not followed by proline, whereas a Pre-Pro residue is. We choose one eligible residue per chain with a fixed chain-specific seed, giving 1925 General and 1783 Pre-Pro angle pairs. Angles are reduced modulo 
+
+2π. Within each central amino-acid class, the available matched count is the smaller of the two pool counts; these counts sum to 1714 . For each N , we allocate counts proportionally to these capacities, rounding by largest remainders, and sample without replacement within each class, independently between endpoints. Hence each batch pair has identical central amino-acid counts. The five seeds quantify subsampling variability from fixed pools; the two batch sizes are not independent dataset replications. 
+
+Sampling slice directions and constructing controls. Each slice direction is drawn independently from the random-walk slice parameter law in Appendix H.6, in dimension D = 2 . The ideal slice parameter law has full support. Appendix C distinguishes the theorem’s rational-independence assumption from the finite-precision torsions used here. All four primary methods draw L = 128 candidates and select the first minimum of the original torus endpoint cost. The control projections are given in Section 5. The two Gaussian controls obtain their directions by normalizing independent standard Gaussian vectors in dimensions four and two, respectively. The same-slice-direction control uses exactly 
+
+GeoSliM ’s list of slice directions, in the same order, and rank-matches m⊤z without modulo reduction. Repeated slice directions remain in the draw list; identical candidates reuse computation without changing this selection rule. Circular OT evaluates every cyclic shift exactly. 
+
+# H Experimental Implementation Details 
+
+This appendix records shared experimental settings, metrics, data construction, and the slice parameter sampler and solver used in the experiments. 
+
+H.1 Reproducibility summary 
+
+The torus GeoSliM runs and the AG News runs use AdamW (learning rate 10 −4, zero weight decay, gradient-norm cap 10, and no learning-rate schedule). Both training and generation run on an A100-SXM4 40 GB GPU, with JAX 0.4.30, Flax 0.8.5, Optax 0.2.4, and Diffrax 0.5.1. All methods on SidechainNet and AG News use five seeds and a common A100 execution environment. For each spherical slice, we generate a Haar-distributed two-frame by applying Gram–Schmidt orthonormalization to two independent standard Gaussian vectors in RD. Torus GeoSliM training and endpoint cost comparisons use the random-walk slice parameter law (Appendix H.6). Table 5 summarizes the evaluation settings. The aggregate retains every scheduled run that either triggers the common early-stop rule or reaches the 500 ,000 -step cap and completes final evaluation. Among the GeoSliM runs, four of five LRWG runs and 0 of five SidechainNet runs triggered early stopping; the remaining runs reached the update cap. The same-batch LRWG independent and hardened Sinkhorn ( ε = 0 .05 ) runs each stopped early in all five runs. Both terminal states are included. An early-stop trigger is an operational stopping condition, not a proof of numerical or statistical convergence. 
+
+Validation and checkpoint selection. Validation is checked at the end of each data pass. The best checkpoint is selected from the full validation history; only the early-stop counter is restricted to updates beyond 100,000. Thus, 100,000 updates is neither the start of validation nor a lower bound on selectable checkpoints. In the histories of the five torus GeoSliM runs for each task and five runs per method on AG News, a data pass takes 16, 8, and 27 updates for LRWG, SidechainNet, and AG News, respectively. The first validation occurs at 12,512, 12,504, and 12,501 updates, and the first early-stop check at 112,512, 112,504, and 100,008 updates. Training shuffles each pass and fills the final incomplete batch from the start, keeping all training batches at N = 1024 .39 Circularly Sliced Transport Couplings for Riemannian Flow Matching Table 5: Protocol and task-scoped evaluation settings for the reported high-dimensional learned-flow comparisons. 
+
+Scope Item Setting High-dimensional flow comparisons Model / computation MLP vector field with dmodel = 512 , 6 layers, and fixed learning rate 10 −4;training uses bfloat16 mixed precision and gradient checkpointing EMA Exponential moving average of model parameters; target decay 0.999 . The supplied implementation applies update-count warm-up and uses EMA parameters for validation Training / early stop At most 5 × 10 5 optimizer updates; beginning with the first validation at a step strictly greater than 100 ,000 , stop after five consecutive monitored evaluations fail to improve the best validation W2 observed so far Checkpoint selection Independently of the early-stop counter, select the checkpoint with the lowest recorded validation W2, then evaluate held-out metrics at that checkpoint Torus GeoSliM and AG News Validation trigger Check only after a completed data pass, at the first pass reaching or crossing each successive 12 ,500 -update boundary. Actual starting points are given in the text of this subsection Task-specific Batch size and seeds Same-batch torus, SidechainNet, and AG News/BGE use batch size 1024 and seeds 
+
+42 –46 
+
+Sphere / torus metrics ODE integration Adaptive DOPRI5 with initial step-size hint |dt 0| = 1 /300 ; the number of accepted steps is not fixed. Sphere uses rtol = atol = 10 −7, and torus uses 10 −5
+
+Runs reporting coord-sNLL Score evaluation Training-time coord-sNLL evaluation is disabled; final reported scores use the full coordinate-Jacobian trace ( exact mode). AG News/BGE reports W2 only Metric-specific Held-out sets LRWG( D = 1024 ) coord-sNLL uses the same first 190 held-out targets per seed and method. Canonical same-batch torus W2 uses the full 2000 -point test split; other W2 counts are task-specific and stated with their result 
+
+H.2 Evaluation metrics Empirical W2. For n generated samples (exi)ni=1 and equally many held-out samples (yi)ni=1 , we solve the linear assignment problem with squared geodesic costs and compute 
+
+cW2 = 1
+
+n min 
+
+> σ∈Sn
+> n
+
+X
+
+> i=1
+
+dM(exi, y σ(i))2
+
+!1/2
+
+.
+
+Here Sn is the set of permutations of {1, . . . , n }. Evaluation sample counts are given with the results. 
+
+LRWG coord-sNLL. For the low-rank wrapped-Gaussian (LRWG) torus task, we call the reported negative-log quantity a coordinate surrogate negative-log score (coord-sNLL). It combines a Gaussian-mixture log-density expression evaluated at the principal coordinate representative with the integrated trace of the vector field’s Jacobian in coordinates. Because the source term omits the full wrapped-density lattice sum and the coordinate MLP is not constrained to match across identified coordinate boundaries, coord-sNLL is a within-protocol surrogate rather than a likelihood with respect to Riemannian volume. All methods use the same first 190 held-out targets within each seed for coord-sNLL; empirical test W2 uses the full 2000-point held-out split. 
+
+SidechainNet coord-sNLL. We report coord-sNLL, computed from the uniform source density (2 π)−512 and the integrated trace of the vector field’s coordinate Jacobian. The implementation reduces the MLP input modulo 2π, but does not enforce matching values across identified coordinate boundaries. Thus, as for the LRWG score, we interpret this quantity as a coordinate surrogate, not as a likelihood with respect to torus volume. Both methods are evaluated on the same first 762 points of the 923 -point test split without resampling evaluation points by seed. This count follows the Jacobian memory cap ⌊800 ,000 ,000 /(4 D2)⌋ at D = 512 .
+
+H.3 Real-data splits and preprocessing 
+
+The following datasets are used for high-dimensional learned-flow comparisons. The low-dimensional torsion controls construct different endpoint pools from the same chain split (Appendix G.4). 
+
+SidechainNet. We use the CASP12 thinning-30 release of SidechainNet (King and Koes, 2021). We form an 80/10/10 chain-level split with seed 42 and retain 256-residue windows whose backbone ϕ/ψ angles are finite. We use stride 64, 40 Circularly Sliced Transport Couplings for Riemannian Flow Matching sample at most eight windows per chain, and reduce angles modulo 2π. The resulting targets comprise 7302 training, 901 validation, and 923 test windows on T512 ; source samples are drawn uniformly from T512 .
+
+AG News/BGE. We use the fancyzhx/ag_news dataset repository for the AG News benchmark (Zhang et al., 2015), with Business as source and Sports as target. We encode the text field without an instruction prefix using 
+
+BAAI/bge-large-en-v1.5 (Xiao et al., 2024; BAAI, 2023) through the sentence-transformers implementation and normalize each embedding to unit norm. The shared cache contains 27,000 training, 3000 validation, and 1900 test samples per class on S1023 . Validation W2 uses 2048 validation samples from each of the source and target distributions. Because the source distribution is available only through samples, the sphere experiment reports empirical 
+
+W2. Computing negative log-likelihood (NLL) would require a tractable source log density. 
+
+H.4 Synthetic data generation constants Sphere vMF2vMF. On S1023 (embedding dimension D = 1024 ), the source and target laws are four-component von Mises–Fisher mixtures with uniform component probabilities. Separate source and target keys come from a three-way split of the experiment JAX key, so their center sets are sampled independently and uniformly on S1023 . Both laws use the concentration κ ≈ 2.9156 × 10 4, chosen to match the mean resultant length of about 0.9826 of the D = 8 , κ = 200 
+
+reference. This match concerns only that scalar concentration statistic. 
+
+Torus LRWG2LRWG. On T1024 , the source and target laws are independently generated four-component low-rank wrapped-Gaussian mixtures with uniform component probabilities. For each component on each side, a center is sampled uniformly in [0 , 2π)1024 , a reduced QR factorization is computed for a Gaussian 1024 × 4 matrix, and the four orthonormal columns are each scaled to norm 0.45 . Each sample maps a four-dimensional standard Gaussian latent through this loading, adds i.i.d. Gaussian coordinate noise with per-coordinate standard deviation 0.08 , and reduces every coordinate modulo 2π. Before wrapping, each component’s conditional covariance is low-rank-plus-isotropic and full rank. 
+
+Splits. In the reported runs, for every seed, the loaders generate 20 ,000 source and 20 ,000 target samples and, without reshuffling, split each array into 16 ,000 /2000 /2000 train/validation/test samples. 
+
+H.5 Sphere and torus geodesic branch conventions 
+
+Section 2 fixes the geodesic RCFM path and conditional velocity in the notation of Chen and Lipman (2024). Here we specify the single-valued logarithms used by the sphere and flat-torus implementations. On SD−1 with D ≥ 2, let 0 < α = arccos ⟨x, y ⟩ < π . At y = −x, let k be the smallest index among those minimizing 
+
+|⟨ ek, x ⟩| over the standard basis. For v ∈ TxSD−1, we use 
+
+Exp x(v) = cos ∥v∥x + sin ∥v∥ v
+
+∥v∥ , Log x(y) = α
+
+sin α
+
+ y − cos αx , Log x(−x) = π ek − ⟨ ek, x ⟩x
+
+∥ek − ⟨ ek, x ⟩x∥ .
+
+We set Exp x(0) = x and Log x(x) = 0 . The selected coordinate satisfies |⟨ ek, x ⟩| ≤ 1/√D < 1, so the projected basis vector in the antipodal formula is nonzero. On the flat torus TD , let δk = ( yk − xk) mod 2 π ∈ [0 , 2π). Componentwise, we use 
+
+Exp x(v) = x + v (mod 2 π), Log x(y) 
+
+> k
+
+=
+
+δk, 0 ≤ δk ≤ π, δk − 2π, π < δ k < 2π. 
+
+Thus each selected difference lies in (−π, π ], with an exact half-cycle assigned +π.
+
+H.6 Torus slice parameter laws 
+
+The main-text torus GeoSliM experiments, same-batch LRWG and SidechainNet training, and A100 torus endpoint cost comparison use the following random-walk slice parameter law. Draw a positive step count k with Pr( k = n) = 2 −n,
+
+n ≥ 1, and take k independent steps, each uniform on {± e1, . . . , ±eD }, where ej is the j-th coordinate unit vector. If the endpoint is zero, redraw the entire walk. Otherwise, divide its integer coordinates by their greatest common divisor and make the first nonzero entry positive, obtaining an element of PD .For any m ∈ P D , put h = ∥m∥1. The event k = h with the walk following a prescribed sequence to m has probability 
+
+(4 D)−h > 0, so the resulting slice parameter law has full support on PD. An odd number of steps cannot return 41 Circularly Sliced Transport Couplings for Riemannian Flow Matching to zero, giving acceptance probability at least 2/3 per draw and expected total step count, including retries, at most 
+
+E[k]/(2 /3) = 3 . This bounds coordinate updates with sparse storage, not total coupling time. These support and expectation claims concern the ideal slice parameter law. The implementation uses unbounded Python integers, without fixed caps on step counts or coefficients. The fixed float32 coarse/refine circle solver and original-space minimum selection remain unchanged. A100 endpoint cost timing includes sampling, array preparation, and GPU transfer. Repeated slice directions are retained in their original order. The random-walk slice parameter law has full support ideally, but this alone does not verify the batch realizability assumptions or remove finite-precision solver error. 
+
+H.7 Deployed coarse-to-fine circle solver 
+
+Here we describe how our JAX solver approximates circular optimal transport on each slice to construct a candidate coupling. Each slice gives N source angles and N target angles, with weight 1/N per point. We represent the angles in [0 , 2π) radians and sort each sample in ascending order, preserving input order among equal angles. Let ur and 
+
+vr denote the source and target angles at rank r, respectively, for r = 0 , . . . , N − 1. For squared circular distance, at least one cyclic shift of the sorted target angles yields an optimal matching. A shift q ∈ { 0, . . . , N − 1} pairs source rank r with target rank (r + q) mod N and has mean cost Ccyc (q) = 1
+
+> N
+
+PN −1 
+
+> r=0
+
+dS1
+
+ ur , v (r+q) mod N
+
+2 , where 
+
+dS1 (u, v ) = min {| u − v|, 2π − | u − v|} .Evaluating all N shifts directly takes O(N 2) time after sorting. We use this exhaustive search for the low-dimensional SidechainNet comparison at both batch sizes, N = 256 and N = 512 (Appendix G.4), and as an exact reference in Appendix H.8. The O(N log N ) bound for exact circular OT in Appendix F.1 follows from the binary-search algorithm of Delon et al. (2010) for sample weights of 1/N .In the timing and flow-training experiments ( N > 256 ), our JAX solver screens shifts on a coarse grid and then searches the neighborhoods of the most promising shifts. Both stages compute circular costs in float32 . The coarse stage tests 256 shifts qa = ⌊aN/ 256 ⌋ for a = 0 , . . . , 255 . For each shift qa, it estimates the cost by averaging the squared circular distance between ur and v(r+qa) mod N over the even source ranks 0 ≤ r < N . For N ≤ 256 , the current implementation tests all N shifts qa = a using all source ranks. The solver orders the shifts by increasing coarse cost, breaking ties by smaller grid index a, and retains the first min(4 , N ).For refinement, the solver takes each retained shift q in this order and lists the 33 shifts (q + j) mod N with offsets 
+
+j = −16 , . . . , 16 in ascending order. It evaluates Ccyc for each entry using all N source ranks and selects the first entry with the lowest cost. It returns this cost and, for each source point in input order, the original index of its matched target. With these settings, the search takes O(N ) time after sorting, giving a total running time of O(N log N ) per slice. In exact arithmetic, the current implementation attains the minimum circular cost for N ≤ 256 because the coarse stage retains a globally optimal shift and the refinement tests it again at j = 0 . For N > 256 , the solver attains the minimum whenever a refinement neighborhood contains a globally optimal shift. 
+
+Connection to the bounds in Section 4.4. Theorem 4.4 assumes exact circular OT. To account for an approximate solver, we compare the endpoint costs of its candidates with those of the exact candidates on the same batch and the same L slices. We evaluate endpoint costs using the pointwise cost c of Section 4.4. On the torus, c = d2 
+
+> TD
+
+/D , so 
+
+E(x,y )∼π [c(x, y )] = C(π)/D for the functional C defined in (1). Let ˜πB,ω ℓ and bπB,ω ℓ denote the approximate and exact candidates for slice ωℓ, respectively, and set 
+
+ηB = max  
+
+> ℓ≤L
+
+E
+
+> (x,y )∼˜πB,ω ℓ
+
+c(x, y ) − E
+
+> (x,y )∼bπB,ω ℓ
+
+c(x, y ) .
+
+If ˜πL minimizes the endpoint cost among the approximate candidates, then | min ℓ aℓ − min ℓ bℓ| ≤ max ℓ |aℓ − bℓ| gives 
+
+E(x,y )∼˜πL
+
+c(x, y ) − E(x,y )∼bπL
+
+c(x, y ) ≤ ηB . Combining this inequality with the high-probability bound in the proof of Theorem 4.4 gives, with the same constant K and probability at least 1 − δ,
+
+E
+
+> (x,y )∼˜πL
+
+c(x, y ) − E
+
+> (x,y )∼πL
+
+c(x, y ) ≤ π2K
+
+r log(6 L/δ )2N + ηB .
+
+To apply the two-sided bound (30) to the approximate output ˜πL, evaluate its endpoint cost on the scale used in Appendix F.2. On the sphere, the resulting radius is sN,L (δ) + ηB . On the torus, it is sN,L (δ) + Dη B because that appendix uses the unnormalized cost d2 
+
+> TD
+
+. Under the assumptions of (30), the bound holds with probability at least 1−δ−
+
+(1 −F (t)) L, where F (t) is the probability that one population candidate has cost at most ess inf ω E(x,y )∼πω
+
+c(x, y )+t
+
+on the same scale. 42 Circularly Sliced Transport Couplings for Riemannian Flow Matching The approximate solver also uses only phases, so its permutation is determined by phases and fixed labels. However, its cyclic shift need not be optimal, and the stability of phase plans used in the proof cannot be applied directly; the comparison above instead uses ηB . On batches where the selected candidate and final output agree with exact circular OT, the approximate output is the same object bounded by the theorem. 
+
+H.8 Circle solver validation 
+
+We compare the coarse-to-fine solver in Appendix H.7 with exhaustive cyclic-shift enumeration (Table 6). The random condition draws both angle samples uniformly. The shifted condition adds a 0.35-radian shift and 0.02-scale Gaussian noise to the source angles. The clustered condition uses a common random center, source and target scales 0.25 and 0.35, and a target shift of 0.45 radians. Discrepancy maxima use the common grid N ∈ { 128 , 256 , 512 , 1024 }, L ∈ { 16 , 64 },and seeds 0–2. The random-condition results also contain N = 2048 and L ∈ { 1, 128 }, which are not pooled into these maxima. For the principal batch sizes, we applied the same torus slice to the source and target batches drawn from LRWG mixtures. Each slice mapped every point x to the angle sm(x) = m · x mod 2 π using a sparse slice direction m, and the two resulting angle samples were the inputs to the circular OT solver. Table 6: Scope and results of coarse-to-fine validation. Synthetic and principal-batch-size audits use CPU float32. Maxima of cell means and maxima over all directions are distinguished. Disagreement with SciPy is the fraction of points assigned to a different target; cost differences use circular cost.                                
+
+> Input and comparator Scope Results and qualifications Synthetic angles / ex-haustive Common grid above, three seeds Zero matching disagreement. Largest cell-mean abso-lute realized-cost discrepancy: uniform 3.10 ×10 −9,shifted 9.12 ×10 −10 , clustered 1.74 ×10 −8.Manifold-projected an-gles / exhaustive and SciPy
+> D= 1024 ,N∈ { 128 ,256 ,512 },L= 128 ,seeds 200–204. Exhaustive: 3840 directions. SciPy: first eight per seed, 240 total Matching and cost agree with exhaustive enumer-ation on all 3840 directions. Cell-mean disagree-ment with SciPy: sphere 0.117–3.018%, torus 0.195– 1.919%. Largest cell-mean relative-cost discrepancy:
+> 2.79 ×10 −8. The exhaustive reference has the same differences. Principal batch sizes / exhaustive
+> N∈ { 1024 ,8192 }, seeds 0–2. Per N: 576 syn-thetic directions, 96 each for sphere and torus projections; 1536 total Matching and circular cost agree on all directions. Fi-nal outputs also agree on all 12 projected-input seed blocks. Large batches ( N=8192 ) / exhaustive
+> N= 8192 : six sphere batches ( L= 512 ), six torus batches ( L= 128 )Tied matchings differ for 2 of 3840 candidates (0.0521%). Circular costs agree; selected slices and final couplings are unchanged on all 12 batches.
+
+43

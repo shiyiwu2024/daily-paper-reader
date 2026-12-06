@@ -1,0 +1,2377 @@
+Title: Transferring Dense Response Contrasts to Distinguish Unseen Perturbations
+
+URL Source: https://arxiv.org/pdf/2611.37414v1
+
+Published Time: Mon, 30 Nov 2026 05:09:37 GMT
+
+Number of Pages: 45
+
+Markdown Content:
+Cyto.Perturbation 
+
+# Transferring Dense Response Contrasts to Distinguish Unseen Perturbations ‡
+
+Haoran Zheng 1,3 , Sheng Yin 2, Yunlong Bie 2, Qiuyi Li 2, Yuan He 2,Yong Zhang 3, Yan Gao 2, Ziqing Deng 3, Tao Qin 2, Yuxiang Li 3,Haiguang Liu 2,† , Qijin Yin 2,† , Shaoshuai Li 3,† 
+
+> 1
+
+University of the Chinese Academy of Sciences, Beijing, China 
+
+> 2
+
+Zhongguancun Academy, Beijing, China 
+
+> 3
+
+BGI Research, Beijing, China 
+
+## ABSTRACT 
+
+Predicting how unseen perturbations alter gene expression is essential for pri-oritizing biological experiments. Through a systematic analysis of single-cell perturbation prediction, we show that post-perturbation gene expression changes combine two distinct components, namely each target gene’s typical response across perturbations and the perturbation-specific effect on the same target gene. Capturing the first component alone via a training-only gene prior that assigns each target gene its majority training label already attains a differential-expression (DE) Macro-F1 of 0.8814, surpassing every language-model and expression-based predictor we evaluate. LLM mechanistic reasoning stays near chance within each target gene. Prompt ablations show that retrieval LLMs instead rely on the out-comes of related training perturbations rather than biological text, yet retrieving a few sparse binary labels leaves the dense continuous responses measured across all training pairs unused and often overrides reliable priors. Meanwhile, our error decomposition shows that direct predictive and generative models misestimate gene means or contrast amplitudes, while learned similarity-based transfer still falls well below the gene prior on DE. We introduce RELAY, a lightweight method without a language model that anchors on training gene means, transfers dense signed and magnitude contrasts over a biological knowledge kernel, and maps them to calibrated DE and direction-of-change (DIR) decisions. Across the four PerturbQA cell lines, RELAY outperforms every evaluated baseline, reaching DE and DIR Macro-F1 of 0.8941 and 0.8722 and improving balanced accuracy within each target gene by 4.65 and 4.41 percentage points over the strongest baseline. RELAY also outperforms competing predictors on an unseen cell line and best discriminates unseen chemical compounds acting on the same target gene while nearly matching the gene prior globally. Inference code and evaluation scripts are available at https://github.com/Cyto-System/Cyto.Perturbation. 
+
+## 1 INTRODUCTION 
+
+Predicting how a genetic perturbation changes gene expression is essential for prioritizing functional experiments. Perturb-seq screens measure these changes by pairing pooled genetic perturbations with single-cell RNA sequencing (Dixit et al., 2016; Adamson et al., 2016; Replogle et al., 2022). Building on these screens, discrete perturbation prediction asks two fundamental questions for each perturbation and target gene, namely whether the gene is differentially expressed (DE) and, for DE-positive pairs, whether it is up- or downregulated (DIR), as benchmarked in PerturbQA (Wu et al., 2025). Solving both tasks requires capturing how each target gene typically responds across perturbations while distinguishing among perturbations that act on the same gene. Gene-level tendencies are strong enough that a training-only gene prior , which predicts each gene’s majority training label, already reaches a DE Macro-F1 of 0.8814. Because this prior assigns every perturbation of a gene the same 
+
+> †
+
+Corresponding authors: liuhaiguang@bza.edu.cn, yinqijin@bza.edu.cn, lishaoshuai@genomics.cn 
+
+> ‡
+
+RELAY is the perturbation-prediction module (Cyto.Perturbation) of the Cyto model family for virtual cells. 
+
+1arXiv:2611.37414v1 [cs.LG] 27 Nov 2026 Cyto.Perturbation a      
+
+> Mechanistic reasoning
+> e.g., AROMA
+> Mechanisms without effect direction or magnitude
+> p↓
+> X1Y1
+> g−++
+> X2Y2
+> −−+
+
+?       
+
+> LLM ??
+> Label retrieval
+> e.g., SUMMER
+> Transfers a few discrete labels
+> p↓
+> LLM
+> g
+> p2↑
+> p5↓
+> p7↑
+> Continuous prediction
+> e.g., GEARS, STATE
+> Dense data, miscalibrated pro fi les
+> p↓
+> decoder g
+> measured predicted
+> RELAY (ours)
+> transfer from related experiments
+> Transfers response contrasts
+> p↓
+> Knowledge representation
+> weighted, shrunk transfer
+> +
+> gene mean
+> g
+
+↑010 20 30 gene prior    
+
+> DE
+> AROMA SUMMER GEARS STATE PerturbDiff PertOmni
+> RELAY
+> −20 −10 010
+> Macro-F1 gain over gene prior (pp)
+> 010 20 30 gene prior
+> DIR
+> AROMA SUMMER GEARS STATE PerturbDiff PertOmni
+> RELAY
+> Within-gene BAcc gain (pp)
+
+b
+
+Figure 1: Prediction strategies, global accuracy, and within-gene discrimination. a, Information used to predict the response of target gene g to unseen perturbation p across three existing paradigms and RELAY ( pi denotes related training perturbations and Xi, Y i denote pathway intermediates). b, 
+
+Global Macro-F1 gain over the gene prior (origin) versus within-gene WG-BAcc gain over chance in percentage points (pp) on PerturbQA DE (top) and DIR (bottom). Shading marks the region where RELAY outperforms on both metrics. label, however, it cannot distinguish among perturbations and scores at chance ( 0.5) within each gene (Yuan et al., 2026b). We therefore evaluate two complementary objectives, namely global accuracy, measured by Macro-F1, and within-gene discrimination, measured by support-weighted within-gene balanced accuracy (WG-BAcc, introduced in Section 3.1, Figure 1b). None of the evaluated baselines meets both objectives on both tasks (Figure 1). Although recent large language model (LLM) methods report gains over expression-based predictors on PerturbQA (Wu et al., 2025; Wang et al., 2026; Wei et al., 2026), every LLM and expression-based baseline we evaluate falls below the gene prior in DE Macro-F1. In particular, AROMA—which reasons over biological mechanisms—comes closest to the prior globally, yet remains near chance within genes because curated pathways and signed regulatory networks rarely specify effect magnitudes or unambiguous multi-step directions. By contrast, SUMMER—which retrieves related training pairs alongside gene descriptions—achieves the strongest within-gene discrimination among LLM baselines, though at a cost of 12.5 DE Macro-F1 points. Because SUMMER supplies both biological descriptions and retrieved training labels in the same prompt, its gain could stem from either source. Deleting individual prompt fields resolves this ambiguity: removing biological descriptions changes WG-BAcc by at most 1.33 points, whereas removing the retrieved training outcomes reduces DIR to chance. Within-gene discrimination thus comes from the empirical outcomes of related perturbations rather than from free-form reasoning over biological text. Relying on a few retrieved discrete labels, however, leaves most measured training responses unused and often overrides reliable gene priors on DE. Continuous expression predictors instead train on measured responses across all genes. However, our error decomposition shows that direct predictive and generative models—including GEARS, STATE, and the functional-diffusion model PerturbDiff—misestimate gene-level offsets or contrast amplitudes, leaving their held-out profiles no more accurate than the training gene means; even contrastive similarity-based transfer (PertOmni), which lowers profile error and achieves the strongest baseline within-gene discrimination, still falls 7.9 DE Macro-F1 points below the gene prior. These findings indicate that the two objectives draw on different sources of signal. Gene-level response tendencies, which the training gene means already capture, support global accuracy, whereas perturbation-specific measured responses support within-gene discrimination. Directly addressing each diagnosed failure mode, we introduce RELAY , a lightweight response-transfer method that 2Cyto.Perturbation requires no language model. To avoid the gene-offset errors of end-to-end profile decoders, RELAY retains the training gene means to support global accuracy. To exploit the dense training responses missed by discrete label retrieval without cancelling opposite-signed effects, it decomposes responses around those means into centered signed and magnitude contrasts. Finally, to control the amplitude overshoot of deep predictors, it uses regularized kernel ridge regression to transfer those contrasts from related training perturbations while shrinking noisy estimates toward zero. To quantify perturbation relatedness, it represents each perturbed gene by a knowledge representation —a vector extracted from multi-source knowledge graphs that encodes curated annotations and interaction partners—and weights training perturbations by the similarity of their knowledge representations. Task-specific readouts then combine each gene’s baseline tendency with the transferred contrast. For DIR, adding the gene mean shifts predictions toward each gene’s typical direction while preserving the within-gene ranking of the transferred contrast. For DE, a learned readout evaluates the predicted effect on a gene against both the perturbation’s overall response pattern and the gene’s typical responsiveness. Our main contributions are summarized below. 1. We show why existing within-gene rankings conflate score resolution with binary decision quality, introduce support-weighted within-gene balanced accuracy (WG-BAcc), and diag-nose why three existing strategies fall short in global accuracy or within-gene discrimination. Specifically, mechanistic reasoning lacks response-level evidence and falls back on the gene prior, label retrieval derives its within-gene signal from sparse training labels that often override reliable gene priors, and continuous expression predictors misestimate both gene-level offsets and contrast amplitudes. 2. Motivated by these diagnostics, we introduce RELAY, a lightweight method that anchors on training gene means, transfers dense signed and magnitude contrasts through a multi-source knowledge kernel with regularized shrinkage, and pairs them with task-specific readouts. 3. We show that, on average across the four PerturbQA cell lines, RELAY achieves the lowest held-out continuous profile error and outperforms every evaluated baseline on both global and within-gene metrics, improving WG-BAcc over the strongest baseline by 4.65 (DE) and 4.41 (DIR) percentage points while extending effectively to a held-out cell line and unseen chemical compounds. 
+
+## 2 PROBLEM SETUP AND RELATED WORK 
+
+2.1 TASKS AND AVAILABLE INFORMATION 
+
+We study two tasks for a perturbation p and a measured target gene g ∈ G in a given cell line. Differential expression (DE) asks whether p significantly alters the expression of g, and direction of change (DIR) asks whether a DE-positive gene g is up- or downregulated. Our main benchmark, PerturbQA, poses both tasks for CRISPRi knockdowns across four cell lines, namely K562, HepG2, Jurkat, and RPE1 (Wu et al., 2025). To test generalization beyond genetic knockdowns, we also evaluate on GeneTAK, a benchmark curated by VCWorld from the Tahoe-100M single-cell atlas that profiles small-molecule compounds across five cell lines (Wei et al., 2026; Zhang et al., 2025). Within each cell line, perturbations are split into disjoint training and test sets Ptr and Pte , ensuring that every test query involves an unseen perturbation in that cell line. Beyond holding out perturbations within each cell line, we evaluate cross-cell-line transfer on PerturbQA by predicting responses in RPE1 from the training data of K562, HepG2, and Jurkat, with RPE1 contributing only unperturbed controls. For each task T ∈ { DE , DIR }, the benchmarks provide binary labels only on selected query sets 
+
+QT 
+
+> tr
+
+and QT
+
+> te
+
+, leaving most perturbation–gene pairs unlabeled. The underlying Perturb-seq screens, however, record dense continuous measurements beyond these sparse labels. For every training perturbation p ∈ P tr and target gene g ∈ G , the measured response r(p, g ) captures the difference in mean log(1 + CP10K) expression between perturbed cells and matched controls. Across Ptr × G ,these measurements form a dense training response matrix alongside the sparse labeled support set 
+
+QT 
+
+> tr
+
+(Appendix A details dataset construction and split sizes). On PerturbQA, the source datasets also supply published effect estimates F (p, g ) with standard errors SE( p, g ) that quantify per-pair measurement precision (Nadig et al., 2025; Nadig, 2025). To relate unseen test perturbations to Ptr ,predictors can draw on curated knowledge graphs that catalog functional annotations and molecular 3Cyto.Perturbation interactions for perturbed genes (Wu et al., 2025) and compound targets (Zhang et al., 2025; Chandak et al., 2023). 2.2 RELATED WORK 
+
+Benchmarking and baseline analyses. Because many target genes exhibit strong baseline response tendencies across perturbations, simple baselines can achieve deceptively high aggregate scores. On continuous expression profiles, benchmark analyses show that linear or mean predictors often match or exceed deep generative models (Ahlmann-Eltze et al., 2025; Wong et al., 2025) and zero-shot single-cell foundation models (Kedzierska et al., 2025). On discrete tasks, PerturbQA therefore evaluates perturbation rankings within each target gene (Wu et al., 2025), and CORE shows that marginal gene-level label frequencies and yes-biased LLM prompts can inflate aggregate accuracy even when within-gene discrimination remains near chance (Yuan et al., 2026b). Prior benchmark studies largely document when simple baselines match complex models or how label frequencies skew aggregate scores. Going beyond these observations, we introduce a support-weighted within-gene decision metric that separates binary decision quality from score resolution and systematically diagnose why existing predictors fail across three modeling paradigms. Specifically, we quantify the coverage and sign consistency of directed regulatory paths in curated knowledge graphs, isolate the source of within-gene signal in retrieval-augmented LLMs through prompt-field deletions and identity–outcome exchanges, and decompose continuous profile error into gene-level offset, directional alignment, and amplitude components. 
+
+Language-model reasoning and retrieval. Existing approaches to perturbation question answering fall into two broad families, i.e., language-model methods tailored to discrete DE and DIR queries, and continuous profile predictors whose outputs must be converted into binary decisions. Within the first family, mechanistic reasoning models such as AROMA and SynthPert train on synthetic reasoning traces to answer perturbation queries by reasoning over biological mechanisms (Wang et al., 2026; Phillips et al., 2026). By contrast, label retrieval methods draw on historical experimental outcomes from the labeled support set. Specifically, SUMMER and VCWorld retrieve related support-set outcomes alongside biological descriptions to prompt an LLM (Wu et al., 2025; Wei et al., 2026), whereas CORE organizes same-gene positive and negative support outcomes into contrastive evidence for voting or LLM reasoning (Yuan et al., 2026b). While mechanistic traces rely on qualitative pathway context without measured response magnitudes, in-context retrieval is constrained by sparse benchmark labels and finite prompt budgets. 
+
+Continuous profile prediction and response transfer. The second family estimates continuous expression profiles across target genes and thresholds the predicted profiles for discrete DE and DIR decisions (Wu et al., 2025; Wei et al., 2026). Deep continuous prediction models decode learned representations into post-perturbation expression profiles. Among them, GEARS combines coexpres-sion and Gene Ontology graphs (Roohani et al., 2024), STATE pairs perturbation representations with pretrained cell-state embeddings (Adduri et al., 2026), PerturbDiff applies functional diffusion in a reproducing kernel Hilbert space to generate perturbed single-cell distributions conditioned on perturbation embeddings (Yuan et al., 2026a), and TxPert adds multi-graph perturbation embeddings to an encoded basal state before decoding (Wenkel et al., 2026). Instead of decoding latent embed-dings from scratch, similarity-based profile prediction reuses measured training responses directly, either by averaging a perturbation’s knowledge-graph neighbors (optionally refined by an LLM) (Fawkes et al., 2026) or by contrastively aligning multimodal text embeddings of genes, pathways, compounds, and cell lines with measured perturbation responses and averaging k-nearest neighbors in the aligned space, as in PertOmni (Long et al., 2026). However, whether decoding full profiles end to end or averaging raw neighbor profiles directly, existing continuous predictors either misestimate baseline gene tendencies and contrast amplitudes, risk cancelling opposite-signed regulatory effects when inferring differential expression, or lack calibrated task-specific readouts for discrete decisions. Bridging these perspectives, RELAY anchors on training gene means, uses a multi-source knowledge kernel to transfer dense signed and magnitude contrasts with regularized shrinkage, and maps the transferred contrasts to calibrated DE and DIR decisions. 
+
+Biological knowledge graphs and regulatory networks. Both knowledge-grounded reasoning and response transfer rely on curated databases to relate perturbations and genes. Unsigned context 4Cyto.Perturbation resources group entities by shared biological function or physical interaction. Specifically, Gene Ontology (GO) (Ashburner et al., 2000; Aleksander et al., 2023), Reactome (Milacic et al., 2024), and CORUM (Tsitsiridis et al., 2023) annotate biological processes, pathways, and protein complexes, while STRING (Szklarczyk et al., 2023; 2025), BioPlex (Huttlin et al., 2021), and PrimeKG (Chandak et al., 2023) catalog protein–protein associations and compound–target links. By contrast, signed regulatory resources—including TRRUST (Han et al., 2018), CollecTRI (Müller-Dott et al., 2023), OmniPath (Türei et al., 2026), and directional edges in STRING (Szklarczyk et al., 2025)—specify whether an interaction activates or inhibits its target, providing the directional constraints used in network sign-consistency analyses (Thiele et al., 2015). Because unsigned resources cover most perturbed genes whereas signed regulatory links remain sparse and omit effect sizes, we examine in Section 3.2 whether curated networks provide sufficient directional evidence for direct inference or serve better as similarity measures for response transfer. 
+
+## 3 DIAGNOSING EXISTING PREDICTORS 
+
+We begin our analysis by showing why existing evaluation metrics do not cleanly separate baseline gene tendencies and score resolution from within-gene decision quality, and we introduce a support-weighted within-gene metric that addresses both issues (Section 3.1). Using this dual evaluation framework, we then diagnose why existing predictors fall short in global accuracy or within-gene discrimination (Figure 1b) by examining representative baselines across three prevailing modeling paradigms, namely mechanistic reasoning (AROMA, Section 3.2), label retrieval (SUMMER, Sec-tion 3.3), and continuous prediction (GEARS, STATE, PerturbDiff, and the similarity-based transfer model PertOmni, Section 3.4). Our analysis progresses from models that rely on curated biological relations without inference-time training outcomes, to models that retrieve sparse discrete training labels in context, and finally to predictors trained on dense continuous expression profiles. 3.1 GLOBAL AND WITHIN -G ENE EVALUATION 
+
+Existing studies evaluate discrete perturbation predictions either by global class-wise F1 across all queries (Wang et al., 2026) or by per-gene AUROC (pgAUROC) across perturbations of the same target gene (Wu et al., 2025). Neither perspective alone captures both global accuracy and within-gene discrimination. The training-only gene prior , which assigns each target gene its majority training label, achieves high global Macro-F1 yet gives every perturbation of a gene the same prediction, whereas within-gene metrics ignore global miscalibration across genes. We therefore pair global Macro-F1, computed over all test queries in each cell line and task, with within-gene evaluation on the mixed-label target genes Gmix whose test queries contain both classes (shared by all evaluated models). Within Gmix , ranking quality is not equivalent to final binary decision quality. For each gene, AUROC evaluates pairwise rankings across positive and negative queries and counts tied score pairs as 0.5
+
+(Fawcett, 2006). When a predictor outputs binary decisions, a gene’s AUROC equals its balanced accuracy BAcc g (Brodersen et al., 2010), whereas finer-grained scores can raise pgAUROC by resolv-ing ties among queries that receive the same binary decision. Because continuous predictors output real-valued scores while LLMs return coarse categorical answers or small vote counts, comparing methods by pgAUROC alone conflates decision quality with score resolution. We therefore retain pgAUROC as a secondary ranking metric and evaluate within-gene decisions directly through BAcc g .Averaging BAcc g equally across genes (pgBAcc), however, is noisy because more than half of the mixed-label DE genes have only a single test query in one class. For these genes, flipping one prediction changes BAcc g by 0.5. Under Bernoulli trials that are independent within and across the two classes, the variance of a gene’s estimated balanced accuracy is one quarter of the sum of its sensitivity and specificity variances, bounded by 
+
+Var( \BAcc g ) ≤ 116 
+
+ 1
+
+n+
+
+> g
+
++ 1
+
+n−
+
+> g
+
+
+
+, (1) where n+ 
+
+> g
+
+and n− 
+
+> g
+
+count the positive and negative test queries for gene g. Weighting each gene inversely to this variance bound defines the support-weighted within-gene balanced accuracy (WG-5Cyto.Perturbation 1 2 3 4 5 6 7         
+
+> Votes per query ( k)
+> 70 73 76 79
+> Score (%)
+> pgAUROC WG-BAcc WG-BAcc, even k
+> 1234567
+> Votes per query ( k)
+> 25 50 75 100
+> Within-gene pairs (%)
+> ordered correctly, of the pairs the score separates tied: the score cannot separate the pair
+
+Figure 2: Ranking resolution and decision evaluation. The left panel shows pgAUROC and WG-BAcc across vote counts k, with shaded bands spanning all  7
+
+> k
+
+ vote subsets. Open even-k points assign tied 0.5 scores to up (the majority class in K562 DIR, 2,530 of 3,119 queries) and are not directly comparable to odd-k decisions. The right panel shows the share of tied within-gene pairs and the ordering accuracy among untied pairs. BAcc) as 
+
+wg = n+ 
+
+> g
+
+n−
+
+> g
+
+n+ 
+
+> g
+
++ n−
+
+> g
+
+, WG -BAcc = 
+
+P 
+
+> g∈G mix
+
+wg BAcc g
+
+P 
+
+> g∈G mix
+
+wg
+
+. (2) Here wg equals half the harmonic mean of the two class counts and corresponds to minimax inverse-variance weighting that minimizes the worst-case variance bound in Equation (1) across Gmix under working independence across genes (Appendix C.4), thereby downweighting noisy low-support genes. Specifically, the 1,601 of 2,806 mixed-label DE genes with wg ≤ 1 (most having a single query in one class) account for 76% of the aggregate variance bound under equal weighting (pgBAcc) but only 34% under WG-BAcc. Macro-F1 and WG-BAcc thus serve as our primary metrics for global accuracy and within-gene discrimination, reported alongside pgAUROC and pgBAcc to separate ranking resolution, unweighted within-gene decision quality, and support-weighted decision reliability. To verify empirically how score resolution affects pgAUROC versus WG-BAcc, we varied SUM-MER’s vote count on the 3,119 K562 DIR test queries by sampling up to seven independent answers per query under fixed prompts and decoding settings (Figure 2). This controlled analysis spans output granularities ranging from AROMA’s single ternary output ( k = 1 ) and SUMMER’s default three-vote average ( k = 3 ) toward finer multi-vote averages. For each k-vote subset, a query’s score is the mean of its valid votes (mapping scores ≥ 0.5 to up), averaged over all  7
+
+> k
+
+ subsets. As k
+
+increases from 1 to 7, pgAUROC rises from 69.73% to 75.64%, whereas across odd vote counts WG-BAcc remains nearly flat between 74.54% and 75.18% (with full-population accuracy between 86.85% and 87.14%). Because a k-vote mean takes at most k + 1 distinct values, adding votes raises pgAUROC by reducing tied within-gene positive–negative pairs from 38.96% to 25.14%, even as ordering accuracy on untied pairs slips slightly from 93.48% to 91.48%. 3.2 FROM BIOLOGICAL CONTEXT TO RESPONSE EVIDENCE 
+
+Mechanistic reasoning traces how a perturbation alters biological processes and how these changes affect the target gene. AROMA (Wang et al., 2026) is a representative method in this family that uses post-training to optimize LLM reasoning for perturbation prediction. Although AROMA achieves strong global performance on PerturbQA, our analysis shows that it agrees with the gene prior on 96.77% of DE decisions. On the remaining 3.23% where it departs from the prior, it introduces more errors than it corrects, lowering overall accuracy by 0.70 percentage points. This reliance on the prior is consistent with a mismatch between supervision and inference. AROMA is fine-tuned on PerturbReason traces generated by a teacher model that is shown the observed outcome before producing its explanation, and is then reinforced for correct predictions (Wang et al., 2026). At inference, however, the student model receives only the query inputs without the outcome. Because neither training stage controls for baseline gene tendencies, defaulting to each gene’s majority training label offers the easiest path to high reward. 6Cyto.Perturbation Beyond the training objective, mechanistic reasoning draws its biological facts from curated knowl-edge graphs, and therefore depends on whether these graphs contain the directional and quantitative evidence needed to distinguish perturbations. To test this premise, we examine both unsigned context resources (GO and CORUM) and signed regulatory databases (STRING, TRRUST, OmniPath, and CollecTRI, with resource versions and filtering protocols in Appendix B.1). Curated relations describe shared biological context far more often than directed regulatory paths (Table 1). On DIR queries, GO biological-process annotations (Ashburner et al., 2000) cover both genes in 94.96% of pairs and CORUM complex membership covers both in 42.86%, whereas signed relations at both endpoints within individual resources range from only 1.35% (TRRUST) to 11.79% (STRING). Enumerating simple directed paths of at most three signed edges (Szklarczyk et al., 2025; Han et al., 2018; Türei et al., 2026) connects the perturbed and target genes in just 17.99% of DIR queries and 10.59% of DE queries. Requiring the terminal edge to directly regulate gene expression reduces coverage further to 15.87% and 7.73%. Moreover, curated relations do not encode effect magnitudes, even though DE depends on whether an expression change crosses a statistical detection threshold. Table 1: Coverage of query-specific directional evidence. All rows combine STRING, TRRUST, OmniPath signaling, and CollecTRI (Appendix B.1). Percentages are averaged with equal weight across cell lines, and counts are pooled across cell lines (116,041 DE and 16,208 DIR queries in total).                
+
+> Evidence condition DE (%) DIR (%) Pairs (DE / DIR) Local directed relations at both endpoints 26.27 35.91 30,721 / 5,895 Directed connection, at most three edges 10.59 17.99 12,315 / 2,957 Local relations, including gene expression regulation 18.57 31.45 21,738 / 5,183 Short connection ending in expression regulation 7.73 15.87 9,002 / 2,604
+
+Even on the queries connected by signed paths, static network topology alone cannot reliably determine the direction of change. Transcriptional outcomes depend on cell-line-specific cofactors and relative pathway strengths that are absent from static interaction databases. When we propagate edge signs along short directed paths ending in transcriptional regulation (via − Q 
+
+> e∈P
+
+ςe under CRISPRi knockdown, following the protocol in Appendix B.1), competing paths between the same perturbed and target genes yield conflicting terminal signs on two thirds of the covered DIR queries. Whether we require all paths to agree ( consistency ) or take a majority vote across distinct node sequences ( majority ), path-sign propagation resolves fewer than 10% of all DIR queries and performs near chance in balanced accuracy (Table 2). Table 2: Coverage and accuracy of path-sign aggregation on DIR. Coverage and BAcc are computed on queries resolved by path signs before fallback. Mean BAcc weights cell lines equally, whereas pooled BAcc combines these queries across cell lines.           
+
+> Measure Consistency Majority Queries resolved by path signs 660 1,618 Coverage of all 16,208 DIR queries (%) 4.07 9.98 Mean BAcc across cell lines (%) 48.89 53.69 Pooled BAcc (%) 45.12 49.90
+
+7Cyto.Perturbation A DE | Training trace synthesis (PerturbReason)    
+
+> INPUT PROMPT TO TEACHER LLM
+> Perturb AAMP, target AGPAT1 in Jurkat (prior: non-DE)
+> True label non-DE supplied upfront; prompt instructs compensation
+> AROMA <think> REASONING TRACE (PARAPHRASED)
+> 01 AAMP regulates migration; AGPAT1 acts in lipid synthesis (not directly related).
+> 02 Indirect multi-step pathways connect AAMP to AGPAT1 through intermediate proteins.
+> 03 UNSUPPORTED CLAIM IN <think>
+> "Compensatory mechanisms that stabilize AGPAT1's expression" prevent significant DE.
+> OUTPUT <answer> non-DE (matches given label & gene prior)
+> OUR DIAGNOSIS: PROMPT-TEMPLATED RATIONALIZATION
+> No evidence links AAMP to AGPAT1 compensation; Step 03 copies the prompt's formatting example to justify the supplied non-DE label (App. F.3).
+
+B DIR | Test-time inference (AROMA)    
+
+> INPUT QUERY AT TEST TIME
+> Perturb ACSS2, target MT-ND3 in RPE1 (prior: Up ↑)
+> No outcome label supplied; model predicts transcript direction
+> AROMA <think> REASONING TRACE (PARAPHRASED)
+> 01 ACSS2 knockdown reduces acetyl-CoA synthesis and lipid biosynthesis (cited).
+> 02 Alters NADH/ubiquinone supply and impairs Complex I (MT-ND3) activity (cited).
+> 03 UNSUPPORTED CLAIM IN <think>
+> MT-ND3 expression "may increase to compensate" for altered respiratory chain.
+> OUTPUT <answer> Upregulated ↑ (matches gene prior & test label)
+> OUR DIAGNOSIS: UNCITED DIRECTIONAL JUMP
+> AROMA App. E.2 verifies literature for steps 01–02, but cites zero references for step 03; prediction defaults to MT-ND3's Upregulated ↑ training prior.
+
+Figure 3: Unsupported compensation steps in PerturbReason synthesis and AROMA inference. 
+
+Each panel separates the input prompt (top white card), the generated <think> trace (middle lavender card, produced by the PerturbReason synthesis teacher in A and by AROMA at test time in B, with the unsupported step in rose), the final <answer> tag, and our diagnosis (bottom callout). 
+
+(A) In PerturbReason synthesis, the teacher receives the true non-DE label upfront and follows the prompt’s compensation template (Wang et al., 2026, App. F.3). (B) At test time, AROMA cites metabolic links but makes an uncited compensation jump matching MT-ND3’s training prior (Wang et al., 2026, App. E.2). Because curated networks lack threshold-relevant magnitudes and unambiguous directional paths, AROMA’s explanations bridge the gap to the final answer with unverified compensation claims (Figure 3). First, in the Jurkat training-synthesis example pairing AAMP knockdown with target gene AGPAT1 (Figure 3A, Wang et al., 2026, App. F.3 and App. G), AAMP regulates cell migration whereas AGPAT1 catalyzes phosphatidic acid synthesis. As AROMA’s retrieved summaries note, the two genes have no direct regulatory link in the supplied descriptions, and neither those summaries nor the source-traced passages in Appendix G of Wang et al. (2026) establish a compensatory link from AAMP knockdown to AGPAT1. Instead, the claim that “compensatory mechanisms that stabilize AGPAT1’s expression” prevent DE originates from the synthesis prompt, which supplies the true non-DE label upfront, instructs the teacher to invoke “buffering, compensation, or feedback effects” when intermediate evidence is missing, and includes “compensatory mechanisms in jurkat could stabilize AGPAT1’s expression” in its format example (Wang et al., 2026, App. F.3). Second, in the RPE1 test-time example pairing ACSS2 knockdown with Complex I subunit MT-ND3 (Figure 3B, Wang et al., 2026, App. E.2), AROMA’s sentence-level verification cites studies for the first two steps—showing that ACSS2 loss reduces acetyl-CoA synthesis, alters NADH/ubiquinone supply, and impairs Complex I activity—but cites zero references for the final claim that MT-ND3 “may increase to compensate.” Crucially, in the PerturbQA training split, the gene prior for AGPAT1 in Jurkat is already non-DE (with mean absolute training response ν = 0 .043 ), and the gene prior for MT-ND3 in RPE1 is already upregulated (with mean signed training response μ = +0 .033 ). Consistent with AROMA’s 96.77% agreement with the gene prior, both outputs match the target gene’s training prior while filling in the missing mechanistic link with an unsupported compensation hypothesis. Distinguishing perturbations within a gene thus requires empirical perturbation responses rather than qualitative biological context alone. 3.3 OUTCOME RETRIEVAL AND ITS COVERAGE LIMIT 
+
+Label retrieval answers a query using the observed outcomes of related training pairs. SUMMER, a representative method, supplies an LLM with the biological descriptions and observed outcomes of 11–12 retrieved training pairs per query (Wu et al., 2025). This strategy achieves the strongest within-gene discrimination among LLM baselines, yet falls 12.5 DE Macro-F1 points below the gene prior. 
+
+Reference-field deletion. To isolate the source of this within-gene signal, we delete individual reference fields from the prompt while holding the query, the retrieved reference identities, and their ordering fixed (Table 3, with decoding settings in Appendix B.2). Every condition with 8Cyto.Perturbation references retains the query and reference gene names, the cell line, and the structured reasoning questions. Specifically, Full reference includes both biological descriptions and observed outcomes, 
+
+No descriptions removes the description prose, No outcomes removes the observed-outcome lines, and Query only removes all retrieved instances and descriptions. Because the retrieval index is held fixed, comparing No descriptions against Full reference isolates the contribution of biological prose at the reasoning stage rather than its role in selecting neighbors. Removing descriptions changes WG-BAcc by at most 1.33 points, whereas removing outcomes reduces DIR to the query-only level (−19 .36 points) and eliminates more than half of the DE gain ( −4.71 points in Table 3). Table 3: SUMMER’s within-gene signal comes from retrieved outcomes. Deletion runs, means across four cell lines. ∆WG-BAcc is relative to Full with 95% paired perturbation-cluster intervals, in percentage points. Macro-F1 uses full populations. DE deletion runs use single-sample decoding (Appendix B.2), and query-only answers non-DE for every query.                                     
+
+> Task Input WG-BAcc ∆WG-BAcc [95% CI] Macro-F1 DE Full reference 0.5849 —0.7895 No descriptions 0.5860 +0 .11 [ −0.65 ,1.06] 0.7865 No outcomes 0.5378 −4.71 [ −5.71 ,−3.87] 0.4590 Query only 0.5000 −8.49 [ −9.49 ,−7.76] 0.4626 DIR Full reference 0.7019 —0.8215 No descriptions 0.6886 −1.33 [ −2.41 ,−0.27] 0.8215 No outcomes 0.5083 −19 .36 [ −22 .08 ,−17 .82] 0.4218 Query only 0.5061 −19 .59 [ −22 .45 ,−17 .95] 0.4442
+
+Identity–outcome exchange. A remaining question is whether SUMMER uses the specific pairing between each retrieved reference and its outcome, or merely responds to the aggregate proportion of positive and negative labels in the prompt. To test this, we conduct an identity–outcome exchange experiment on the 4,121 Jurkat DIR test queries. Within this set, 1,332 queries contain retrieved references with opposite labels that can be swapped while matching graph-neighbor status and repetition counts, whereas the remaining 2,789 queries stay fixed across conditions so that all 4,121 queries are evaluated together. On the swappable pairs, we compare four conditions, namely leaving references unchanged , exchanging only their outcomes , exchanging only their gene identities , and exchanging both simultaneously. Swapping only outcomes or only identities breaks the correspondence between each retrieved perturbation and its empirical result while preserving the exact label counts in the prompt. By contrast, swapping both restores every original reference–outcome pair and changes only its presentation order. Across all 4,121 queries, the unchanged baseline reaches a WG-BAcc of 0.6703 under single-sample decoding (Appendix B.2). Exchanging only outcomes or only identities drops WG-BAcc to 0.6221 ( −4.83 percentage points, 95% CI [−6.82 , −3.03] ) and 0.6348 ( −3.56 points), whereas exchanging both nearly matches the baseline at 0.6649 ( −0.55 points, 95% CI [−1.56 , 0.61] ). Biological knowledge thus determines which related training perturbations to consult and how to weight them, while their empirical outcomes carry the within-gene signal. Sparse label availability, however, severely restricts how much evidence in-context retrieval can access. Across the four PerturbQA cell lines, the median test gene has only 12–30 labeled training perturbations for DE and 4–7 for DIR, even though the underlying Perturb-seq screens provide measured continuous responses across all 1,086–1,596 training perturbations. Relying on a small retrieved set also causes SUMMER to override reliable gene priors. On the 42,153 DE test queries whose target gene has at least 20 identical training labels, the gene prior is 99.57% accurate, compared with only 88.85% for SUMMER. Simply packing more retrieved examples into the prompt does not resolve this bottleneck. SUMMER caps retrieval at 15 examples per query to fit context limits (Wu et al., 2025). While deterministic voting continues to improve when expanded to the full labeled support set, LLM-based reasoning must restrict retrieval to a moderate, prompt-feasible budget (Yuan et al., 2026b). Because LLMs have finite context and attention capacity, adding weakly related examples yields diminishing returns and increases distraction (Liu et al., 2024; Shi et al., 2023). A single prompt therefore cannot aggregate evidence across the full training set, and in SUMMER this limited sample improves within-gene discrimination at the expense of global DE accuracy. 9Cyto.Perturbation 3.4 CONTINUOUS RESPONSE PREDICTORS 
+
+Continuous response profiles can in principle support both global accuracy and within-gene dis-crimination. On the PerturbQA test queries, the sign of the ground-truth measured response r(p, g )
+
+reproduces every DIR label, |r(p, g )| ranks DE queries within genes at a pgAUROC of 0.987, and applying a single global threshold to |r(p, g )| reaches a DE Macro-F1 of 0.946 and WG-BAcc of 0.924. In practice, however, direct predictive and generative baselines—GEARS (Roohani et al., 2024), STATE (Adduri et al., 2026), and PerturbDiff (Yuan et al., 2026a)—all fall 1.8–20.2 Macro-F1 points below the gene prior across tasks. Evaluating their predicted profiles across all 1,264 test perturbations (Table 4, protocol in Appendix B.3) reveals that their held-out profiles achieve worse MSE than simply predicting the training gene means. In these direct models, estimation errors outweigh the recovered perturbation-specific signal, whereas response-transfer methods—PertOmni (Long et al., 2026) and RELAY—convert measured training responses into a net MSE reduction over the gene means, with RELAY achieving the lowest MSE and MAE and the highest per-perturbation and per-gene correlations before task-specific readout calibration. Table 4: Signed response-profile prediction on test perturbations. Means weight cell lines equally and cover 1,264 test perturbations. Errors are averaged over perturbations and genes against measured batch-matched log(1 + CP10K) responses, with MSE scaled by 10 3 and MAE by 10 2. Pearson r is computed per perturbation across genes and per gene across perturbations, excluding constant vectors (dashes mark undefined values). Gene means predict each gene’s mean training response. GEARS, STATE, PerturbDiff, and PertOmni are reproduced on the official splits (Appendix D.1).                                       
+
+> Predictor MSE ↓MAE ↓Per-perturbation r↑Per-gene r↑
+> RELAY 4.849 4.565 .5165 .3141
+> PertOmni 5.160 4.664 .4924 .2781 Gene means 6.154 4.962 .4190 —PerturbDiff 6.322 5.010 .4064 .1904 STATE 6.504 5.041 .3335 .1811 GEARS 6.851 5.422 .3019 .0535 Zero response 7.905 5.352 ——
+
+Aggregate MSE alone does not reveal which part of the predicted profile fails. Gene means govern global accuracy, whereas contrasts around them govern within-gene discrimination, and a predicted contrast can err in either directional alignment or amplitude. To separate these factors, let m(g) and 
+
+bm(g) denote the means of the measured and predicted responses over test perturbations, and write the test-centered responses as r(p, g ) = m(g) + δ(p, g ) and br(p, g ) = bm(g) + bδ(p, g ). Because 
+
+P
+
+> p
+
+(bδ − δ) = 0 for every gene, the cross term between gene-mean error and contrast error vanishes. With overlines averaging over test perturbations and genes, let σ2 
+
+> δ
+
+= δ2 and σ2 
+
+> bδ
+
+= bδ2, with pooled contrast correlation ρ = bδ δ/ (σbδ σδ ) and amplitude ratio η = σbδ /σ δ (taking η = ρ = 0 when σbδ = 0 ). Expanding the contrast error as (bδ − δ)2 = σ2 
+
+> δ
+
+(1 + η2 − 2ρη ) = σ2 
+
+> δ
+
+[(1 − ρ2) + ( η − ρ)2] yields the exact decomposition 
+
+MSE = ( bm − m)2 + σ2 
+
+> δ
+
+(1 − ρ2) + σ2 
+
+> δ
+
+(η − ρ)2. (3) The three terms represent gene-level offset error, unexplained contrast error σ2 
+
+> δ
+
+(1 − ρ2) (the residual alignment error after optimal linear rescaling), and amplitude error σ2 
+
+> δ
+
+(η − ρ)2, which vanishes only when η = ρ. At a fixed gene component, predicted contrasts reduce MSE below zero-contrast error by σ2 
+
+> δ
+
+η(2 ρ − η), strictly improving profile accuracy if and only if 0 < η < 2ρ.10 Cyto.Perturbation Table 5: Decomposition of held-out profile error. Means weight cell lines equally on test pertur-bations, with errors scaled by 10 3. Slope denotes the regression of the predictor’s gene component on the training gene means across genes, and brackets report 95% perturbation-bootstrap intervals. Slope is ideal at 1 and η at ρ. Each term of Equation (3) is computed within a cell line and then averaged, so the reported amplitude error is the mean of σ2 
+
+> δ
+
+(η − ρ)2 across cell lines and need not equal the same expression evaluated at the averaged η and ρ.                                                    
+
+> Predictor MSE ↓Gene-level ↓Amplitude ↓Unexplained ↓Slope ρ↑η
+> Zero response 7.905 1.784 06.120 0—0Gene means 6.154 0.033 06.120 1—0GEARS 6.851 0.570 0.341 5.940 .829 [.811,.848] .119 [.106,.133] .362 STATE 6.504 0.430 0.434 5.640 .569 [.533,.605] .257 [.231,.281] .479 PerturbDiff 6.322 0.138 0.586 5.599 .946 [.901,.994] .289 [.262,.314] .594 PertOmni 5.160 0.032 0.062 5.066 1.078 [1.054,1.104] .415 [.393,.436] .481 RELAY 4.849 0.023 0.053 4.772 1.053 [1.027,1.078] .470 [.450,.489] .512
+
+Table 5 shows that while GEARS, STATE, and PerturbDiff reduce unexplained contrast error relative to the training gene means, their gene-level and amplitude errors more than offset this gain. First, GEARS and STATE substantially misestimate gene-level offsets: regressing each predictor’s gene component on the training gene means yields an average slope of 0.57 for STATE (0.21–0.81 across cell lines), while GEARS deviates from unit slope in both directions (0.64–0.74 in three cell lines and 1.27 in RPE1). PerturbDiff tracks training gene means much more closely (slope 0.95; gene-level error 0.138) and achieves higher contrast alignment than STATE ( ρ = 0 .289 vs. 0.257 ), yet its diffusion samples inflate contrast amplitude to η = 0 .594 ≈ 2.06 ρ, producing the largest amplitude error of any baseline ( 0.586 × 10 −3); on validation perturbations, increasing PerturbDiff’s classifier-free guidance scale from 0.0 to 1.5 monotonically enlarges η and worsens MSE in every cell line. Contrast amplitudes similarly exceed the MSE-optimal ratio η/ρ = 1 for STATE ( 1.72 on average) and GEARS ( 1.6–7.9 in HepG2, Jurkat, and RPE1, whereas GEARS’s K562 contrasts are uncorrelated with the measured ones, ρ = 0 .001 ). Consistent with this amplitude overshoot, VCWorld finds on GeneTAK that STATE and scVI (Lopez et al., 2018) call two to five times too many DE genes (Wei et al., 2026). By contrast, PertOmni averages measured training responses of learned nearest neighbors rather than decoding expression directly; this nearly eliminates gene-level error ( 0.032 ) and controls contrast amplitude ( η/ρ = 1 .16 , amplitude error 0.062 , ρ = 0 .415 , η = 0 .481 ), lowering profile MSE below training gene means and surpassing the gene prior on DIR Macro-F1, yet directly thresholding its predicted response magnitude still leaves DE Macro-F1 7.9 points below the gene prior. RELAY—a ridge regression with training gene means as its default—attains η/ρ = 1 .09 while further reducing unexplained contrast error from 5.066 to 4.772. Replacing each direct predictor’s gene component with the training gene means ( μ + bδ) isolates the downstream impact of these errors. Restoring μ lowers MSE from 6.504 to 6.107 for STATE, from 6.851 to 6.314 for GEARS, and from 6.322 to 6.219 for PerturbDiff (validation-centered), compared with 6.154 for the training gene means (all ×10 −3), and under the diagnostic sign threshold ( br > 0;Appendix B.3) raises global DIR Macro-F1 from 0.733 to 0.754 for STATE and from 0.675 to 0.709 for GEARS. Adding a per-gene constant or rescaling bδ by a positive factor leaves signed within-gene rankings unchanged, and empirically within-gene decision accuracy does not improve either (Appendix B.3). Combining gene-mean restoration with an oracle rescaling of bδ to its MSE-optimal amplitude ( η = ρ) further reduces MSE to 5.67 for STATE, 5.97 for GEARS, and 5.63 for PerturbDiff, compared with 4.81 for RELAY under the same rescaling (all ×10 −3). Even after correcting both gene offsets and contrast amplitudes, a substantial alignment gap remains, as unexplained contrast error accounts for 52% of STATE’s, 58% of GEARS’s, and 56% of PerturbDiff’s excess MSE relative to RELAY in Table 5 (with amplitude error contributing another 36% for PerturbDiff). Together, the diagnostics across Sections 3.2–3.4 address our central question—how to recover perturbation-specific variation while preserving reliable gene-level tendencies—by motivating four design choices: • Mean anchoring. Because gene-level offsets ( bm − m)2 degrade global accuracy, predic-tions should explicitly retain training gene means rather than re-estimating them. 11 Cyto.Perturbation • Shrinkage-controlled contrast transfer. Because discrete labels cover only about 1% of pairs whereas deep predictors inflate residual amplitudes ( η > ρ ), perturbation-specific changes should be transferred from dense measured responses as regularized contrasts around those means. • Sign-invariant magnitude view. Because related perturbations can regulate a target gene in opposite directions, DE transfer needs an absolute-deviation view alongside signed contrasts so opposite-signed effects do not cancel. • Task-specific calibrated readouts. Because thresholding raw responses trades away reliable gene priors, discrete DE and DIR decisions must integrate baseline gene tendencies, profile-wide response context, and measurement uncertainty. 
+
+## 4 RELAY: R ESPONSE TRANSFER FOR DE AND DIR P REDICTION 
+
+Building on these four design choices, we design RELAY to decouple baseline gene tendencies from perturbation-specific variation and map both to calibrated decisions without a language model (Figure 4). Unlike similarity-based profile predictors that average raw neighbor profiles (Fawkes et al., 2026; Long et al., 2026) or retrieval methods that vote over sparse discrete labels (Yuan et al., 2026b), RELAY anchors on empirical training gene means to support global accuracy, transfers dense signed and magnitude contrasts across related perturbations with regularized shrinkage, and converts the transferred responses into discrete DE and DIR predictions through task-specific readouts. For an unseen query (p, g ), RELAY operates in three steps corresponding to these choices. First, it decomposes the training response matrix around per-gene means into centered signed and magnitude contrasts so opposite-signed effects do not cancel (Section 4.1). Second, it encodes p as a multi-source knowledge representation and estimates transfer weights across all training perturbations via kernel ridge regression over the resulting knowledge kernel, de-correlating redundant neighbors and shrinking noisy contrasts toward zero to control amplitude error (Section 4.2). Third, task-specific readouts re-anchor the transferred contrasts on gene-level tendencies: the DIR readout combines the signed contrast with the gene mean, whereas the DE readout evaluates the local magnitude contrast within transcriptome-wide PCA context, optionally refined by transferred measurement-precision statistics when available (Section 4.3). Adapting source aggregation or target pooling extends RELAY to held-out cell lines and unseen compounds (Section 4.4). 4.1 RESPONSE CONTRASTS 
+
+Our diagnostic decomposition in Section 3.4 showed that end-to-end profile predictors lose global accuracy through gene-offset errors ( bm − m)2. Meanwhile, because the knowledge kernel measures shared pathway or complex membership rather than regulatory sign, training perturbations that are functionally related to p can include both activators and repressors that shift the same target gene g in opposite directions. Summing only signed responses across such training neighbors can cancel out large effects of opposite sign, whereas transferring response magnitudes |r(p′, g )| directly captures whether perturbing that pathway strongly affects g. For a training subset S ⊆ P tr of n = |S| 
+
+perturbations, equal to Ptr at inference or an inner cross-fitting fold, let R ∈ Rn×|G| denote the response matrix with entries r(p, g ) (p ∈ S , g ∈ G , Section 2.1) and elementwise absolute value |R|.To retain baseline tendencies and avoid sign cancellation during DE transfer, RELAY centers each gene column of R and |R|, defining the signed and magnitude contrasts 
+
+d(p, g ) = r(p, g ) − μ(g), a(p, g ) = |r(p, g )| − ν(g), (4) where μ(g) = n−1 P 
+
+> p∈S
+
+r(p, g ) and ν(g) = n−1 P 
+
+> p∈S
+
+|r(p, g )| are the support column means of 
+
+R and |R|. Stacking these contrasts across S × G yields matrices D, A ∈ Rn×|G| (Figure 4B) for transfer to unseen perturbations. 
+
+Local response-transfer model. To formalize why transferring A alongside D is necessary when biological kernels capture functional similarity without regulatory sign (Section 3.2), we examine how 
+
+any fixed linear transfer rule behaves when functionally related perturbations agree with the query only partially in sign. Fix a target gene g and an unseen query p whose true contrast around the gene baseline μ0(g) ∈ R is ζpθp,g , with direction ζp ∈ {− 1, +1 } and magnitude θp,g > 0. Let N (p) ⊆ S 
+
+12 Cyto.Perturbation A. Knowledge representation and kernel 
+
+CRISPRi 
+
+Small-molecule 
+
+> GO:0006119 GO:0005737 GO:0008150 GO:0005575
+
+GO Reactome CORUM STRING BioPlex Perturbation 
+
+Database-prefixed tokens    
+
+> GO|attribute:GO:0006119 Reactome|neighbor:BAX CORUM|neighbor:NDUFS2
+> STRING|neighbor:NDUFA3 BioPlex|neighbor:TIMMDC1
+
+Support-fitted vocabulary + IDF 
+
+GO · 20% Reactome · 20% CORUM · 20% STRING · 20% BioPlex · 20% 
+
+> CORUM
+> Absent
+
+B. Response Transfer 
+
+− =
+
+Signed contrasts 
+
+− =
+
+Magnitude contrasts  
+
+> Signed ridge Magnitude ridge
+> Error scaling tanh Concatenate Joint PCA Response coordinates Magnitude loadings
+
+C. Readouts for DE and DIR prediction 
+
+DE MLP 
+
+Base logit 
+
+Standardized-effect increment 
+
+Effect ridge and standardization +
+
+> DE score
+> tanh(· / 2)
+> No
+
+not DE 
+
+> Yes
+
+DIR 
+
+up down 
+
+Figure 4: RELAY’s response-transfer pipeline. A, Knowledge representations define a knowledge kernel k(p, p ′). B, Kernel ridge regressions use the query’s similarities k(p, ·) to transfer signed and magnitude contrasts, which a joint PCA summarizes for the DE readout. C, Readouts for DE and DIR prediction combine gene-level tendencies with the transferred contrasts. Source percentages are normalization weights rather than learned weights, and edges denote curated annotations and interaction partners. 13 Cyto.Perturbation denote the m support perturbations functionally related to p, and write the support responses as 
+
+r(p′, g ) = μ0(g) + xp′ + εp′ , xp′ =
+
+sp′ ζp θp′,g , p′ ∈ N (p),
+
+0, p′ ∈ S \ N (p).
+
+Here θp′,g = θp,g + ξp′ allows neighbor-to-neighbor effect heterogeneity with E[ξp′ ] = 0 and 
+
+Var( ξp′ ) = σ2 
+
+> ξ
+
+; the sign factor sp′ ∈ {− 1, +1 } satisfies Pr( sp′ = +1) = q ∈ [0 , 1] , defining the net sign alignment E[sp′ ] = 2 q − 1; εp′ is zero-mean measurement noise with Var( εp′ ) = 
+
+σ2 
+
+> ε,p ′
+
+< ∞; and {sp′ , ξ p′ , ε p′ }p′∈S are mutually independent given ζp. Given the sample-centered contrasts d, a of Equation (4) and arbitrary fixed transfer weights w ∈ Rn (possibly negative and not summing to one, including the kernel ridge weights of Section 4.2), the transferred contrasts 
+
+ˆd(p, g ) = P 
+
+> p′∈S
+
+wp′ d(p′, g ) and ˆa(p, g ) = P 
+
+> p′∈S
+
+wp′ a(p′, g ) aggregate N (p) relative to the mean weight ¯w = n−11⊤ 
+
+> n
+
+w through the effective neighborhood weight 
+
+Weff (p) = X 
+
+> p′∈N (p)
+
+ wp′ − ¯w.
+
+Proposition 1 (Sign attenuation vs. magnitude preservation under unsigned kernels) . Under the local response-transfer model above (proof in Appendix C.4): 1. (Signed transfer scales with net sign alignment.) Without symmetry or distributional assumptions on εp′ ,
+
+E ˆd(p, g ) | ζp
+
+ = (2 q − 1) 
+
+| {z }
+
+> net sign alignment
+
+Weff (p) ζp θp,g ,
+
+Var   ˆd(p, g ) | ζp
+
+ =  4q(1 − q)θ2 
+
+> p,g
+
++ σ2
+
+> ξ
+
+ X 
+
+> p′∈N (p)
+
+(wp′ − ¯w)2
+
+| {z }
+
+> sign-mixing and effect heterogeneity
+
++ X
+
+> p′∈S
+
+σ2 
+
+> ε,p ′
+
+(wp′ − ¯w)2
+
+| {z }
+
+> measurement noise
+
+.
+
+Thus ˆd(p, g ) preserves the query direction ζp in expectation whenever (2 q − 1) Weff (p) > 0,whereas balanced sign disagreement ( q = 1 /2) eliminates the expected signed signal for every fixed w.2. (Magnitude transfer preserves positive signal.) Suppose (sp′ , ξ p′ ) are identically distributed across p′ ∈ N (p) and εp′ are identically distributed across p′ ∈ S with a continuous symmetric distribution around zero ( εp′
+
+> d
+
+= −εp′ , CDF Fε) supported on all of R (for Part 2 alone, finite variances may be relaxed to E|ξp′ | + E|εp′ | < ∞). Define the folded-noise expectation ψ(t) = E|t + εp′ | and the related-neighbor expected magnitude G =
+
+Eψ μ0(g) + sp′ ζpθp′,g 
+
+ | ζp
+
+. Then 
+
+Eˆa(p, g ) | ζp
+
+ = Weff (p)  G − ψ(μ0(g)) | {z }
+
+> excess expected magnitude
+
+,G ≥ q ψ  μ0(g) + ζpθp,g 
+
+ + (1 − q) ψ μ0(g) − ζpθp,g 
+
+.
+
+Whenever Weff (p) > 0, E[ˆ a(p, g ) | ζp] > 0 holds across two full-dimensional regimes: (a) Baseline-aligned or balanced regime , (2 q − 1) ζp μ0(g) ≥ 0 (subsuming μ0(g) = 0 for all q ∈ [0 , 1] and q = 1 /2 for all μ0(g) ∈ R): 
+
+G ≥ 12
+
+ψ(μ0(g) + θp,g ) + ψ(μ0(g) − θp,g ) > ψ (μ0(g)) ,G ≥ max  θp,g , ψ (μ0(g)) ,
+
+with G − ψ(0) ≥ ψ(θp,g ) − ψ(0) = R θp,g  
+
+> 0
+
+(2 Fε(t) − 1) dt > 0 at μ0(g) = 0 .(b) Baseline-dominating effect regime , θp,g > 2|μ0(g)| for every q ∈ [0 , 1] and ζp ∈{− 1, +1 }:
+
+G ≥ ψ θp,g − | μ0(g)| > ψ (μ0(g)) .
+
+14 Cyto.Perturbation Proposition 1 separates the roles of the two views whenever Weff (p) > 0. When related perturbations tend to share the query’s sign ( q > 1/2), the signed contrast preserves the query direction ζp for DIR, but partial sign disagreement shrinks its expected amplitude by |2q − 1|. By contrast, the magnitude contrast remains strictly positive in expectation throughout both the baseline-aligned and baseline-dominating regimes—including at q = 1 /2, where the signed contrast carries zero expected signal—preserving DE sensitivity under unsigned biological kernels. When εp′ has a continuous density at zero with fε(0) > 0 (for example ψ(0) = σε
+
+p2/π and fε(0) = ( σε
+
+√2π)−1 under 
+
+N (0 , σ 2 
+
+> ε
+
+)), the zero-baseline excess magnitude scales across signal regimes as 
+
+ψ(θp,g ) − ψ(0) = 
+
+(fε(0) θ2 
+
+> p,g
+
++ o(θ2 
+
+> p,g
+
+), θp,g → 0+,θp,g − E|εp′ | + o(1) , θp,g → ∞ ,
+
+rising only quadratically below the noise level and linearly once the effect exceeds it, so the magnitude view does not rescue effects that sit below the measurement noise. PerturbQA lies squarely between the two extremes of sign concordance. DIR, which is scored from 
+
+ˆd alone, reaches .8611 pgAUROC (Table 6), so related perturbations agree with the query in sign more often than not. Replacing | ˆd + μ| with ˆa + ν nevertheless raises DE pgAUROC by 3.99 points (Table 7a), which shows that this agreement is far from complete (Section 5.3). 
+
+Remark 1 (From arbitrary weights to kernel ridge transfer) . Proposition 1 applies to any weight vector with Weff (p) > 0. When 1 ≤ m < n , convex weights supported on N (p) give Weff (p) = 1 − m/n > 0, and the kernel ridge weights wα(p) = ( K + αI n)−1kp of Section 4.2 ( α > 0) on an idealized block kernel— k(p′, p ′′ ) = k0 ∈ (0 , 1] for distinct p′, p ′′ ∈ N (p) ∪ { p}, k(p′, p ′) = 1 , and zero elsewhere—yield 
+
+Weff (p) = 
+
+
+
+1 − mn
+
+ k0 m
+
+1 + α + k0(m − 1) > 0.
+
+On general non-block kernels K ⪰ 0, this structural condition can be replaced directly by cross-moments between support and query contrasts (observed with noise independent of the query). Let ca,p = E[a(p, g ) ag ] denote the magnitude cross-moment between query p and support vector 
+
+ag ∈ Rn, with ˆaα(p, g ) = wα(p)⊤ag . Whenever raw magnitude alignment k⊤ 
+
+> p
+
+ca,p > 0 holds, 
+
+Eˆaα(p, g ) a(p, g ) = k⊤ 
+
+> p
+
+(K + αI n)−1ca,p > 0
+
+for every α > 0 under proportional population alignment ca,p = σ2
+
+> a
+
+kp (σ2 
+
+> a
+
+> 0, kp̸ = 0 ), and for every penalty above an explicit finite threshold α0 without proportionality, including under empirical support centering (explicit α0 derived in Appendix C.4), independently of sign concordance. Conversely, if sign disagreement scales the population-centered signed cross-moment E[δ(p, g ) yg ] = 
+
+χ σ 2 
+
+> δ
+
+kp by χ ∈ [−1, 1] , then 
+
+E ˆdα(p, g ) δ(p, g ) = χ σ 2 
+
+> δ
+
+k⊤ 
+
+> p
+
+(K + αI n)−1kp,
+
+which vanishes as χ → 0. The separation between the two views therefore carries over directly to RELAY’s kernel ridge weights. 
+
+4.2 RESPONSE TRANSFER OVER A KNOWLEDGE KERNEL 
+
+Transferring contrasts to an unseen perturbation requires quantifying how closely it relates to each training perturbation. Because existing knowledge graphs rarely specify a transcriptional response directly (Section 3.2) yet reliably identify functionally related perturbations (Section 3.3), biological knowledge enters RELAY strictly as a similarity measure rather than as a heuristic neighbor average. Specifically, a knowledge representation ϕ(p) encodes the annotations and interaction partners of perturbed gene p across GO (Ashburner et al., 2000; Aleksander et al., 2023), Reactome (Milacic et al., 2024), CORUM (Tsitsiridis et al., 2023), STRING (Szklarczyk et al., 2023), and BioPlex (Huttlin et al., 2021) as database-prefixed tokens (e.g., STRING|neighbor:NDUFA3 , where the prefix keeps vocabularies disjoint across databases). Computing vocabularies and inverse document frequency (IDF) weights (Spärck Jones, 1972) on the support S only, we L2-normalize the IDF-weighted token vector within each source j and then 15 Cyto.Perturbation normalize across the active sources of p. Let κj (p, p ′) denote the resulting cosine similarity within source j, and let Ij (p) ∈ { 0, 1} indicate whether p retains at least one token in source j, with active source count h(p) = P 
+
+> j
+
+Ij (p). The inner product k(p, p ′) = ϕ(p)⊤ϕ(p′) then decomposes across sources as 
+
+k(p, p ′) = 
+
+P 
+
+> j
+
+Ij (p)Ij (p′)κj (p, p ′)
+
+ph(p)h(p′) if h(p)h(p′) > 0, and 0 otherwise , (5) so each nonzero representation ϕ(p) has unit length while pairwise similarity is normalized by the active source counts of both perturbations rather than their intersection alone. As a conse-quence, the similarity between two perturbations with different annotation coverage is bounded by pmin( h(p), h (p′)) / max( h(p), h (p′)) (for example 1/√5 between a perturbation annotated in one source and one annotated in all five), shrinking similarities for sparsely annotated queries relative to richly annotated support perturbations so their transferred contrasts stay closer to zero and their predictions stay closer to the gene means. Given these similarities, RELAY transfers contrasts from the entire support S while controlling prediction amplitude via kernel ridge regression (Hoerl & Kennard, 1970; Saunders et al., 1998). Let X ∈ Rn×V stack the support representations ϕ(p′) as rows ( V being the support vocabulary size), with Gram matrix K = XX ⊤ and query similarity vector kp = ( k(p, p ′)) p′∈S ∈ Rn. For each contrast matrix B ∈ { D, A }, ridge regression with a shared cell-line penalty α > 0 predicts 
+
+bB(p, :) = ϕ(p)⊤W ∗ 
+
+> B
+
+= k⊤ 
+
+> p
+
+(K + αI n)−1B, W ∗ 
+
+> B
+
+= arg min  
+
+> W
+
+∥XW − B∥2 
+
+> F
+
++ α∥W ∥2 
+
+> F
+
+. (6) Both views thus share the transfer coefficients w(p) = ( K + αI n)−1kp, so the predicted contrast rows bd(p, :) = w(p)⊤D and ba(p, :) = w(p)⊤A combine the rows of D and A. Unlike unweighted neighbor averaging, the inverse Gram factor (K + αI n)−1 accounts for redundancy among correlated training perturbations, allowing weights to take negative values and not sum to one. At the same time, the penalty α shrinks weak predictions toward zero, controlling the amplitude overshoot diagnosed in Section 3.4. In the limit of an unannotated query ( kp = 0 ), the predicted contrasts vanish and the response falls back cleanly to the training gene means. 
+
+Working covariance model and background similarity. Beyond this fallback property, the inverse Gram operator Mα = ( K + αI n)−1 in Equation (6) provides two structural advantages over plain neighbor averaging: its penalty governs on which side of the calibrated amplitude η = ρ
+
+the pooled prediction falls (Equation (3)), and an isotropic background similarity across unrelated perturbations avoids the signal dilution of neighbor averaging on centered contrasts. To formalize both properties across a target gene set G and an arbitrary support S of n perturbations (including any unannotated perturbations with h(p′) = 0 , where Kp′,: = 0 and (kp)p′ = 0 by Equation (5)), let dg ∈ Rn and δ(p, g ) denote zero-mean support and query contrasts around the population gene mean (distinct from the test-centered diagnostic δ of Section 3.4; Appendix C.4), observed with zero-mean noise εg as yg = dg + εg . Conditionally on kp, suppose E[δ(p, g )2] = σ2 
+
+> δ,g
+
+,
+
+E[dp′,g dp′′ ,g ] = σ2 
+
+> δ,g
+
+k(p′, p ′′ ) and E[δ(p, g )dp′,g ] = σ2 
+
+> δ,g
+
+k(p, p ′) on annotated support coordinates (h(p′), h (p′′ ) > 0), E[εg ε⊤ 
+
+> g
+
+] = σ2 
+
+> ε,g
+
+In, E[dg ε⊤ 
+
+> g
+
+] = 0 , and E[εg δ(p, g )] = 0 (allowing arbitrary correlation across g ∈ G ). Write ˆdα(p, g ) = k⊤ 
+
+> p
+
+Mαyg and define the pooled noise-to-signal ratio 
+
+α∗ = ¯σ2
+
+> ε
+
+¯σ2
+
+> δ
+
+, ¯σ2 
+
+> δ
+
+= 1
+
+|G| 
+
+X
+
+> g∈G
+
+σ2 
+
+> δ,g
+
+> 0, ¯σ2 
+
+> ε
+
+= 1
+
+|G| 
+
+X
+
+> g∈G
+
+σ2 
+
+> ε,g
+
+> 0.
+
+To model non-specific similarity between unrelated perturbations (such as broad text-embedding baselines in Section 5.3), let ˜K = (1 − b)K + b1n1⊤ 
+
+> n
+
+and ˜kp = (1 − b)kp + b1n mix K with an all-ones background of level b ∈ (0 , 1) , and set Aα = (1 − b)K + αI n.
+
+Proposition 2 (Amplitude calibration and background similarity under anchored KRR) . Under the setup above (proof in Appendix C.4): 1. (Pooled amplitude calibration.) Under the working covariance model, for every α > 0 with 
+
+Ep[k⊤ 
+
+> p
+
+Mαkp] > 0, the population-pooled amplitude ratio η(α) and correlation ρ(α) across 
+
+16 Cyto.Perturbation 
+
+G satisfy 
+
+η(α)
+
+ρ(α) = 1 + ( α∗ − α)
+
+| {z }
+
+> under- vs. over-shrinkage
+
+Ep
+
+k⊤ 
+
+> p
+
+M 2
+
+> α
+
+kp
+
+
+
+Ep
+
+k⊤ 
+
+> p
+
+Mαkp
+
+| {z }
+
+> >0
+
+.
+
+Consequently, η(α) > ρ (α) if and only if α < α ∗. At α = α∗, η(α∗) = ρ(α∗) = q
+
+Ep[k⊤ 
+
+> p
+
+Mα∗ kp], the pooled amplitude error ¯σ2 
+
+> δ
+
+(η − ρ)2 of Equation (3) vanishes, and expected contrast MSE falls below the gene-mean baseline by ¯σ2 
+
+> δ
+
+ρ(α∗)2.2. (Resilience to isotropic background similarity.) For any K ⪰ 0, b ∈ (0 , 1) , and y ∈ Rn,
+
+˜k⊤ 
+
+> p
+
+( ˜K + αI n)−1y = k⊤
+
+> p
+
+
+
+K + α 
+
+> 1−b
+
+In
+
+−1
+
+y
+
+| {z }
+
+> selective transfer (inflated penalty)
+
++ ∆irr (p, y )
+
+| {z }
+
+> irregularity residual
+
+,
+
+∆irr (p, y ) = b  1 − (1 − b) k⊤ 
+
+> p
+
+A−1 
+
+> α
+
+1n
+
+
+
+1 + b 1⊤ 
+
+> n
+
+A−1 
+
+> α
+
+1n
+
+1⊤ 
+
+> n
+
+A−1 
+
+> α
+
+y. 
+
+For every centered contrast vector y (1⊤ 
+
+> n
+
+y = 0 , including every column of D and A): (a) Regular kernels: If K1n = ¯ κ1n (¯κ = n−11⊤ 
+
+> n
+
+K1n), then ∆irr (p, y ) = 0 identically, so background similarity acts solely by inflating α to α/ (1 − b).(b) Arbitrary PSD kernels: The centered inner product 1⊤ 
+
+> n
+
+A−1 
+
+> α
+
+y = v⊤
+
+> α, ⊥
+
+y is controlled via the kernel degree dispersion ∥K1n − ¯κ1n∥2, since vα, ⊥ = ( In − n−11n1⊤ 
+
+> n
+
+)A−1 
+
+> α
+
+1n
+
+satisfies 
+
+∥vα, ⊥∥2 ≤ 1 − bα α + (1 − b)¯ κ ∥K1n − ¯κ1n∥2
+
+(with prefactor bounded in magnitude by 
+
+q
+
+b/ (1 + b 1⊤ 
+
+> n
+
+A−1 
+
+> α
+
+1n) whenever the joint kernel on S ∪ { p} is positive semidefinite with k(p, p ) ≤ 1). (c) Contrast with neighbor averaging: For kernel-weighted averaging of centered y when 
+
+k⊤ 
+
+> p
+
+1n > 0 (and ˆdNW (p, g ) = 0 if kp = 0 ), 
+
+ˆdNW (p, g ) = ˜k⊤ 
+
+> p
+
+y
+
+˜k⊤ 
+
+> p
+
+1n
+
+= (1 − λp) k⊤ 
+
+> p
+
+yk⊤ 
+
+> p
+
+1n
+
+, λp = nb 
+
+(1 − b)k⊤ 
+
+> p
+
+1n + nb ∈ (0 , 1) ,
+
+For fixed b ∈ (0 , 1) , the attenuation factor 1 − λp tends to zero as n → ∞ whenever 
+
+k⊤ 
+
+> p
+
+1n = o(n); it is O(n−1) if k⊤ 
+
+> p
+
+1n = O(1) .
+
+Remark 2 (Misspecified kernel and the selected penalty) . Proposition 2 models K as the exact con-trast covariance on annotated perturbations, whereas empirical alignment on PerturbQA is partial (0.172 , Table 8). Under arbitrary conditional second moments Σy,g = E[yg y⊤ 
+
+> g
+
+| kp] and cross-moments cp,g = E[δ(p, g )yg | kp] with finite ¯σ2 
+
+> δ
+
+> 0 and pooled averages Σy = |G| −1 P 
+
+> g∈G
+
+Σy,g 
+
+and ¯cp = |G| −1 P 
+
+> g∈G
+
+cp,g , the pooled amplitude-to-correlation ratio and its large-penalty asymp-totic whenever positive raw alignment Ep[k⊤ 
+
+> p
+
+¯cp] > 0 holds (which by Cauchy–Schwarz also implies 
+
+Ep[k⊤ 
+
+> p
+
+Σy kp] > 0) take the form 
+
+η(α)
+
+ρ(α) = Ep
+
+k⊤ 
+
+> p
+
+MαΣy Mαkp
+
+
+
+Ep
+
+k⊤ 
+
+> p
+
+Mα ¯cp
+
+ = 1
+
+α
+
+Ep
+
+k⊤ 
+
+> p
+
+Σy kp
+
+
+
+Ep
+
+k⊤ 
+
+> p
+
+¯cp
+
+ + o(α−1) (α → ∞ ).
+
+Positive alignment between kp and ¯cp alone therefore guarantees 0 < η (α) < 2ρ(α)—and hence strict contrast MSE reduction below the gene-mean baseline in Equation (3) —for all sufficiently large finite penalties without requiring small-α overshoot; if in addition η > ρ at some smaller penalty α0
+
+with Ep[k⊤ 
+
+> p
+
+Mα ¯cp] > 0 for α ≥ α0, continuity yields a finite crossing penalty where η = ρ (without claiming uniqueness). In practice, RELAY selects α on development Macro-F1 rather than setting 
+
+α = α∗ (Table C.2), yielding a test ratio η/ρ = 1 .09 (Table 5) just on the under-regularized side of the crossing. 
+
+17 Cyto.Perturbation 4.3 READOUTS FOR DE AND DIR P REDICTION 
+
+Direction. Because directly thresholding transferred responses ignores strong gene-level priors and degrades global decision accuracy (Section 3.4), task-specific readouts combine each gene’s baseline tendency with the transferred contrast to produce calibrated binary decisions. Because DIR depends only on the sign of the predicted response on DE-positive pairs, its readout adds the support gene mean μ(g) back to the transferred signed contrast bd(p, g ) and normalizes by the gene’s out-of-fold prediction-error scale τ (g) > 0 as 
+
+sDIR (p, g ) = tanh bd(p, g ) + μ(g)
+
+τ (g)
+
+!
+
+, (7) predicting upregulation when sDIR (p, g ) > t DIR for a single calibrated threshold tDIR . Adding 
+
+μ(g) anchors each gene on its typical direction across perturbations, so queries with weak kernel support ( bd(p, g ) ≈ 0) revert smoothly toward the gene’s baseline directional tendency. Within a gene, τ (g) > 0, the shift μ(g), and the strictly increasing tanh make sDIR (p, g ) a strictly increasing function of ˆd(p, g ), so Equation (7) preserves within-gene ranking and changes only where a shared threshold cuts each gene. Across genes, the standardized score ( ˆd + μ)/τ admits a direct location-scale interpretation: under 
+
+r(p, g ) | ˆd(p, g ) = μ(g) + ˆd(p, g ) + τ (g)ε0 for any continuous zero-mean symmetric residual ε0
+
+supported on R with CDF F0 (including Gaussian F0 = Φ , or logistic where 2F0(u) − 1 = tanh( u)
+
+matches Equation (7)), 
+
+Pr  r(p, g ) > 0 ˆd(p, g ) = F0
+
+ˆd(p, g ) + μ(g)
+
+τ (g)
+
+!
+
+,
+
+so a shared threshold on sDIR cuts this directional probability at a uniform level across all genes. Because DIR is evaluated conditional on DE ( |r| > c for fixed c ≥ 0), conditioning further yields 
+
+Pr  r > 0 |r| > c, ˆd = ¯F0
+
+ (c − ˆd − μ)/τ 
+
+¯F0
+
+ (c − ˆd − μ)/τ  + F0
+
+ (−c − ˆd − μ)/τ  , ¯F0 = 1 − F0,
+
+which remains strictly increasing in ˆd within every gene for any such F0 while depending on both 
+
+c/τ (g) and ( ˆd + μ)/τ . Equation (7) thus serves as a tractable cross-gene calibration score rather than an exact Bayes posterior, and we calibrate tDIR empirically (ablations in Table 10). 
+
+Differential expression. Unlike DIR, calling DE requires evaluating whether the local effect magnitude exceeds background variation relative to the perturbation’s transcriptome-wide impact, the gene’s typical responsiveness, and measurement uncertainty. The DE readout therefore combines a learned base logit Lbase (p, g ) with a standardized-effect increment. To contextualize the local magnitude contrast ba(p, g ) within global response patterns, we apply a joint PCA to the predicted signed and magnitude contrasts (each scaled by its prediction error and tanh -transformed). This projection yields perturbation coordinates u(p) in a shared component space alongside gene loadings 
+
+va(g) on the magnitude components. A lightweight MLP f then maps the local contrast, the gene’s baseline magnitude ν(g), and these global coordinates to the base logit via 
+
+h(p, g ) = u(p), ba(p, g ), ν (g), v a(g), Lbase (p, g ) = f  h(p, g ). (8) Because expression contrasts alone do not reflect the statistical precision of each measurement, a par-allel kernel ridge regression transfers the standardized effect E(p, g ) = log(1 + |F (p, g )|/SE( p, g )) 
+
+from the training summary statistics using the same kernel weights w(p). Standardizing the resulting prediction per gene yields z(p, g ), which shifts the base logit according to 
+
+sDE (p, g ) = tanh 
+
+ Lbase (p, g ) + γz (p, g )2
+
+
+
+, (9) where γ controls the increment strength and DE is called when sDE (p, g ) > t DE .18 Cyto.Perturbation 
+
+Fitting and calibration. Because the readouts must interpret responses transferred to unseen perturbations, fitting them on in-sample ridge predictions would underestimate transfer error and distort the scale parameters. We therefore fit all readout transformations on out-of-fold (OOF) development predictions. Specifically, we partition the training perturbations into disjoint groups and predict each held-out group from ridge regressions fitted on the remaining support, rebuilding the vocabulary, IDF weights, and support means μ, ν within each fit (pseudocode in Algorithm 1 and settings in Table C.2, Appendix C). These OOF predictions determine the per-gene error scales τ (g),the joint PCA basis, the neural readout f (trained with gene- and class-balanced binary cross-entropy), and the base increment slope β in γ = λβ (fitted with support-weighted binary cross-entropy). Calibration on pooled OOF development predictions directly reflects our dual evaluation objectives: we select the ridge penalty α and decision thresholds tDE , t DIR for global accuracy (Macro-F1), and calibrate λ ∈ [0 , 1] to balance WG-BAcc and Macro-F1 (raising test DE WG-BAcc by 3.46 points at a 1.04 -point cost in DE Macro-F1; Section 5.3). At test time, the upstream ridge regressions are refitted on all training perturbations Ptr , and scoring an unseen perturbation requires only its knowledge representation ϕ(p).4.4 HELD -O UT CELL LINES AND UNSEEN COMPOUNDS 
+
+Cross-cell-line generalization. In the held-out cell-line setting (protocol details in Appendix C.3), a target cell line c∗ contributes only unperturbed control cells, while C source cell lines provide full training datasets. To relate the target cell line to the sources without perturbation data, we represent each cell line by its batch-averaged unperturbed control profile. Projecting these control profiles into a shared low-dimensional space via singular value decomposition (SVD) fitted on the source controls yields cell-line coordinates bc. The cosine similarity between each source c and the target c∗ in this control space defines normalized transfer weights 
+
+ωc = 1 + cos( bc∗ , b c)
+
+PCc′=1 
+
+ 1 + cos( bc∗ , b c′ ) . (10) For a query perturbation p, each source cell line c independently predicts signed contrasts bdc(p, g ),magnitude contrasts bac(p, g ), and standardized effects bEc(p, g ) from its own training support around its gene means μc(g), ν c(g). We then aggregate the source gene means, predicted contrasts, and standardized-effect predictions across source cell lines in response units using ωc (renormalized over the sources that measure gene g), before applying error scaling and joint PCA to the combined profiles. Because no perturbation responses are observed in c∗, we fit the readout transformations and calibrate thresholds via leave-one-cell-line-out cross-fitting across the sources. Each source cell line serves in turn as a pseudo-target cell line predicted from the remaining sources using Equation (10), with every held-out perturbation excluded from all contributing source regressions so that the readouts learn to interpret cross-cell-line transferred profiles. 
+
+Target-pooled knowledge kernel for unseen compounds. Unlike CRISPRi knockdowns that target a single gene, small-molecule compounds typically act through one or more target proteins and lack per-gene perturbation identifiers (Appendix C.3). For each training compound, we construct its continuous response profile r(p, g ) by averaging log-normalized expression across treated cells and doses and subtracting plate-matched vehicle (DMSO) controls. We then decompose r(p, g ) into support gene means μ(g), ν (g) and compound contrasts d(p, g ), a (p, g ) via Equation (4). To construct a biological knowledge kernel over compounds without a language model or molecular-structure encoder, we bridge each compound p to the gene-level knowledge graphs through its annotated protein targets, taking the union of drug-target proteins recorded in Tahoe-100M (Zhang et al., 2025) and PrimeKG drug–protein relations (Chandak et al., 2023). We pool the database-prefixed knowledge tokens of all target proteins of compound p across GO, Reactome, CORUM, STRING, and BioPlex into a single token set, and apply the same support-computed IDF weighting, within-source L2 normalization, and cross-source normalization as in Section 4.2. Through Equa-tion (5), the inner product k(p, p ′) = ϕ(p)⊤ϕ(p′) defines a compound-level knowledge kernel that measures how strongly two compounds share target pathways, protein complexes, and interaction neighborhoods, while compounds without annotated targets receive kp = 0 and fall back to the train-ing gene means. Kernel ridge regression over this compound kernel transfers signed and magnitude 19 Cyto.Perturbation contrasts from all training compounds to unseen compounds, which are then scored by the analytic DIR readout and the PCA-based DE readout Lbase (p, g ) (omitting the standardized-effect increment when matched standard-error tables are unavailable). 
+
+## 5 EXPERIMENTS 
+
+We evaluate whether RELAY improves both global accuracy and within-gene discrimination across PerturbQA cell lines (Section 5.2), analyze the contributions and trade-offs of its components (Section 5.3), and test whether its gains extend to a held-out cell line and unseen chemical compounds (Sections 5.4–5.5). 5.1 EXPERIMENTAL SETUP 
+
+On PerturbQA, we evaluate unseen genetic perturbations within each of the four cell lines—K562, HepG2, Jurkat, and RPE1—spanning 116,041 DE and 16,208 DIR test queries (Wu et al., 2025) (per-cell-line split statistics in Appendix A). Using the evaluation metrics of Section 3.1, all methods with query-level predictions are scored on identical test rows. Standalone DIR is evaluated on ground-truth DE-positive pairs, whereas joint three-class prediction calls non-DE when sDE ≤ tDE and assigns up or down via sDIR otherwise (Algorithm 1). We quantify uncertainty using 2,000 paired bootstrap replicates (Efron & Tibshirani, 1994) that resample mixed-label genes for within-gene metrics and query perturbations for global metrics (protocols in Appendix D.1). Besides the training-only gene prior —which predicts the positive class when a gene’s positive training fraction satisfies π(g) > 1/2—we compare RELAY against representative baselines from the three diagnosed families (reproduction settings in Table D.1, Appendix D.1), namely AROMA 
+
+(Wang et al., 2026) for mechanistic reasoning, SUMMER (Wu et al., 2025) and CORE-Voting 
+
+(Yuan et al., 2026b) for label retrieval, and GEARS (Roohani et al., 2024), STATE (Adduri et al., 2026), PerturbDiff (Yuan et al., 2026a), and PertOmni (Long et al., 2026)—all trained on the official cell-line splits without cross-dataset pretraining leakage—for continuous prediction. We also evaluate two controlled representation and transfer variants, RELAY with a GenePT kernel (Chen & Zou, 2025) and RELAY with PertOmni kNN , that replace only the perturbation representation or response-transfer operator while keeping RELAY’s readouts fixed. Exact ties ( π(g) = 1 /2) and unanswered baseline queries fall back to the majority label of the pooled cell-line training rate ¯π.For the four continuous baselines, binary decision thresholds are calibrated on held-out training perturbations (a 10% validation split for GEARS, STATE, and PerturbDiff, and pooled four-fold out-of-fold development predictions for PertOmni) to maximize Macro-F1 (further thresholding details in Appendix D.1). Because TxPert (Wenkel et al., 2026) and the graph-neighbor system of Fawkes et al. (2026) rely on proprietary perturbation-derived graphs, neither can be run directly on our public splits. We therefore evaluate public-graph analogues of direct neighbor response averaging (Fawkes et al., 2026) within our controlled operator ablations (Section 5.3). 5.2 MAIN RESULTS 
+
+Across the four PerturbQA cell lines, RELAY outperforms every evaluated baseline on both primary metrics in both DE and DIR (Table 6, with per-cell-line breakdowns and paired bootstrap intervals in Appendix D). All paired improvements are statistically significant, with 95% bootstrap confidence intervals excluding zero. Specifically, RELAY surpasses the gene prior in global Macro-F1 by 1.27 percentage points on DE (0.8941 vs. 0.8814) and 7.49 points on DIR (0.8722 vs. 0.7973), while improving WG-BAcc over the strongest within-gene baseline (PertOmni) by 4.65 points on DE and 4.41 points on DIR (and over the strongest LLM baseline, SUMMER, by 7.48 and 6.53 points). Within-gene discrimination therefore need not come at the expense of global accuracy. Across baseline families, Table 6 directly reflects the failure modes diagnosed in Section 3. Mechanis-tic reasoning (AROMA) comes closest to the gene prior in global DE Macro-F1 among full-coverage baselines ( .8618 ) yet remains near chance within genes ( .5169 WG-BAcc). Conversely, label retrieval (SUMMER) achieves the strongest within-gene discrimination among LLM baselines at a 12 .54 -point cost in DE Macro-F1 ( .7560 ), and even reinforcement-learned multi-round voting (CORE-Voting, 
+
+≈ .8859 DE Macro-F1 and .7025 pgAUROC) remains 7.07 pgAUROC points below RELAY ( .7732 ). Direct continuous expression predictors (GEARS, STATE, and PerturbDiff) fall below the gene prior 20 Cyto.Perturbation in global Macro-F1 on both tasks due to gene-offset and amplitude errors (Section 3.4), although STATE and PerturbDiff recover substantial within-gene ranking on DIR ( .6584 and .6788 pgAUROC). Notably, STATE nearly matches SUMMER in DIR pgAUROC ( .6584 vs. .6637 ) while trailing by 
+
+8.48 points in WG-BAcc ( .6171 vs. .7019 ), confirming on the full benchmark that real-valued scores can raise pgAUROC by breaking ties even when binary decisions are miscalibrated (Section 3.1). Similarity-based response transfer (PertOmni) substantially outperforms all direct neural models and LLM baselines within genes ( .6109 DE and .7231 DIR WG-BAcc) and exceeds the gene prior on DIR Macro-F1 ( .8441 ), confirming the benefit of reusing measured training responses. Yet directly thresholding its predicted response magnitude still leaves DE Macro-F1 7.93 points below the gene prior ( .8021 vs. .8814 ), and RELAY outperforms PertOmni on every metric across both tasks ( +9 .20 
+
+DE and +2 .81 DIR Macro-F1, +4 .65 DE and +4 .41 DIR WG-BAcc, and +12 .52 DE and +5 .91 
+
+DIR pgAUROC points). Table 6: Main comparison on PerturbQA. Means weight cell lines equally, baselines are grouped by paradigm, and bold marks the best value per column. Unanswered LLM queries receive the pooled training-rate fallback, and AROMA gives a usable direction for 69.5% of DIR queries (Appendix D.1). 
+
+> ∗
+
+CORE-Voting (Yuan et al., 2026b) is a label-retrieval method listed with its reported DE values (Table D.1).                                                               
+
+> DE DIR Method Macro-F1 WG-BAcc pgAUROC Macro-F1 WG-BAcc pgAUROC Gene prior .8814 .5000 .5000 .7973 .5000 .5000 AROMA (reasoning) .8618 .5169 .5152 .7265 .6029 .5526 SUMMER (retrieval) .7560 .5827 .5891 .8215 .7019 .6637 GEARS (continuous) .7202 .5119 .5143 .7085 .5109 .5462 STATE (continuous) .6795 .5559 .5452 .7414 .6171 .6584 PerturbDiff (continuous) .7370 .5433 .5336 .7792 .6445 .6788 PertOmni (continuous) .8021 .6109 .6479 .8441 .7231 .8020 CORE-Voting (retrieval) ∗≈.8859 —.7025 ———
+> RELAY (ours) .8941 .6574 .7732 .8722 .7672 .8611
+
+Comparing the two tasks also explains why RELAY’s global gain over the gene prior is much larger on DIR ( +7 .49 Macro-F1 and +26 .72 WG-BAcc points) than on DE ( +1 .27 Macro-F1 and +15 .74 
+
+WG-BAcc points). Whereas DE spans many consistently non-responsive genes that give the gene prior a .8814 floor, DIR is restricted to DE-positive pairs whose regulation flips across pathways and whose per-gene training labels are far sparser ( 68 ,342 vs. 498 ,438 training pairs), allowing dense signed-contrast transfer to improve both global and within-gene accuracy simultaneously. A parallel gradient appears across individual cell lines (Appendix D). Global gains are largest where the gene prior is weakest (K562, +4 .32 DE and +15 .43 DIR Macro-F1, reaching .9375 DIR pgAUROC), while within-gene gains remain substantial even where the prior is highest (RPE1, +14 .82 DE and 
+
++19 .26 DIR WG-BAcc points). On DE, where the gene prior is already strong, RELAY achieves this discrimination by selectively revising only 5.09% of the gene prior’s decisions—correcting 2.730% that the prior gets wrong while overturning 2.357% that it gets right, for a net accuracy gain of 0.373 percentage points. When weighted by the within-gene support weights of WG-BAcc, corrections outweigh overturned decisions by 22.60% to 6.86%, yielding a 15.74-point WG-BAcc gain over chance (ranging from 12.62 to 19.37 points across cell lines, with all 95% bootstrap intervals above zero). At the same time, on the 42,153 high-certainty DE queries whose gene has at least 20 identical training labels, RELAY retains 99.39% accuracy compared with the prior’s 99.57% (versus 88.85% for SUMMER in Section 3.3). 5.3 ABLATION STUDY : S EPARATING EVIDENCE GAINS FROM METHOD DESIGN 
+
+Because RELAY uses dense training responses and auxiliary (F, SE) statistics alongside its knowl-edge kernel and task-specific readouts, a key question is how much of its improvement comes from richer training-side evidence versus RELAY’s representation, transfer operator, and readout design. We disentangle these factors across the four PerturbQA cell lines in three stages, namely expanding 21 Cyto.Perturbation support from sparse labels to dense continuous responses (Table 7a), substituting the perturbation representation and comparing kernel ridge regression against neighbor-averaging operators under matched inputs and readouts (Table 7c,d and Table 8), and building up RELAY’s decomposition, task-specific readouts, and auxiliary (F, SE) statistics under fixed dense responses (Table 7b and Tables 9–10). Table 7: Separating training evidence from method design across RELAY’s pipeline. Means weight cell lines equally. Block (a) evaluates direct scores without a learned readout (Appendix D.3). Block (b) builds up RELAY sequentially on the same dense training responses, comparing RELAY without (F, SE) against the full model. Block (c) substitutes GenePT embeddings for the knowledge representation or PertOmni’s learned kNN-text neighbor average for RELAY’s kernel ridge transfer under the identical readout pipeline. Block (d) compares response-transfer operators, where the first three rows share the exact same knowledge kernel, training responses, (F, SE) , and retrained readouts (same-batch fit of Table 9), whereas the last row averages measured responses of public STRING and GO neighbors directly.                                                                                                                                     
+
+> DE DIR Three-class Configuration Macro-F1 pgBAcc WG-BAcc pgAUROC Macro-F1 WG-BAcc pgAUROC Macro-F1
+> (a) What is transferred (direct scores, no learned readout)
+> Gene prior .8814 .5000 .5000 .5000 .7973 .5000 .5000 —Labels ( Lg).8987 — .5598 .6553 .8510 .6788 .7622 —Contrasts ( Lg).8505 — .5511 .6282 .8508 .6603 .7443 —Binarized responses ( Ptr ).8148 — .6354 .6837 .8454 .7749 .8221 —Binarized, RELAY pen. ( Ptr ).8344 — .6362 .7005 .8585 .7757 .8359 —Contrasts |bd+μ|(Ptr ).8173 — .6323 .6687 .8659 .7669 .8611 —Magnitude ba+ν(Ptr ).8544 — .6389 .7086 ————
+> (b) Component buildup and auxiliary statistics (dense responses Ptr )
+> Direct response readout .8133 .6188 .6341 .6670 .8649 .7709 .8590 .7427
+> +learned DE readout .8990 .5988 .6068 .7370 .8648 .7703 .8590 .8077
+> +centering on gene means .9016 .6083 .6152 .7465 .8722 .7672 .8611 .8148
+> +magnitude ( w/o F, SE ).9045 .6156 .6228 .7672 .8722 .7672 .8611 .8185
+> +std. effect ( Full RELAY ).8941 .6475 .6574 .7732 .8722 .7672 .8611 .8115
+> (c) Perturbation representation and transfer (matched readout pipeline)
+> GenePT in RELAY .8847 — .6106 .7094 .8292 .7047 .7735 .7794 PertOmni kNN in RELAY .8850 — .6278 .7275 .8417 .7241 .8020 .7845
+> (d) Transfer operator (matched dense responses)
+> Kernel ridge reg. (RELAY) .8953 — .6593 .7729 .8722 .7672 .8611 .8131
+> Weighted neighbor avg. .8914 —.6599 .7656 .8637 .7623 .8667 .8043 Equal-weight neighbor avg. .8899 — .6508 .7574 .8477 .7495 .8534 .7952 Public graph-neighbor avg. .8215 — .6264 .6622 .8500 .7500 .8392 .7439
+
+Transferred quantity and support coverage. Block (a) of Table 7 compares transferring discrete labels y or continuous contrasts d = r − μ restricted to each gene’s labeled training perturbations Lg
+
+against transferring binarized or continuous responses across all training perturbations Ptr using direct scores that rank DE by |br| and DIR by br without a learned readout (protocol details in Appendix D.3). Because DIR labels are defined only on DE-positive pairs, a quarter of test genes have at most one or two labeled training perturbations in Lg . Expanding transfer from the sparse labeled subset Lg
+
+to measured responses across all training perturbations Ptr raises WG-BAcc by 8.81 points on DIR and 7.25 points on DE. Across Ptr , transferring binarized responses ( sign( r) for DIR and I[|r| > t ]
+
+for DE) achieves WG-BAcc comparable to continuous contrasts ( +0 .80 DIR and +0 .31 DE points). However, binarization loses 3.91 DIR pgAUROC points and 2.05 DIR Macro-F1 points because 61–76% of training pairs have |r| < 0.05 with weakly determined signs. Dense coverage across all training perturbations therefore drives the within-gene decision gain, while continuous contrast values preserve ranking resolution and global accuracy. Consistent with Proposition 1, transferring the sign-invariant magnitude view ˆa + ν across Ptr further raises DE pgAUROC by 3.99 points over 
+
+| ˆd + μ| (0.7086 vs. 0.6687) and DE Macro-F1 by 3.71 points by preventing opposite-signed pathway neighbors from cancelling. 22 Cyto.Perturbation 
+
+Knowledge representation and transfer operator under matched evidence. Holding the training evidence and readout pipeline fixed isolates the contribution of RELAY’s representation and trans-fer operator. First, replacing the multi-source knowledge representation ϕ(p) with L2-normalized GenePT model-3 text embeddings (Chen & Zou, 2025) increases development-fold contrast MSE at the frozen penalty by 14.6% (signed) and 12.5% (magnitude, Table D.6), lowering test WG-BAcc by 4.68 DE and 6.25 DIR points and three-class Macro-F1 by 3.21 points (Table 7c). Likewise, a second matched control ( PertOmni kNN in RELAY ) keeps RELAY’s centering, PCA context, DE readout, standardized-effect increment, and DIR readout fixed while substituting PertOmni’s learned 
+
+kNN-text neighbor-averaged responses (both signed and magnitude views, out-of-fold on devel-opment perturbations and on test perturbations) for RELAY’s knowledge-kernel ridge regressions (Appendix D.3). Pairing PertOmni with RELAY’s readouts raises its DE Macro-F1 from .8021 to 
+
+.8850 and DE WG-BAcc from .6109 to .6278 , confirming the readout’s role in global calibration; yet full RELAY still significantly outperforms this matched control across every metric (DE: +0 .91 [+0 .59 , +1 .25] Macro-F1, +2 .96 [+2 .26 , +3 .71] WG-BAcc, +4 .57 [+3 .46 , +5 .62] pgAUROC; DIR: +3 .05 [+2 .14 , +4 .01] Macro-F1, +4 .31 [+3 .21 , +5 .36] WG-BAcc, +5 .91 [+4 .02 , +7 .89] 
+
+pgAUROC; three-class Macro-F1 +2 .70 points; 2,000 paired bootstrap replicates). Table 8 explains why the knowledge kernel outperforms text-embedding representations. Across pairs of training perturbations, the knowledge kernel aligns much more strongly with empirical response-contrast correlation (Pearson alignment 0.172 vs. 0.053 for GenePT and 0.078 for GEARS’s GO Jaccard similarity) while maintaining low background similarity ( 0.024 vs. 0.427 for GenePT) and selective effective support ( 37 .9% vs. 97 .5% ). Under each representation’s best grid penalty, sharpening GenePT similarities by their elementwise fourth power suppresses background similarity ( 0.041 )and partially narrows the contrast-error gap ( +6 .4% vs. +10 .4% ). Under Proposition 2 an isotropic background would cost nothing once the penalty is retuned, so the gap that remains at each rep-resentation’s best penalty indicates that the background similarity of GenePT is not isotropic and that the fourth power also reweights the informative part of the kernel. By contrast, merging tokens across knowledge databases ( pooled vocab. ) slightly degrades alignment and error ( +1 .1% ), and leave-one-source-out ablations (Appendix D.3) confirm that all five curated databases contribute complementarily. Second, Block (d) of Table 7 compares transfer operators given the exact same dense training responses. A direct public-graph neighbor average over STRING and GO (Fawkes et al., 2026) already accesses all training responses Ptr but reaches only .8215 DE Macro-F1, .6264 DE WG-BAcc, and .7439 three-class Macro-F1—trailing RELAY without (F, SE) by 8.30 DE Macro-F1 and 7.46 
+
+three-class Macro-F1 points. Even when we equip top-k neighbor averaging with RELAY’s exact knowledge kernel, (F, SE) statistics, and retrained readouts, kernel ridge regression outperforms both equal-weight neighbor averaging ( +0 .54 DE, +2 .45 DIR, and +1 .79 three-class Macro-F1 points, along with +0 .85 DE and +1 .77 DIR WG-BAcc points) and similarity-weighted neighbor averaging ( +0 .39 DE, +0 .85 DIR, and +0 .88 three-class Macro-F1 points, along with +0 .73 DE pgAUROC and +0 .49 DIR WG-BAcc points and comparable DE WG-BAcc at .6593 vs. .6599 ) by de-correlating redundant neighbors through (K + αI n)−1, which keeps the selective signal under background similarity and lets the penalty α control the contrast amplitude (Proposition 2). 
+
+Task-specific readouts and the role of auxiliary (F, SE) statistics. Finally, Block (b) of Table 7 and the matched component ablations in Tables 9–10 isolate the contribution of RELAY’s decom-position and readouts at fixed dense training responses, as well as the exact benefit and cost of the auxiliary statistics (F, SE) . Starting from direct thresholding of transferred responses ( .8133 DE Macro-F1, .6341 DE WG-BAcc), introducing the learned PCA-contextualized DE readout raises global Macro-F1 by 8.57 points (to .8990 ), centering on gene means raises it to .9016 , and adding the magnitude contrast view a(p, g ) yields RELAY without (F, SE) . Using only the expression matrix 
+
+R and knowledge kernel, RELAY without (F, SE) already reaches .9045 DE Macro-F1 ( +2 .31 
+
+points above the gene prior and +4 .27 above AROMA), .6228 DE WG-BAcc ( +1 .19 points above PertOmni, +4 .01 above SUMMER, and +6 .69 above STATE), .7672 DE pgAUROC ( +6 .47 points above CORE-Voting and +11 .93 above PertOmni), and .8185 three-class Macro-F1, while achieving the full model’s exact DIR performance ( .8722 Macro-F1, .7672 WG-BAcc, .8611 pgAUROC, as DIR never uses F or SE ). Thus, RELAY’s joint advantage on both metrics does not depend on 
+
+(F, SE) .Adding the standardized-effect increment in Full RELAY introduces a targeted trade-off on DE. By incorporating per-pair measurement precision, it boosts within-gene DE discrimination by +3 .46 WG-23 Cyto.Perturbation Table 8: Encoding geometry and contrast prediction. Alignment denotes the Pearson correlation, over pairs of training perturbations, between kernel similarity and response-contrast similarity (mean across four cell lines). Background is the mean off-diagonal similarity. Kernel spread is the median effective support of the raw similarity vector kp, (P 
+
+> p′
+
+k)2/ P 
+
+> p′
+
+k2, as a share of the training support rather than the ridge regression weights. Error and ρ are evaluated via anchored ridge regression on the development folds at the best penalty on the grid, where ∆ is relative to the knowledge representation at its best penalty (4.789 ×10 −3). GenePT uses the model-3 text embeddings of the substitution experiment, and the fourth power is applied elementwise.                                           
+
+> Representation Alignment ↑Background Kernel spread (%) Error ∆↓ρ↑
+> Knowledge representation (RELAY) .172 .024 37.9 —.430
+> Knowledge representation (pooled vocab.) .153 .027 37.3 +1 .1% .420 STRING only .141 .032 35.4 +3 .6% .400 GO only .132 .036 47.4 +5 .1% .388 GO Jaccard (GEARS similarity) .078 .137 86.3 +4 .5% .387 GenePT .053 .427 97.5 +10 .4% .324 GenePT, fourth power .102 .041 69.2 +6 .4% .370
+
+BAcc points (to .6574 ), +3 .19 pgBAcc points (to .6475 ), and +0 .60 pgAUROC points (to .7732 ), at a modest cost of 1.04 global DE Macro-F1 points (from .9045 to .8941 , still +1 .27 points above the gene prior). Under matched retraining (Table 9), zeroing the PCA context ( u(p) and va(g)) lowers DE Macro-F1 by 3.74 points and WG-BAcc by 2.96 points, and removing contrasts altogether ( Mean training effect ) collapses within-gene discrimination to chance. On DIR (Table 10), adding the gene mean μ to the transferred contrast bd leaves within-gene rankings unchanged (pgAUROC = .8611 )while raising global Macro-F1 by 10.72 points (from .7650 to .8722 , with WG-BAcc shifting from 
+
+.7929 to .7672 ), because μ anchors weakly transferred queries to each gene’s baseline directional tendency. Normalizing by τ (g) under tanh further sharpens global calibration. Table 9: DE component ablation under matched retraining (cell lines weighted equally). The first column gives the same-batch full model, and the other columns give paired differences from it in percentage points ( Joint simplification removes mean centering, the magnitude view, and the 
+
+(F, SE) increment). Brackets are 95% perturbation-cluster bootstrap intervals (2,000 replicates, seed 17, resampling shared across cell lines).                                
+
+> Metric Full (same batch)
+> −PCA context Joint simplification Mean training effect DE Macro-F1 .8953 −3.74 [−4.11 ,−3.38 ]+0 .19 [−0.11 ,+0 .49 ]−5.89 [−6.40 ,−5.38 ]DE pgAUROC .7729 −5.67 [−6.47 ,−4.34 ]−2.39 [−3.60 ,−1.34 ]−27 .29 [−29 .24 ,−26 .43 ]DE WG-BAcc .6593 −2.96 [−3.65 ,−2.21 ]−3.88 [−4.68 ,−3.21 ]−15 .94 [−17 .16 ,−14 .85 ]
+
+Table 10: DIR readout terms (cell lines weighted equally). μ is constant within a gene, so its within-gene metrics equal 0.5 by construction. Dashes mark metrics not recorded for these variants.                                
+
+> Readout terms Macro-F1 pgBAcc WG-BAcc pgAUROC
+> μonly (gene mean) .7645 .5000 .5000 .5000
+> bdonly (query contrast) .7650 —.7929 .8611
+> bd+μwithout τ.8706 —.7680 .8611
+> tanh(( bd+μ)/τ )(full DIR readout) .8722 .7159 .7672 .8611
+
+5.4 GENERALIZATION TO A HELD -O UT CELL LINE 
+
+To evaluate zero-shot transfer to a cellular context with no observed perturbation responses, we transfer from K562, HepG2, and Jurkat to held-out RPE1, which contributes only unperturbed control cells (Section 4.4). Following AROMA’s three-class evaluation protocol (Wang et al., 2026), we compare RELAY against AROMA and a source gene prior that assigns each gene its majority training label pooled across the three source cell lines (with the pooled source training rate as tiebreaker and 24 Cyto.Perturbation fallback, Table 11). RELAY achieves the highest three-class Macro-F1 ( .7597 vs. .73 for AROMA and 
+
+.6843 for the source gene prior). This gain is driven by substantial improvements on the upregulated (.6243 vs. .57 ) and downregulated ( .6980 vs. .66 ) classes, while maintaining strong within-gene discrimination on both binary tasks ( .5933 DE and .7333 DIR WG-BAcc). Because 1,511 of the 37,942 RPE1 test queries involve perturbation–gene pairs that also appear in at least one source cell line’s DE training label split (Appendix A), we further evaluate on the 36,431 label-non-overlapping queries (Appendix D.2). On this subset, RELAY remains robust ( .8191 DE and .8264 DIR Macro-F1, along with .5807 DE and .6576 DIR WG-BAcc) and continues to outperform an exact-pair source prior in three-class Macro-F1 ( .7176 vs. .6552 ). Table 11: Out-of-distribution transfer to held-out RPE1. Three-class F1 (ND, non-DE) and WG-BAcc of the binary tasks, where AROMA reports only three-class values (Wang et al., 2026, Table 2).                          
+
+> Three-class WG-BAcc Method ND Up Down Macro-F1 DE DIR Source gene prior .9590 .4845 .6094 .6843 .5000 .5000 AROMA (reported) .96 .57 .66 .73 ——
+> RELAY (ours) .9566 .6243 .6980 .7597 .5933 .7333
+
+5.5 GENERALIZATION TO UNSEEN COMPOUNDS 
+
+To evaluate whether RELAY extends beyond genetic knockdowns to small-molecule perturbations, we test on the five Tahoe-100M cell lines of GeneTAK (Wei et al., 2026; Zhang et al., 2025). Following PerturbQA’s 75/25 perturbation-disjoint ratio, we split the 379 normalized drugs shared across all five cell lines into 284 training drugs and 95 held-out test drugs. Across the five cell lines, this split yields 166,202 DE and 85,832 DIR held-out test queries (split counts and protocols in Appendix A). Besides the within-cell-line gene prior, we compare RELAY with the LLM reasoning model VCWorld 
+
+(Wei et al., 2026) (evaluated with Gemma4-26B-A4B-it using retrieved training-drug labels and the released prompt templates) and the continuous predictors STATE and PertOmni (Long et al., 2026), which are retrained from scratch on the 284 training drugs using Morgan fingerprint representations (Table 12, with protocol details and per-cell-line results in Appendix D.1 and Appendix D). Table 12: Unseen compounds on GeneTAK. Means across cell lines, weighted equally, over 95 held-out drugs (results by cell line in Appendix D). Unanswered VCWorld queries receive the pooled training-rate fallback.                                      
+
+> DE DIR Method Macro-F1 WG-BAcc pgAUROC Macro-F1 WG-BAcc pgAUROC Gene prior .9196 .5000 .5000 .7894 .5000 .5000 STATE .8298 .5113 .5254 .6475 .5337 .5561 PertOmni .8671 .5013 .5422 .7790 .5049 .5335 VCWorld .6988 .5282 .5297 .5949 .5179 .5140
+> RELAY (ours) .9179 .5463 .6138 .7828 .5574 .6284
+
+Using the target-pooled knowledge kernel (Section 4.4), RELAY nearly matches the gene prior’s global Macro-F1 on both tasks ( .9179 vs. .9196 on DE and .7828 vs. .7894 on DIR) while substantially outperforming STATE, PertOmni, and VCWorld in global accuracy and achieving the strongest within-gene discrimination across all metrics (whereas PertOmni retains higher global Macro-F1 than STATE and VCWorld, its within-gene balanced accuracy remains near chance at .5013 on DE and .5049 
+
+on DIR). Its within-gene gains over the gene prior have 95% bootstrap confidence intervals entirely above zero on both tasks ( +4 .63 DE and +5 .74 DIR WG-BAcc points, +5 .71 DE [1 .33 , 9.07] and 
+
++6 .37 DIR [2 .74 , 9.66] unweighted pgBAcc points, and +11 .38 DE and +12 .84 DIR pgAUROC points). These within-gene gains are smaller than on CRISPRi knockdowns under two constraints documented in Appendix C.3, although we do not quantify their respective shares. First, compounds without an annotated target protein in Tahoe-100M or PrimeKG have ϕ(p) = 0 , so every query on them receives the training gene means and contributes no within-gene signal. Second, GeneTAK 25 Cyto.Perturbation provides no per-pair effect standard errors (F, SE) , so the standardized-effect increment is switched off ( γ = 0 ). Even under incomplete target coverage and without auxiliary standard-error statistics, transferring target-pooled response contrasts around training gene means consistently improves within-gene discrimination without sacrificing global calibration as competing baselines do. 
+
+## 6 CONCLUSION 
+
+Predicting cellular perturbation effects requires both the global accuracy of a gene prior and the ability to distinguish perturbations acting on the same target gene. None of the evaluated baselines meets both objectives on both tasks. Our diagnosis traces the within-gene signal to measured outcomes, yet discrete benchmark labels cover only a small fraction of measured perturbation–gene pairs, whereas direct continuous predictors misestimate gene offsets or contrast amplitudes and even similarity-based response transfer leaves DE globally miscalibrated without task-specific readouts. RELAY therefore transfers dense measured response contrasts through a multi-source knowledge kernel and anchors its decisions on gene-level tendencies. On average across the four PerturbQA cell lines, RELAY outperforms every evaluated baseline on both global and within-gene metrics, and it maintains a consistent advantage over competing predictors when transferred to a held-out cell line and to unseen chemical compounds. Two limitations point to directions for future work. First, RELAY relates perturbations solely through curated functional annotations and molecular interactions, so unannotated genes or compounds with-out known targets receive no contrast transfer and fall back to the training gene means. Incorporating sequence-based protein representations or chemical-structure kernels could extend contrast transfer to poorly characterized perturbations. Second, although our ablations show that RELAY without (F, SE) 
+
+already surpasses all baselines and that its gains over continuous predictors hold under identical dense training responses, its comparisons with label-only language-model baselines remain system-level (Table A.3). Supplying dense response summaries or effect statistics directly to retrieval-augmented language models would help isolate architectural trade-offs from differences in training supervision. 
+
+## CODE AVAILABILITY 
+
+Inference code, reproduction workflows, and the evaluation suite (including WG-BAcc, paired bootstrap confidence intervals, and continuous profile error decomposition) are available at https: //github.com/Cyto-System/Cyto.Perturbation. Dataset construction, supervision details, fitting proce-dures, and baseline evaluation protocols are documented in Appendix A, Algorithm 1, Table C.2, and Appendix D.1. 26 Cyto.Perturbation 
+
+## REFERENCES 
+
+Britt Adamson, Thomas M. Norman, Marco Jost, et al. A multiplexed single-cell CRISPR screening platform enables systematic dissection of the unfolded protein response. Cell , 167(7):1867– 1882.e21, 2016. doi: 10.1016/j.cell.2016.11.048. Abhinav K. Adduri, Dhruv Gautam, Beatrice Bevilacqua, et al. Predicting cellular responses to perturbation across diverse contexts with State. Cell , 189(19):5914–5931.e20, 2026. doi: 10.1016/j.cell.2026.07.052. Constantin Ahlmann-Eltze, Wolfgang Huber, and Simon Anders. Deep-learning-based gene per-turbation effect prediction does not yet outperform simple linear baselines. Nature Methods , 22: 1657–1661, 2025. doi: 10.1038/s41592-025-02772-6. Suzi A. Aleksander, James Balhoff, Seth Carbon, et al. The Gene Ontology knowledgebase in 2023. 
+
+Genetics , 224(1):iyad031, 2023. doi: 10.1093/genetics/iyad031. The Gene Ontology Consortium. Michael Ashburner, Catherine A. Ball, Judith A. Blake, et al. Gene Ontology: tool for the unification of biology. Nature Genetics , 25(1):25–29, 2000. doi: 10.1038/75556. Kay Henning Brodersen, Cheng Soon Ong, Klaas Enno Stephan, and Joachim M. Buhmann. The bal-anced accuracy and its posterior distribution. In Proceedings of the 20th International Conference on Pattern Recognition , pp. 3121–3124, 2010. doi: 10.1109/ICPR.2010.764. Payal Chandak, Kexin Huang, and Marinka Zitnik. Building a knowledge graph to enable precision medicine. Scientific Data , 10:67, 2023. doi: 10.1038/s41597-023-01960-3. Yiqun T. Chen and James Zou. Simple and effective embedding model for single-cell biol-ogy built from ChatGPT. Nature Biomedical Engineering , 9:483–493, 2025. doi: 10.1038/ s41551-024-01284-6. Atray Dixit, Oren Parnas, Biyu Li, et al. Perturb-seq: dissecting molecular circuits with scalable single-cell RNA profiling of pooled genetic screens. Cell , 167(7):1853–1866.e17, 2016. doi: 10.1016/j.cell.2016.11.038. Bradley Efron and Robert J. Tibshirani. An Introduction to the Bootstrap . Chapman and Hall/CRC, 1994. doi: 10.1201/9780429246593. Tom Fawcett. An introduction to ROC analysis. Pattern Recognition Letters , 27(8):861–874, 2006. doi: 10.1016/j.patrec.2005.10.010. Jake Fawkes, Liam Hodgson, and Jason Hartford. Knowledge graphs and reasoning LLMs for finding simple yet effective transcriptomic perturbation predictors. arXiv preprint arXiv:2606.08816 , 2026. URL https://arxiv.org/abs/2606.08816v1. Gemma Team. Gemma 4 technical report. arXiv preprint arXiv:2607.02770 , 2026. Heonjong Han, Jae-Won Cho, Sangyoung Lee, Ayoung Yun, Hyojin Kim, Dasom Bae, Sunmo Yang, Chan Yeong Kim, et al. TRRUST v2: an expanded reference database of human and mouse transcriptional regulatory interactions. Nucleic Acids Research , 46(D1):D380–D386, 2018. doi: 10.1093/nar/gkx1013. Arthur E. Hoerl and Robert W. Kennard. Ridge regression: biased estimation for nonorthogonal problems. Technometrics , 12(1):55–67, 1970. doi: 10.1080/00401706.1970.10488634. Edward L. Huttlin, Raphael J. Bruckner, Jose Navarrete-Perea, et al. Dual proteome-scale networks reveal cell-specific remodeling of the human interactome. Cell , 184(11):3022–3040.e28, 2021. doi: 10.1016/j.cell.2021.04.011. Kasia Z. Kedzierska, Lorin Crawford, Ava P. Amini, and Alex X. Lu. Zero-shot evaluation reveals limitations of single-cell foundation models. Genome Biology , 26:101, 2025. doi: 10.1186/ s13059-025-03574-x. Nelson F. Liu, Kevin Lin, John Hewitt, Ashwin Paranjape, Michele Bevilacqua, Fabio Petroni, and Percy Liang. Lost in the middle: How language models use long contexts. Transactions of the Association for Computational Linguistics , 12:157–173, 2024. doi: 10.1162/tacl_a_00638. Wenxin Long, Tianyu Liu, Artur Szałata, Fabian J. Theis, Lingzhou Xue, and Hongyu Zhao. Learning perturbation effects through contrastive alignment of multimodal biological embeddings. bioRxiv ,2026. doi: 10.64898/2026.06.23.734145. Romain Lopez, Jeffrey Regier, Michael B. Cole, Michael I. Jordan, and Nir Yosef. Deep generative modeling for single-cell transcriptomics. Nature Methods , 15(12):1053–1058, 2018. doi: 10.1038/ s41592-018-0229-2. 27 Cyto.Perturbation Marija Milacic, Deidre Beavers, Patrick Conley, et al. The Reactome pathway knowledgebase 2024. 
+
+Nucleic Acids Research , 52(D1):D672–D678, 2024. doi: 10.1093/nar/gkad1025. Sophia Müller-Dott, Eirini Tsirvouli, Miguel Vazquez, Ricardo O. Ramirez Flores, Pau Badia-i-Mompel, Robin Fallegger, Dénes Türei, Astrid Lægreid, and Julio Saez-Rodriguez. Expanding the coverage of regulons from high-confidence prior knowledge for accurate estimation of transcription factor activities. Nucleic Acids Research , 51(20):10934–10949, 2023. doi: 10.1093/nar/gkad841. Ajay Nadig. Differential expression summary statistics for Perturb-Seq datasets analyzed in Nadig et al., 2025 (Nature Genetics). Figshare, 2025. URL https://doi.org/10.6084/m9.figshare.29498366.v1. Version 1. Ajay Nadig, Joseph M. Replogle, Angela N. Pogson, Mukundh Murthy, Steven A. McCarroll, Jonathan S. Weissman, Elise B. Robinson, and Luke J. O’Connor. Transcriptome-wide analysis of differential expression in perturbation atlases. Nature Genetics , 57:1228–1237, 2025. doi: 10.1038/s41588-025-02169-3. Lawrence Phillips, Marc Boubnovski Martell, Aditya Misra, Josefa Lia Stoisser, Cesar A. Prada-Medina, Rory Donovan-Maiye, and Kaspar Märtens. SynthPert: Enhancing LLM biological reasoning via synthetic reasoning traces for cellular perturbation prediction. In Machine Learning for Genomics Explorations Workshop at ICLR , 2026. URL https://arxiv.org/abs/2509.25346v2. arXiv:2509.25346v2. Joseph M. Replogle, Reuben A. Saunders, Angela N. Pogson, Jeffrey A. Hussmann, Alexander Lenail, Alina Guna, Lauren Mascibroda, Eric J. Wagner, Karen Adelman, Gila Lithwick-Yanai, Nika Iremadze, Florian Oberstrass, Doron Lipson, Jessica L. Bonnar, Marco Jost, Thomas M. Norman, and Jonathan S. Weissman. Mapping information-rich genotype-phenotype landscapes with genome-scale Perturb-seq. Cell , 185(14):2559–2575.e28, 2022. doi: 10.1016/j.cell.2022.05.013. Yusuf Roohani, Kexin Huang, and Jure Leskovec. Predicting transcriptional outcomes of novel multigene perturbations with GEARS. Nature Biotechnology , 42:927–935, 2024. doi: 10.1038/ s41587-023-01905-6. Published online 17 August 2023. Craig Saunders, Alexander Gammerman, and Volodya Vovk. Ridge regression learning algorithm in dual variables. In Proceedings of the Fifteenth International Conference on Machine Learning , pp. 515–521, 1998. Freda Shi, Xinyun Chen, Kanishka Misra, Nathan Scales, David Dohan, Ed H. Chi, Nathanael Schäarli, and Denny Zhou. Large language models can be easily distracted by irrelevant context. In 
+
+Proceedings of the 40th International Conference on Machine Learning , pp. 31210–31227, 2023. Karen Spärck Jones. A statistical interpretation of term specificity and its application in retrieval. 
+
+Journal of Documentation , 28(1):11–21, 1972. doi: 10.1108/eb026526. Damian Szklarczyk, Rebecca Kirsch, Mikaela Koutrouli, et al. The STRING database in 2023: protein–protein association networks and functional enrichment analyses for any sequenced genome of interest. Nucleic Acids Research , 51(D1):D638–D646, 2023. doi: 10.1093/nar/gkac1000. Damian Szklarczyk, Katerina Nastou, Mikaela Koutrouli, Rebecca Kirsch, Farrokh Mehryary, Radja Hachilif, Dewei Hu, Matteo E. Peluso, Qingyao Huang, Tao Fang, Nadezhda T. Doncheva, Sampo Pyysalo, Peer Bork, Lars J. Jensen, and Christian von Mering. The STRING database in 2025: protein networks with directionality of regulation. Nucleic Acids Research , 53(D1):D730–D737, 2025. doi: 10.1093/nar/gkae1113. Sven Thiele, Luca Cerone, Julio Saez-Rodriguez, Anne Siegel, Carito Guziołowski, and Steffen Klamt. Extended notions of sign consistency to relate experimental data to signaling and regulatory network topologies. BMC Bioinformatics , 16:345, 2015. doi: 10.1186/s12859-015-0733-7. George Tsitsiridis, Ralph Steinkamp, Madalina Giurgiu, et al. CORUM: the comprehensive resource of mammalian protein complexes–2022. Nucleic Acids Research , 51(D1):D539–D545, 2023. doi: 10.1093/nar/gkac1015. Dénes Türei, Jonathan Schaul, Nicolás Palacio-Escat, Balázs Bohár, Yunfan Bai, Francesco Ceccarelli, et al. OmniPath: integrated knowledgebase for multi-omics analysis. Nucleic Acids Research , 54 (D1):D652–D660, 2026. doi: 10.1093/nar/gkaf1126. Zhenyu Wang, Geyan Ye, Wei Liu, and Man Tat Alexander Ng. AROMA: Augmented reasoning over a multimodal architecture for virtual cell genetic perturbation modeling. In Findings of the Association for Computational Linguistics: ACL 2026 , 2026. URL https://arxiv.org/abs/2604. 20263v1. 28 Cyto.Perturbation Zhijian Wei, Runze Ma, Zichen Wang, Zhongmin Li, Shuotong Song, and Shuangjia Zheng. VCWorld: A biological world model for virtual cell simulation. In International Conference on Learning Representations , 2026. URL https://arxiv.org/abs/2512.00306v2. Frederik Wenkel, Wilson Tu, Cassandra Masschelein, et al. TxPert: using multiple knowledge graphs for prediction of transcriptomic perturbation effects. Nature Biotechnology , 2026. doi: 10.1038/s41587-026-03113-4. Daniel R. Wong, Abby S. Hill, and Rob Moccia. Simple controls exceed best deep learning algorithms and reveal foundation model effectiveness for predicting genetic perturbations. Bioinformatics , 41 (6):btaf317, 2025. doi: 10.1093/bioinformatics/btaf317. Menghua Wu, Russell Littman, Jacob Levine, Lin Qiu, Tommaso Biancalani, David Richmond, and Jan-Christian Hütter. Contextualizing biological perturbation experiments through language. In 
+
+International Conference on Learning Representations , 2025. URL https://arxiv.org/abs/2502. 21290v1. Xinyu Yuan, Xixian Liu, Ya Shi Zhang, Zuobai Zhang, Hongyu Guo, and Jian Tang. PerturbDiff: Functional diffusion for single-cell perturbation modeling. In International Conference on Machine Learning , 2026a. URL https://arxiv.org/abs/2602.19685. Xinyu Yuan, Xixian Liu, Jianan Zhao, Yashi Zhang, Hongyu Guo, and Jian Tang. Plausibility is not prediction: Contrastive evidence for LLM-based cellular perturbation reasoning. arXiv preprint arXiv:2606.01042 , 2026b. URL https://arxiv.org/abs/2606.01042v1. Version 1. Jesse Zhang, Airol A. Ubas, Richard de Borja, et al. Tahoe-100M: A giga-scale single-cell perturbation atlas for context-dependent gene function and cellular modeling. bioRxiv , 2025. doi: 10.1101/ 2025.02.20.639398. 29 Cyto.Perturbation 
+
+## A BENCHMARK DATASETS AND SUPERVISION 
+
+This appendix details the dataset construction, split statistics, and supervision sources for Section 2, covering PerturbQA processing, label criteria, and cross-cell-line overlap (Table A.1), GeneTAK compound curation and split counts (Table A.2), and the experimental and external information used by each evaluated method (Table A.3). 
+
+PerturbQA data and labels. PerturbQA draws its single-cell measurements from the genome-wide K562 and RPE1 Perturb-seq datasets of Replogle et al. (2022) and the HepG2 and Jurkat CRISPRi datasets of Nadig et al. (2025). Raw counts are normalized to 10,000 counts per cell ( CP10K ) and 
+
+log(1 + x)-transformed before averaging within each perturbation and control batch. Each response 
+
+r(p, g ) is computed by subtracting the batch-matched non-targeting control mean, weighted by the perturbation’s cell fractions across batches, with magnitudes |r(p, g )| taken after batch aggregation. Auxiliary effect estimates F (p, g ) and standard errors SE( p, g ) are taken from the version-1 summary tables of Nadig (2025) (GenomeWide for K562 and Essential for HepG2, Jurkat, and RPE1). To construct binary DE and DIR benchmark labels, PerturbQA tests normalized expression against non-targeting controls (Wu et al., 2025, App. A.2). In K562, positive DE pairs must meet the significance criterion in both the genome-wide and essential-gene screens, while non-DE pairs are sampled from pairs called significant in neither. In HepG2, Jurkat, and RPE1, positive pairs use padj < 0.01 and negative pairs are sampled from padj > 0.1. For each selected perturbation, the benchmark retains up to 20 top-ranked DE genes and samples 100 non-DE genes (Table A.1). Mixed-label genes are target genes whose test queries contain both positive and negative labels. Table A.1: PerturbQA split sizes by cell line. Entries report train / test counts, and mixed-label entries count test queries / target genes (Section 3.1).                                        
+
+> Perturbations Response DE pairs DE mixed DIR pairs DIR mixed Cell line train / test genes train / test queries / genes train / test queries / genes K562 1,564 / 267 8,248 134,467 / 23,212 5,641 / 665 16,861 / 3,119 1,558 / 150 HepG2 1,086 / 278 9,624 101,140 / 25,749 5,163 / 707 14,257 / 3,603 1,712 / 166 Jurkat 1,227 / 313 8,882 113,684 / 29,138 6,321 / 750 15,937 / 4,121 2,599 / 181 RPE1 1,596 / 406 8,749 149,147 / 37,942 8,611 / 684 21,287 / 5,365 2,845 / 193 Total 498,438 / 116,041 25,736 / 2,806 68,342 / 16,208 8,714 / 690
+
+Cross-cell-line test-pair exposure. Although PerturbQA holds out perturbations independently within each cell line, 82%–96% of each cell line’s test perturbations appear in the training split of at least one other cell line. Consequently, 4,717 of 116,041 DE test queries (4.06%) and 3,098 of 16,208 DIR test queries (19.11%) also appear in another cell line’s training split as the exact same perturbation–gene pair. On this overlapping subset, simply copying the majority label of the matching pair from other cell lines reaches an accuracy / Macro-F1 of 0.949 / 0.942 on DE and 0.983 / 0.982 on DIR. A single model trained jointly across all four cell lines (Wang et al., 2026) can therefore score well on these overlapping pairs without capturing cell-line-specific regulation. To control for this exposure in our held-out RPE1 evaluation, we report performance both on all queries and on the non-overlapping subset (Appendix D.2). 
+
+GeneTAK compound data and split. GeneTAK was curated by VCWorld from the Tahoe-100M single-cell chemical perturbation atlas (Wei et al., 2026; Zhang et al., 2025) across five cancer cell lines, namely C32, HepG2/C3A, HOP62, Hs 766T, and PANC-1. We use the released DE and DIR label tables and the 2,000 highly variable target genes. In GeneTAK, DE is called via a Wilcoxon rank-sum test against vehicle controls ( FDR ≤ 0.05 and | log FC | ≥ 0.25 ), DIR records the sign of DE-positive pairs, and all released doses of a compound are pooled into a single perturbation. After normalizing compound names, 379 compounds appear in the label tables of all five cell lines across both tasks. Following PerturbQA’s 75/25 perturbation-disjoint split ratio, we permute the sorted compound identifiers with seed 17 to assign 284 compounds to training and 95 to the held-out test set shared across all five cell lines (Table A.2). 30 Cyto.Perturbation Table A.2: GeneTAK query populations under the shared 284/95 compound split. Mixed-label genes exhibit both classes among a cell line’s held-out queries and define the within-gene evaluation set.                                            
+
+> DE pairs DIR pairs Cell line Train Held-out Mixed genes Train Held-out Mixed genes C32 102,446 36,680 850 54,487 20,627 478 HepG2/C3A 86,005 29,954 608 37,682 13,813 379 HOP62 107,824 38,122 915 59,711 22,178 507 Hs 766T 87,272 30,815 706 38,872 14,724 473 PANC-1 86,025 30,631 934 37,882 14,490 439 Total 469,572 166,202 4,013 228,634 85,832 2,276
+
+Supervision comparison across methods. Because the evaluated baseline families originate from distinct modeling paradigms, they consume different subsets of experimental and external information (Table A.3). Label-only baselines (the gene prior, SUMMER, and AROMA) operate without continuous expression matrices at inference, whereas continuous predictors (GEARS, STATE, PerturbDiff, and PertOmni) fit single-cell expression profiles or continuous responses and use discrete validation or development labels only to calibrate binary decision thresholds. RELAY combines both sources of supervision within each cell line. Its upstream ridge regressions transfer dense training response profiles across curated biological relations without any language model, while its downstream readouts and decision thresholds are calibrated on the discrete training labels. 31 Cyto.Perturbation Table A.3: Supervision and external information used by the evaluated methods. Entries describe our evaluated instances. 
+
+Method Continuous experimental data Discrete experimental outcomes External knowledge / pretrained information Gene prior None Training labels from the same cell line, pooled by gene and task None GEARS Perturbed and control cells from the same cell line’s official training split; a held-out 10% of training perturbations supplies validation Validation labels calibrate binary thresholds GO-derived perturbation graph and expression-derived coexpression graph; no generative LLM in GEARS (Roohani et al., 2024; Wu et al., 2025) STATE Training expression and non-targeting controls from the same cell line; a held-out 10% of training perturbations supplies validation. GeneTAK: training-drug expression and vehicle controls Validation or development-drug labels calibrate binary thresholds PerturbQA: cell embeddings from the pretrained SE-600M model and GenePT text embeddings from a pretrained language model. GeneTAK: Morgan fingerprints; retrained from scratch PerturbDiff Perturbed and control single cells from the same cell line’s official training split; a held-out 10% of training perturbations supplies validation Validation labels calibrate binary thresholds GenePT model-3 text embeddings for perturbations; functional diffusion model trained from scratch per cell line (Yuan et al., 2026a) PertOmni Training perturbation response profiles from the same cell line (PerturbQA and GeneTAK) Development labels calibrate binary thresholds PerturbQA: GenePT model-3 gene embeddings and MSigDB GO:BP pathway descriptions encoded with Qwen3-Embedding-4B. GeneTAK: drug fingerprints and LLM cell-line descriptions (Long et al., 2026) SUMMER None Retrieved PerturbQA training outcomes from the same cell line and task Biological descriptions and KG retrieval; Gemma4-26B-A4B-it produces three sampled answers AROMA None None at inference; the authors’ released checkpoint was trained on outcome-conditioned PerturbReason synthetic explanations Text, graphs, protein-sequence features, and a pretrained generative LLM; published teacher is DeepSeek-R1 (Wang et al., 2026) RELAY Perturbed and control profiles from the same cell line’s official training split; effect estimates and standard errors of training perturbations (PerturbQA only). GeneTAK: training-drug profiles and vehicle controls DE/DIR training labels from the same cell line for readouts and development calibration GO, Reactome, CORUM, STRING, and BioPlex from the PerturbQA knowledge graph that SUMMER also uses; no LLM or pretrained text embedding. GeneTAK compound targets come from the Tahoe-100M release and PrimeKG 
+
+## B DIAGNOSTIC PROTOCOLS 
+
+This appendix details the experimental protocols supporting the diagnostic studies in Section 3, covering knowledge-graph coverage and sign propagation for mechanistic reasoning (Appendix B.1), prompt-intervention decoding settings for label retrieval (Appendix B.2), and continuous profile evaluation and variance decomposition (Appendix B.3). B.1 KNOWLEDGE GRAPH COVERAGE AND SIGN -P ROPAGATION PROTOCOL 
+
+Table B.1 lists the curated biological databases and release versions used in the coverage and sign-propagation analyses of Section 3.2. All gene identifiers are mapped to approved HGNC symbols, with queries involving unmapped genes retained in all coverage denominators. Within OmniPath signaling and CollecTRI—which are analyzed as distinct layers—an interaction record is treated 32 Cyto.Perturbation as signed only when exactly one of its consensus stimulation or inhibition flags is set. Records with protein-complex endpoints are excluded because they do not define pairwise gene-to-gene directionality. Table B.1: Knowledge resources in the coverage analysis. Context resources describe shared function or complex membership, whereas signed resources specify the direction of a regulatory effect. The analysis uses GO (Ashburner et al., 2000; Aleksander et al., 2023), CORUM (Tsitsiridis et al., 2023), STRING (Szklarczyk et al., 2025), TRRUST (Han et al., 2018), OmniPath (Türei et al., 2026), and CollecTRI (Müller-Dott et al., 2023).                         
+
+> Resource Role Relations used Version GO Context Biological-process annotations 2026-05-21, ontology 2026-07-26 CORUM Context Protein-complex membership 5.3 STRING Signed Regulatory links and expression events 12.5 TRRUST Signed TF–target relations with a known sign v2 OmniPath signaling Signed Curated causal signaling, acting on protein activity Queried 2026-09-14 CollecTRI Signed TF–target records, acting on expression Queried 2026-09-14 HGNC Identifiers Approved gene symbols 2026-09-07
+
+To evaluate directional coverage across the combined signed graph (Table 1), we pool STRING (retaining edges with confidence at least 0.4), TRRUST, OmniPath signaling, and CollecTRI for both local endpoint presence and simple directed paths of at most three edges from the perturbed gene 
+
+p to the target gene g (excluding p and g as intermediate nodes). Under the expression-regulatory criterion, the terminal edge incident to g must be a STRING expression event, a signed TRRUST relation, or a CollecTRI transcriptional interaction. In the sign-propagation analysis (Table 2), we further require the terminal edge to carry an explicit transcriptional sign from TRRUST or CollecTRI, which narrows the covered subset from 2,604 to 1,955 DIR queries. Along each simple path P, the propagated response sign is computed as 
+
+− Q 
+
+> e∈P
+
+ςe, where ςe ∈ {− 1, +1 } denotes the sign of edge e and the leading minus sign reflects reduced activity of the perturbed target under CRISPRi knockdown. The consistency rule predicts a direction only when all simple paths of length at most three between p and g yield the same terminal sign. The majority rule assigns one vote to each distinct node sequence (excluding node sequences whose parallel edge records allow both terminal signs), predicts the direction with more votes, and falls back to the training-set majority DIR label in the event of a tie. B.2 SUMMER P ROMPT -I NTERVENTION DECODING SETTINGS 
+
+All reference-deletion and identity–outcome exchange interventions in Section 3.3 run SUMMER’s public pipeline with Gemma4-26B-A4B-it (Gemma Team, 2026). On DIR reference deletion, the 
+
+Full reference baseline reuses the main-comparison run and each deletion condition repeats the identical sampling configuration, namely three sampled answers with native thinking enabled (2,048-token thinking budget), temperature 1.0, top-p 0.95, top-k 64, and an 8,192-token output limit. The Jurkat DIR identity–outcome exchange experiment instead uses single-sample decoding without native thinking at temperature 1.0, top-p 0.95, top-k 64, and an 8,192-token limit, regenerating contemporaneous predictions across all four conditions on the 1,332 swappable queries while holding the remaining 2,789 queries fixed (yielding an unchanged baseline WG-BAcc of 0.6703 vs. 0.7114 for the three-sample main-comparison run in Table D.3). On DE, whereas the main comparison in Table 6 aggregates three sampled answers, the prompt-intervention runs sample a single answer without thinking at temperature 0.6, top-p 0.95, top-k 20, and a 4,096-token limit, which accounts for the difference in the Full reference DE scores between Table 3 and Table 6 (WG-BAcc 0.5849 vs. 0.5827 and Macro-F1 0.7895 vs. 0.7560). Every intervention retains the structured reasoning questions in the prompt and is evaluated against its matched Full reference run. 33 Cyto.Perturbation B.3 CONTINUOUS PROFILE DIAGNOSTIC PROTOCOL 
+
+The continuous profile diagnostics in Section 3.4 evaluate model predictions across all 1,264 Per-turbQA test perturbations over the target genes shared by RELAY’s response matrix and STATE’s decoder (8,198–9,622 genes per cell line). Confidence intervals are computed from 2,000 perturbation-cluster bootstrap replicates (seed 17), weighting the four cell lines equally. In the variance decompo-sition of Table 5 (Equation (3)), predictors whose contrasts vanish identically (the zero-response and training-gene-mean baselines) have undefined correlation ρ, reported as a dash. Setting η = ρ = 0 
+
+when evaluating Equation (3) assigns the full contrast variance σ2 
+
+> δ
+
+to unexplained contrast error and zero to amplitude error. Under the gene-mean restoration intervention ( μ + bδ), we apply separate diagnostic thresholding rules rather than the development Macro-F1 calibration of Table 6: DE thresh-olds |br| at the quantile matching each cell line’s training DE prevalence, whereas DIR thresholds the signed score directly at br > 0 (accounting for the slight baseline differences from Table 6). Under these diagnostic rules, restoring μ leaves within-gene decision accuracy essentially unchanged, as DE WG-BAcc shifts from 0.553 to 0.552 for STATE and from 0.510 to 0.509 for GEARS, while DIR WG-BAcc shifts from 0.609 to 0.594 for STATE and from 0.510 to 0.517 for GEARS; for PerturbDiff, validation-centered gene-mean restoration lowers MSE from 6.322 to 6.219 × 10 −3, and sweeping its classifier-free guidance scale from 0.0 to 1.5 on validation perturbations monotonically enlarges η and worsens MSE in every cell line. 
+
+## C NOTATION AND RELAY I MPLEMENTATION 
+
+This appendix summarizes the mathematical notation used throughout the paper (Appendix C.1), the nested cross-fitting algorithm and hyperparameters for RELAY (Appendix C.2), the implementation details for cross-cell-line and chemical-compound transfer (Appendix C.3), and the formal proofs of Propositions 1 and 2 (Appendix C.4). C.1 NOTATION 
+
+Table C.1 collects the main symbols used for problem definitions, evaluation metrics, RELAY modules, and continuous profile diagnostics. Hats denote estimated or predicted quantities, and all quantities are defined within a single cell line unless explicitly indexed by c.C.2 NESTED CROSS -F ITTING , C ALIBRATION , AND HYPERPARAMETERS 
+
+Algorithm 1 summarizes RELAY’s training, calibration, and inference pipeline, which runs indepen-dently within each cell line. To prevent optimistic in-sample residuals from distorting downstream readout scales, training perturbations Ptr are partitioned into four disjoint groups (with proportions 
+
+0.4/0.3/0.2/0.1 on PerturbQA, Table C.2). In the outer selection loop, the first three groups serve in turn as held-out query folds while the remaining two groups form the support set S. Within S,inner out-of-fold (OOF) ridge predictions fit the error scales τ (g), PCA bases, feature normalizers, and neural readout f , which then score the outer fold. Pooling outer-fold predictions across the first three groups selects the ridge penalty α, fits the standardized-effect increment slope β, and calibrates the increment strength λ and decision thresholds (tDE , t DIR ), while the fourth group serves as an untouched development holdout. Finally, the readout is refitted on four-fold OOF predictions spanning all training perturbations, and the upstream ridge regressions are refitted on the full training set Ptr with every support-dependent vocabulary, IDF weight vector, and gene mean recomputed strictly on its corresponding support. To train the neural readout f , we minimize a gene- and class-balanced binary cross-entropy loss. The standardized-effect increment coefficient β is fitted by support-weighted binary cross-entropy over mixed-label training genes, assigning zero weight to single-class genes and excluding pairs without finite effect statistics (Table C.2). 34 Cyto.Perturbation Table C.1: Notation for tasks, evaluation, RELAY, and diagnostics. 
+
+Symbol Meaning 
+
+p, g, c, T Perturbation, target gene, cell line, and task T ∈ { DE , DIR }Ptr , Pte , S Training, test, and current support perturbations; n = |S| G, QT
+
+> tr
+
+, QT 
+
+> te
+
+Target genes and labeled training/test query sets for task T
+
+Gmix , n + 
+
+> g
+
+, n − 
+
+> g
+
+, w g Mixed-label test genes, class counts, and the gene weight in WG-BAcc 
+
+π(g), ¯π Gene-specific and pooled training positive-label rates 
+
+r, R Signed response and its support matrix R ∈ Rn×|G| 
+
+μ, ν Per-gene support means of r and |r|
+
+d, a, D, A Sample-centered signed/magnitude contrasts and their matrices ( dg in Proposition 2 denotes the population-centered support contrast) 
+
+N (p), m, q, W eff Related support perturbations, their count, sign-factor parameter, and effective neighborhood weight (Proposition 1) 
+
+ϕ(p), X, V Knowledge representation, support design matrix X ∈ Rn×V , and vocabulary size 
+
+k, K, k p Scalar kernel, support Gram matrix, and query kernel column 
+
+α, α ∗, B, W B , w (p) Ridge penalty, pooled noise-to-signal ratio (Proposition 2), target B ∈ { D, A }, primal coefficients, and query transfer coefficients (distinct from wg )
+
+u, v a Response coordinates and magnitude gene loadings 
+
+h(p, g ), f, L base DE feature vector (distinct from active-source count h(p)), neural readout, and its base logit 
+
+τ (g), s T , t T Signed-error scale, task score, and decision threshold for the cell line 
+
+F, SE , E, z Training effect, standard error, standardized-effect target, and its normalized prediction 
+
+β, λ, γ Fitted increment coefficient, selected strength, and product γ = λβ m(g), δ Test-centered gene mean (distinct from m) and response contrast in Section 3.4 (diagnostic only, unlike support-based μ, d ); in Remark 1 and Proposition 2, δ(p, g )
+
+denotes the population-centered query contrast 
+
+ρ, η, σ δ Pooled contrast correlation, predicted/observed amplitude ratio, and observed contrast standard deviation 
+
+Algorithm 1 RELAY fitting and prediction. Require: Training responses and DE/DIR labels; training effects (F, SE) ; knowledge records; four perturbation groups; query pairs 
+
+Ensure: DE/DIR scores and three-class decisions 
+
+1: for all candidate penalties α and outer query groups among the first three groups do 
+
+2: Set the support to the other two development groups. 
+
+3: Inner-cross-fit regressions for D, A, E on this support. 
+
+4: Fit error scales, PCA, input transforms, and the neural base using support OOF predictions. 
+
+5: Refit support regressions and score the outer queries with support-fitted transforms. 
+
+6: end for 
+
+7: Pool outer predictions; select α, fit β, and calibrate λ, t DE , t DIR .
+
+8: Evaluate the fixed configuration on the fourth group, without retuning. 
+
+9: Fit the final readout using four-fold OOF predictions on all training perturbations. 
+
+10: Refit upstream regressions on all training perturbations; keep the calibrated auxiliary normaliza-tion, γ, and thresholds fixed. 
+
+11: for all query pairs (p, g ) do 
+
+12: Predict contrasts and z; construct DE features and obtain Lbase .
+
+13: Compute DE and analytic DIR scores by Equations (9) and (7). 
+
+14: Return non-DE if sDE ≤ tDE ; otherwise up if sDIR > t DIR , and down otherwise. 
+
+15: end for 
+
+C.3 TRANSFER ACROSS CELL LINES AND COMPOUND SETTINGS 
+
+Held-out RPE1 implementation. In the cross-cell-line transfer setting (Section 4.4), RPE1 con-tributes only unperturbed control cells. A 32-dimensional SVD fitted on batch-averaged source 35 Cyto.Perturbation Table C.2: Key settings for RELAY on PerturbQA. Selection and calibration are performed on development predictions only.                            
+
+> Component Setting Ridge No intercept; selected α= 1 (K562, HepG2, Jurkat), 0.1(RPE1) PCA and features 32 joint components; 66D task features Neural base 66 →64 →32 ReLU MLP; linear logit head Optimizer AdamW; learning rate 10 −3; weight decay 10 −4
+> Training Batch 8,192; 40 epochs; seeds 17, 23, 31; average seed scores Perturbation groups Proportions 0.4/0.3/0.2/0.1; shuffle seed 17 Increment strength λ∈[0 ,1] calibrated on development OOF predictions to balance WG-BAcc and Macro-F1 Model selection αand task thresholds selected by development Macro-F1
+
+controls produces the cell-line control coordinates bc used to compute the similarity weights ωc in Equation (10), which smoothly down-weight dissimilar source controls. Across the three source cell lines (K562, HepG2, and Jurkat), the union of measured target genes covers 11,296 genes, yielding 93.41% coverage of RPE1 test queries for both PCA response coordinates and standardized-effect predictions. Target genes absent from all three source cell lines receive zero predicted contrast, gene mean, and DIR readout score so that every test query is evaluated. During leave-one-cell-line-out readout fitting, perturbation folds follow Appendix C.2 and exclude each held-out perturbation from all contributing source regressions. Source ridge penalties are fixed at α = 1 , while the increment strength λ and decision thresholds (tDE , t DIR ) are calibrated on pooled pseudo-target development OOF predictions following Table C.2, before refitting all source regressions on their full training sets for RPE1 inference. 
+
+Compound settings on GeneTAK. Under the 284/95 training/held-out compound split on Gene-TAK (Appendix A), a subset of training and held-out drugs have no annotated target protein in either Tahoe-100M or PrimeKG. For these unannotated compounds, ϕ(p) = 0 yields zero kernel similarity and zero predicted contrast, so predictions revert smoothly to the training gene means μ(g) and ν(g).Because GeneTAK does not provide external per-pair effect standard errors (F, SE) , RELAY uses the 66-dimensional neural DE readout Lbase (p, g ) without the standardized-effect increment ( γ = 0 )together with the analytic DIR readout at ridge penalty α = 1 . Decision thresholds (tDE , t DIR )
+
+are calibrated to maximize Macro-F1 on pooled OOF predictions over the 213 compounds in the first three development groups, holding out the 71 compounds of the fourth group for development evaluation. C.4 THEORETICAL ANALYSIS AND PROOFS 
+
+This section provides the minimax variance derivation for the WG-BAcc weights in Equation (2) alongside complete step-by-step proofs for Proposition 1, Remark 1, Proposition 2, and Remark 2. MINIMAX OPTIMALITY OF WG-BA CC WEIGHTS (S ECTION 3.1) For each mixed-label gene g ∈ G mix with n+ 
+
+> g
+
+positive and n− 
+
+> g
+
+negative test queries, let ˆp+ 
+
+> g
+
+and ˆp−
+
+> g
+
+denote empirical sensitivity and specificity, so \BAcc g = 12 (ˆ p+ 
+
+> g
+
++ ˆ p− 
+
+> g
+
+). Under Bernoulli outcomes that are independent within and across the two classes, 
+
+Var  \BAcc g
+
+ = 14
+
+ p+ 
+
+> g
+
+(1 − p+ 
+
+> g
+
+)
+
+n+
+
+> g
+
++ p− 
+
+> g
+
+(1 − p− 
+
+> g
+
+)
+
+n−
+
+> g
+
+
+
+≤ 116 
+
+ 1
+
+n+
+
+> g
+
++ 1
+
+n−
+
+> g
+
+
+
+≜ ¯vg ,
+
+with equality in the worst case p+ 
+
+> g
+
+= p− 
+
+> g
+
+= 1 /2. For any normalized linear estimator \BAcc( ϖ) = 
+
+P 
+
+> g∈G mix
+
+ϖg \BAcc g (ϖg ≥ 0, P 
+
+> g∈G mix
+
+ϖg = 1 ) under working independence (zero pairwise covariance) across genes, 
+
+sup   
+
+> {(p+
+> g,p −
+> g)}
+
+Var  \BAcc( ϖ) = X
+
+> g∈G mix
+
+ϖ2 
+
+> g
+
+¯vg .
+
+36 Cyto.Perturbation Minimizing this worst-case variance subject to P 
+
+> g∈G mix
+
+ϖg = 1 via Lagrange multipliers gives 
+
+ϖ∗ 
+
+> g
+
+∝ ¯v−1 
+
+> g
+
+= 16 n+ 
+
+> g
+
+n−
+
+> g
+
+n+ 
+
+> g
+
++ n−
+
+> g
+
+= 16 wg ,
+
+recovering the support weights wg of Equation (2). PROOF OF PROPOSITION 1 AND REMARK 1
+
+Proof. Step 1 (Reduction to zero-sum centered weights). Write ¯r = n−1 P 
+
+> p′∈S
+
+r(p′, g ) and define the centered weights cp′ = wp′ − ¯w, which satisfy 
+
+X
+
+> p′∈S
+
+cp′ = 0 , X 
+
+> p′∈N (p)
+
+cp′ = Weff (p), X  
+
+> p′/∈N (p)
+
+cp′ = −Weff (p).
+
+Because d(p′, g ) = r(p′, g ) − ¯r and a(p′, g ) = |r(p′, g )| − n−1 P 
+
+> p′′ ∈S
+
+|r(p′′ , g )|, the empirical support means cancel against P 
+
+> p′∈S
+
+wp′ · n−1 = ¯ w, leaving 
+
+ˆd(p, g ) = X
+
+> p′∈S
+
+cp′ r(p′, g ), ˆa(p, g ) = X
+
+> p′∈S
+
+cp′ |r(p′, g )|. (11) 
+
+Step 2 (Part 1: Expectation and variance of signed transfer). Conditionally on ζp, E[sp′ ] = 2 q − 1
+
+and E[ξp′ ] = E[εp′ ] = 0 give 
+
+Er(p′, g ) | ζp
+
+ =
+
+μ0(g) + (2 q − 1) ζpθp,g , p′ ∈ N (p),μ0(g), p′ ∈ S \ N (p).
+
+Because P 
+
+> p′∈S
+
+cp′ = 0 , the gene baseline μ0(g) cancels and 
+
+E ˆd(p, g ) | ζp
+
+ = (2 q − 1) ζpθp,g 
+
+X 
+
+> p′∈N (p)
+
+cp′ = (2 q − 1) Weff (p) ζp θp,g . (12) For the conditional variance, s2 
+
+> p′
+
+= 1 implies Var( xp′ | ζp) = E[θ2 
+
+> p′,g
+
+] − (2 q − 1) 2θ2 
+
+> p,g
+
+= 4 q(1 −
+
+q)θ2 
+
+> p,g
+
++ σ2 
+
+> ξ
+
+on N (p) and 0 outside N (p). Mutual independence across p′ ∈ S yields 
+
+Var   ˆd(p, g ) | ζp
+
+ =  4q(1 − q)θ2 
+
+> p,g
+
++ σ2
+
+> ξ
+
+ X 
+
+> p′∈N (p)
+
+c2 
+
+> p′
+
++ X
+
+> p′∈S
+
+σ2 
+
+> ε,p ′
+
+c2 
+
+> p′
+
+, (13) whose noise term simplifies to σ2 
+
+> ε
+
+∥w − ¯w1n∥22 under homoscedastic noise σ2 
+
+> ε,p ′
+
+≡ σ2 
+
+> ε
+
+.
+
+Step 3 (Part 2: Strict convexity and asymptotics of the folded-noise map ψ). Let ε share the common continuous symmetric distribution of εp′ (ε d
+
+= −ε, CDF Fε, E|ε| < ∞, supp( ε) = R). Then ψ(t) = E|t + ε| is finite and even ( ψ(−t) = E| − t + ε| = E|t − ε| = ψ(t)). Because 
+
+Pr( ε = −t) = 0 for every t ∈ R, u 7 → | u + ε| has derivative sign( t + ε) ∈ {− 1, +1 } almost surely at u = t; dominated convergence therefore gives ψ ∈ C1(R) with 
+
+ψ′(t) = Pr( ε > −t) − Pr( ε < −t) = 2 Fε(t) − 1. (14) Full support supp( ε) = R implies that Fε and ψ′ are strictly increasing on R, so ψ is strictly convex on R. Since Fε(0) = 1 /2, ψ(|t|) is strictly increasing in |t|, and Jensen’s inequality on | · | with 
+
+E[ε] = 0 gives ψ(0) = E|ε| and 
+
+ψ(t) − ψ(0) = 
+
+Z |t|
+
+> 0
+
+ 2Fε(u) − 1 du > 0 (t̸ = 0) , ψ(t) ≥ max  |t|, ψ (0) .
+
+When ε admits a density continuous at zero with fε(0) > 0, ψ′′ (0) = 2 fε(0) gives ψ(θ) − ψ(0) = 
+
+fε(0) θ2 + o(θ2) as θ → 0+. As θ → ∞ , |θ + ε| − θ ≤ | ε| ∈ L1 and |θ + ε| − θ → ε almost surely with E[ε] = 0 , so dominated convergence yields ψ(θ) − θ → 0, or ψ(θ) − ψ(0) = θ − E|ε| + o(1) .37 Cyto.Perturbation 
+
+Step 4 (Part 2: Excess magnitude in Regimes (a) and (b)). Identical distribution of (sp′ , ξ p′ ) across 
+
+N (p) and of εp′ across S gives E[|r(p′, g )| | ζp] = G for p′ ∈ N (p) and ψ(μ0(g)) for p′ /∈ N (p),whence 
+
+Eˆa(p, g ) | ζp
+
+ = G X 
+
+> p′∈N (p)
+
+cp′ + ψ(μ0(g)) X  
+
+> p′/∈N (p)
+
+cp′ = Weff (p) G − ψ(μ0(g)) . (15) Conditioning on sp′ and applying Jensen’s inequality to the convex function ξ 7 → ψ μ0(g) + 
+
+sp′ ζp(θp,g + ξ) with E[ξp′ ] = 0 gives, for all μ0(g) ∈ R and q ∈ [0 , 1] ,
+
+G ≥ H(q) ≜ q ψ  μ0(g) + ζpθp,g 
+
+ + (1 − q) ψ μ0(g) − ζpθp,g 
+
+.
+
+In Regime (a) , (2 q − 1) ζpμ0(g) ≥ 0. Writing q = 12 + ( q − 12 ) decomposes 
+
+H(q) = 12
+
+ψ(μ0(g) + θp,g ) + ψ(μ0(g) − θp,g ) +  q − 12
+
+ ψ(μ0(g) + ζpθp,g ) − ψ(μ0(g) − ζpθp,g ).
+
+Because |μ0(g) + ζpθp,g |2 − | μ0(g) − ζpθp,g |2 = 4 ζpμ0(g)θp,g and ψ(|u|) is strictly increasing in |u|,the difference in brackets shares the sign of ζpμ0(g), making the second term nonnegative whenever 
+
+(2 q − 1) ζpμ0(g) ≥ 0. Strict convexity of ψ at θp,g > 0 and ψ(u) ≥ | u| then give 
+
+G ≥ 12
+
+ψ(μ0(g) + θp,g ) + ψ(μ0(g) − θp,g ) > ψ (μ0(g)) ,G ≥ 12
+
+ |μ0(g) + θp,g | + |μ0(g) − θp,g | ≥ θp,g .
+
+In Regime (b) , θp,g > 2|μ0(g)|. Both endpoints satisfy |μ0(g) ± θp,g | ≥ θp,g − | μ0(g)| > |μ0(g)|,so strict monotonicity of ψ(|u|) yields 
+
+G ≥ H(q) ≥ ψ θp,g − | μ0(g)| > ψ (μ0(g)) for all q ∈ [0 , 1] .
+
+Regime sharpness and KRR threshold α0 (Remark 1). For any fixed tuple (q, μ 0(g), ζ p, θ p,g ),
+
+H(q) > ψ (μ0(g)) is the exact necessary and sufficient condition for G > ψ (μ0(g)) uniformly over admissible zero-mean ξp′ (attained at ξp′ ≡ 0). When q ∈ [0 , 1] is unrestricted, the threshold 
+
+θp,g > 2|μ0(g)| in Regime (b) is sharp: for μ0(g)̸ = 0 and 0 < θ p,g ≤ 2|μ0(g)|, choosing q = 1 ,
+
+ζp = − sign( μ0(g)) , and ξp′ ≡ 0 gives 
+
+G = ψ |μ0(g)| − θp,g 
+
+ ≤ ψ(μ0(g)) 
+
+(strictly below ψ(μ0(g)) on (0 , 2|μ0(g)|) and equal at θp,g = 2 |μ0(g)|). Finally, for the non-proportional cross-moment claim in Remark 1 when k⊤ 
+
+> p
+
+ca,p > 0, substituting the resolvent identity 
+
+(K + αI n)−1 = α−1 In − (K + αI n)−1K and ∥(K + αI n)−1K∥op = ∥K∥op /(∥K∥op + α)
+
+(K ⪰ 0) yields 
+
+k⊤ 
+
+> p
+
+(K + αI n)−1ca,p ≥ 1
+
+α
+
+
+
+k⊤ 
+
+> p
+
+ca,p − ∥K∥op 
+
+∥K∥op + α ∥kp∥2∥ca,p ∥2
+
+
+
+> 0
+
+for all α > α 0 ≜ ∥K∥op 
+
+ ∥kp∥2∥ca,p ∥2
+
+k⊤ 
+
+> p
+
+ca,p 
+
+− 1
+
+
+
+.
+
+PROOF OF PROPOSITION 2 AND REMARK 2
+
+Proof. Throughout Part 1, contrasts are defined around the population gene mean. Write wα(p) = 
+
+Mαkp = ( K + αI n)−1kp and yg = dg + εg . Replacing the population mean by the empirical support mean of Equation (4) shifts each contrast by the sampling error n−11⊤ 
+
+> n
+
+yg . Its variance is 
+
+n−21⊤ 
+
+> n
+
+Cov( yg )1n, which is O(n−1) provided 1⊤ 
+
+> n
+
+Cov( yg )1n = O(n) on the full support, including unannotated perturbations. This additional condition is not implied by the covariance assumptions on the annotated block alone. 
+
+Step 1 (Part 1 & Remark 2: Annotated block reduction and pooled amplitude calibration). 
+
+Partition S = S+ ∪ S 0 into annotated perturbations S+ = {p′ ∈ S : h(p′) > 0} and unannotated perturbations S0 = {p′ ∈ S : h(p′) = 0 }. By Equation (5), Kp′,: = K:,p ′ = 0 and (kp)p′ = 0 
+
+for all p′ ∈ S 0, so (wα(p)) p′ = 0 on S0 (and wα(p) = 0 whenever h(p) = 0 ). Only the S+ block 38 Cyto.Perturbation therefore enters the moments, where E[dg ε⊤ 
+
+> g
+
+] = 0 and E[εg δ(p, g )] = 0 give E[yg y⊤ 
+
+> g
+
+| kp]S+,S+ =(σ2 
+
+> δ,g
+
+K + σ2 
+
+> ε,g
+
+In)S+,S+ and E[yg δ(p, g ) | kp]S+ = σ2 
+
+> δ,g
+
+(kp)S+ . Hence, for every g ∈ G and every query p,
+
+Edg ,ε g
+
+ ˆdα(p, g )2 kp
+
+ = wα(p)⊤E[yg y⊤ 
+
+> g
+
+| kp]wα(p) = k⊤ 
+
+> p
+
+Mα
+
+ σ2 
+
+> δ,g
+
+K + σ2 
+
+> ε,g
+
+In
+
+Mαkp, (16) 
+
+Edg ,ε g ,δ 
+
+ ˆdα(p, g )δ(p, g ) kp
+
+ = wα(p)⊤E[yg δ(p, g ) | kp] = σ2 
+
+> δ,g
+
+k⊤ 
+
+> p
+
+Mαkp. (17) Averaging Equations (16) and (17) across g ∈ G and test perturbations p by linearity of expectation (requiring no cross-gene independence), recalling α∗ = ¯ σ2 
+
+> ε
+
+/¯σ2 
+
+> δ
+
+, and applying Mα(K + α∗In)Mα =
+
+Mα + ( α∗ − α)M 2 
+
+> α
+
+give 
+
+σ2ˆδ (α) = ¯ σ2
+
+> δ
+
+
+
+Ep
+
+k⊤ 
+
+> p
+
+Mαkp
+
+ + ( α∗ − α) Ep
+
+k⊤ 
+
+> p
+
+M 2
+
+> α
+
+kp
+
+
+
+, (18) 
+
+ˆδδ (α) = ¯ σ2 
+
+> δ
+
+Ep
+
+k⊤ 
+
+> p
+
+Mαkp
+
+. (19) For the population-pooled quantities η = σˆδ /¯σδ and ρ = ˆδδ/ (σˆδ ¯σδ ) of Section 3.4, η/ρ = σ2ˆδ /ˆδδ 
+
+yields 
+
+η(α)
+
+ρ(α) = 1 + ( α∗ − α) Ep
+
+k⊤ 
+
+> p
+
+M 2
+
+> α
+
+kp
+
+
+
+Ep
+
+k⊤ 
+
+> p
+
+Mαkp
+
+ . (20) Because Mα ≻ 0, both expectations are strictly positive whenever Ep[k⊤ 
+
+> p
+
+Mαkp] > 0, giving 
+
+sign( η − ρ) = sign( α∗ − α) and η(α∗)2 = ρ(α∗)2 = Ep[k⊤ 
+
+> p
+
+Mα∗ kp]. For arbitrary con-ditional moments (Σ y , ¯cp) in Remark 2, the same identity η/ρ = σ2ˆδ /ˆδδ gives η(α)/ρ (α) = 
+
+Ep[k⊤ 
+
+> p
+
+MαΣy Mαkp]/Ep[k⊤ 
+
+> p
+
+Mα ¯cp], and substituting αM α = In − MαK → In as α → ∞ yields the α−1 asymptotic whenever Ep[k⊤ 
+
+> p
+
+¯cp] > 0.
+
+Step 2 (Part 2: Sherman–Morrison decomposition under background similarity). Write ˜K +
+
+αI n = Aα + b1n1⊤ 
+
+> n
+
+with Aα = (1 − b)K + αI n ≻ 0, and set vα = A−1 
+
+> α
+
+1n, u = 1⊤ 
+
+> n
+
+A−1 
+
+> α
+
+y = v⊤ 
+
+> α
+
+y,
+
+s = 1⊤ 
+
+> n
+
+vα, and t = k⊤ 
+
+> p
+
+vα. By the Sherman–Morrison formula, 
+
+( ˜K + αI n)−1y = A−1 
+
+> α
+
+y − bu 
+
+1 + bs A−1 
+
+> α
+
+1n. (21) Multiplying on the left by ˜k⊤ 
+
+> p
+
+= (1 − b)k⊤ 
+
+> p
+
++ b1⊤ 
+
+> n
+
+and using (1 − b)A−1 
+
+> α
+
+=  K + α 
+
+> 1−b
+
+In
+
+−1 give 
+
+˜k⊤ 
+
+> p
+
+( ˜K + αI n)−1y = (1 − b)k⊤ 
+
+> p
+
+A−1 
+
+> α
+
+y + bu − bu  (1 − b)t + bs 
+
+1 + bs 
+
+= k⊤
+
+> p
+
+
+
+K + α 
+
+> 1−b
+
+In
+
+−1
+
+y + b 1 − (1 − b)t
+
+1 + bs u. 
+
+(22) 
+
+Step 3 (Part 2: Degree-dispersion and joint-PSD bounds on centered contrasts). When 1⊤ 
+
+> n
+
+y = 0 ,
+
+u = v⊤ 
+
+> α
+
+y = v⊤
+
+> α, ⊥
+
+y with vα, ⊥ = ( In − n−11n1⊤ 
+
+> n
+
+)vα. Setting c = ( α + (1 − b)¯ κ)−1 for ¯κ =
+
+n−11⊤ 
+
+> n
+
+K1n ≥ 0 gives 
+
+Aα(vα − c1n) = 1n − c (1 − b)K1n + α1n
+
+ = −c(1 − b)( K1n − ¯κ1n).
+
+Since ∥A−1 
+
+> α
+
+∥op ≤ α−1 and orthogonal projection onto 1⊥ 
+
+> n
+
+is non-expansive, 
+
+∥vα, ⊥∥2 ≤ ∥ vα − c1n∥2 ≤ 1 − bα α + (1 − b)¯ κ ∥K1n − ¯κ1n∥2,
+
+which vanishes identically whenever K1n = κ11n for the constant-direction eigenvalue κ1 = ¯ κ
+
+of K (distinct from the within-source cosines κj ). Moreover, when the joint kernel on S ∪ { p}
+
+is positive semidefinite with k(p, p ) ≤ 1, diagonalizing K = Pni=1 λiuiu⊤ 
+
+> i
+
+and expanding kp =
+
+Pni=1 
+
+√λiγiui (P 
+
+> i
+
+γ2 
+
+> i
+
+≤ k(p, p ) ≤ 1) and 1n = Pni=1 βiui yield 
+
+(1 − b)t =
+
+> n
+
+X
+
+> i=1
+
+(1 − b)√λi γiβi
+
+(1 − b)λi + α ≤
+
+ nX
+
+> i=1
+
+γ2
+
+> i
+
+(1 − b)2λi
+
+(1 − b)λi + α
+
+1/2
+
+s1/2 ≤ p(1 − b)s, b 1 − (1 − b)t
+
+1 + bs ≤ b 1 + p(1 − b)s
+
+1 + bs ≤
+
+r b
+
+1 + bs ,
+
+39 Cyto.Perturbation where the final inequality follows from b(1 + bs ) − b2 1 + p(1 − b)s2 = b √1 − b − b√s2 ≥ 0.
+
+Step 4 (Part 2: Signal dilution of Nadaraya–Watson averaging). For centered y (1⊤ 
+
+> n
+
+y = 0 ), 
+
+kp = 0 gives ˆdNW (p, g ) = 0 by definition; when k⊤ 
+
+> p
+
+1n > 0, ˜k⊤ 
+
+> p
+
+y = (1 − b)k⊤ 
+
+> p
+
+y and ˜k⊤ 
+
+> p
+
+1n =(1 − b)k⊤ 
+
+> p
+
+1n + nb > 0, yielding 
+
+ˆdNW (p, g ) = (1 − b)k⊤ 
+
+> p
+
+y
+
+(1 − b)k⊤ 
+
+> p
+
+1n + nb = (1 − λp) k⊤ 
+
+> p
+
+yk⊤ 
+
+> p
+
+1n
+
+, λp = nb 
+
+(1 − b)k⊤ 
+
+> p
+
+1n + nb ∈ (0 , 1) .
+
+## D EXPERIMENTAL PROTOCOLS , P ER -C ELL -L INE RESULTS , AND 
+
+## SUPPLEMENTARY ABLATIONS 
+
+This appendix details the baseline scoring, thresholding, and bootstrap uncertainty protocols (Ap-pendix D.1), reports the paired bootstrap differences and per-cell-line breakdowns for PerturbQA, held-out RPE1, and GeneTAK (Appendix D.2), and provides the supplementary knowledge-source and transfer-operator ablation tables (Appendix D.3) accompanying Section 5. D.1 BASELINE SCORING , T HRESHOLDING , AND UNCERTAINTY PROTOCOLS 
+
+PerturbQA baseline scoring and threshold calibration. Table D.1 summarizes the reproduction strategies and implementation settings for the seven PerturbQA baselines. For each target gene, cell line, and task, the empirical gene prior computes the positive training fraction π(g) and predicts the positive class when π(g) > 1/2. Exact ties ( π(g) = 1 /2, occurring in 235 of 116,041 DE test queries) and unanswered baseline queries fall back to the majority label of the pooled cell-line training rate ¯π (for comparison, predicting non-DE on every query yields an equal-cell mean DE Macro-F1 of 0.4626). For the continuous predictors GEARS, STATE, PerturbDiff, and PertOmni, DE is scored by absolute predicted response and DIR by signed predicted response, with binary decision thresholds calibrated on held-out training perturbations (a 10% validation split for GEARS, STATE, and PerturbDiff, and pooled four-fold out-of-fold development predictions for PertOmni) to maximize Macro-F1. Specifically, for GEARS and PerturbDiff, subtracting the control profile from predicted log(1 + CP10K) profiles yields the predicted responses used both for binary task scoring and for the continuous profile diagnostics in Table 4, with the 10% validation split used for both epoch selection and threshold calibration; PertOmni predicts response profiles directly via neighbor averaging over training responses. For STATE, raw scores are mapped to empirical quantiles of the validation-score distribution, and query pairs outside STATE’s decoder vocabulary or lacking a perturbation embedding are treated as unanswered and receive the fallback ¯π.40 Cyto.Perturbation Table D.1: Reproduction strategies for the main PerturbQA baselines. 
+
+Method Strategy Implementation and settings GEARS Retrain the authors’ package 
+
+cell-gears 0.1.2 with default hyperparameters (20 epochs, hidden size 64, batch size 32, learning rate 10 −3). Official training perturbations for each cell line, without highly-variable-gene pre-filtering. K562 uses the genome-wide screen because the essential-gene screen covers only about half of its training perturbations. STATE Train the transition model and decoder from scratch PerturbQA-aligned split with validation seed 42 and a negative-binomial gene decoder. Inputs are GenePT model-3 text embeddings for perturbations and cell embeddings from the frozen, pretrained SE-600M State Embedding model. PerturbDiff Train the latent diffusion model from scratch Cell-line-isolated training on each PerturbQA training split (10% perturbation-level validation split for validation-MSE early stopping), using official GenePT perturbation embeddings and blind test sampling (zero test-expression access). The released pretrained checkpoint is excluded because its pretraining corpus covers 94.7% (1,197/1,264) of PerturbQA test perturbations. PertOmni Train the official architecture from scratch Same-cell training with GenePT model-3 gene embeddings and official MSigDB c5.go.bp.v2025.1.Hs GO:BP pathway embeddings encoded with Qwen3-Embedding-4B, averaged over five seeds using the authors’ bidirectional accuracy early stopping and development-MSE selection of K for kNN-text transfer. Alternative pathway sources and multi-cell joint training perform similarly. AROMA Use the public checkpoint without additional training The authors’ checkpoint (Wang et al., 2026) was trained on all four cell lines (Appendix A). A single parsed ternary answer is projected to DE or DIR; a non-DE answer to a DIR query provides no direction. SUMMER Run the public code with a different backbone Gemma4-26B-A4B-it (Gemma Team, 2026) with the three-answer aggregate. The labeled retrieval index uses the queried cell line’s official training split for the queried task. CORE-Voting Use published results The official implementation and ReasonKG resource were unavailable to us. We use the reported DE results (Yuan et al., 2026b) and reconstruct Macro-F1 from accuracy and positive-class F1. 
+
+GeneTAK baseline protocols. To evaluate the LLM reasoning baseline VCWorld (Wei et al., 2026) on the 95 held-out compounds across all five GeneTAK cell lines, we run the authors’ public repository with Gemma4-26B-A4B-it in a single pass without repeats. We retain the released prompt templates, compound-similarity and gene-neighbor graphs, and entity descriptions, while replacing randomly sampled prompt demonstration outcomes with their ground-truth training labels. Unanswered queries receive the pooled training-rate fallback ¯π. Likewise, for the within-cell-line gene prior on GeneTAK, the 1,078 DIR test queries whose target gene has no positive DE training pair in that cell line fall back to the majority label of ¯π. For STATE on GeneTAK, we retrain the model from scratch on the 284 training drugs within each cell line using the released Tahoe ST-HVG configuration and Morgan fingerprint representations (excluding the released Tahoe checkpoint, whose training vocabulary includes the held-out test compounds). Following the benchmark label construction, we pool doses per compound, select checkpoints by validation loss, and calibrate binary thresholds by development-drug Macro-F1. For PertOmni on GeneTAK, we train the official architecture from scratch per cell line on the 284 training drugs (five seeds, official bidirectional accuracy early stopping) using Morgan-fingerprint drug embeddings and LLM-encoded cell-line context embeddings, selecting K for kNN-text transfer by development MSE and calibrating DE and DIR thresholds by Macro-F1 on pooled out-of-fold development predictions; multi-cell joint training across all five cell lines performs similarly (mean DE Macro-F1 .8661, WG-BAcc .5011, pgAUROC .5352; DIR .7789, .5037, .5400). Because GEARS and the released genetic PerturbDiff architecture take gene-level representations rather than compound descriptors, neither is evaluated on GeneTAK. 41 Cyto.Perturbation 
+
+Paired bootstrap confidence intervals. All 95% confidence intervals (2.5th to 97.5th percentiles) are computed from 2,000 paired bootstrap replicates (Efron & Tibshirani, 1994) with random draws shared across compared methods, conditional on fixed test predictions. In the main PerturbQA comparison, each replicate resamples mixed-label target genes within each cell line (carrying each gene’s metric value and class-support weight wg ) for within-gene metrics (pgAUROC, pgBAcc, and WG-BAcc). For global metrics (accuracy and Macro-F1), each replicate resamples query perturbations (carrying all query rows of a perturbation together), averaging equally across the four cell lines before computing paired differences. In the SUMMER prompt-intervention experiments (Section 3.3), replicates resample query perturbations within each cell line, carrying all query rows together and recomputing gene eligibility and support weights within each draw. On GeneTAK, each replicate (seed 17) resamples the 95 held-out compounds with weights shared across all five cell lines, recomputes within-gene eligibility and support weights, and averages across cell lines equally. D.2 PAIRED DIFFERENCES , P ER -C ELL -L INE RESULTS , AND HELD -O UT RPE1 B REAKDOWN 
+
+Table D.2 reports the paired differences between RELAY and each PerturbQA baseline along with 95% bootstrap confidence intervals, while Tables D.3 and D.5 provide the complete per-cell-line breakdowns for PerturbQA (Section 5.2) and GeneTAK (Section 5.5), respectively. Table D.2: Paired differences, RELAY minus each baseline (percentage points). Means across cell lines, weighted equally, on the PerturbQA test set, with 95% bootstrap intervals from the protocol of Appendix D.1. CORE-Voting lacks query-level predictions and is omitted.                                                 
+
+> Task Baseline ∆Macro-F1 ∆WG-BAcc ∆pgAUROC DE Gene prior 1.27 [0.82, 1.73] 15.74 [15.01, 16.49] 27.32 [26.33, 28.31] GEARS 17.38 [16.73, 18.10] 14.55 [13.64, 15.48] 25.88 [24.35, 27.35] STATE 21.46 [20.63, 22.36] 10.16 [9.29, 11.01] 22.80 [21.35, 24.27] PerturbDiff 15.70 [14.99, 16.48] 11.41 [10.48, 12.36] 23.96 [22.49, 25.34] PertOmni 9.20 [8.63, 9.80] 4.65 [3.86, 5.46] 12.52 [11.29, 13.81] AROMA 3.23 [2.73, 3.73] 14.05 [13.25, 14.87] 25.80 [24.76, 26.86] SUMMER 13.80 [13.32, 14.26] 7.48 [6.58, 8.39] 18.41 [17.18, 19.64] DIR Gene prior 7.49 [6.16, 8.88] 26.72 [25.33, 27.85] 36.11 [34.38, 37.77] GEARS 16.37 [14.89, 17.78] 25.63 [23.92, 27.11] 31.49 [28.62, 34.42] STATE 13.08 [11.48, 14.74] 15.00 [13.44, 16.46] 20.27 [17.81, 22.82] PerturbDiff 9.30 [7.81, 10.79] 12.27 [10.82, 13.72] 18.23 [15.66, 20.91] PertOmni 2.81 [1.91, 3.78] 4.41 [3.30, 5.46] 5.91 [4.02, 7.89] AROMA 14.57 [13.06, 16.17] 16.43 [14.76, 18.14] 30.85 [28.85, 32.97] SUMMER 5.07 [4.01, 6.11] 6.53 [5.28, 7.85] 19.74 [17.37, 22.05]
+
+42 Cyto.Perturbation Table D.3: Main-experiment results by cell line. All entries include the common fallback, and DIR uses the official DE-positive query population. Unanswered LLM queries receive the pooled training-rate score ¯π ∈ (0 , 1) and its majority-class decision (Appendix D.1), introducing an intermediate score level that can slightly separate pgAUROC from pgBAcc on single-answer outputs (e.g., AROMA on DE). Mean rows weight the four cell lines equally and are computed from unrounded values. 
+
+DE DIR Cell line Method Macro-F1 WG-BAcc pgBAcc pgAUROC Macro-F1 WG-BAcc pgBAcc pgAUROC K562 Gene prior .8458 .5000 .5000 .5000 .7299 .5000 .5000 .5000 GEARS .6295 .5001 .4990 .5008 .6323 .5293 .5359 .5160 STATE .6942 .6053 .5904 .5859 .7549 .7082 .6739 .7365 PerturbDiff .6881 .5487 .5384 .5488 .7353 .6788 .6425 .7340 PertOmni .7711 .6297 .6237 .6788 .8301 .7793 .7388 .8836 AROMA .8307 .5173 .5169 .5165 .6665 .5948 .5628 .5530 SUMMER .7394 .6004 .5886 .6086 .7952 .7591 .7021 .7342 RELAY .8890 .6937 .6855 .8086 .8842 .8498 .8062 .9375 HepG2 Gene prior .8831 .5000 .5000 .5000 .8245 .5000 .5000 .5000 GEARS .7397 .5392 .5308 .5260 .7485 .5188 .5145 .5807 STATE .6880 .5753 .5584 .5605 .7667 .6683 .6316 .7076 PerturbDiff .7497 .5643 .5462 .5414 .8128 .6722 .6052 .6893 PertOmni .8152 .6205 .6103 .6598 .8636 .7322 .6914 .7888 AROMA .8652 .5186 .5155 .5159 .7545 .6180 .5747 .5641 SUMMER .7679 .5893 .5872 .5996 .8408 .6853 .6207 .6532 RELAY .8911 .6615 .6474 .7858 .8886 .7671 .7029 .8518 Jurkat Gene prior .8915 .5000 .5000 .5000 .7753 .5000 .5000 .5000 GEARS .7161 .5026 .5025 .5056 .6528 .5020 .4898 .5195 STATE .6254 .4908 .4864 .4872 .6572 .5125 .4782 .5078 PerturbDiff .7443 .5220 .5152 .5239 .7411 .6547 .6108 .6707 PertOmni .7979 .5858 .5724 .6030 .8185 .7277 .6565 .7723 AROMA .8809 .5160 .5147 .5155 .7265 .6305 .5572 .5568 SUMMER .7616 .5625 .5522 .5661 .8031 .7114 .6381 .6547 RELAY .8948 .6262 .6215 .7478 .8396 .7592 .6924 .8480 RPE1 Gene prior .9050 .5000 .5000 .5000 .8595 .5000 .5000 .5000 GEARS .7956 .5059 .5042 .5249 .8002 .4934 .4899 .5685 STATE .7104 .5520 .5445 .5471 .7869 .5795 .5736 .6819 PerturbDiff .7661 .5382 .5257 .5203 .8276 .5725 .5687 .6214 PertOmni .8242 .6075 .5941 .6502 .8643 .6530 .6378 .7633 AROMA .8702 .5157 .5129 .5129 .7585 .5682 .5417 .5367 SUMMER .7553 .5784 .5681 .5821 .8470 .6519 .5939 .6126 RELAY .9014 .6482 .6354 .7505 .8765 .6926 .6620 .8071 Mean Gene prior .8814 .5000 .5000 .5000 .7973 .5000 .5000 .5000 GEARS .7202 .5119 .5091 .5143 .7085 .5109 .5075 .5462 STATE .6795 .5559 .5449 .5452 .7414 .6171 .5893 .6584 PerturbDiff .7370 .5433 .5314 .5336 .7792 .6445 .6068 .6788 PertOmni .8021 .6109 .6001 .6479 .8441 .7231 .6811 .8020 AROMA .8618 .5169 .5150 .5152 .7265 .6029 .5591 .5526 SUMMER .7560 .5827 .5740 .5891 .8215 .7019 .6387 .6637 RELAY .8941 .6574 .6475 .7732 .8722 .7672 .7159 .8611 
+
+In the held-out RPE1 transfer evaluation (Section 5.4), a test query is classified as overlapping if its perturbation–gene pair appears in the official DE training split of at least one source cell line (K562, HepG2, or Jurkat). Excluding these 1,511 overlapping pairs from the 37,942 RPE1 test queries leaves 36,431 non-overlapping DE queries, including 4,286 DIR queries (Table D.4). To isolate the effect of exact pair overlap, we compare RELAY against both the source gene prior (which assigns each gene its majority training label pooled across the three source cell lines) and an exact-pair prior .The exact-pair prior copies the majority training label of the matching perturbation–gene pair from the source cell lines when available and falls back to the source gene prior otherwise. On the 1,511 overlapping queries, the exact-pair prior attains a DE Macro-F1 of 0.9402 compared with 0.9006 for 43 Cyto.Perturbation RELAY, whereas on the 36,431 non-overlapping queries it reduces identically to the source gene prior. On the three-class task of Table 11, the exact-pair prior reaches a Macro-F1 of .7246 overall and .6552 on non-overlapping queries, whereas RELAY achieves .7597 overall and .7176 on the non-overlapping subset. Table D.4: Binary tasks after transfer to held-out RPE1. RELAY’s DE and DIR results under the main metric definitions, where non-overlap excludes the 1,511 of 37,942 queries whose pair appears in training data from source cell lines. Table 11 gives the three-class results, with AROMA values as published for its model trained on the three source cell lines (Wang et al., 2026, Table 2), not the four-cell-line checkpoint of Table D.1. 
+
+Task / population Macro-F1 Accuracy pgBAcc WG-BAcc pgAUROC DE / all .8459 .9254 .6018 .5933 .7091 DIR / all .8507 .8557 .7114 .7333 .8125 DE / non-overlap .8191 .9251 .5908 .5807 .6852 DIR / non-overlap .8264 .8325 .6702 .6576 .7686 
+
+Table D.5: GeneTAK results by cell line on the 95 held-out drugs. VCWorld is evaluated using the authors’ public repository (Appendix D.1). Mean rows weight cell lines equally. 
+
+DE DIR Cell line Method Macro-F1 WG-BAcc pgBAcc pgAUROC Macro-F1 WG-BAcc pgBAcc pgAUROC C32 Gene prior .9240 .5000 .5000 .5000 .8062 .5000 .5000 .5000 STATE .8295 .5027 .5065 .5160 .6443 .5340 .5341 .5530 PertOmni .8728 .5036 .5014 .5354 .8003 .5083 .5068 .5461 VCWorld .7094 .5236 .5253 .5253 .6008 .5136 .5154 .5157 RELAY .9239 .5481 .5557 .6210 .7990 .5640 .5667 .6401 HepG2/C3A Gene prior .9386 .5000 .5000 .5000 .7855 .5000 .5000 .5000 STATE .8556 .5115 .5187 .5208 .6605 .5265 .5066 .5375 PertOmni .8866 .4983 .5009 .5252 .7587 .5008 .4998 .5075 VCWorld .7135 .5324 .5379 .5379 .6068 .5324 .5239 .5235 RELAY .9365 .5395 .5568 .6005 .7586 .5445 .5497 .6062 HOP62 Gene prior .9104 .5000 .5000 .5000 .7907 .5000 .5000 .5000 STATE .8270 .5079 .5047 .5137 .6755 .5391 .5421 .5671 PertOmni .8529 .5033 .5020 .5568 .7912 .5099 .5083 .5619 VCWorld .7015 .5260 .5170 .5170 .5901 .5075 .5045 .5044 RELAY .9048 .5376 .5390 .5848 .7979 .5654 .5754 .6399 Hs 766T Gene prior .9192 .5000 .5000 .5000 .7597 .5000 .5000 .5000 STATE .8228 .5229 .5263 .5558 .6228 .5422 .5415 .5765 PertOmni .8657 .4979 .4989 .5322 .7490 .5026 .5017 .5167 VCWorld .6874 .5340 .5426 .5426 .5879 .5261 .5257 .5255 RELAY .9203 .5452 .5596 .6116 .7629 .5664 .5845 .6604 PANC-1 Gene prior .9058 .5000 .5000 .5000 .8051 .5000 .5000 .5000 STATE .8142 .5113 .5070 .5207 .6346 .5267 .5179 .5466 PertOmni .8577 .5034 .5040 .5615 .7959 .5028 .5033 .5353 VCWorld .6824 .5250 .5258 .5258 .5891 .5100 .5012 .5009 RELAY .9038 .5613 .5745 .6513 .7955 .5469 .5419 .5954 Mean Gene prior .9196 .5000 .5000 .5000 .7894 .5000 .5000 .5000 STATE .8298 .5113 .5127 .5254 .6475 .5337 .5284 .5561 PertOmni .8671 .5013 .5014 .5422 .7790 .5049 .5040 .5335 VCWorld .6988 .5282 .5297 .5297 .5949 .5179 .5142 .5140 RELAY .9179 .5463 .5571 .6138 .7828 .5574 .5637 .6284 
+
+D.3 SUPPLEMENTARY SOURCE AND OPERATOR ABLATIONS 
+
+Direct-score transfer variants. In Block (a) of Table 7 (Section 5.3), all variants transfer target quantities through the knowledge kernel via kernel ridge regression and evaluate direct task scores 44 Cyto.Perturbation without a learned readout. Ridge penalties are selected on pooled development predictions by WG-BAcc, and binary decision thresholds are calibrated on development folds. For each target gene 
+
+g, let Lg ⊆ P tr denote the subset of training perturbations with a benchmark label for the queried task. Labels ( Lg ) transfers discrete binary labels y over Lg centered around the gene’s label mean, while Contrasts ( Lg ) and Contrasts | bd + μ| transfer signed contrasts d = r − μ restricted to Lg or across all training perturbations Ptr and score DE by | bd + μ|. Magnitude ba + ν instead scores DE directly by the transferred magnitude view ba + ν. Finally, Binarized responses transfers sign( r) for DIR and the indicator I[|r| > t ] for DE across all training perturbations Ptr . Here t ∈ [0 .10 , 0.14] is selected within each support fold to maximize balanced accuracy against training DE labels, achieving 95.5–97.2% balanced accuracy on training pairs while sign( r) matches 100% of training DIR labels. At equal support ( Lg ), discrete labels slightly outperform raw contrasts on DIR ( +1 .85 WG-BAcc points), whereas expanding support from Lg to Ptr accounts for the primary within-gene gain. 
+
+Knowledge-source ablations. Table D.6 reports development-fold contrast prediction MSE when individual curated databases are removed from or used in isolation within the knowledge representa-tion ϕ(p) (Section 4.2). Every source contributes positively to contrast recovery in both the signed and magnitude views. STRING provides the largest single-source reduction in MSE over GenePT embeddings, and combining all five databases achieves the lowest error overall. Learning per-source scalar weights alters development MSE by less than 0.7% and fluctuates across folds, motivating our unweighted source-normalized kernel (Equation (5)). Table D.6: Contrast prediction error by encoding. Development folds only, reporting mean squared error over all genes and query perturbations ( ×10 3), averaged equally over folds and then over cell lines. All encodings share the support partitions, the frozen penalties ( α = 1 , or 0.1 for RPE1), and the no-intercept solver. ∆ is the relative change from the full knowledge representation.                                                        
+
+> Signed contrast Magnitude contrast Encoding MSE ↓∆MSE ↓∆
+> Knowledge representation (RELAY) 4.886 —2.924 —Without CORUM 4.894 +0 .2% 2.927 +0 .1%
+> Without Reactome 4.912 +0 .5% 2.933 +0 .3%
+> Without GO 4.938 +1 .1% 2.960 +1 .2%
+> Without BioPlex 4.948 +1 .3% 2.964 +1 .4%
+> Without STRING 4.999 +2 .3% 2.996 +2 .4%
+> STRING only 5.092 +4 .2% 3.030 +3 .6%
+> Reactome only 5.304 +8 .6% 3.171 +8 .4%
+> BioPlex only 5.443 +11 .4% 3.224 +10 .3%
+> CORUM only 5.474 +12 .0% 3.265 +11 .6%
+> GO only 5.488 +12 .3% 3.280 +12 .2%
+> GenePT substitution 5.600 +14 .6% 3.289 +12 .5%
+
+Response-transfer operator and representation protocols. In Block (c) of Table 7 (Section 5.3), 
+
+GenePT in RELAY replaces only ϕ(p) with L2-normalized GenePT model-3 text embeddings (Chen & Zou, 2025) under the frozen penalties, whereas PertOmni kNN in RELAY substitutes PertOmni’s learned kNN-text neighbor-averaged signed and magnitude responses (out-of-fold on development folds and on test) for RELAY’s ridge regressions while keeping all downstream readouts fixed. In Block (d) of Table 7, we compare kernel ridge regression against top-k neighbor-averaging operators (reporting equal-cell point estimates). In the first three rows, we hold the knowledge kernel, fold partitions, (F, SE) statistics, and downstream readout retraining fixed, and replace only the ridge regressions for D and A with equal-weight or kernel-weighted averages over the top-k training perturbations with positive similarity k(p, p ′) > 0 (assigning zero contrast when no positive neighbor exists). For each cell line, k is selected on pooled development predictions to maximize the mean of DE and DIR Macro-F1, yielding k = 5 , 5, 5, 10 (equal-weight) and k = 10 , 20 , 20 , 20 (kernel-weighted) on K562, HepG2, Jurkat, and RPE1, respectively. The fourth row ( Public graph-neighbor average ) averages measured training responses over each query’s top 20 STRING and GO neighbors (Fawkes et al., 2026), without a learned readout; thresholds are development-calibrated, with training gene means as the no-neighbor fallback. 45

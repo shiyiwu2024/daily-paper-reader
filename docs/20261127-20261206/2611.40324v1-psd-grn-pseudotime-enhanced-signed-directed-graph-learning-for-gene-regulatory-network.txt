@@ -1,0 +1,521 @@
+Title: PSD-GRN: Pseudotime-Enhanced Signed Directed Graph Learning for Gene Regulatory Network
+
+URL Source: https://arxiv.org/pdf/2611.40324v1
+
+Published Time: Tue, 01 Dec 2026 04:44:22 GMT
+
+Number of Pages: 12
+
+Markdown Content:
+1
+
+# PSD-GRN: Pseudotime-Enhanced Signed Directed Graph Learning for Gene Regulatory Network Inference 
+
+Qi Chen, Kai Wang, Hongliang Zhang, Wei Xiong, Yuan-nong Ye, and Bin Zhao 
+
+✦
+
+Abstract —A complete characterization of a gene regulatory relation-ship requires determining its existence, direction, and activating or repressive effect. Existing single-cell gene regulatory network (GRN) inference methods often rely on static expression features, model direc-tion and sign separately, and restrict candidate regulators to predefined transcription factors (TFs). Incomplete reference networks and TF cat-alogues may therefore exclude potential regulators. We propose PSD-GRN, a pseudotime-enhanced signed directed graph learning frame-work that partitions cells into consecutive pseudotime stages, extracts stage-specific expression features, and sequentially integrates gene representations. A prior graph is constructed from partially observed regulatory relationships, and magnetic Laplacian spectral convolution encodes regulatory direction and activating or repressive effects. PSD-GRN evaluates ordered gene pairs within the selected gene set and identifies potential regulatory sources beyond predefined TF lists. It sup-ports both directed edge-existence prediction and signed directed regu-latory relationship prediction. Across single-cell RNA-seq benchmarks, PSD-GRN achieves comparable or superior performance to baseline methods. In an idiopathic pulmonary fibrosis (IPF) case study, PSD-GRN identifies candidate gains, losses, and sign changes in regulatory relationships across repair- and disease-associated epithelial trajecto-ries, with some changes reproduced in an independent cohort. These findings support its use in identifying potential regulators and trajectory-associated regulatory changes. 
+
+Index Terms —Single-cell RNA sequencing, Gene regulatory network inference, Pseudotime, Signed directed graph, Magnetic Laplacian, Pul-monary fibrosis 
+
+I. INTRODUCTION 
+
+Gene regulatory networks (GRNs) describe interactions through which regulators influence target genes, shaping cell differentia-tion, tissue development, and disease-associated cellular changes [1]. Single-cell RNA sequencing (scRNA-seq) captures transcrip-tional heterogeneity across cells, while trajectory inference or-ganizes cellular states along developmental or disease-associated transitions. For GRN inference, these data provide information 
+
+• This work was supported by the Guizhou Provincial Basic Research Pro-gram (Natural Science Category) Project ZK [2023]298, Grant Qiankehe Foundation MS[2026]543 (General Program), and the National Natural Science Foundation of China (No. 12461067). 
+
+• Q. Chen, K. Wang, Y. Ye, and B. Zhao are with the School of Biology and Engineering, Guizhou Medical University, Guiyang 561113, China. 
+
+• Q. Chen, H. Zhang, and W. Xiong are with the School of Mathematics and System Science, Xinjiang University, Urumqi 830017, China. 
+
+• Q. Chen and K. Wang contributed equally. Corresponding authors: B. Zhao (scott84@sina.com) and Y. Ye (ynye.uestc@gmail.com). 
+
+about expression variation across cellular states, but the direction and activating or repressing effects of candidate regulatory rela-tionships remain difficult to determine. Reference GRNs provide complementary regulatory information, although their annotations are incomplete. Integrating pseudotime-resolved expression varia-tion with signed directed regulatory topology can therefore support the prediction of regulatory states for ordered gene pairs. These predictions can also be used to compare candidate regulatory changes across trajectories associated with distinct cellular out-comes. Methods for single-cell GRN inference use different sources of information, including gene-expression dependencies, inferred pseudotime, and regulatory network topology. Regression and information-theoretic approaches estimate candidate interactions from gene expression, while pseudotime-based methods use in-ferred cell orderings to characterize expression changes and es-timate regulatory relationships [2]–[4]. Deep learning methods capture nonlinear gene-pair relationships or incorporate prior reg-ulatory graphs to predict unrecorded interactions [5]–[7]. Previous studies have also addressed regulatory direction and sign. For example, DGCGRN employs directed graph convolution to model regulatory direction [8], scSGL infers signed regulatory relation-ships from single-cell data [9], and DeepFGRN predicts directed activating and repressing relationships using bulk expression data [10]. Existing studies use gene expression, pseudotime, and regula-tory network topology in different ways, but their effective inte-gration for signed directed GRN inference remains an important question. Some graph-based approaches exploit recorded regula-tory structure without explicitly retaining pseudotime ordering in gene representations, whereas pseudotime-based approaches use ordered expression changes to estimate regulatory relationships without necessarily distinguishing both regulatory direction and activating or repressing effects for ordered gene pairs. With in-complete reference GRNs, a key methodological challenge is to incorporate expression information from successive pseudotime stages into graph representations that preserve the direction and sign of recorded regulatory edges, thereby supporting predictions for candidate relationships not recorded in the reference network. In addition, restricting candidate regulatory sources to predefined transcription-factor lists can exclude other genes with potential regulatory roles within the selected gene set. Incomplete reference GRNs may omit regulatory relationships originating from genes without previously annotated outgoing arXiv:2611.40324v1 [q-bio.MN] 30 Nov 2026 2
+
+edges. Accordingly, we do not restrict candidate regulatory sources to predefined TF lists and formulate signed directed GRN infer-ence as a three-class prediction task for ordered gene pairs in the selected gene set: No recorded edge, Activation, and Repression, with No recorded edge denoting missing reference annotation. The resulting predictions can also be compared across cellular trajectories to identify candidate regulatory gains, losses, and sign changes. We developed PSD-GRN for signed directed GRN inference by integrating gene expression features from consecutive pseudo-time stages with regulatory information from an incomplete prior GRN. At each stage, spectral convolution based on the signed directed magnetic Laplacian [11] combines expression features with the direction and sign of recorded training edges encoded in a prior graph shared across pseudotime stages. Stage-residual connections integrate the resulting gene representations in pseu-dotime order for regulatory-state prediction of ordered gene pairs. All genes in the selected set can serve as candidate regulatory sources, without restriction to predefined transcription-factor lists. We evaluated PSD-GRN on directed edge-existence and three-class signed relationship prediction benchmarks and applied it to repair- and disease-associated epithelial trajectories in fibrotic lung to examine candidate regulatory changes. 
+
+A. Main contributions 
+
+The main contributions of this study are summarized as follows: 
+
+1. We develop PSD-GRN, integrating pseudotime-stage ex-pression features, stage-residual connections, and signed di-rected magnetic-Laplacian convolution to incorporate cellular-state changes and signed directed regulatory topology into graph representation learning. 
+
+2. PSD-GRN predicts regulatory states for ordered gene pairs without restricting candidate sources to predefined transcription factors, enabling the prioritization of relationships involving genes with no annotated outgoing edges in the reference GRN. Bench-mark comparisons and ablation experiments demonstrate the pre-dictive value of the proposed framework. 
+
+3. We applied PSD-GRN to compare candidate regulatory changes between repair- and disease-associated epithelial trajec-tories in fibrotic lung. The analysis identified candidate regulatory gains, losses, and sign changes, with a subset reproduced in an independent IPF cohort. Replication was significantly enriched among SPEN-originating relationships. 
+
+II. RELATED WORK 
+
+A. Evolution of Topological Modeling in Single-Cell GRN Inference 
+
+Expression-based GRN inference methods estimate candidate regulatory relationships from gene expression profiles. GENIE3 uses tree-based regression to assess the contribution of candidate regulators to target-gene expression [12]. CNNC represents the joint expression distribution of a gene pair as a two-dimensional histogram and learns interaction patterns using a convolutional neural network [5]. Neither method explicitly incorporates refer-ence GRN topology. Graph-based methods exploit network topology to infer reg-ulatory relationships. GRGNN examines local subgraphs sur-rounding candidate pairs [13], while GENELink aggregates gene-neighborhood information from an incomplete reference GRN [6]. GNNLink combines expression features and network structure through an interaction graph encoder [7], and GCLink employs graph contrastive learning to improve inference when known regulatory edges are limited [14]. AutoGERN learns adaptive edge-level representations during message passing [15], whereas GRACE incorporates causal mechanisms into graph-based regula-tory inference [16]. Directed graph models account for the asymmetric roles of regulators and targets. DGCGRN uses first-order and separate second-order in- and out-neighborhood proximity matrices for directed graph convolution [8]. DMDGRN uses a phase-based directed Laplacian to encode edge direction, graph augmentation to mitigate network sparsity, and multilayer directed convolution with residual connections to capture higher-order structure [17]. Regulatory sign distinguishes activating and repressing inter-actions. PoLoBag estimates positive and negative directed edge weights using polynomial Lasso ensemble regression [18]. scSGL infers signed, undirected regulatory networks from differences in expression smoothness associated with positive and negative edges [9]. DeepFGRN learns source- and target-specific neighborhood representations and combines them with bulk expression features to classify directed gene pairs as activation, repression, or no regulation [10]. Candidate-regulator selection also determines the scope of GRN inference. Methods such as GENELink [6], GCLink [14], and ATFGRN [19] formulate regulatory prediction around can-didate TF–target pairs, with candidate regulatory sources drawn from predefined TF sets. Such TF-focused prediction settings narrow the candidate space but leave genes outside these lists unevaluated as potential regulatory sources. 
+
+B. Application of Pseudotime Information to Single-Cell GRN Inference 
+
+Monocle reconstructs cellular trajectories from expression differ-ences among sampled cells and assigns pseudotime to represent their relative ordering during development or differentiation [20]. This inferred ordering provides a basis for examining gene-expression changes across cellular states without longitudinally tracking individual cells. Pseudotime-based methods use ordered expression patterns to infer gene associations or candidate regulatory relationships. LEAP constructs gene co-expression networks using lagged cor-relations along pseudotime [2]. SCODE models gene-expression dynamics using linear ordinary differential equations [3]. SCRIBE applies restricted directed information to estimate directional de-pendence between the preceding expression state of a candidate regulator and the current state of a target gene [21]. SINGE employs kernelized Granger causal regression to analyze irregu-larly sampled pseudotime expression profiles and combines results through ensembling [4]. Pseudotime provides an inferred ordering of cells rather than longitudinal observations of the same cells. SCRIBE reported poorer network inference from pseudotime than from true time-series data [21], while SINGE noted that insufficient or low-quality pseudotime information can impair network reconstruction [4]. The BEELINE benchmark found that methods not requiring pseudotime generally performed better in its evaluated GRN inference settings [22]. These findings indicate that the usefulness of pseudotime for GRN inference depends on trajectory quality and how the inferred ordering is incorporated into the model. 3
+
+III. MATERIALS AND METHODS 
+
+A. Problem Formulation 
+
+Let 𝑋 ∈ R𝑛 ×𝑚 denote the single-cell gene-expression matrix for 
+
+𝑛 genes and 𝑚 cells, with 𝑋 𝑖𝑐 representing the expression of gene 𝑣 𝑖 in cell 𝑐 . The inferred pseudotime is 𝝉 = (𝜏 1, . . . , 𝜏 𝑚 ).We construct a signed directed prior graph 𝐺 = (𝑉, 𝐸 +, 𝐸 − )
+
+from regulatory interactions recorded in a reference GRN, where 
+
+𝑉 = {𝑣 1, . . . , 𝑣 𝑛 } is the selected gene set and 𝐸 + and 𝐸 − denote the recorded activating and repressive edge sets, respectively, with 
+
+𝐸 + ∩ 𝐸 − = ∅. The ordered pair (𝑣 𝑖 , 𝑣 𝑗 ) denotes a candidate regulatory relationship from source gene 𝑣 𝑖 to target gene 𝑣 𝑗 . Its signed directed adjacency matrix 𝑆 ∈ {− 1, 0, 1}𝑛 ×𝑛 is defined as 
+
+𝑆 𝑖 𝑗 =
+
+
+
+1, (𝑣 𝑖 , 𝑣 𝑗 ) ∈ 𝐸 +,
+
+−1, (𝑣 𝑖 , 𝑣 𝑗 ) ∈ 𝐸 − ,
+
+0, otherwise .
+
+(1) Given 𝑋 , 𝝉 , and 𝑆 , PSD-GRN predicts a class-probability vector p𝑖 𝑗 for each ordered gene pair (𝑣 𝑖 , 𝑣 𝑗 ) with 𝑖 ≠ 𝑗 . Directed edge-existence prediction distinguishes No recorded edge from Edge exists; signed directed prediction distinguishes No recorded edge, Activation, and Repression. No recorded edge denotes the absence of a corresponding relationship in the available regulatory annotations and does not establish biological nonregulation. Every gene in 𝑉 may serve as a candidate regulatory source, without restriction to a predefined transcription-factor list. For different cellular trajectories, the predicted states of the same ordered gene pairs can be compared to identify candidate changes in regulatory relationships. The cross-trajectory analysis is described in Section III-C. 
+
+B. PSD-GRN Framework 
+
+PSD-GRN comprises pseudotime stage-feature construction, signed directed magnetic-Laplacian convolution with stage-residual integration, and ordered gene-pair prediction (Fig. 1). These modules integrate gene expression information across pseu-dotime stages with the direction and sign of regulatory edges in the training prior graph. 
+
+1) Pseudotime-Enhanced Node Feature Construction 
+
+Gene expression is transformed by log 2 (𝑥 + 1), and pseudotime is min–max normalized to [0, 1] within each trajectory. Cells are sorted by pseudotime and partitioned into 𝑇 consecutive stages 
+
+𝐶 1, . . . , 𝐶 𝑇 containing approximately equal numbers of cells. For gene 𝑣 𝑖 in stage 𝐶 𝑡 , five expression statistics are extracted: 
+
+𝑝 𝑖𝑡 =
+
+
+
+mean 𝑖𝑡 , std 𝑖𝑡 , max  
+
+> 𝑖𝑡
+
+, min  
+
+> 𝑖𝑡
+
+, slope 𝑖𝑡 
+
+
+
+, (2) where slope 𝑖𝑡 is the coefficient of a univariate regression of expression on pseudotime within the stage. The first four statistics summarize local expression levels and variability, while the slope captures the local expression trend. Stacking gene features gives 
+
+𝐹 𝑡 ∈ R𝑛 ×5. Preserving stage order yields 𝐹 𝑠𝑡 𝑎𝑔𝑒 ∈ R𝑛 ×𝑇 ×5.Each stage-feature dimension is standardized across genes before convolution. Equal-sized stages provide comparable sample counts for estimating successive transcriptional states. 
+
+2) Signed Directed Magnetic Laplacian 
+
+The training prior adjacency 𝑆 is mapped to a Hermitian spectral operator through complex phases. Let 𝐴 = |𝑆 |, 𝐴 𝑠 =
+
+
+
+𝐴 + 𝐴 T
+
+
+
+/2, and 𝐷 𝑠 = diag ( 𝐴 𝑠 1). With magnetic phase parameter 𝑞 , define 
+
+𝐵 𝑞 𝑢𝑣 = 𝑆 𝑢𝑣 𝑒 𝑖𝑞 + 𝑆 𝑣𝑢 𝑒 −𝑖𝑞 , 𝑃 𝑞 𝑢𝑣 = 𝐵 𝑞 𝑢𝑣 
+
+𝐵 𝑞 𝑢𝑣 + 𝜀 , (3) where 𝜀 = 10 −5 ensures numerical stability. For a unidirectional regulatory interaction, reversing its direction conjugates the com-plex phase factor, while changing its sign multiplies that factor by 
+
+−1, equivalent to a phase shift of 𝜋 . The Hermitian adjacency and normalized signed directed magnetic Laplacian are then defined as 
+
+𝐻 𝑞 = 𝐴 𝑠 ⊙ 𝑃 𝑞 , 𝐿 𝑞 𝑁 = 𝐼 − 𝐷 −1/2 
+
+> 𝑠
+
+𝐻 𝑞 𝐷 −1/2 
+
+> 𝑠
+
+, (4) where ⊙ denotes element-wise multiplication. For zero-degree nodes, the diagonal factor in 𝐷 −1/2 
+
+> 𝑠
+
+is set to one. The conjugate symmetry 𝑃 𝑞 𝑣𝑢 = 𝑃 𝑞 𝑢𝑣 and bound 𝑃 𝑞 𝑢𝑣 ≤ 1 give a Hermitian, positive-semidefinite 𝐿 𝑞 𝑁 with real eigenvalues in [0, 2] [11]. 
+
+3) Spectral Convolution and Stage-Residual Integration 
+
+Spectral filtering over 𝐿 𝑞 𝑁 combines stage expression features with the training prior graph. Because 𝐿 𝑞 𝑁 is Hermitian, it admits 
+
+𝐿 𝑞 𝑁 = 𝑈 Λ𝑈 ∗, and spectral convolution can be approximated without explicit eigendecomposition using Chebyshev polynomi-als [23]: 
+
+𝑔 𝜃 ∗ 𝐹 ≈
+
+> 𝐾
+
+∑︁ 
+
+> 𝑘 =0
+
+𝜃 𝑘 𝑇 𝑘 
+
+e𝐿 𝑞 𝑁 
+
+
+
+𝐹, e𝐿 𝑞 𝑁 = 2𝐿 𝑞 𝑁 
+
+𝜆 max 
+
+− 𝐼, (5) where 𝜆 max = 2 and 𝑇 𝑘 denotes the 𝑘 th Chebyshev polynomial. At stage 𝑡 , separate learnable projections give 𝑄 𝑅 𝑡 =
+
+ReLU  𝐹 𝑡 𝑊 𝑅 𝑡 + 𝑏 𝑅 𝑡 
+
+ and 𝑄 𝐼 𝑡 = ReLU  𝐹 𝑡 𝑊 𝐼 𝑡 + 𝑏 𝐼 𝑡 
+
+. Writing 𝑄 𝑡 =
+
+𝑄 𝑅 𝑡 + 𝑖𝑄 𝐼 𝑡 , the Chebyshev responses are computed recursively as 
+
+𝑃 (0) 
+
+> 𝑡
+
+= 𝑄 𝑡 , 𝑃 (1) 
+
+> 𝑡
+
+= e𝐿 𝑞 𝑁 𝑄 𝑡 ,𝑃 (𝑘 ) 
+
+> 𝑡
+
+= 2e𝐿 𝑞 𝑁 𝑃 (𝑘 −1) 
+
+> 𝑡
+
+− 𝑃 (𝑘 −2) 
+
+> 𝑡
+
+, 𝑘 ≥ 2. (6) The real and imaginary components of these Chebyshev re-sponses are then transformed separately: 
+
+𝐺 𝑅 𝑡 = 𝜑 
+
+Í𝐾 𝑘 =0 Re 
+
+
+
+𝑃 (𝑘 )
+
+> 𝑡
+
+
+
+𝑊 𝑅 𝑡 ,𝑘 + 𝑐 𝑅 𝑡 
+
+
+
+,𝐺 𝐼 𝑡 = 𝜑 
+
+Í𝐾 𝑘 =0 Im 
+
+
+
+𝑃 (𝑘 )
+
+> 𝑡
+
+
+
+𝑊 𝐼 𝑡 ,𝑘 + 𝑐 𝐼 𝑡 
+
+
+
+. (7) where 𝜑 = Dropout ◦ ReLU ◦ LayerNorm, and 𝑐 𝑅 𝑡 , 𝑐 𝐼 𝑡 are the real and imaginary convolution biases. The training prior graph and its spectral operator are shared across stages, while each stage applies one convolution block with stage-specific projection and convolution parameters. To integrate successive stages, residual connections [24] up-date the real and imaginary representations independently. For 
+
+𝑎 ∈ { 𝑅, 𝐼 }, 𝑀 𝑎  
+
+> 1
+
+= 𝐺 𝑎  
+
+> 1
+
+and 
+
+𝑀 𝑎 𝑡 = LayerNorm  𝐺 𝑎 𝑡 + 𝑀 𝑎 𝑡 −1
+
+ , 𝑡 = 2, . . . , 𝑇 . (8) The final gene representation 𝑍 = 𝑀 𝑅 𝑇 ∥𝑀 𝐼 𝑇 
+
+ combines ex-pression features accumulated in pseudotime order with signed directed regulatory information encoded by the spectral operator. 44A From transcriptional changes to signed directed regulation 
+
+# B PSD-GRN framework 
+
+# C Comparing signed directed regulation across epithelial trajectories                 
+
+> Repair-associated epithelial trajectory
+> (Transitional AT2 to AT1)
+> Disease-associated epithelial trajectory
+> (Transitional AT2 to KRT5-/KRT17+)
+> PSD-GRN
+> Signed directed
+> regulatory rewiring
+> Cells ordered by pseudotime Gene expression changes across pseudotime Regulatory relationships (unknown)
+> Which directed activating and repressive regulatory
+> relationships underlie these transcriptional changes? Pseudotime (early to late)
+> B1 Pseudotime stage feature construction B2 Stage-residual signed directed magnetic Laplacian convolution B3 Signed directed regulatory relationship prediction
+> Prior signed directed regulatory graph G
+> (training edges only)
+> Normalized signed directed
+> magnetic Laplacian
+> Shared topology input (used for all stages)
+> Mag. Laplacian
+> (with LNq )
+> ...
+> Real part Imaginary part
+> All ordered pairs of distinct genes in the selected gene set
+> Gene embeddings from Z
+> Source
+> Pair representation
+> Task-specific MLP
+> Softmax
+> Sort cells by pseudotime
+> For each gene in each stage, compute:
+> Stage-specific gene features
+> Partition into T consecutive stages
+> (approximately equal numbers of cells)
+> Max Min Slope Std Mean
+> standardized
+> direction and sign
+> encoded by complex phase
+> Real/imag.
+> proj.
+> (t = 1)
+> Stage 1
+> Real/imag.
+> proj.
+> (t = 2)
+> Stage 2
+> Mag. Laplacian
+> (with LNq )
+> Add +LayerNorm
+> Real/imag.
+> proj.
+> (t = T)
+> Stage T
+> Mag. Laplacian
+> (with LNq )
+> Add +LayerNorm
+> Target
+> 2C ：Directed edge existence 3C : Signed directed edge prediction
+> PSD-GRN
+> Gained:No recorded edge→Activation/Repression
+> Lost:Activation/Repression→No recorded edge
+
+Fig. 1. Overview of PSD-GRN. (A) Task formulation: inferring directed activating and repressive regulatory relationships from pseudotime-ordered expression changes. (B) The PSD-GRN framework: B1, pseudotime stage feature construction. B2, stage-residual signed directed magnetic Laplacian convolution over a training prior graph shared across pseudotime stages. B3, classification of each ordered gene pair as No recorded edge, Activation, or Repression. (C) Cross-trajectory comparison design: PSD-GRN is trained separately on the repair-associated and disease-associated trajectories, and differences in the predicted state of the same ordered pair define gained, lost, and sign-changed relationships. 
+
+4) Ordered Gene-Pair Prediction 
+
+For an ordered pair  𝑣 𝑖 , 𝑣 𝑗 
+
+, the node embeddings 𝑧 𝑖 and 𝑧 𝑗 form 
+
+𝑒 𝑖 𝑗 = 𝑧 𝑖 ∥𝑧 𝑗 ∥  𝑧 𝑖 ⊙ 𝑧 𝑗 
+
+ ∥ 𝑧 𝑖 − 𝑧 𝑗 
+
+ , (9) where ∥ is concatenation and ⊙ is the Hadamard product. The ordered concatenation of source and target embeddings allows the classifier to distinguish the two possible regulatory directions. The product and absolute difference describe feature interactions and contrasts. A task-specific multilayer perceptron produces class probabilities p𝑖 𝑗 = softmax  MLP  𝑒 𝑖 𝑗 
+
+ .
+
+5) Training Objective 
+
+Class-weighted Focal Loss [25] is used for both prediction tasks, with class weights determined by the training-set label frequen-cies: 
+
+L = − 1
+
+|𝐷 𝑡𝑟 𝑎𝑖𝑛 |∑︁ (𝑖, 𝑗 ) ∈ 𝐷 𝑡𝑟 𝑎𝑖𝑛 
+
+𝛼 𝑦 𝑖 𝑗 
+
+
+
+1 − 𝑝 𝑖 𝑗,𝑦 𝑖 𝑗 
+
+ 𝛾 
+
+log 𝑝 𝑖 𝑗,𝑦 𝑖 𝑗 , (10) where 𝑝 𝑖 𝑗,𝑦 𝑖 𝑗 is the probability assigned to the labeled class 𝑦 𝑖 𝑗 .The class weights are proportional to √︁ |𝐷 𝑡𝑟 𝑎𝑖𝑛 | /( 𝐶𝑛 𝑐 ), with 𝐶 
+
+classes and 𝑛 𝑐 training instances in class 𝑐 , and are normalized to unit mean within each training split. Specific parameter settings and the benchmark protocol are reported in Section IV-B. 
+
+C. Cross-Trajectory Regulatory Rewiring Analysis 
+
+To compare regulatory relationships across cell-state trajectories, PSD-GRN is fitted separately to each trajectory using a common gene set, the same reference regulatory network, and matched graph splits and initialization seeds. For each ordered gene pair, five independently trained models each predict one of three states: No recorded edge, Activation, or Repression. A trajectory-specific state is considered stable when at least four of the five models pre-dict the same class. Only pairs with stable states in both trajectories are retained for cross-trajectory comparison. With changes defined from the repair-associated to the disease-associated trajectory, transitions from No recorded edge to Activation or Repression in-dicate candidate regulatory gains. The reverse transitions indicate losses. Activation–Repression switches indicate sign changes. Candidate transitions are restricted to ordered pairs absent from the recorded reference network and ranked by a score combining transition-specific probability differences, model agree-ment, and confidence in the assigned states. Biological prioritiza-tion is then applied through source- and target-based eligibility criteria. These criteria are applied after prediction and do not restrict the ordered gene pairs evaluated by PSD-GRN. The se-lected candidate set is frozen before external evaluation. The score definition and selection rules are provided in the Supplementary Methods. In an independent cohort, the corresponding trajectories are reconstructed and PSD-GRN is fitted anew, with frozen candidate 
+
+Fig. 1. Overview of PSD-GRN. (A) Task formulation: inferring directed activating and repressive regulatory relationships from pseudotime-ordered expression changes. (B) The PSD-GRN framework: B1, pseudotime stage feature construction. B2, stage-residual signed directed magnetic Laplacian convolution over a training prior graph shared across pseudotime stages. B3, classification of each ordered gene pair as No recorded edge, Activation, or Repression. (C) Cross-trajectory comparison design: PSD-GRN is trained separately on the repair-associated and disease-associated trajectories, and differences in the predicted state of the same ordered pair define gained, lost, and sign-changed relationships. 
+
+4) Ordered Gene-Pair Prediction 
+
+For an ordered pair  𝑣 𝑖 , 𝑣 𝑗 
+
+, the node embeddings 𝑧 𝑖 and 𝑧 𝑗 form 
+
+𝑒 𝑖 𝑗 = 𝑧 𝑖 ∥𝑧 𝑗 ∥  𝑧 𝑖 ⊙ 𝑧 𝑗 
+
+ ∥ 𝑧 𝑖 − 𝑧 𝑗 
+
+ , (9) where ∥ is concatenation and ⊙ is the Hadamard product. The ordered concatenation of source and target embeddings allows the classifier to distinguish the two possible regulatory directions. The product and absolute difference describe feature interactions and contrasts. A task-specific multilayer perceptron produces class probabilities p𝑖 𝑗 = softmax  MLP  𝑒 𝑖 𝑗 
+
+ .
+
+5) Training Objective 
+
+Class-weighted Focal Loss [25] is used for both prediction tasks, with class weights determined by the training-set label frequen-cies: 
+
+L = − 1
+
+|𝐷 𝑡𝑟 𝑎𝑖𝑛 |∑︁ (𝑖, 𝑗 ) ∈ 𝐷 𝑡𝑟 𝑎𝑖𝑛 
+
+𝛼 𝑦 𝑖 𝑗 
+
+
+
+1 − 𝑝 𝑖 𝑗,𝑦 𝑖 𝑗 
+
+ 𝛾 
+
+log 𝑝 𝑖 𝑗,𝑦 𝑖 𝑗 , (10) where 𝑝 𝑖 𝑗,𝑦 𝑖 𝑗 is the probability assigned to the labeled class 𝑦 𝑖 𝑗 .The class weights are proportional to √︁ |𝐷 𝑡𝑟 𝑎𝑖𝑛 | /( 𝐶𝑛 𝑐 ), with 𝐶 
+
+classes and 𝑛 𝑐 training instances in class 𝑐 , and are normalized to unit mean within each training split. Specific parameter settings and the benchmark protocol are reported in Section IV-B. 
+
+C. Cross-Trajectory Regulatory Rewiring Analysis 
+
+To compare regulatory relationships across cell-state trajectories, PSD-GRN is fitted separately to each trajectory using a common gene set, the same reference regulatory network, and matched graph splits and initialization seeds. For each ordered gene pair, five independently trained models each predict one of three states: No recorded edge, Activation, or Repression. A trajectory-specific state is considered stable when at least four of the five models pre-dict the same class. Only pairs with stable states in both trajectories are retained for cross-trajectory comparison. With changes defined from the repair-associated to the disease-associated trajectory, transitions from No recorded edge to Activation or Repression in-dicate candidate regulatory gains. The reverse transitions indicate losses. Activation–Repression switches indicate sign changes. Candidate transitions are restricted to ordered pairs absent from the recorded reference network and ranked by a score combining transition-specific probability differences, model agree-ment, and confidence in the assigned states. Biological prioritiza-tion is then applied through source- and target-based eligibility criteria. These criteria are applied after prediction and do not restrict the ordered gene pairs evaluated by PSD-GRN. The se-lected candidate set is frozen before external evaluation. The score definition and selection rules are provided in the Supplementary Methods. In an independent cohort, the corresponding trajectories are reconstructed and PSD-GRN is fitted anew, with frozen candidate 5
+
+pairs withheld from labeled supervision. For each trajectory, external regulatory states are assigned by selecting the class with the highest probability averaged over five independently trained models. Exact replication requires both trajectory-specific external states to match their corresponding discovery states for the same ordered pair. Permutation tests assess the overall replication count. Cohort-specific procedures, thresholds, and secondary analyses are described in Section V and the Supplementary Methods. 
+
+IV. EXPERIMENTS 
+
+We evaluated PSD-GRN through three complementary questions: how accurately it predicts directed edge existence and signed reg-ulatory states across single-cell datasets, how its key architectural components affect predictive performance, and how sensitive the results are to pseudotime stage resolution. 
+
+A. Benchmark Datasets and Task Settings 
+
+To assess PSD-GRN across diverse cellular systems and gene-set sizes, we used seven single-cell RNA-seq datasets from the BEELINE benchmark [22]: hESC, hHep, mDC, mESC, and three mouse hematopoietic stem cell datasets (mHSC-E, mHSC-GM, and mHSC-L). Pseudotime values were obtained from BEELINE, and gene-expression preprocessing followed GENELink [6]. After low-expression filtering, up to 500 or 1,000 highly variable non-transcription-factor genes were combined with retained transcrip-tion factors to construct the TF+500 and TF+1000 gene sets. Transcription-factor membership was used only for gene-set con-struction. It was not provided as a model input or used to restrict predicted regulatory sources. We constructed dataset-specific signed directed reference GRNs using regulatory interactions from TRRUST [26] and DoRothEA [27]. Activating and repressing interactions were la-beled as positive and negative edges, respectively, with duplicate and conflicting records removed. Ordered gene pairs without a recorded interaction in the queried direction were eligible for sampling as No recorded edge , indicating absent reference an-notation rather than confirmed biological nonregulation. Training, validation, and test pairs were mutually disjoint within each split, and held-out regulatory edges were excluded from the training prior graph. Supplementary Table S1 summarizes the resulting networks. The mHSC-L dataset was excluded from signed pre-diction because its limited number of repressive edges prevented reliable stratified evaluation. Two complementary tasks were used to evaluate signed di-rected GRN inference. For directed edge-existence prediction, recorded Activation and Repression edges were combined into a single regulatory-edge class and distinguished from sampled 
+
+No recorded edge pairs at a 1:1 ratio. This task assessed the identification of regulatory relationships in a specified direction. Signed directed relationship prediction further distinguished No recorded edge , Activation, and Repression for each ordered gene pair, evaluating the model’s ability to identify regulatory signs. For this three-class task, No recorded edge pairs were sampled to match the combined number of recorded Activation and Repres-sion edges within each split. 
+
+B. Baselines and Implementation Details 
+
+For directed edge-existence prediction, we compared PSD-GRN with five baselines: GENELink, GNNLink, CNNC, AutoGERN, and GRACE. For signed directed relationship prediction, we evaluated DeepFGRN and GRACE adapted for three-class classi-fication. PoLoBag estimates signed weights for directed regulatory edges. Its original evaluation emphasizes sign recovery among recorded edges, and applying it to the present three-class task requires an additional rule for determining edge existence. scSGL learns an undirected signed network and does not distinguish op-posite regulatory directions. We therefore used DeepFGRN, whose prediction objective is closer to the present task, and a three-class adaptation of GRACE as the graph-based baseline. All methods were evaluated using identical benchmark gene sets, training, validation, and test pairs, including the same sampled negative pairs, and task-specific evaluation metrics. These comparisons assessed both the identification of directed regulatory relationships and the discrimination of their activating and repressing signs. For each dataset and task, five data splits were generated with an approximate 80%/10%/10% training/validation/test ratio, re-taining connectivity-preserving edges in the training graph. Model parameters were selected through preliminary iterative trials. PSD-GRN used five pseudotime stages, a hidden dimension of 64, Chebyshev order 𝐾 = 1, magnetic phase 𝑞 = 0.1𝜋 , dropout of 0.5, and Focal Loss with 𝛾 = 0.75. Training used Adam [28] (initial learning rate 10 −3, weight decay 0.05) with cosine annealing for up to 1,000 epochs. Validation was performed every 25 epochs, with early stopping after 20 consecutive evaluations without improvement. Model selection was based on validation loss for edge-existence prediction and validation Macro-F1 for signed prediction. AUROC, AUPRC, Macro-F1, and Micro-F1 were reported for both tasks, with multiclass MCC additionally reported for signed prediction. Results were averaged over five splits. 
+
+C. Performance Comparison 
+
+For directed edge-existence prediction, PSD-GRN achieved the highest AUROC, AUPRC, Macro-F1, and Micro-F1 across all seven datasets under both TF+500 and TF+1000 settings (Fig. 2A, Table I, and Supplementary Table S2). Under TF+500, the cross-dataset mean AUROC and AUPRC reached 98.40% and 98.33%, compared with 92.83% and 91.79% for GRACE, the strongest baseline in the cross-dataset averages (Table I). Under TF+1000, the corresponding values increased to 99.05% and 98.99%, with the advantage maintained across all seven datasets. These re-sults demonstrate consistent discrimination between reference-annotated directed regulatory edges and sampled unrecorded gene pairs across the evaluated cellular systems and gene-set sizes. Signed directed relationship prediction requires distinguishing 
+
+No recorded edge , Activation, and Repression for each ordered gene pair. We therefore emphasized Macro-F1 and multiclass MCC: Macro-F1 evaluates the three regulatory states with equal class weight, while MCC measures overall classification agree-ment under class imbalance. PSD-GRN achieved the highest cross-dataset mean performance on all five metrics under both gene-set settings (Fig. 2B, Table II, and Supplementary Table S3). Its mean Macro-F1 increased from 74.04% under TF+500 to 79.51% under TF+1000, while MCC increased from 67.52% to 73.64%. Under TF+1000, DeepFGRN achieved 68.41% Macro-F1 and 68.72% MCC (Table II). PSD-GRN also attained the highest Macro-F1 on all six datasets under both settings, demonstrating consistent advantages in classifying direction-specific regulatory states. PSD-GRN allows all genes in the selected gene set to serve as potential regulatory sources. We therefore examined TCF7L1 66A Directed regulatory edge existence prediction 
+
+AUPRC (TF+500)  AUPRC (TF+1000) 
+
+Macro-F1 (TF+500)  Macro-F1 (TF+1000)  
+
+> Best baseline PSD-GRN (mean ± SD, 5 splits)
+
+## B Signed directed regulatory relationship prediction 
+
+Macro-F1 (TF+500)  Macro-F1 (TF+1000) 
+
+MCC (TF+500)  MCC (TF+1000)    
+
+> PSD-GRN GRACE DeepFGRN (mean ± SD, 5 splits)
+> Fig. 2. Benchmark performance. (A) Directed edge-existence prediction: per-dataset AUPRC and Macro-F1 of PSD-GRN (filled circles) and the best-performing baseline for each dataset and metric under each gene-set setting (open circles). (B) Signed directed relationship prediction: per-dataset Macro-F1 and MCC of PSD-GRN, GRACE, and DeepFGRN. Values are means over five splits. Error bars denote standard deviations.
+
+in the hHep TF+1000 dataset as a representative case. Although TCF7L1 was included in the gene set, it was absent from the prede-fined TF list and had no recorded outgoing regulatory relationships in the reference GRN. PSD-GRN identified 45 high-confidence activating and 17 repressing candidate relationships originating from TCF7L1. Table S13 presents 16 of these high-confidence candidate relationships alongside their external evidence assess-ments (Supplementary Methods 1.8). 
+
+D. Ablation Study 
+
+We evaluated four ablation variants to examine the contributions of pseudotime representation and signed directed graph learning to three-class regulatory prediction. Experiments were conducted on six datasets under the TF+1000 setting (Fig. 3 and Supplemen-tary Table S4). Three variants examined the pseudotime-related components: w/o SR replaced inter-stage residual connections with concatenation. The w/o PT variant randomly reassigned cell-expression profiles to fixed pseudotime positions using a shared permutation. The w/o PEF variant replaced stage-feature con-struction with a dimension-matched MLP. The w/o MLC variant replaced magnetic Laplacian convolution with a standard GCN to evaluate the contribution of the joint signed-directed topology encoding. All variants used the same data splits and sampling rules as the full model. All four ablations reduced predictive performance (Fig. 3B,C and Supplementary Table S4). Mean Macro-F1 decreased from 
+
+> Fig. 2. Benchmark performance. (A) Directed edge-existence prediction: per-dataset AUPRC and Macro-F1 of PSD-GRN (filled circles) and the best-performing baseline for each dataset and metric under each gene-set setting (open circles). (B) Signed directed relationship prediction: per-dataset Macro-F1 and MCC of PSD-GRN, GRACE, and DeepFGRN. Values are means over five splits. Error bars denote standard deviations.
+
+in the hHep TF+1000 dataset as a representative case. Although TCF7L1 was included in the gene set, it was absent from the prede-fined TF list and had no recorded outgoing regulatory relationships in the reference GRN. PSD-GRN identified 45 high-confidence activating and 17 repressing candidate relationships originating from TCF7L1. Table S13 presents 16 of these high-confidence candidate relationships alongside their external evidence assess-ments (Supplementary Methods 1.8). 
+
+D. Ablation Study 
+
+We evaluated four ablation variants to examine the contributions of pseudotime representation and signed directed graph learning to three-class regulatory prediction. Experiments were conducted on six datasets under the TF+1000 setting (Fig. 3 and Supplemen-tary Table S4). Three variants examined the pseudotime-related components: w/o SR replaced inter-stage residual connections with concatenation. The w/o PT variant randomly reassigned cell-expression profiles to fixed pseudotime positions using a shared permutation. The w/o PEF variant replaced stage-feature con-struction with a dimension-matched MLP. The w/o MLC variant replaced magnetic Laplacian convolution with a standard GCN to evaluate the contribution of the joint signed-directed topology encoding. All variants used the same data splits and sampling rules as the full model. All four ablations reduced predictive performance (Fig. 3B,C and Supplementary Table S4). Mean Macro-F1 decreased from 7                                                                                                                                                                                                                                                                               
+
+> TABLE I Cross-dataset mean ±SD (%) of directed edge-existence prediction performance on seven datasets under TF+500 and TF+1000. Within each dataset, performance was first averaged over five data splits. SD describes variation across the seven dataset-level means. Best means for each gene-set setting and metric are shown in bold. Detailed per-dataset mean ±SD over splits is reported in Supplementary Table S2.
+> Gene set Model AUROC AUPRC Macro-F1 Micro-F1
+> TF+500 PSD-GRN 98.40 ±0.73 98.33 ±0.82 94.47 ±1.84 94.50 ±1.80
+> TF+500 GENELink 85.42 ±5.52 86.87 ±3.96 82.90 ±8.51 83.67 ±6.96 TF+500 GRACE 92.83 ±0.98 91.79 ±1.10 85.54 ±6.80 85.87 ±6.06 TF+500 CNNC 81.59 ±4.33 82.19 ±4.66 72.90 ±3.60 73.17 ±3.60 TF+500 AutoGERN 88.04 ±11.57 88.40 ±10.04 75.51 ±13.00 77.46 ±10.85 TF+500 GNNLink 75.39 ±14.46 77.42 ±11.12 68.32 ±13.39 69.44 ±12.53 TF+1000 PSD-GRN 99.05 ±0.38 98.99 ±0.42 96.02 ±1.31 96.03 ±1.29
+> TF+1000 GENELink 88.07 ±6.00 89.90 ±3.50 84.52 ±10.57 85.28 ±9.22 TF+1000 GRACE 95.11 ±1.62 94.45 ±1.88 91.42 ±1.87 91.45 ±1.87 TF+1000 CNNC 83.83 ±3.86 83.92 ±4.13 76.73 ±3.76 76.88 ±3.81 TF+1000 AutoGERN 89.81 ±6.48 89.50 ±5.77 74.77 ±10.10 76.63 ±8.43 TF+1000 GNNLink 76.16 ±16.88 78.28 ±12.01 70.86 ±10.09 72.24 ±8.81
+> TABLE II Cross-dataset mean ±SD (%) of three-class signed directed relationship prediction on six datasets under TF+500 and TF+1000. Within each dataset, performance was first averaged over five data splits. SD describes variation across the six dataset-level means. Best means for each gene-set setting and metric are shown in bold. Detailed per-dataset mean ±SD over splits is reported in Supplementary Table S3.
+> Gene set Model AUROC AUPRC Macro-F1 Micro-F1 MCC
+> TF+500 PSD-GRN 90.75 ±3.66 76.25 ±3.23 74.04 ±3.06 80.08 ±2.32 67.52 ±3.55
+> TF+500 GRACE 81.73 ±1.75 65.39 ±2.82 60.61 ±2.65 73.57 ±4.85 55.32 ±7.24 TF+500 DeepFGRN 85.07 ±4.75 68.41 ±6.46 59.04 ±9.11 75.62 ±5.78 57.77 ±10.01 TF+1000 PSD-GRN 94.84 ±0.93 81.31 ±2.31 79.51 ±3.70 84.04 ±2.17 73.64 ±3.17
+> TF+1000 GRACE 86.14 ±2.20 69.75 ±2.69 67.47 ±4.11 78.92 ±3.92 64.20 ±5.99 TF+1000 DeepFGRN 90.60 ±2.32 76.47 ±4.30 68.41 ±3.49 81.77 ±1.96 68.72 ±3.30
+
+79.51% for the full model to 75.9% without stage residual connec-tions, 74.3% with disrupted pseudotime ordering, and 70.7% when the stage-feature extractor was replaced by an MLP. These results support the contributions of cellular-state ordering, stage-specific feature construction, and residual integration. Replacing magnetic Laplacian convolution with a standard GCN produced the largest performance decline, with mean AUROC decreasing from 94.84% to 82.4% and Macro-F1 from 79.51% to 55.7%. This substantial decline highlights the contribution of magnetic Laplacian-based convolution to learning signed directed regulatory relationships. 
+
+E. Sensitivity to Pseudotime Stage Resolution 
+
+The number of pseudotime stages determines the resolution of stage-wise expression features, potentially affecting the balance between capturing cellular-state changes and retaining sufficient cells per stage. We therefore evaluated 𝑇 = 3 to 7 on the six signed prediction datasets under TF+1000, keeping all other settings fixed. Across these resolutions, mean AUROC ranged from 94.28% to 94.84%, and Macro-F1 from 78.05% to 79.51%, indicating modest performance variation (Supplementary Fig. S1). Both metrics reached their highest values at 𝑇 = 5, supporting its use in the main experiments. 
+
+V. APPLICATION TO PULMONARY FIBROSIS 
+
+A. Study Design and Epithelial Trajectories 
+
+Building on previously characterized epithelial populations in pulmonary fibrosis [29], [30], we reconstructed two trajectories from Transitional AT2 cells toward AT1 cells (repair-associated) and KRT5 −/KRT17+ cells (disease-associated). The discovery cohort GSE135893 included IPF and other fibrotic/interstitial lung diseases, while IPF samples from the independent GSE136831 dataset were used for replication. Following Seurat/SCTransform preprocessing [31], [32], the trajectories were reconstructed sepa-rately using Slingshot [33], with Transitional AT2 as the starting state. In GSE135893, the repair-associated and disease-associated trajectories comprised 922 and 1,095 cells, respectively, including 623 shared Transitional AT2 cells. This shared starting population provided a common cellular reference for comparing the two inferred epithelial trajectories. To make cross-trajectory comparisons less sensitive to differ-ences in model configuration, PSD-GRN was trained separately on each trajectory using the same gene set and reference regulatory network, identical training, validation, and test splits of candidate gene pairs, and matched initialization seeds. Five models were trained independently for each trajectory. To assess reproducibility in an independent cohort, the discovery candidates were frozen before evaluation in GSE136831, where the corresponding tra-jectories were reconstructed and PSD-GRN was retrained with the frozen pairs excluded from labeled supervision. Detailed procedures are provided in the Supplementary Methods. 
+
+B. Distinct Regulatory Rewiring between Divergent Ep-ithelial Trajectories 
+
+To identify regulatory-state changes associated with divergent epithelial trajectories, we compared stable predictions for the same ordered gene pairs between the repair- and disease-associated trajectories in GSE135893 (Fig. 4). We focused on state transitions involving pairs absent from the reference GRN and ranked them using transition-specific probability differences, model agreement, and prediction confidence. Two complementary post-prediction criteria prioritized relationships involving eligible regulatory 8
+
+> Fig. 3. Ablation of PSD-GRN on signed relationship prediction under TF+1000. (A) Ablation design: four variants target the pseudotime-resolved representation (w/o SR, w/o PT, w/o PEF) or the signed directed topology encoding (w/o MLC). (B, C) Mean AUROC (B) and Macro-F1 (C) across the six signed-task datasets. Error bars denote standard deviations across datasets. w/o SR: inter-stage residual connections replaced by concatenation. w/o PT: pseudotime ordering replaced by a shared shuffled cell order. w/o PEF: stage feature construction replaced by a matched-dimensional MLP. w/o MLC: magnetic Laplacian convolution replaced by a standard GCN.
+
+sources or established epithelial/fibrosis-associated marker targets. Together, these criteria yielded 464 unique candidates for subse-quent evaluation (Supplementary Methods and Table S5). Of the 464 candidates, 286 (61.6%) represented predicted disease-associated regulatory gains, 155 (33.4%) represented losses, and 23 (5.0%) represented Activation–Repression switches (Fig. 4B,C). To examine whether the inferred regulatory rewiring primarily reflected gene expression differences between the two trajectories, we assessed the association between rewiring scores and stage-wise expression divergence across the 464 candidates. No significant correlation was observed (Spearman 𝜌 = 0.011, P = 0.818). To assess sensitivity to donor composition, we performed five donor-balanced paired resamplings, in which 49 candidates (10.6%) reproduced their complete predicted state transitions in at least four runs (Supplementary Table S6). 
+
+C. Independent Replication Identifies Reproducible SPEN-Centered Rewiring 
+
+The 464 discovery candidates were evaluated in the independent IPF cohort GSE136831, comprising 209 cells from 28 donors in the repair-associated trajectory and 485 cells from 30 donors in the disease-associated trajectory. After matching the gene space, 463 candidates remained evaluable. Based on class probabilities averaged across five independently trained models per trajectory, 58 candidates (12.5%) exactly reproduced both trajectory-specific discovery states (Fig. 5B). A permutation test preserving the frequencies of the six discovery transition types yielded an average of 27.5 exact matches (95% empirical interval, 19–36). None of 100,000 permutations reached the observed count (empirical P = 1 .0 × 10 −5). The result remained significant under a source-preserving permutation (empirical P = 0.0028). Among the 58 ensemble-exact candidates, 25 matched both discovery states in at least three of the five paired external model runs (Supplementary Table S7). To determine whether the replicated regulatory rewiring was concentrated around particular regulatory sources, we performed an exploratory source-level enrichment analysis across 128 candi-date regulators. SPEN was the only source significantly enriched for exact replication after multiple-testing correction, with 8 of 10 SPEN-originating relationships reproduced compared with 50 of 453 relationships from other sources (odds ratio = 32.24, one-sided Fisher’s exact P = 1 .42 × 10 −6, BH q = 1 .82 × 10 −4, Fig. 5C). Because regulatory gains showed higher overall replication rates and all ten SPEN candidates were disease-associated gains, we repeated the enrichment analysis within gain candidates. SPEN remained significant (8/10 versus 39/275, odds ratio = 24.21, BH q = 7 .75 × 10 −4). The eight replicated relationships comprised three Activation gains and five Repression gains (Fig. 5D and Supplementary Table S9). 
+
+VI. DISCUSSION 
+
+Across benchmark datasets, PSD-GRN improved directed edge-existence prediction and three-class signed regulatory relationship prediction, with particularly clear gains in Macro-F1 and MCC for the signed task. The ablation results help explain these im-provements. Disrupting pseudotime ordering reduced performance 9
+
+> Fig. 4. Trajectory-specific signed directed regulatory rewiring in fibrotic lung. (A) UMAP visualization of the repair-associated Transitional AT2 →AT1 trajectory (922 cells) and the disease-associated Transitional AT2 →KRT5 −/KRT17+ trajectory (1,095 cells) in GSE135893. The complete epithelial embedding is shown in gray, and pseudotime is scaled within each trajectory. (B) Cross-trajectory regulatory-state transitions among the 464 frozen discovery candidates. (C) Composition of the candidate set: 286 disease-associated gains, 155 losses, and 23 sign changes.
+
+even when the stage-wise feature computation was retained, indi-cating that cellular-state ordering contributes predictive informa-tion. Replacing magnetic Laplacian convolution with a standard GCN produced the largest performance decline, highlighting the contribution of magnetic spectral convolution to signed directed regulatory prediction. Moreover, performance varied modestly across three to seven pseudotime stages, suggesting that the results were not critically dependent on a single stage resolution. Beyond benchmark prediction, the fibrotic lung application illustrates the potential of PSD-GRN for comparing signed di-rected regulatory states across divergent cellular trajectories. The two trajectories shared a Transitional AT2 starting population and were analyzed using matched gene pairs and model configurations, providing a consistent basis for identifying trajectory-associated differences in predicted regulatory states. Importantly, discovery candidates were fixed before external evaluation, and the models were independently retrained with these pairs excluded from labeled supervision. Using the exact-replication criterion requiring agreement in both trajectory-specific regulatory states, 58 of 463 candidates were reproduced in the independent IPF cohort, signif-icantly exceeding expectations under both permutation controls. These reproducible predictions provide a focused set of candidate regulatory changes for further investigation into the regulatory mechanisms underlying divergent epithelial trajectories. SPEN emerged as a focal regulatory source because its candi-date gains showed enriched exact replication, including in the gain-only analysis. This concentration suggests a reproducible SPEN-associated component of predicted regulatory differences between epithelial trajectories. These findings prioritize SPEN-associated candidate relationships for future investigation in relevant lung epithelial models. Several limitations warrant consideration. Pseudotime inferred from cross-sectional single-cell profiles depends on trajectory reconstruction and cell-state sampling. Reference GRN incom-pleteness and cohort differences may influence candidate selection and cross-dataset replication. Four candidates met both the donor-balanced discovery robustness and external exact-replication cri-teria (Supplementary Tables S6–S7). Exploratory RBPJ/SHARP chromatin [34] and SOX9-knockdown analyses are reported in Supplementary Methods 1.6–1.7 and Tables S10–S11 but do not directly validate the predicted SPEN regulatory relationships. Fu-ture studies could assess additional cohorts and trajectory methods and directly test prioritized candidates in relevant lung epithelial models. 10      
+
+> Fig. 5. Independent IPF replication identifies reproducible SPEN-centered regulatory rewiring. (A) Independently reconstructed trajectories in GSE136831 (209 cells from 28 donors for repair and 485 cells from 30 donors for disease). (B) Exact external replication of the frozen candidates by rewiring class. (C) Source-level enrichment across 128 regulatory sources. SPEN was the only source with BH 𝑞 < 0.05 (8/10 exact replications versus 50/453 for other sources, odds ratio =32 .24 ). (D) SPEN-centered discovery rewiring relationships. Solid and dashed arrows denote relationships exactly replicated and not exactly replicated in the independent cohort, respectively.
+
+VII. CONCLUSION 
+
+PSD-GRN integrates pseudotime-resolved expression features with signed directed spectral graph learning to predict the reg-ulatory states of ordered gene pairs, including candidates missing from reference networks. The method achieved higher average performance than the strongest baselines in both directed edge-existence and signed relationship prediction, supporting the value of combining cellular-state ordering with regulatory topology. In fibrotic lung, comparing predictions for the same gene pairs across repair- and disease-associated epithelial trajectories revealed can-didate gains, losses, and sign changes. A subset reproduced in an independent IPF cohort under a frozen-candidate design, with significant replication enrichment among SPEN-originating pre-dictions. These findings offer a path from cellular trajectories to reproducible, testable hypotheses about disease-associated regula-tory rewiring. 
+
+Supplementary Material. Supplementary Material S1 (PDF) contains the Supplementary Methods, Supplementary Figure S1, and legends for Supplementary Tables S1–S13. Supplementary Material S2 (XLSX) contains Supplementary Tables S1–S13. 
+
+STATEMENTS AND DECLARATIONS 
+
+Competing interests: The authors declare no competing interests. Ethics approval: Not applicable. This study used previously published, publicly available, de-identified transcriptomic datasets and involved no recruitment of participants or collection of new human samples. Consent to participate: Not applicable to this secondary anal-ysis of publicly available, de-identified datasets. No participants were recruited or contacted in the present study. Consent for publication: Not applicable. No identifiable par-ticipant information or images are presented in this manuscript. Data availability: All datasets analyzed in this study are publicly available. Benchmark scRNA-seq datasets are available through GEO (GSE75748, GSE81252, GSE48968, GSE98664, and GSE81682). The benchmark preprocessing used the GENELink resources and pseudotime information from BEE-LINE. The fibrotic-lung discovery cohort is GSE135893, the independent IPF cohort is GSE136831, the RBPJ/SHARP chro-matin dataset is GSE249973, and the SOX9 perturbation dataset is GSE284531. Recorded signed directed regulatory relationships were obtained from TRRUST and DoRothEA. Code availability: The source code of PSD-GRN is publicly available at https://github.com/zbscott/psd-grn. Additional infor-mation required to reanalyze the data reported in this paper is available from the lead contact upon request. Authors’ contributions: Qi Chen: Methodology, Software, For-mal analysis, Validation, Visualization, Investigation, Writing – original draft, Writing – review and editing. Kai Wang: Software, Data curation, Investigation, Validation, Writing – review and edit-ing. Hongliang Zhang: Methodology, Formal analysis, Validation, Writing – review and editing. Wei Xiong: Project administration, Funding acquisition, Writing – review and editing. Yuan-nong Ye: Funding acquisition, Resources, Supervision, Writing – review and editing. Bin Zhao: Conceptualization, Methodology, Supervision, Project administration, Funding acquisition, Writing – review and 11 
+
+editing. 
+
+REFERENCES 
+
+[1] H. Nguyen, D. Tran, B. Tran, B. Pehlivan, and T. Nguyen, “A compre-hensive survey of regulatory network inference methods using single-cell RNA sequencing data,” Brief. Bioinform. , vol. 22, Art. no. bbaa190, 2021, doi: 10.1093/bib/bbaa190. [2] A. T. Specht and J. Li, “LEAP: constructing gene co-expression net-works for single-cell RNA-sequencing data using pseudotime ordering,” 
+
+Bioinformatics , vol. 33, pp. 764–766, 2017, doi: 10.1093/bioinformat-ics/btw729. [3] H. Matsumoto et al., “SCODE: an efficient regulatory network inference algorithm from single-cell RNA-seq during differentiation,” Bioinformat-ics , vol. 33, pp. 2314–2321, 2017, doi: 10.1093/bioinformatics/btx194. [4] A. Deshpande, L. F. Chu, R. Stewart, and A. Gitter, “Network inference with granger causality ensembles on single-cell transcriptomics,” Cell Rep. , vol. 38, Art. no. 110333, 2022, doi: 10.1016/j.celrep.2022.110333. [5] Y. Yuan and Z. Bar-Joseph, “Deep learning for inferring gene relation-ships from single-cell expression data,” Proc. Natl. Acad. Sci. U.S.A. , vol. 116, pp. 27151–27158, 2019, doi: 10.1073/pnas.1911536116. [6] G. Chen and Z. P. Liu, “Graph attention network for link prediction of gene regulations from single-cell RNA-sequencing data,” Bioinformatics ,vol. 38, pp. 4522–4529, 2022, doi: 10.1093/bioinformatics/btac559. [7] G. Mao et al., “Predicting gene regulatory links from single-cell RNA-seq data using graph neural networks,” Brief. Bioinform. , vol. 24, Art. no. bbad414, 2023, doi: 10.1093/bib/bbad414. [8] P. J. Wei et al., “Inference of gene regulatory networks based on directed graph convolutional networks,” Brief. Bioinform. , vol. 25, Art. no. bbae309, 2024, doi: 10.1093/bib/bbae309. [9] A. Karaaslanli, S. Saha, S. Aviyente, and T. Maiti, “scSGL: kernelized signed graph learning for single-cell gene regulatory network inference,” 
+
+Bioinformatics , vol. 38, pp. 3011–3019, 2022, doi: 10.1093/bioinformat-ics/btac288. [10] Z. Gao et al., “DeepFGRN: inference of gene regulatory network with regulation type based on directed graph embedding,” Brief. Bioinform. ,vol. 25, Art. no. bbae143, 2024, doi: 10.1093/bib/bbae143. [11] T. Ko, Y. Choi, and C. K. Kim, “A spectral graph convolution for signed directed graphs via magnetic laplacian,” Neural Netw. , vol. 164, pp. 562– 574, 2023, doi: 10.1016/j.neunet.2023.05.009. [12] V. A. Huynh-Thu, A. Irrthum, L. Wehenkel, and P. Geurts, “Inferring reg-ulatory networks from expression data using tree-based methods,” PLoS One , vol. 5, Art. no. e12776, 2010, doi: 10.1371/journal.pone.0012776. [13] J. Wang, A. Ma, Q. Ma, D. Xu, and T. Joshi, “Inductive inference of gene regulatory network using supervised and semi-supervised graph neural networks,” Comput. Struct. Biotechnol. J. , vol. 18, pp. 3335–3343, 2020, doi: 10.1016/j.csbj.2020.10.022. [14] W. Yu, Z. Lin, M. Lan, and L. Ou-Yang, “GCLink: A graph contrastive link prediction framework for gene regulatory network inference,” Bioin-formatics , vol. 41, Art. no. btaf074, 2025, doi: 10.1093/bioinformat-ics/btaf074. [15] J. Wang, Y. Chen, Q. Zou, and X. Luo, “AutoGERN: single-cell RNA-seq gene regulatory network inference via explicit link modeling and adaptive architectures,” Bioinformatics , vol. 42, Art. no. btag143, 2026, doi: 10.1093/bioinformatics/btag143. [16] J. Wang, Y. Chen, and Q. Zou, “GRACE: unveiling gene regulatory networks with causal mechanistic graph neural networks in single-cell RNA-sequencing data,” IEEE Trans. Neural Netw. Learn. Syst. , vol. 36, pp. 9005–9017, 2025, doi: 10.1109/TNNLS.2024.3412753. [17] P. J. Wei, M. Sun, Z. Ding, R. F. Cao, Z. Gao, and C. H. Zheng, “DMDGRN: A data augmentation-based multilayer directed graph con-volutional network for gene regulatory network inference,” J. Biomed. Inform. , vol. 175, Art. no. 104985, 2026, doi: 10.1016/j.jbi.2026.104985. [18] G. Ghosh Roy, N. Geard, K. Verspoor, and S. He, “PoLoBag: Polyno-mial lasso bagging for signed gene regulatory network inference from expression data,” Bioinformatics , vol. 36, pp. 5187–5193, 2020, doi: 10.1093/bioinformatics/btaa651. [19] W. He et al., “Revealing hidden regulatory dependencies: Multi-perspective graph learning for single-cell gene regulatory network inference,” Brief. Bioinform. , vol. 27, Art. no. bbaf733, 2026, doi: 10.1093/bib/bbaf733. [20] C. Trapnell et al., “The dynamics and regulators of cell fate decisions are revealed by pseudotemporal ordering of single cells,” Nat. Biotechnol. ,vol. 32, pp. 381–386, 2014, doi: 10.1038/nbt.2859. [21] X. Qiu et al., “Inferring causal gene regulatory networks from coupled single-cell expression dynamics using SCRIBE,” Cell Syst. , vol. 10, pp. 265–274.e11, 2020, doi: 10.1016/j.cels.2020.02.003. [22] A. Pratapa, A. P. Jalihal, J. N. Law, A. Bharadwaj, and T. M. Murali, “Benchmarking algorithms for gene regulatory network inference from single-cell transcriptomic data,” Nat. Methods , vol. 17, pp. 147–154, 2020, doi: 10.1038/s41592-019-0690-6. [23] M. Defferrard, X. Bresson, and P. Vandergheynst, “Convolutional neural networks on graphs with fast localized spectral filtering,” in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS) , 2016, pp. 3844–3852. [Online]. Available: https://papers.neurips.cc/paper_files/paper/2016/hash/04df4 d434d481c5bb723be1b6df1ee65-Abstract.html. [24] K. He, X. Zhang, S. Ren, and J. Sun, “Deep residual learning for image recognition,” in Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2016, pp. 770–778. doi: 10.1109/CVPR.2016.90. [25] T. Y. Lin, P. Goyal, R. Girshick, K. He, and P. Dollár, “Focal loss for dense object detection,” in Proc. IEEE Int. Conf. Comput. Vis. (ICCV) ,2017, pp. 2999–3007. doi: 10.1109/ICCV.2017.324. [26] H. Han et al., “TRRUST v2: an expanded reference database of human and mouse transcriptional regulatory interactions,” Nucleic Acids Res. ,vol. 46, pp. D380–D386, 2018, doi: 10.1093/nar/gkx1013. [27] L. Garcia-Alonso, C. H. Holland, M. M. Ibrahim, D. Turei, and J. Saez-Rodriguez, “Benchmark and integration of resources for the estimation of human transcription factor activities,” Genome Res. , vol. 29, pp. 1363– 1375, 2019, doi: 10.1101/gr.240663.118. [28] D. P. Kingma and J. Ba, “Adam: a method for stochastic optimization,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2015. [Online]. Available: https://arxiv.org/abs/1412.6980. [29] A. C. Habermann et al., “Single-cell RNA sequencing reveals profibrotic roles of distinct epithelial and mesenchymal lineages in pulmonary fibrosis,” Sci. Adv. , vol. 6, Art. no. eaba1972, 2020, doi: 10.1126/sci-adv.aba1972. [30] T. S. Adams et al., “Single-cell RNA-seq reveals ectopic and aberrant lung-resident cell populations in idiopathic pulmonary fibrosis,” Sci. Adv. , vol. 6, Art. no. eaba1983, 2020, doi: 10.1126/sciadv.aba1983. [31] T. Stuart et al., “Comprehensive integration of single-cell data,” Cell , vol. 177, pp. 1888–1902.e21, 2019, doi: 10.1016/j.cell.2019.05.031. [32] C. Hafemeister and R. Satija, “Normalization and variance stabilization of single-cell RNA-seq data using regularized negative binomial regres-sion,” Genome Biol. , vol. 20, Art. no. 296, 2019, doi: 10.1186/s13059-019-1874-1. [33] K. Street et al., “Slingshot: cell lineage and pseudotime inference for single-cell transcriptomics,” BMC Genomics , vol. 19, Art. no. 477, 2018, doi: 10.1186/s12864-018-4772-0. [34] D. Huynh et al., “Effective in vivo binding energy landscape illustrates kinetic stability of RBPJ-DNA binding,” Nat. Commun. , vol. 16, Art. no. 1259, 2025, doi: 10.1038/s41467-025-56515-4. 
+
+Qi Chen is currently pursuing a master’s degree in applied statistics at the School of Mathematics and System Science, Xinjiang University, China. Research interests include graph deep learning. 
+
+Kai Wang is currently pursuing the master’s degree in biomedical engineering at Guizhou Medical University, China. His research interests include bioinformatics. 12 
+
+Hongliang Zhang is currently pursuing a mas-ter’s degree in applied statistics at the School of Mathematics and System Science, Xinjiang Uni-versity, China. Research interests include graph deep learning. 
+
+Wei Xiong received the PhD degree from Xin-jiang University, in 2014. She is currently an as-sociate professor with the School of Mathemat-ics and System Science, Xinjiang University. Her major research interests include graph theory and application. 
+
+Yuan-nong Ye received the PhD degree from University of Electronic Science and Technology of China in 2015. He is currently an associate professor with the School of Biology and Engi-neering, Guizhou Medical University. His major research interests include bioinformatics. 
+
+Bin Zhao received the PhD degree from Xinjiang University, in 2016. He is currently an associate professor with the School of Biology and Engi-neering, Guizhou Medical University. His major research interests include deep learning.

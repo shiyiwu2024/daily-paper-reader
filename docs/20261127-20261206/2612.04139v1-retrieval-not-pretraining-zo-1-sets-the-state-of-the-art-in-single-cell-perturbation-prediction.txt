@@ -1,0 +1,989 @@
+Title: Retrieval, not pretraining: Zo-1 sets the state of the art in single-cell perturbation prediction
+
+URL Source: https://arxiv.org/pdf/2612.04139v1
+
+Published Time: Thu, 03 Dec 2026 03:49:23 GMT
+
+Number of Pages: 23
+
+Markdown Content:
+# Retrieval, not pretraining: Zo-1 sets the state of the art in single-cell perturbation prediction 
+
+Danai Brilli 1 Maria Georgila 1
+
+Abstract 
+
+We present a single-cell perturbation-response model that is state of the art on every task we can test: unseen perturbations, cross-context trans-fer and zero-shot cell lines, genetic and chemi-cal, against every method with released code or weights. It uses no pretraining corpus: its ac-curacy comes from a 0.52 M-parameter operator fitted in closed form in six seconds on a CPU. On unseen single-gene perturbations it leads 14 of 
+
+16 benchmark columns, by two- to fivefold on the metric that removes the predict-the-mean degen-eracy. On cross-context genetic transfer it wins 
+
+86 of 92 paired comparisons against a released foundation model; on held-out Tahoe-100M drug– dose conditions, 32 of 42 against that model’s few-shot arm; and on zero-shot cell lines, it beats its zero-shot arm on all five held-out lines ( 0.756 
+
+vs. 0.597 Pearson ∆). The method is retrieval and rescaling: a kernel weights measured responses to related perturba-tions, and a reduced-rank operator carries them into the query context. A recentred flow adds cell-level shape without moving the mean, and a decoder produces counts, changing only the kernel switches tasks. A reliability head lets the model decline queries: answering only the half it ranks most reliable raises mean Pearson ∆
+
+from 0.503 to 0.732 . We release the model pub-licly for anyone to use, with code at https: //github.com/Zo-Labs/zo-1 .
+
+1. Introduction 
+
+Predicting how a cell’s transcriptome changes under an intervention is the central quantitative problem in the virtual-cell programme (Bunne et al., 2024): a model that could state what a knockdown or a compound does in a context      
+
+> 1Zo Labs. Correspondence to: Danai Brilli
+> <dbrilli@zolabs.bio >.
+> Preprint. December 3, 2026.
+
+it has not been shown would free target selection from how many conditions a laboratory can measure. The task has a canonical form — predict the post-perturbation profile from unperturbed cells and a description of the perturbation — and a growing set of benchmarks built on Perturb-seq (Replogle et al., 2022; Nadig et al., 2025; Adduri et al., 2026; Vi˜ nas Torn´ e et al., 2026; Wei et al., 2026). The field’s own results are uncomfortable. Across five foun-dation models and two other deep methods, simple linear baselines matched or exceeded them on unseen single pertur-bations (Ahlmann-Eltze et al., 2025); zero-shot embeddings from this family do not consistently beat highly-variable-gene selection, scVI or Harmony (Kedzierska et al., 2025); and a bilinear model with 640 trainable parameters is com-petitive with four deep models across five benchmarks (Hu et al., 2026). Two large benchmarks this year cover 40 
+
+methods between them and conclude that cross-context gen-eralisation is unsolved, that the field needs ways of em-bedding the cellular context rather than more perturbation capacity, and that every method’s apparent accuracy moves with the effect size being scored (Wei et al., 2026; Li et al., 2026). The field’s flagship evaluation agrees at scale: in the 2026 Virtual Cell Challenge (Roohani et al., 2025) — zero-shot, 300 CRISPRi knockdowns, three held-out lines, 805 
+
+teams, wherethe winning entry covered 44% of the distance between the cell-context mean and a replicate, every one of the top three carried measured responses from other cell lines onto the new line’s control cells, and among the top ten the line-specific component of the prediction had a slope of 
+
+0.02 –0.13 against 1.02 for a replicate (Arc Institute, 2026). The same leaderboard over-called differential expression by one to two orders of magnitude. Two explanations circulate: that the models are cannot yet model single cells effectively, or that the benchmarks flatter them, with the latter argued from the gap between global correlation and per-perturbation accuracy (Gao, 2026). Both are partly right, and both stop short of the question that de-cides what to build next: where in the prediction does the achievable signal actually sit, and how much of what re-mains is a modelling limit rather than a measurement limit? 
+
+That means separating the parts of a prediction benchmarks score from the parts they do not and putting a ceiling on 1arXiv:2612.04139v1 [cs.CV] 2 Dec 2026 Retrieval, not pretraining: Zo-1 
+
+each. This paper does that, with a model small enough to make the decomposition legible: a closed-form operator owns the condition mean, a recentred flow owns cell-level shape, and a mean-matched decoder turns the two into counts (Sec-tion 4). 
+
+Contributions. Prior work establishes that simple models are competitive (Ahlmann-Eltze et al., 2025; Hu et al., 2026) and that benchmark metrics are generous (Gao, 2026). We go further: • A decomposed model that leads the field. The condi-tion mean, the cell-level shape and the counts are pro-duced by separate components, and the flow provably does not touch the mean, so each metric is attributable to the component that produces it (Section 4). Against every method with released code or weights, it leads on every task we can test (Section 5). • One architecture across three tasks. Changing only the kernel moves the same model between transport, unseen perturbations and zero-shot contexts, each la-belled separately throughout (Section 3 and Table 8). • An account of why so small a model suffices. The condition mean is saturated, the decoder rather than the model decides the differential-expression table, and the flow is invisible to mean-based benchmarks by construction (Equation (10) and Figure 6). • Measurability. Every claim carries a measurability estimate, so a cross-fit reliability head lets the model decline queries before any truth is seen (Section 5.7), and every comparison carries its losses. 
+
+2. Related work 
+
+Observational foundation models. The dominant line pretrains a transformer on unperturbed atlases and treats perturbation response as a downstream head: Geneformer (Theodoris et al., 2023), scGPT (Cui et al., 2024), scFoun-dation (Hao et al., 2024), scPRINT (Kalfon et al., 2025), Nicheformer (Tejada-Lapuerta et al., 2025), Transcript-Former (Pearce et al., 2026) and C2S-Scale (Rizvi et al., 2026) at 27 billion parameters; Tahoe-x1 (Tahoe Therapeu-tics, 2025) is the first to pretrain on a perturbation corpus. Scale has bought representation quality more reliably than perturbation accuracy (Kedzierska et al., 2025; Li et al., 2026). 
+
+Perturbation-specific models. A second line models the intervention directly and splits by what it predicts. One predicts a shift : scGen (Lotfollahi et al., 2019), CPA (Lot-follahi et al., 2023), GEARS (Roohani et al., 2024), biolord (Piran et al., 2024) and SLIM (Hu et al., 2026). The other predicts a distribution : CellOT (Bunne et al., 2023) and CellFlow (Klein et al., 2025). Z O-1 belongs to both at once but keeps them apart — a closed-form operator owns the mean, a recentred flow owns the shape, and the flow’s con-tribution to the mean is identically zero. Closest on the transport idea itself is Luan et al. (2026), who centre each donor context’s response before transferring it and top the public 2025 Virtual Cell Challenge board with no learned context embedding — independent evidence for the mech-anism of Section 5.4, under caveats its authors state (four sequential evaluations on that test set, and an external atlas covering 91 of its 100 targets). We have not run on that benchmark, so this is corroboration of the mechanism and not a comparison of scores. SLIM is the closest prior work to our mean head and its population-construction step the closest to our decoder; we read the agreement as evidence the mean head is near the achievable ceiling, and as a sign that the rescaling step does more of the benchmark work than either architecture. 
+
+Context-conditional models, and evaluation. The fron-tier trains on interventional corpora and conditions on con-text through a learned embedding: State (Adduri et al., 2026) at 167 M cells, Stack (Dong et al., 2026) with tab-ular attention over 149 M, and X-Cell (Wang et al., 2026) scaling a diffusion language model from 55 M to 4.9B over a 25 .6M-cell CRISPRi compendium; Tahoe-100M (Zhang et al., 2026a) is the chemical counterpart. These are the rel-evant comparison and also, with one exception, the reason a practitioner cannot use them: State and Stack are under Arc’s non-commercial terms and X-Cell’s weights were un-released as of 2026-11-30, while Tahoe-100M is CC0 and Geneformer, scGPT and SLIM are Apache-2.0, MIT and CC BY. 1 On evaluation, Systema (Vi˜ nas Torn´ e et al., 2026) shows standard metrics are inflated by systematic control– perturbed variation and introduces perturbation-referenced metrics; PerturBench (Wu et al., 2025) argues for rank met-rics; scPerturb (Peidli et al., 2024) and pertpy (Heumos et al., 2026) supply harmonised data. Closest to our reliabil-ity analysis is a concurrent audit of State’s decoder (Zhang et al., 2026b), which finds a low-rank attention bottleneck and proposes a distance-based per-prediction confidence score; it reaches a similar conclusion from the outside, by probing a trained model, where we reach it from the inside. 
+
+3. Tasks, and what each benchmark holds out 
+
+Results in this field are routinely compared across exper-iments that hold out different things, so we structure the taxonomy first and label every result with the row of Table 1 
+
+> 1Licences were read from each project’s own repository or preprint record on 2026-11-30; the remaining rows of Table 6 were not licence-checked.
+
+2Retrieval, not pretraining: Zo-1                  
+
+> Table 1. What each benchmark holds out. Support is the evidence available for the query perturbation at evaluation time. The last column lists only benchmarks we report a result on in this paper. task support for pbenchmarks transport pin other contexts Replogle B3, Tahoe unseen pprior only Systema, scPerturBench zero-shot cpelsewhere, no cState zero-shot (Tahoe)
+
+it belongs to. 
+
+Transport : p is measured in other contexts and the question is what it does in c, where we already know the response, but in a different cell type (State’s few-shot splits, B3 Replogle). 
+
+Unseen perturbation : p is measured nowhere, and its re-sponse must be inferred from the perturbation’s annotation and from other perturbations in c (Systema, scPerturBench, GEARS splits). Zero-shot context : all of c is held out, its control cells available and none of its perturbations (State’s 
+
+*_zeroshot.toml ). The 2026 Virtual Cell Challenge is this regime too; we have run no model of ours on it and report no number from it, here or below. 
+
+4. Method 
+
+4.1. Overview: one function, four components 
+
+Every prediction in this paper is produced by the same four-step function. A query is a pair (c, p ): a context — a cell line, a donor, a tissue — and a perturbation. A reference library 
+
+R holds measured condition-mean responses δ(c′, p ′) for the pairs that have been observed, where 
+
+δ(c, p ) = x(c, p ) − xctrl (c) (1) is the difference between the mean log 1 p profile of the per-turbed cells and the mean of that object’s own non-targeting controls, over G = 2 ,000 genes. The function is 
+
+wi = K(p, p i) (2) 
+
+x = P 
+
+> i
+
+wi δ(ci, p i) (3) 
+
+μ = A(φc) x + b(φc) (4) 
+
+zn ∼ Flow( · | p, c ), E[zn] = 0 (5) 
+
+ˆyn = D μ, z n, x basal 
+
+> n
+
+ . (6) Equation (2) asks how much each measured perturbation tells us about the query; Equation (3) forms the weighted response of those analogues; Equation (4) carries it into the query context as the condition mean; Equation (5) is a recen-tred flow in a program latent supplying per-cell shape, so its contribution to the mean is identically zero; and Equation (6) turns a mean and a shape into counts. The condition mean is produced by Equation (4) alone, so every metric computed from condition means measures the operator, while in particular it is blind to the flow by con-struction (Equation (10)). And the only thing that changes between the three tasks of Section 3 is the kernel K.
+
+4.2. The genetic model 
+
+4.2.1. E VIDENCE SLOTS AND THE KERNEL 
+
+The evidence available for a query decomposes along two axes, and the model consumes both as a set of slots rather than as a fixed-width vector. 
+
+Axis C carries one slot per other context in which the query perturbation is measured, each holding the projec-tion W⊤δ(ci, p ) of that context’s response into the program basis plus a learned embedding of the context’s identity. The count varies by query and a zero-shot query has none. The projection and the embedding are what the neural variant of Section 4.2.2 consumes, the closed-form arms take the slots in gene space, averaged uniformly for genetic transport and kernel-weighted for chemical transport (Section 4.4). 
+
+Axis P carries one slot holding the kernel-weighted mean re-sponse of other perturbations measured in the query context, P 
+
+> q
+
+K(p, q ) δ(c, q ), with log 1 p of the total kernel mass as a confidence scalar. For genetic perturbations K is a STRING v12 edge weight between the perturbed genes, restricted to the experimental and database channels at confidence 
+
+≥ 0.7 and truncated to the top m = 32 neighbours. We exclude the text-mining and co-expression channels deliber-ately: both post-date and partly derive from the Perturb-seq atlases these benchmarks are built on, so including them would leak. Being a prior over gene relationships, this slot needs no measurement of p anywhere, which is what makes unseen-perturbation prediction possible. One term is specific to CRISPRi and is not part of either axis: the perturbed gene’s own predicted level is set to its control level times the median knockdown ratio over the fitting perturbations. A knockdown’s largest and most certain effect is on its own transcript, and in the unseen-perturbation arm that gene is otherwise absent from the evidence entirely. It is used there and nowhere else. There are two settings of K that Section 3 distinguishes (Table 8): transport is an identity kernel, so axis C is popu-lated and axis P redundant; unseen-perturbation prediction has no identity term, so axis C is empty and axis P is the only signal; zero-shot context is the mirror image, axis C populated and axis P non-existent. 4.2.2. T HE CONTEXT OPERATOR 
+
+The operator of Equation (4) is fitted in closed form, per tar-get context, in two stages. Let X be the matrix of analogue responses for the training queries in that context and Y the matrix of their measured responses, both column-centred. 3Retrieval, not pretraining: Zo-1 
+
+We first fit a per-gene diagonal rescale d by ridge regression with penalty μ = 0 .1, then a reduced-rank correction on what the diagonal leaves behind: 
+
+R = Yc − Xc ⊙ d (7) 
+
+W ⋆ =  X⊤ 
+
+> c
+
+Xc + λI −1 X⊤ 
+
+> c
+
+R, λ = 10 (8) 
+
+A = diag( d) + Π r (W ⋆) , r = 128 , (9) where Πr truncates to the leading r right singular vectors of XcW ⋆: rescale each gene’s cross-context response, then correct the residual inside a 128 -dimensional subspace. The operator has 0.518 M free parameters at these settings and fits in six seconds on a CPU, with no iterative training and no learning rate. Standing it up in a new context needs that context’s control cells and the conditions already measured in it. In the benchmark, it needs only 848 perturbations on HepG2, one screen’s worth and nothing else: no pretraining corpus enters at any point. Three settings of this same fit appear in the results, each chosen on validation and listed once here. Genetic transport uses λ = 10 , r = 128 , μ = 0 .1, the configuration the parameter count above refers to. Chemical transport uses 
+
+λ = 0 .1 and μ = 0 .1 with no rank term. W is left full and its effective rank is bounded by the number of fitting conditions instead. Unseen-perturbation prediction replaces the two stages with a single ridge at λ = 1 in the rank-128 
+
+basis of the fitting responses, there being no analogue to rescale gene-wise. In the chemical arms the ridge shrinks the donor weights toward a prior b0 rather than toward zero, with no fitting condition in the target context the data term vanishes and the fit returns b0 exactly, which is the zero-shot case of Equation (11) below and not a separate model. A neural variant replaces the closed-form fit with a masked pool over the slots of Section 4.2.1: a shared MLP en-codes each slot from [W⊤δ, e ctx , e tgt , e type , conf] , en-coded slots are averaged under their availability mask, and a head maps the pooled code plus a summary of what was available back to the program basis. It exists because a single linear operator cannot switch behaviour on the avail-ability mask, which costs accuracy where evidence is richest (Table 8). Unless stated otherwise, every mean-level number against an external benchmark comes from the closed-form operator. 4.2.3. T HE FLOW 
+
+Per-cell shape is supplied by optimal-transport conditional flow matching in a 64 -dimensional program latent. The velocity network is an MLP receiving rank-8 hyper-LoRA updates generated from the perturbation encoding. The latent samples are recentred before decoding, so that 
+
+1
+
+N
+
+> N
+
+X
+
+> n=1
+
+zn = 0 =⇒ E[ˆ y] = μ (10) holds exactly. This is the identity that makes the decompo-sition auditable: the flow cannot move any condition-mean metric, and its own contribution is readable from distribu-tional metrics. 4.2.4. T HE DECODER 
+
+The decoder turns (μ, z n) and a basal cell into counts. The multiplicative form mm applies a geometric shrinkage of the basal profile ( g = 0 .2, which preserves exact zeros), multiplies by the per-cell response, then rescales per condi-tion and gene so the realised mean equals μ exactly. That rescale prevents the realised mean from drifting from the fitted one and maintains much of the model’s measured ac-curacy. g was selected on validation so the predicted number of significant genes is closest to the real count. 4.2.5. T RAINING WITH EVIDENCE DROPOUT 
+
+A single checkpoint has to serve queries with different ev-idence available: a query with three donor contexts and a prior, a query with a prior alone, a query with neither. We train with evidence dropout : each training row indepen-dently drops axis-C slots, possibly all of them, and drops the axis-P slot. A model trained with evidence always present never sees the pattern it will be evaluated in. Table 10 shows this is not a regularisation detail but the difference between a checkpoint that transfers and one that survives only through very early stopping. 4.2.6. T HE RELIABILITY HEAD 
+
+A model that is to be used rather than benchmarked has to say which of its answers to believe. We fit a small head predicting, for each query and before any ground truth is seen , the Pearson ∆ that prediction will achieve. The head reads only quantities available at prediction time: how many contexts measured p and how much they agree, the norm of the pooled analogue x, the norm of the predic-tion ∥ˆμ − b∥ and its specificity against the context’s own mean response, the donor cell counts, a line-level transfer score, and the realised accuracy of the nearest fitted pertur-bations in analogue space. It is trained by 5-fold cross-fit 
+
+over the perturbations the operator is fitted on: for each fold the operator is refitted on the other folds and used to predict the held-out one, so every training target is an out-of-fold re-alised accuracy and no test response is touched. Predictions are mapped to the accuracy scale by isotonic regression on out-of-line predictions. The head changes no prediction, it only orders them. One feature does most of the work: the norm of the predicted response alone ranks queries at Spearman 0.836 against the full head’s 0.867 (Section 5.7). This is the saturated condition mean seen from the other side: when retrieved 4Retrieval, not pretraining: Zo-1 
+
+evidence is weak the operator returns a small, generic vector, and the size of what it returns is already most of the signal about whether to trust it. 
+
+4.3. One model, three genetic subtasks 
+
+Table 8 states what changes between the three tasks for the single trained checkpoint of Table 10: there the operator, the flow, the decoder and the training objective are byte-identical across all three, and only the kernel and therefore which slots are populated differ. The closed-form arms that produce the benchmark tables share that structure and that kernel, and are fitted per task at the three settings of Section 4.2.2. 
+
+4.4. Chemical perturbations 
+
+For a compound measured in other cell lines the task is transport and the kernel is again identity on the query pertur-bation, with donor contexts weighted by softmax of their response correlation to the target ( T = 0 .1) computed on fitting conditions only. A condition is a drug–dose pair, and dose enters through that identity alone, no parametric dose– response is fitted. The operator keeps its form but is refitted at the chemical settings of Section 4.2.2 ( λ = 0 .1, per-gene term μ = 0 .1, no rank term), and is fitted twice, once on the expression change and once on the detection-rate change. Queries with no donor line fall back to the in-context mean. The decoder is the one component that changes. Chemical responses at this depth are strongly zero-inflated, so mm is replaced by a hurdle decoder that uses the detection-rate operator to decide which genes are observed at all and the expression operator to set their level. 
+
+When the target context has no measured condition at all 
+
+there is nothing to fit the operator on, and Equation (4) needs no special case: the fitting term vanishes and A collapses to the diagonal of its zero-evidence prior, 
+
+A = diag( r), rg =
+
+ ϕc,g + ϵ
+
+¯ϕg + ϵ
+
+γ
+
+, b = 0 , (11) with ϕc the target’s control-cell mean and ¯ϕ that mean av-eraged over training contexts. Transport is multiplicative 
+
+in the control profile: a gene barely expressed in the tar-get cannot move as far as the donor average says it should, and Equation (11) restores that scaling gene-wise with no context-specific parameter to fit. Only γ and the floor ϵ are chosen, on six development lines inside the benchmark’s own measured difficulty band and never on the five held-out ones; γ = 1 is an interior optimum and the result is robust to ϵ over two orders of magnitude. Two falsification controls: substituting another line’s control profile gives 
+
+−0.395 Pearson ∆ on 0 of 6 lines, and the cross-line average profile gives exactly zero, so the gain is specific to the tar-get context rather than a reweighting by typical expression level. 
+
+5. Results 
+
+5.1. Protocol, and the gates every number passes 
+
+Four rules apply to every number below. Selection on vali-dation only : every architectural and hyper-parameter choice was made on validation perturbations held out as both targets and donors. Identical ground truth : competitors’ released predictions are re-scored through our own pipeline rather than quoted from their papers, and we require the scorer’s count of genes that are really significant to match on both sides, a gate that passes exactly on every line of Section 5.2. Where a number is read from a published figure we say so and run no paired test. Paired tests with win rates : differ-ences are paired per perturbation and bootstrapped 10 ,000 
+
+times, reported as a mean difference, a 95% interval and a win fraction, the last because a mean can hide a large minority better served by the other model; where a table tal-lies many metrics at once the tally is also given after Holm correction across that whole family, so a win count is not inflated by simultaneous testing. 
+
+5.2. Cross-context transfer The question. Given a gene knockdown’s measured effect in three cell lines, predict its effect in a fourth. The result. 
+
+With each of four lines held out in turn and one recipe reused unchanged, Z O-1 wins 86 of 92 paired metric comparisons against State (Adduri et al., 2026), loses two, and is incon-clusive on four. State is the comparison throughout this section and the next two, and is what “the compared model” means below. Table 2 gives the headline metrics and Figure 5 the full panel. The recipe: operator A, the flow, and the mm decoder at g = 0 .2, was selected on HepG2 validation and then applied to K562, RPE1 and Jurkat with no per-line tuning of any kind. This is transport, not unseen-perturbation prediction: the operator reads the test perturbation’s response in the three donor lines — data the compared model also had, but easier than the name may suggest to a reader coming from the GEARS literature. 
+
+Line-specific, not a cross-line average. On perturbations measured in all four lines, above median effect size, and in the bottom quartile by cross-line top-100 overlap ( n = 15 
+
+— the least consistent responses), mean recovery of the held-out line’s top-100 genes for Z O-1, the compared model and a transfer-from-the-other-three baseline is 0.57 /0.44 /0.37 
+
+(HepG2), 0.48 /0.39 /0.29 (K562), 0.75 /0.70 /0.33 (RPE1) and 0.52 /0.41 /0.29 (Jurkat). Both models see the held-out 5Retrieval, not pretraining: Zo-1 
+
+Table 2. Cross-context transfer. Each cell line held out in turn; one recipe, selected on HepG2 validation, reused unchanged. Cells are ZO-1 / State (Adduri et al., 2026), in its released Replogle–Nadig per-line configuration ( embed key: X hvg , gene-space output). 
+
+W/L/I counts wins, losses and inconclusive results over the 23 accuracy metrics cell-eval reports, paired per perturbation with 10 ,000 
+
+bootstrap resamples; Holm-corrected across all 92 the tally is 83 /1/8. State’s released per-line predictions are re-scored through our pipeline. Decoder: mm , g = 0 .2. Task: transport (Table 1). †inconclusive. held-out line ( n) W/L/I Pearson ∆ DE Spearman direction Overlap@N DE recall MSE ∆ ↓
+
+HepG2 ( 380 ) 23/0/0 0.502 /0.371 0.710 /0.504 0.916 /0.774 0.248 /0.147 0.361 /0.213 0.0056 /0.0073 K562 ( 407 ) 23/0/0 0.445 /0.320 0.715 /0.490 0.897 /0.748 0.243 /0.106 0.348 /0.159 0.0031 /0.0039 RPE1 ( 421 ) 17/2/4 0.615 /0.482 0.722 /0.536 0.879 /0.770 0.286 /0.255 0.383/0.371 † 0.0073 /0.0106 Jurkat ( 449 ) 23/0/0 0.451 /0.335 0.600 /0.371 0.888 /0.736 0.239 /0.118 0.324 /0.159 0.0051 /0.0066 
+
+Table 3. Chemical transport: Tahoe-100M, State’s own few-shot split, 733 held-out drug–dose conditions per line. HepG2/C3A is paired per condition against State’s own per-condition values with a 95% bootstrap interval ( 17 of 26 metrics favour us, 5 favour State, 4 inconclusive); C32 and Hs 766T are compared against State’s published per-line means, which on HepG2/C3A agree with our re-scoring of its predictions to within 0.002 on every metric. 
+
+gene is State’s X hvg arm, its stronger few-shot one by Arc’s own report; embed is X state . DE recall is the one metric we lose on all three lines and is shown beside the four we win. Task: transport (Table 1). Decoder: hurdle. line model Pearson ∆ Ov@N Ov@50 PRAUC DErec HepG2 ZO-1 0.925 0.585 0.237 0.733 0.593 State, gene 0.909 0.477 0.114 0.600 0.637 
+
+State, embed 0.900 0.466 0.082 0.568 0.636 C32 ZO-1 0.928 0.662 0.207 0.807 0.665 State, gene 0.920 0.530 0.106 0.703 0.730 
+
+State, embed 0.902 0.547 0.080 0.670 0.692 Hs766T ZO-1 0.922 0.586 0.185 0.740 0.592 State, gene 0.913 0.505 0.109 0.646 0.676 
+
+State, embed 0.906 0.470 0.077 0.591 0.664 
+
+line’s controls and some of its other perturbations. 
+
+Complex structure survives transfer. Knocking down two members of one protein complex should give similar responses, and it does: complex-mate precision@ 5 puts us inside the real data’s confidence interval on all four lines and ahead of the compared model by 0.10 –0.13 on every one (Figure 3). 
+
+5.3. Chemical perturbations transport too The question. Does the same operator work on drug re-sponse rather than gene knockdown? The result. On Tahoe-100M, with the recipe of Section 4.4 and one declared test look over all five held-out lines, we lead both of State’s released arms on every line scored so far: 32 of 42 line– metric comparisons against its stronger few-shot arm, 35 of 
+
+42 against the other. The margins are larger than on the genetic side and they repeat on every line: Pearson ∆ +0 .008 to +0 .016 , Over-
+
+Table 4. Zero-shot context, chemical perturbations: State’s own Tahoe zero-shot split, all five held-out lines, 5,682 drug– dose conditions, Pearson ∆, paired per condition against State’s per-condition values with 10 ,000 resamples. embed is State’s 
+
+X state arm, its stronger zero-shot one; gene is X hvg ; both are scored against identical ground truth. Our two arms differ only in what they may know about the held-out line: ctrl uses nothing but its DMSO control-cell mean, plate also uses which plate each condition was run on. Every cell of both our rows beats both State arms, and every interval excludes zero. C32 HOP62 HepG2 Hs766T PANC-1 pooled State, gene 0.470 0.462 0.313 0.339 0.328 0.382 State, embed 0.616 0.737 0.406 0.609 0.615 0.597 ZO-1, ctrl 0.653 0.808 0.519 0.694 0.739 0.683 ZO-1, plate 0.690 0.831 0.737 0.763 0.757 0.756 
+
+lap@N +0 .081 to +0 .132 , Overlap@ 50 about twice State’s value, PR-AUC +0 .094 to +0 .134 , and precision@N, di-rection match, ROC-AUC and MAE all ours on all three. The losses are the same shape as on the genetic side: we under-call differential expression — DE recall −0.045 to 
+
+−0.084 on every line — while scoring its direction and the top of its list better, and the small remainder is split (dis-crimination L2 and LFC Spearman each lose on two lines of three). An ablation locates both: with mm in place of the hurdle decoder, Pearson ∆ is unchanged at 0.925 but Overlap@N falls to 0.412 , below State — the mean-level win is the operator’s, the differential-expression win is the decoder’s. 
+
+5.4. Zero-shot context The question. Predict responses in a context whose per-turbations have never been measured, from its control cells alone. The result. On State’s own Tahoe zero-shot split, all five held-out lines, we lead its stronger zero-shot arm by 
+
+0.159 Pearson ∆ on every line, with a predictor that has no context-specific parameter to fit. In Table 4, with empty the evidence slots, the operator of Equation (4) has nothing to fit, so it collapses to the diago-nal of Equation (11): the panel’s average response to that 6Retrieval, not pretraining: Zo-1 
+
+drug, rescaled gene-wise by the ratio of the target’s control profile to the training average. There is no context-specific weight in it, γ and ϵ were fixed on six development lines, and nothing was selected on these five. Pooled Pearson ∆
+
+is 0.756 against State’s 0.597 — +0 .159 [+0 .155 , +0 .164] ,win rate 0.874 , five lines of five — in the same 2,000 -gene space against identical ground truth, and +0 .374 against its gene-space arm. The conservative arm, which knows nothing about the line but its control cells, reaches 0.683 :
+
++0 .086 [+0 .083 , +0 .089] , win rate 0.825 , again five of five. The largest margin is on HepG2/C3A, the most transcrip-tionally distinct line in the panel and the one State finds hardest ( +0 .331 ), which is what a multiplicative transport law predicts and an additive one does not. 
+
+What the headline arm is allowed to know. Its extra input is the plate identity of each held-out condition, which converts the target’s own control cells into a plate-matched reference. Three audits bound it. State is given a batch covariate in the same split with 1,344 levels — exactly 
+
+14 ×96 , plate by well, where the whole panel holds only 700 
+
+line–plate pairs — so this arm uses strictly less experimental metadata than State does. Restricting to the 4,917 conditions that sit on a single plate, where no count from the scored condition can enter, gives +0 .161 rather than +0 .159 . And randomising all ∼1,137 perturbed rows of the target line leaves every prediction bit-identical: no response measured in the held-out line reaches the model, whose donor pool is the 45 training lines only. The control-only arm needs none of this and still wins five of five. On Replogle this regime stays validation-only. 
+
+5.5. Unseen perturbations The question. Predict the response to a gene knockdown that has been measured in no cell line at all. The result. 
+
+On the Systema benchmark Z O-1 improves on the best published value in 14 of the 16 benchmark columns, and leads by a factor of two to five on the one metric that cannot be gamed by a constant vector. Table 5 reports four datasets. The column to read is Pear-son ∆ (pert), the perturbation-referenced correlation, which removes the predict-the-mean degeneracy that inflates the plain Pearson ∆ column: on Replogle RPE1 we reach 0.391 
+
+against 0.19 for the best published method, and on K562 
+
+0.309 against 0.06 .
+
+5.6. Breadth without per-dataset tuning The question. Does the same mean head work on datasets it was not designed around, without touching it? The result. 
+
+On seven genetic datasets from scPerturBench, with the mean head frozen and no per-dataset tuning, it wins correla-tion, MSE and Wasserstein distance almost everywhere and loses energy distance and symmetric KL to a train-mean                                                   
+
+> Table 5. Unseen single-gene perturbations, Systema benchmark, mean over three seeds. Competitor numbers are read from the pub-lished figures; for Adamson and Norman only the best published value per column is shown, and the method achieving it differs by column. Task: unseen perturbation (Table 1). Pearson ∆∆20 Pearson ∆pert cent.
+> Replogle RPE1
+> GEARS 0.48 0.55 0.19 0.59 scGPT 0.52 0.66 0.08 0.52 Perturbed mean 0.55 0.62 0.08 0.50 ZO-1 0.599 0.752 0.391 0.696
+> Replogle K562 (genome-wide) GEARS 0.22 0.31 0.00 0.50 scGPT 0.29 0.46 0.03 0.53 Perturbed mean 0.32 0.41 0.06 0.49 ZO-1 0.423 0.615 0.309 0.684
+> Adamson
+> Best published 0.70 0.79 0.16 0.60 ZO-1 0.734 0.810 0.330 0.598
+> Norman (CRISPRa) Best published 0.49 0.59 0.16 0.63 ZO-1 0.517 0.579 0.265 0.673
+
+baseline. This is a breadth check, not a leadership claim: we did not re-run the published methods, so we compare against our own baselines (Table 9). The pattern is consistent — the two metrics we lose are whole-distribution divergences that a constant predictor at the centre of the training data scores well on, and the three we win are those sensitive to a specific perturbation’s direction. 
+
+5.7. Knowing which predictions to trust The question. Before seeing any truth, can the model say which of its own predictions will be wrong? The result. Yes, and well enough to matter: ranking the four held-out lines’ test queries by predicted reliability and answering only the top half raises mean Pearson ∆ from 0.503 to 0.732 and cuts the share of failed queries (Pearson ∆ < 0.2) from 22 .3% 
+
+to 2.3% .
+
+How to use it. The head gives every query a predicted Pear-son ∆ before any experiment is run. A user sorts queries by that score and keeps the top X%; the more they drop, the more accurate what remains. Keeping everything gives mean Pearson ∆ 0 .503 with 22 .3% of queries failed; keep-ing the top 90% gives 0.549 and 15 .9% ; the top 75% , 0.618 
+
+and 8.6% ; the top half, 0.732 and 2.3% ; and the top quar-ter, 0.845 and 0.2% (means over the four held-out lines). The head only orders predictions and never changes one, so every other result in this paper is scored on all queries. Table 7 and Figure 8 report the head of Section 4.2.6 on the same four-line test split as Section 5.2. Three readings matter. 7Retrieval, not pretraining: Zo-1 
+
+Selective prediction works. The accuracy–coverage curve of Figure 8a sits close to the oracle that orders queries by their true accuracy: per line, the head closes 86 –91% of the gap between random ordering and that oracle. For a user choosing which predicted targets to take into an experiment, this is the number that governs cost, not the mean over all queries. 
+
+The ordering is mostly one number. The norm of the predicted response alone reaches Spearman ρ = 0 .836 with realised Pearson ∆ and AUROC 0.885 , against the fitted head’s 0.867 and 0.899 ; at half coverage it reaches mean Pearson ∆ 0 .721 against the head’s 0.732 . Reliability in this architecture is predictable and cheap, which is a stronger claim than needing a learned confidence model. 
+
+Where the compared model wins, the head has already said so. Binning test queries by predicted reliability, our win rate against the compared model rises monotonically from 69% in the least reliable quartile to 92% in the most (Figure 8c). We lead on average in every quartile, so the head is not merely separating our wins from our losses, but the queries where the gap closes are flagged in advance. Three caveats. This is a second declared look at this test set: the first used a head trained without donor-free queries, ex-trapolated badly on the 8–17 such queries per line and lost to the norm alone on all four lines; both runs are in the released logs. Calibration error averages 0.051 and is asymmetric — the lowest bin predicts 0.20 and realises 0.11 — so an operating threshold should sit above the accuracy a user will accept. And ranking does not transfer to the chemical split. Re-fitted on Tahoe under the same recipe and declared the same way, a first head failed outright on HepG2/C3A (Spearman 0.146 , calibration error 0.606 ) because its cross-fit saw more donors per query than the test split allows; the corrected head fixes calibration (error 0.025 ) but still ranks at only ρ = 0 .154 . Our win rate against the compared model still rises across its quartiles, from 78% to 90% . A likely reason, not yet tested, is that Tahoe Pearson ∆ sits near ceiling ( 0.925 ), leaving little spread to rank. On Tahoe the head is so far a calibration result, not a ranking result. 
+
+Code and data availability 
+
+All code: kernels, operator, flow, decoders, reliability head and evaluation harness will be released publicly under a permissive licence allowing commercial use, including by biotechnology and pharmaceutical companies, with the con-figuration files and seeds needed to reproduce every number here. 
+
+Impact statement 
+
+This work predicts transcriptional responses to perturba-tions, with the intended benefit of reducing the wet-lab experiments needed to prioritise targets and compounds. We release the reliability head of Section 5.7 alongside the model and recommend gating on it. Training uses only pub-lic cell-line screens and predicts population-level expression, not clinical outcomes; the model is not suitable for clinical decision-making and we make no such claim. 
+
+References 
+
+Adduri, A. K., Gautam, D., Bevilacqua, B., et al. Predicting cellular responses to perturbation across diverse contexts with State. Cell , 189(19):5914–5931.e20, 2026. doi: 10.1016/j.cell.2026.07.052. Ahlmann-Eltze, C., Huber, W., and Anders, S. Deep-learning-based gene perturbation effect prediction does not yet outperform simple linear baselines. Nature Methods , 22(8):1657–1661, 2025. doi: 10.1038/ s41592-025-02772-6. Arc Institute. Virtual cell challenge 2026: Winners and wrap-up. https://arcinstitute.org/news/ virtual-cell-challenge-2026-wrap-up ,November 2026. Accessed 2026-11-30. Bunne, C., Stark, S. G., Gut, G., et al. Learning single-cell perturbation responses using neural optimal transport. 
+
+Nature Methods , 20(11):1759–1768, 2023. doi: 10.1038/ s41592-023-01969-x. Bunne, C., Roohani, Y., Rosen, Y., et al. How to build the virtual cell with artificial intelligence: Priorities and opportunities. Cell , 187(25):7045–7063, 2024. doi: 10. 1016/j.cell.2024.11.015. Cui, H., Wang, C., Maan, H., Pang, K., Luo, F., Duan, N., and Wang, B. scGPT: toward building a foundation model for single-cell multi-omics using generative AI. 
+
+Nature Methods , 21(8):1470–1480, 2024. doi: 10.1038/ s41592-024-02201-0. Released under the MIT licence. Dong, M., Adduri, A., Gautam, D., Carpenter, C., Shah, R., Ricci-Tam, C., Kluger, Y., Burke, D. P., and Roohani, Y. H. Stack: In-context learning of single-cell biol-ogy. bioRxiv , 2026. doi: 10.64898/2026.01.09.698608. Preprint. Concurrent work. Gao, J. The Delta Gap: Cellular world models for per-turbation response prediction are far harder than global correlation implies. arXiv , 2026. doi: 10.48550/arXiv. 2611.10658. Preprint, submitted 2026-11-07. Hao, M., Gong, J., Zeng, X., et al. Large-scale foundation model on single-cell transcriptomics. Nature Methods , 21 8Retrieval, not pretraining: Zo-1 
+
+(8):1481–1491, 2024. doi: 10.1038/s41592-024-02305-7. scFoundation / xTrimoscFoundation-alpha. Heumos, L., Ji, Y., May, L., et al. Pertpy: an end-to-end framework for perturbation analysis. Nature Methods , 23 (2):350–359, 2026. doi: 10.1038/s41592-025-02909-7. Hu, D., Pielies Avelli, M., Jensen, L. J., and Rasmussen, S. SLIM: A small linear model with STRING embeddings for single-cell genetic perturbation prediction. bioRxiv ,2026. doi: 10.64898/2026.08.07.743481. Preprint, CC BY. Kalfon, J., Samaran, J., Peyr´ e, G., and Cantini, L. scPRINT: pre-training on 50 million cells allows robust gene net-work predictions. Nature Communications , 16(1):3607, 2025. doi: 10.1038/s41467-025-58699-1. Kedzierska, K. Z., Crawford, L., Amini, A. P., and Lu, A. X. Zero-shot evaluation reveals limitations of single-cell foundation models. Genome Biology , 26(1):101, 2025. doi: 10.1186/s13059-025-03574-x. Klein, D. et al. CellFlow enables generative single-cell phenotype modeling with flow matching. bioRxiv , 2025. doi: 10.1101/2025.04.11.648220. Li, L., You, Y., Fu, Y., et al. A systematic comparison of single-cell perturbation response prediction models. 
+
+Science Advances , 12(37):eaed3414, 2026. doi: 10.1126/ sciadv.aed3414. Lotfollahi, M., Wolf, F. A., and Theis, F. J. scgen predicts single-cell perturbation responses. Nature Methods , 16 (8):715–721, 2019. doi: 10.1038/s41592-019-0494-8. Lotfollahi, M., Klimovskaia Susmelj, A., De Donno, C., et al. Predicting cellular responses to complex perturba-tions in high-throughput screens. Molecular Systems Biol-ogy , 19(6):e11517, 2023. doi: 10.15252/msb.202211517. The compositional perturbation autoencoder (CPA). Luan, Chen, Yu, and Yang. Centered cross-context pertur-bation transfer on the public 2025 virtual cell challenge benchmark. bioRxiv 2026.10.20.760514, October 2026. Accessed 2026-12-01. Nadig, A., Replogle, J. M., Pogson, A. N., et al. Transcriptome-wide analysis of differential expression in perturbation atlases. Nature Genetics , 57(5):1228–1237, 2025. doi: 10.1038/s41588-025-02169-3. Source of the Jurkat and HepG2 CRISPRi screens used in the Replogle– Nadig benchmark, and of the TRADE estimator. Pearce, J. D., Simmonds, S. E., Mahmoudabadi, G., et al. TranscriptFormer: A generative cell atlas across 1.5 bil-lion years of evolution. Science , 393(6806):aec8514, 2026. doi: 10.1126/science.aec8514. Peidli, S., Green, T. D., Shen, C., et al. scperturb: harmo-nized single-cell perturbation data. Nature Methods , 21 (3):531–540, 2024. Piran, Z., Cohen, N., Hoshen, Y., and Nitzan, M. Dis-entanglement of single-cell data with biolord. Nature Biotechnology , 42(11):1678–1683, 2024. doi: 10.1038/ s41587-023-02079-x. Replogle, J. M., Saunders, R. A., Pogson, A. N., et al. Map-ping information-rich genotype-phenotype landscapes with genome-scale Perturb-seq. Cell , 185(14):2559– 2575.e28, 2022. doi: 10.1016/j.cell.2022.05.013. Rizvi, S. A., Levine, D., Patel, A., et al. Scaling large language models for next-generation single-cell analysis. 
+
+bioRxiv , 2026. doi: 10.1101/2025.04.14.648850. Preprint. C2S-Scale, up to 27B parameters. Roohani, Y., Huang, K., and Leskovec, J. Predicting tran-scriptional outcomes of novel multigene perturbations with GEARS. Nature Biotechnology , 42(6):927–935, 2024. doi: 10.1038/s41587-023-01905-6. Roohani, Y. H., Hua, T. J., Tung, P.-Y., et al. Virtual cell challenge: Toward a Turing test for the virtual cell. Cell ,188(13):3370–3374, 2025. doi: 10.1016/j.cell.2025.06. 008. Tahoe Therapeutics. Tahoe-x1: Scaling perturbation-trained single-cell foundation models to 3 billion parameters. 
+
+bioRxiv , 2025. doi: 10.1101/2025.10.23.683759. Preprint. The released checkpoints’ licence is unclear: a third-party redistribution carries an all-rights-reserved header. Tejada-Lapuerta, A., Schaar, A. C., Gutgesell, R., et al. Nicheformer: a foundation model for single-cell and spa-tial omics. Nature Methods , 22(12):2525–2538, 2025. doi: 10.1038/s41592-025-02814-z. Theodoris, C. V., Xiao, L., Chopra, A., et al. Trans-fer learning enables predictions in network biology. 
+
+Nature , 618(7965):616–624, 2023. doi: 10.1038/ s41586-023-06139-9. Geneformer; released under Apache-2.0. Vi˜ nas Torn´ e, R., Wiatrak, M., Piran, Z., Fan, S., Jiang, L., Teichmann, S. A., Nitzan, M., and Brbi´ c, M. Sys-tema: a framework for evaluating genetic perturba-tion response prediction beyond systematic variation. 
+
+Nature Biotechnology , 44(6):1050–1059, 2026. doi: 10.1038/s41587-025-02777-8. Published online 2025-08-25. Wang, C., Karimzadeh, M., Ravindra, N. G., et al. X-Cell: Scaling causal perturbation prediction across diverse cel-lular contexts via diffusion language models. bioRxiv ,2026. doi: 10.64898/2026.03.18.712807. Preprint. 9Retrieval, not pretraining: Zo-1 
+
+Concurrent work; also introduces the X-Atlas/Pisces CRISPRi compendium. Model weights unreleased as of 2026-11-30. Wei, Z., Wang, Y., Gao, Y., et al. Benchmarking algo-rithms for generalizable single-cell perturbation response prediction. Nature Methods , 23(2):451–464, 2026. doi: 10.1038/s41592-025-02980-0. The scPerturBench bench-mark; 27 methods, 29 datasets. Wu, Y., Wershof, E., Schmon, S., Nassar, M., Osi´ nski, B., Eksi, R., Yan, Z., Stark, R., Zhang, K., and Graepel, T. PerturBench: Benchmarking machine learning models for cellular perturbation analysis. In Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track , 2025. arXiv:2408.10609. Zhang, J., Ubas, A. A., Svensson, V., et al. Tahoe-100M: Mapping drug-induced molecular phenotypes at single-cell resolution. Cell , 189(19):5945–5961.e8, 2026a. doi: 10.1016/j.cell.2026.08.035. Dataset released under CC0-1.0. Zhang, Z., Huang, Y., Feng, F., and Liu, J. A low-rank de-coder bottleneck bounds reliability in foundation-model perturbation prediction. arXiv , 2026b. Preprint, submit-ted 2026-11-04. Audits State’s state-transition decoder and proposes a per-prediction confidence score. 
+
+A. Models in the field 
+
+Every published model we are aware of that predicts single-cell perturbation responses, with what was publicly available on 2026-11-30 and under which licence. 
+
+B. Qualitative results 
+
+Selection rules for every example shown were fixed before any model output was examined and are recorded with the figure scripts. 
+
+B.1. Single-cell distributions B.2. Per-perturbation examples B.3. Biological structure in the predictions B.4. Line-specific responses B.5. Where the accuracy comes from 
+
+C. Full benchmark comparisons 
+
+Sections 5.5 and 5.6 quote only the strongest competitor per column. This appendix gives every method either bench-mark publishes, on every dataset and metric, so that a reader can check the selection rather than take it on trust: Table 11 for Systema and Tables 12 to 16 for scPerturBench, one table per metric. Both tables include the rows on which we lose. 
+
+C.1. Comparison 
+
+Quoting another paper’s numbers beside our own is only sound if both were produced by the same scorer on the same splits. We check that by reproducing each benchmark’s 
+
+parameter-free reference arm — one whose value depends on the data build, the split and the metric code, and on nothing else — and comparing it with the published value. On Systema the reference arm is the perturbed mean. Our reproduction matches the published value to two deci-mal places on all four datasets ( 0.549 against 0.55 , 0.321 
+
+against 0.32 , 0.704 against 0.70 , 0.486 against 0.49 ), and the test-set sizes match exactly ( 1,059 , 1,362 , 63 and 108 
+
+perturbation–seed pairs). Both rows are printed in Table 11 so the check is visible in the table itself. 
+
+C.2. Systema: all published methods 
+
+Table 11 is the complete version of Table 5. We lead on every column of every dataset except two: ∆20 on Norman, where GEARS reports 0.59 against our 0.579 , and centroid accuracy on Adamson, the tie noted above. The margin is widest on the perturbation-referenced metrics, which is the point of including them: a constant vector scores near zero there by construction, which is why the perturbed mean sits at 0.00 –0.10 while reaching 0.32 –0.70 on the control-referenced column. 10 Retrieval, not pretraining: Zo-1 RPL28 (median, n=31) 
+
+> E(ctrl) = 0.28
+
+Real 
+
+> E = -0.09
+
+Ours 
+
+> E = -0.12
+
+State         
+
+> NOL11 (strong, n=53)
+> E(ctrl) = 3.29 E = 0.49 E = 1.21
+> PC1 (6%) ·PC2 (3%)
+> RAB6A (State-best, n=30)
+> E(ctrl) = 0.14
+> PC1 (6%) ·PC2 (3%)
+> E = 0.22
+> PC1 (6%) ·PC2 (3%)
+> E = -0.23
+> GTF2H3 (median, n=72)
+> E(ctrl) = 0.10
+
+Real 
+
+> E = 0.12
+
+Ours 
+
+> E = 0.11
+
+State         
+
+> SF3B5 (strong, n=69)
+> E(ctrl) = 1.22 E = 0.59 E = 0.50
+> PC1 (2%) ·PC2 (2%)
+> ZNF468 (State-best, n=204)
+> E(ctrl) = 0.00
+> PC1 (2%) ·PC2 (2%)
+> E = 0.09
+> PC1 (2%) ·PC2 (2%)
+> E = 0.11
+> FYN (median, n=146)
+> E(ctrl) = 0.82
+
+Real 
+
+> E = 0.37
+
+Ours 
+
+> E = 0.42
+
+State         
+
+> CCT7 (strong, n=58)
+> E(ctrl) = 3.95 E = 0.04 E = 0.76
+> PC1 (7%) ·PC2 (2%)
+> PSME2 (State-best, n=98)
+> E(ctrl) = 0.03
+> PC1 (7%) ·PC2 (2%)
+> E = 0.30
+> PC1 (7%) ·PC2 (2%)
+> E = 0.13
+> DENR (median, n=52)
+> E(ctrl) = 0.32
+
+Real 
+
+> E = -0.03
+
+Ours 
+
+> E = 0.13
+
+State         
+
+> RARS (strong, n=83)
+> E(ctrl) = 1.70 E = 1.00 E = 0.17
+> PC1 (4%) ·PC2 (2%)
+> TM7SF2 (State-best, n=109)
+> E(ctrl) = 0.03
+> PC1 (4%) ·PC2 (2%)
+> E = 0.18
+> PC1 (4%) ·PC2 (2%)
+> E = 0.08
+
+HepG2 held out K562 held out RPE1 held out Jurkat held out 
+
+real control cells real perturbed cells Ours (predicted) State (predicted) real perturbed centroid 
+
+Figure 1. Predicted single-cell populations against real ones. For each of twelve example perturbations (three per held-out line), a two-component PCA is fitted on the real control cells plus the real perturbed cells, and the real, Z O-1 and compared-model perturbed cells are projected into that basis over the real-control background. The black cross marks the real perturbed centroid. E is the unbiased energy distance to the real perturbed cells computed in the full 2,000 -gene space, so it can sit slightly below zero at the noise floor; on the real panel E(ctrl) is the score a “no change” prediction would get. The three examples per line are the median perturbation by our own accuracy, the perturbation at the 95 th percentile of real effect size, and the perturbation on which the compared model beats us by the largest margin — rules fixed before any model output was examined. On strong perturbations Z O-1 places the predicted cloud on the real one: E = 0 .49 against 1.21 on HepG2 NOL11, 0.04 against 0.76 on RPE1 CCT7. Two effects no condition-mean metric can see: our clouds are consistently tighter than the real cells and the compared model’s consistently wider , and on weak perturbations neither beats a prediction of “no change”. 
+
+11 Retrieval, not pretraining: Zo-1 −0.5 0.0 0.5 −0.5 0.0 0.5 
+
+> predicted Δ
+
+r = 0.56 sign 46/50 
+
+Ours   
+
+> −0.5 0.0 0.5
+
+r = 0.42 sign 44/50 
+
+State   
+
+> −1 01−1 01
+
+r = 0.94 sign 50/50 
+
+Ours   
+
+> −1 01
+
+r = 0.86 sign 50/50 
+
+State   
+
+> −0.25 0.00 0.25 −0.25 0.00 0.25
+
+r = -0.17 sign 10/50 
+
+Ours   
+
+> −0.25 0.00 0.25
+
+r = 0.33 sign 40/50 
+
+State   
+
+> −0.25 0.00 0.25 −0.25 0.00 0.25
+> predicted Δ
+
+r = 0.44 sign 45/50 
+
+Ours   
+
+> −0.25 0.00 0.25
+
+r = 0.34 sign 46/50 
+
+State    
+
+> −1 01−1 01
+
+r = 0.84 sign 49/50 
+
+Ours   
+
+> −1 01
+
+r = 0.80 sign 50/50 
+
+State   
+
+> −0.1 0.0 0.1 −0.1 0.0 0.1
+
+r = -0.26 sign 12/50 
+
+Ours   
+
+> −0.1 0.0 0.1
+
+r = -0.04 sign 22/50 
+
+State   
+
+> −1 01−1 01
+> predicted Δ
+
+r = 0.73 sign 49/50 
+
+Ours   
+
+> −1 01
+
+r = 0.73 sign 50/50 
+
+State   
+
+> −1 01−1 01
+
+r = 0.95 sign 50/50 
+
+Ours   
+
+> −1 01
+
+r = 0.86 sign 48/50 
+
+State    
+
+> −0.25 0.00 0.25 −0.25 0.00 0.25
+
+r = -0.34 sign 15/50 
+
+Ours   
+
+> −0.25 0.00 0.25
+
+r = 0.29 sign 32/50 
+
+State   
+
+> −0.5 0.0 0.5
+
+real Δ 
+
+> −0.5 0.0 0.5
+> predicted Δ
+
+r = 0.45 sign 48/50 
+
+Ours   
+
+> −0.5 0.0 0.5
+
+real Δ 
+
+r = 0.41 sign 40/50 
+
+State   
+
+> −1 01
+
+real Δ  
+
+> −1 01
+
+r = 0.89 sign 50/50 
+
+Ours   
+
+> −1 01
+
+real Δ 
+
+r = 0.88 sign 50/50 
+
+State   
+
+> −0.2 0.0 0.2
+
+real Δ  
+
+> −0.2 0.0 0.2
+
+r = -0.25 sign 17/50 
+
+Ours   
+
+> TM7SF2
+> −0.2 0.0 0.2
+
+real Δ 
+
+r = 0.28 sign 35/50 
+
+State 
+
+> TM7SF2
+
+RPL28 · median Ours r NOL11 · strong e ff ect (p95 ‖Δ‖) RAB6A · largest State − Ours r 
+
+> HepG2 held out
+
+GTF2H3 · median Ours r SF3B5 · strong e ff ect (p95 ‖Δ‖) ZNF468 · largest State − Ours r 
+
+> K562 held out
+
+FYN · median Ours r CCT7 · strong e ff ect (p95 ‖Δ‖) PSME2 · largest State − Ours r 
+
+> RPE1 held out
+
+DENR · median Ours r RARS · strong e ff ect (p95 ‖Δ‖) TM7SF2 · largest State − Ours r 
+
+> Jurkat held out
+
+Ours: real top-50 |Δ| genes State: real top-50 |Δ| genes other genes (of 2,000) knocked-down target gene y = x 
+
+Figure 2. Predicted against real per-gene response ∆ over 2,000 genes, for twelve example perturbations, Z O-1 and the compared model side by side with shared axis limits so that magnitude is directly comparable. The real top-50 genes by |∆| are highlighted; y = x is dashed; Pearson r and top-50 sign agreement are printed in each panel. Columns are median, strong and compared-model-best as defined in Figure 1. The third column is selected to be our largest deficit: on those four perturbations, all at or below their line’s median effect size, we predict a structured response pointing the wrong way , r between −0.17 and −0.34 with 10 –17 of 50 genes signed correctly, while the compared model sits nearer null. 
+
+12 Retrieval, not pretraining: Zo-1 
+
+Table 6. The landscape this work sits in. “Release” is what was publicly available on 2026-11-30; † marks a non-commercial licence. ∆
+
+= predicts a mean shift, D = predicts a distribution, “both” = predicts each with a separate component. “Pretraining” counts cells seen before the benchmark’s own training split; “none” means the model is fitted per dataset. Model Year Pretraining Perturbations Pred. Release 
+
+Observational foundation models 
+
+Geneformer (Theodoris et al., 2023) 2023 30M cells genetic ∆ code, weights scGPT (Cui et al., 2024) 2024 33M cells genetic ∆ code, weights scFoundation (Hao et al., 2024) 2024 50M cells genetic, chem. ∆ code, weights scPRINT (Kalfon et al., 2025) 2025 50M cells networks — code, weights Nicheformer (Tejada-Lapuerta et al., 2025) 2025 110M cells spatial — code, weights TranscriptFormer (Pearce et al., 2026) 2026 112M cells — — code, weights C2S-Scale (Rizvi et al., 2026) 2026 1B tokens genetic, chem. ∆ code, weights Tahoe-x1 (Tahoe Therapeutics, 2025) 2025 266M cells chemical ∆ code, weights 
+
+Perturbation-specific models 
+
+scGen (Lotfollahi et al., 2019) 2019 none genetic, stimulus ∆ code CPA (Lotfollahi et al., 2023) 2023 none chem., dose ∆ code GEARS (Roohani et al., 2024) 2024 none genetic, combo. ∆ code CellOT (Bunne et al., 2023) 2023 none chem., stimulus D code biolord (Piran et al., 2024) 2024 none chem., genetic ∆ code CellFlow (Klein et al., 2025) 2025 none chem., genetic D code SLIM (Hu et al., 2026) 2026 none genetic ∆ code 
+
+Context-conditional models at scale 
+
+State (Adduri et al., 2026) 2026 167M cells gen., chem., cyto. D code, weights †
+
+Stack (Dong et al., 2026) 2026 149M cells gen., chem., donor D code, weights †
+
+X-Cell (Wang et al., 2026) 2026 25.6M pert. genetic, pathway D none ZO-1 (this work) 2026 none genetic both code, weights 
+
+Table 7. Reliability of the reliability head, Replogle four-line trans-port, test split, 1,657 queries. ρ is Spearman between predicted and realised Pearson ∆; AUROC is for the event Pearson ∆ < 0.2,a threshold fixed before the head was fitted. “Top 12 ” answers only the half of queries with the highest predicted reliability. The head is fitted by cross-fit on the operator’s own fitting set and sees no test response. Pearson ∆ ↑ failed ↓
+
+line ρ AUROC all top 12 all top 12
+
+K562 0.878 0.931 0.445 0.671 27.8% 2.5% 
+
+RPE1 0.840 0.851 0.615 0.829 13.8% 1.4% 
+
+Jurkat 0.870 0.898 0.451 0.663 21.6% 2.7% 
+
+HepG2 0.886 0.916 0.502 0.765 26.1% 2.6% 
+
+mean 0.867 0.899 0.503 0.732 22.3% 2.3% 
+
+∥ˆμ∥ alone 0.836 0.885 0.503 0.721 22.3% —
+
+Table 8. Everything that differs between the three genetic subtasks, where the operator, flow and decoder are identical in all three. The closed-form arms behind the benchmark tables share this structure and refit the operator per task (Section 4.2.2). transport unseen p zero-shot c
+
+kernel K identity STRING identity axis C slots 1–3 none 1–n
+
+axis P slot redundant the signal impossible 
+
+φc source fitted fitted controls 
+
+13 Retrieval, not pretraining: Zo-1 
+
+Table 9. Breadth without per-dataset tuning: seven genetic datasets from scPerturBench, unseen single perturbations, three seeds, top-100 
+
+DE genes, test split. The mean head is frozen from Section 5.2 and nothing is tuned per dataset. Bold marks the better of the two arms. A control-mean baseline is worse than both on every metric of every dataset and is omitted; its correlation never exceeds 0.072 . Decoder: 
+
+mm , g = 0 .2.dataset arm PCC ∆ ↑ MSE ↓ E-dist ↓ symKL ↓ Wass. ↓
+
+Adamson ZO-1 0.696 0.038 0.809 26.56 28.3 
+
+train mean 0.573 0.050 0.756 25.95 36.9 Frangieh ZO-1 0.589 0.0074 0.162 41.61 32.8 
+
+train mean 0.363 0.0098 0.212 41.32 34.7 Papalexi ZO-1 0.539 0.060 0.842 36.44 29.2 
+
+train mean 0.219 0.063 0.805 36.40 35.8 Replogle exp7 ZO-1 0.562 0.214 3.84 34.99 66.1 
+
+train mean 0.537 0.222 2.73 32.80 105.4 Replogle exp8 ZO-1 0.514 0.148 2.28 40.59 50.9 
+
+train mean 0.542 0.137 1.84 39.72 77.1 TianActivation ZO-1 0.707 0.0117 0.246 43.17 22.2 
+
+train mean 0.586 0.0118 0.219 40.58 25.2 TianInhibition ZO-1 0.778 0.0029 0.107 42.80 10.9 
+
+train mean 0.525 0.0037 0.129 43.14 13.3 
+
+Table 10. One checkpoint against per-pattern specialists, Pearson ∆
+
+on validation, mean over three seeds (seed spread ±0.0003 , so differences above 0.001 are real). Rows are the training arm, columns the evidence pattern seen at evaluation. All four arms are the same architecture in the same vehicle and differ only in what training made available; these numbers are not comparable to the closed-form operator of Section 5.2, which is better tuned. training arm C only P only C+P none C specialist 0.5113 0.4443 0.5097 0.4102 P specialist 0.4148 0.4614 0.4429 0.4145 C+P specialist 0.4960 0.4323 0.5074 0.4102 evidence dropout 0.5082 0.4659 0.5115 0.4169 
+
+14 Retrieval, not pretraining: Zo-1 
+
+Table 11. Systema benchmark, every published method. Unseen single-gene perturbations, GEARS simulation split, mean over seeds 1–3. Competitor rows are quoted from the source publication (Fig. 1c, 4c and 5c); our reproduction of the benchmark’s parameter-free Perturbed mean arm matches the published value to two decimal places on all four datasets, with identical test-set counts, so the scores sit on one scale. Quoted values carry that work’s precision — two decimals, and centroid accuracies read from bar charts at 
+
+±0.01 — so margins at that scale are not margins, and no paired test is possible against them. Pearson ∆pert references each prediction to the mean of the training-perturbation centroids rather than to control, which removes the predict-the-mean degeneracy. Bold marks the best value in a column within a dataset; it is withheld where the gap is inside the quoted precision. Task: unseen perturbation (Table 1). Pearson ∆ ↑ ∆20 ↑ Pearson ∆pert ↑ ∆20 ,pert ↑ centroid acc. ↑
+
+Replogle RPE1 
+
+CPA 0.10 0.21 0.08 −0.32 0.50 GEARS 0.48 0.55 0.19 −0.00 0.59 scGPT 0.52 0.66 0.08 0.21 0.52 scGPT (fine-tuned) 0.51 0.66 0.13 0.21 0.55 Perturbed mean 0.55 0.62 0.08 −0.31 0.50 
+
+same, our pipeline 0.549 0.621 0.076 −0.307 0.501 ZO-1 0.599 0.752 0.391 0.474 0.696 
+
+Replogle K562 (genome-wide) 
+
+CPA 0.06 0.07 0.05 −0.21 0.49 GEARS 0.22 0.31 0.00 0.00 0.50 scGPT 0.29 0.46 0.03 0.34 0.53 scGPT (fine-tuned) 0.27 0.43 0.06 0.32 0.57 Perturbed mean 0.32 0.41 0.06 −0.12 0.49 
+
+same, our pipeline 0.321 0.411 0.057 −0.118 0.499 ZO-1 0.423 0.615 0.309 0.506 0.684 
+
+Adamson 
+
+CPA 0.02 0.11 0.01 −0.31 0.46 GEARS 0.65 0.72 0.13 0.03 0.49 scGPT 0.69 0.77 0.13 0.36 0.51 scGPT (fine-tuned) 0.62 0.79 0.16 0.51 0.60 Perturbed mean 0.70 0.73 0.00 0.09 0.45 
+
+same, our pipeline 0.704 0.730 0.003 0.087 0.450 ZO-1 0.734 0.810 0.330 0.529 0.598 
+
+Norman (single-gene test perturbations) 
+
+CPA 0.21 0.34 0.15 −0.17 0.54 GEARS 0.41 0.59 0.16 0.07 0.61 scGPT 0.40 0.44 0.14 −0.01 0.62 scGPT (fine-tuned) 0.36 0.47 0.11 0.10 0.63 Perturbed mean 0.49 0.52 0.10 −0.17 0.50 
+
+same, our pipeline 0.486 0.520 0.102 −0.168 0.490 ZO-1 0.517 0.579 0.265 0.194 0.673 
+
+15 Retrieval, not pretraining: Zo-1 P@5 = 0.30 
+
+a   
+
+> UMAP of pseudobulk Δ, HepG2 held out (380 test perturbations)
+> Real P@5 = 0.33 Ours P@5 = 0.23 State
+> Ribosome, cytoplasmic (16) Spliceosome (16) Mediator cx (9) 55S ribosome, mitochondrial (7) Integrator cx (6) 18S U11/U12 snRNP (4) other / unannotated HepG2 n=96 K562 n=108 RPE1 n=96 Jurkat n=106
+> 0.0 0.1 0.2 0.3 0.4
+> Complex-mate precision@5  *** *** *** ***
+
+b
+
+> Real Ours State shu ffl ed-label null (95%)
+
+Figure 3. Protein-complex structure in predicted responses. (a) UMAP of the per-perturbation response vectors for the real data, Z O-1 and the compared model, with members of six CORUM complexes coloured and shape-coded; the embedding is fitted separately per panel on that panel’s own 380 × 2,000 response matrix, so positions are comparable within a panel and not across panels. (b) Complex-mate precision@ 5 by line against a shuffled-label null, with 95% bootstrap intervals over queries. Over CORUM complexes with at least three members among the test perturbations, precision@ 5 for real data / Z O-1 / compared model / shuffled null is 0.30 /0.33 /0.23 /0.024 
+
+(HepG2), 0.38 /0.33 /0.20 /0.024 (K562), 0.28 /0.27 /0.17 /0.021 (RPE1) and 0.26 /0.34 /0.20 /0.020 (Jurkat) — within the real data’s interval on all four lines, roughly 14 × the null, and ahead of the compared model by 0.10 –0.13 on each (Wilcoxon p ≤ 5 × 10 −4). Precision@ 5 rewards coherence rather than accuracy, so this bounds at “biologically organised” rather than “correct” 
+
+Table 12. scPerturBench: PCC ∆ ↑, every published method. Unseen single perturbations, top-100 differentially expressed genes, test split, mean over seeds 1–3 and over the perturbations common to all 16 methods ( n in the last row). Published rows are that benchmark’s own released per-perturbation scores ( bm2-lab/scPerturBench at commit 63fd9b9 ), so every method here was scored by one implementation on one set of splits; our two arms were scored by a port of it, whose agreement is quantified in Section C.1. Nothing is tuned per dataset. Bold marks the best value in a column, at the precision shown. Task: unseen perturbation (Table 1). Adam. Frang. Papal. Repl.7 Repl.8 TianA TianI Control mean 0.042 0.056 0.095 0.092 0.098 0.070 0.071 MLP 0.181 0.110 0.110 0.359 0.328 0.349 0.165 Ridge 0.461 0.328 0.258 0.542 0.564 0.479 0.468 Linear model 0.521 0.393 0.245 0.543 0.568 0.581 0.528 Train mean 0.575 0.353 0.281 0.540 0.565 0.602 0.520 GEARS 0.517 0.293 0.437 0.506 0.541 0.473 0.425 AttentionPert 0.559 0.286 0.325 0.426 0.417 0.481 0.318 GenePert 0.590 0.379 0.304 0.545 0.571 0.592 0.520 bioLord 0.542 0.353 0.123 0.545 0.565 0.578 0.507 scouter 0.559 0.408 0.535 0.532 0.565 0.607 0.500 scGPT 0.658 0.601 0.225 0.440 0.462 0.665 0.620 scFoundation 0.443 0.101 0.248 0.321 0.300 0.386 0.138 scELMo 0.536 0.320 0.464 0.511 0.540 0.496 0.449 GeneCompass 0.555 0.290 0.391 0.512 0.531 0.513 0.440 ZO-1 (no flow) 0.696 0.589 0.539 0.563 0.549 0.709 0.778 ZO-1 0.696 0.589 0.539 0.563 0.549 0.707 0.778 
+
+n (perturbations × seeds) 45 93 15 40 12 57 108 
+
+16 Retrieval, not pretraining: Zo-1 
+
+Table 13. scPerturBench: MSE ↓, every published method. Unseen single perturbations, top-100 differentially expressed genes, test split, mean over seeds 1–3 and over the perturbations common to all 16 methods ( n in the last row). Published rows are that benchmark’s own released per-perturbation scores ( bm2-lab/scPerturBench at commit 63fd9b9 ), so every method here was scored by one implementation on one set of splits; our two arms were scored by a port of it, whose agreement is quantified in Section C.1. Nothing is tuned per dataset. Bold marks the best value in a column, at the precision shown. Task: unseen perturbation (Table 1). Adam. Frang. Papal. Repl.7 Repl.8 TianA TianI Control mean 0.0733 0.0112 0.0647 0.2972 0.1715 0.0203 0.0057 MLP 0.3966 0.0697 0.2441 0.3999 0.3153 0.0918 0.0402 Ridge 0.0553 0.0090 0.0619 0.2188 0.1252 0.0148 0.0041 Linear model 0.0485 0.0095 0.0627 0.2188 0.1258 0.0125 0.0036 Train mean 0.0502 0.0098 0.0616 0.2192 0.1256 0.0118 0.0037 GEARS 0.0486 0.0099 0.0629 0.3265 0.1965 0.0143 0.0043 AttentionPert 0.0455 0.0078 0.1502 0.2868 0.1449 0.0142 0.0059 GenePert 0.0506 0.0089 0.0610 0.2182 0.1255 0.0122 0.0037 bioLord 0.0468 0.0090 0.4978 0.2190 0.1266 0.0126 0.0037 scouter 0.0444 0.0093 0.0594 0.2211 0.1263 0.0129 0.0053 scGPT 0.0485 0.0086 0.0586 0.2640 0.1494 0.0115 0.0032 scFoundation 0.0512 0.0579 0.0748 0.0576 0.0440 0.0413 0.0278 scELMo 0.0461 0.0096 0.0617 0.3273 0.2037 0.0133 0.0043 GeneCompass 0.0464 0.0103 0.0618 0.3158 0.2024 0.0148 0.0043 ZO-1 (no flow) 0.0380 0.0074 0.0596 0.2134 0.1312 0.0117 0.0029 ZO-1 0.0380 0.0074 0.0596 0.2134 0.1312 0.0117 0.0029 
+
+n (perturbations × seeds) 45 93 15 40 12 57 108 
+
+Table 14. scPerturBench: E-distance ↓, every published method. Unseen single perturbations, top-100 differentially expressed genes, test split, mean over seeds 1–3 and over the perturbations common to all 16 methods ( n in the last row). Published rows are that benchmark’s own released per-perturbation scores ( bm2-lab/scPerturBench at commit 63fd9b9 ), so every method here was scored by one implementation on one set of splits; our two arms were scored by a port of it, whose agreement is quantified in Section C.1. Nothing is tuned per dataset. Bold marks the best value in a column, at the precision shown. Task: unseen perturbation (Table 1). Adam. Frang. Papal. Repl.7 Repl.8 TianA TianI Control mean 1.024 0.232 0.812 3.385 2.216 0.314 0.175 MLP 4.424 1.051 3.183 4.279 3.658 1.605 0.942 Ridge 0.819 0.205 0.787 2.668 1.698 0.250 0.137 Linear model 0.727 0.208 0.831 2.658 1.706 0.224 0.128 Train mean 0.757 0.213 0.786 2.663 1.700 0.217 0.129 GEARS 0.752 0.197 0.745 3.873 2.603 0.266 0.139 AttentionPert 0.685 0.178 1.892 3.470 1.982 0.287 0.179 GenePert 0.756 0.203 0.773 2.655 1.696 0.220 0.130 bioLord 0.715 0.204 5.930 2.667 1.714 0.225 0.130 scouter 2.316 2.600 2.319 6.308 4.181 1.748 1.398 scGPT 2.585 2.557 2.026 5.369 3.552 1.863 1.343 scFoundation 2.008 3.035 1.785 1.976 1.912 1.559 1.158 scELMo 0.720 0.198 0.734 3.884 2.685 0.262 0.139 GeneCompass 0.711 0.202 0.741 3.772 2.664 0.266 0.139 ZO-1 (no flow) 0.860 0.166 0.885 4.021 2.166 0.283 0.123 ZO-1 0.809 0.162 0.842 3.800 2.058 0.246 0.106 
+
+n (perturbations × seeds) 45 93 15 40 12 57 108 
+
+17 Retrieval, not pretraining: Zo-1 
+
+Table 15. scPerturBench: symmetric KL ↓, every published method. Unseen single perturbations, top-100 differentially expressed genes, test split, mean over seeds 1–3 and over the perturbations common to all 16 methods ( n in the last row). Published rows are that benchmark’s own released per-perturbation scores ( bm2-lab/scPerturBench at commit 63fd9b9 ), so every method here was scored by one implementation on one set of splits; our two arms were scored by a port of it, whose agreement is quantified in Section C.1. Nothing is tuned per dataset. Bold marks the best value in a column, at the precision shown. Task: unseen perturbation (Table 1). Adam. Frang. Papal. Repl.7 Repl.8 TianA TianI Control mean 26.01 41.32 36.40 31.73 40.40 40.61 43.15 MLP 26.52 41.37 37.88 31.70 40.42 40.61 43.13 Ridge 25.96 41.32 36.39 31.78 40.39 40.59 43.14 Linear model 25.93 41.32 36.41 31.72 40.39 40.59 43.14 Train mean 25.95 41.32 36.38 31.71 40.39 40.59 43.14 GEARS 25.95 41.33 36.62 36.42 41.15 42.17 43.20 AttentionPert 25.90 41.35 37.24 33.44 40.97 43.10 43.52 GenePert 25.95 41.32 36.38 31.73 40.39 40.60 43.14 bioLord 25.94 41.33 37.57 31.72 40.39 40.60 43.14 scouter 25.88 35.76 34.26 30.49 33.53 36.99 41.84 scGPT 25.73 33.01 35.44 28.77 32.51 36.51 38.47 
+
+scFoundation 27.23 42.61 34.87 31.09 38.46 40.45 43.53 scELMo 25.94 41.32 36.41 35.48 41.12 42.20 43.23 GeneCompass 25.93 41.31 36.50 33.91 40.32 43.60 43.27 ZO-1 (no flow) 26.75 41.52 36.24 33.70 41.13 41.93 42.55 ZO-1 26.56 41.61 36.44 34.86 41.17 43.17 42.80 
+
+n (perturbations × seeds) 45 93 15 40 12 57 108 
+
+Table 16. scPerturBench: Wasserstein ↓, every published method. Unseen single perturbations, top-100 differentially expressed genes, test split, mean over seeds 1–3 and over the perturbations common to all 16 methods ( n in the last row). Published rows are that benchmark’s own released per-perturbation scores ( bm2-lab/scPerturBench at commit 63fd9b9 ), so every method here was scored by one implementation on one set of splits; our two arms were scored by a port of it, whose agreement is quantified in Section C.1. Nothing is tuned per dataset. Bold marks the best value in a column, at the precision shown. Task: unseen perturbation (Table 1). Adam. Frang. Papal. Repl.7 Repl.8 TianA TianI Control mean 39.3 34.9 36.0 114.2 80.8 26.1 13.5 MLP 72.7 41.3 55.2 124.6 95.2 33.8 17.4 Ridge 37.4 34.7 35.7 106.1 75.7 25.5 13.4 Linear model 36.7 34.7 35.8 106.2 78.2 25.2 13.3 Train mean 36.8 34.8 35.6 106.2 75.9 25.1 13.4 GEARS 34.0 33.4 33.0 114.1 83.6 23.9 12.8 AttentionPert 33.7 33.2 42.5 110.2 78.1 23.8 13.0 GenePert 36.9 34.7 35.6 106.1 78.1 25.2 13.3 bioLord 36.5 34.7 81.7 106.1 76.0 25.2 13.3 scouter 23.2 19.9 23.3 61.8 39.7 16.4 8.2 scGPT 24.1 19.8 23.6 67.9 44.5 16.5 7.9 
+
+scFoundation 24.1 25.0 23.9 19.0 20.1 19.9 10.4 scELMo 33.8 33.4 32.9 114.4 82.3 23.8 12.8 GeneCompass 33.9 33.5 32.8 113.2 82.2 24.0 12.8 ZO-1 (no flow) 27.9 32.0 28.6 65.4 47.2 20.6 10.2 ZO-1 28.3 32.8 29.2 66.4 48.4 22.2 10.9 
+
+n (perturbations × seeds) 45 93 15 40 12 57 108 
+
+18 Retrieval, not pretraining: Zo-1 HepG2 K562 RPE1 Jurkat 
+
+0.0 0.5 1.0 top-100 recovery TPRKB mean Jaccard 0.10 
+
+> HepG2 K562 RPE1 Jurkat
+
+DBR1 mean Jaccard 0.12 
+
+> HepG2 K562 RPE1 Jurkat
+
+PAXBP1 mean Jaccard 0.14 
+
+> HepG2 K562 RPE1 Jurkat
+
+COPS3 mean Jaccard 0.14 
+
+> HepG2 K562 RPE1 Jurkat
+
+SNRNP27 mean Jaccard 0.14 
+
+> HepG2 K562 RPE1 Jurkat
+
+RRN3 mean Jaccard 0.14 HepG2 held out K562 held out RPE1 held out Jurkat held out 0.0 0.2 0.4 0.6 0.8 1.0 mean recovery (95% CI) 
+
+Recovery of the held-out line's real top-100 |Δ| genes 
+
+HepG2 held out K562 held out RPE1 held out Jurkat held out 0.0 0.2 0.4 0.6 0.8 1.0 fraction recovered (95% CI) 
+
+Recovery of line-speci fi c genes (real top-100 not in the transfer top-100; transfer = 0 by construction) 
+
+a Most line-speci fi c perturbations (lowest mean pairwise Jaccard of real top-100 |Δ| genes); each bar: that line held out 
+
+b c
+
+Ours State Transfer (mean of other 3 lines, real) fi lled: line-speci fi c set (n=15) open: all eligible (n=59) 
+
+Figure 4. Recovery of a held-out cell line’s top-100 response genes on the 15 perturbations whose response is least consistent across lines, against a baseline that transfers the mean response of the other three lines. The selection is independent of both models. 
+
+19 Retrieval, not pretraining: Zo-1 Pearson Δ DE Spearman (LFC) 
+
+Correlation 
+
+HepG2 held out (n = 380 perts) K562 held out (n = 407 perts) RPE1 held out (n = 421 perts) Jurkat held out (n = 449 perts) 
+
+Overlap@N Overlap@50 Overlap@100 Overlap@200 Overlap@500 Precision@N Precision@50 Precision@100 Precision@200 Precision@500 DE-gene recall 
+
+DE-gene overlap / precision 
+
+> −0.033 −0.024
+
+Direction match ROC-AUC PR-AUC 
+
+DE ranking / AUC 
+
+−0.1 0.0 0.1 0.2 Discrim. L1 Discrim. L2 Discrim. cosine 
+
+Discrimination 
+
+−0.1 0.0 0.1 0.2 −0.1 0.0 0.1 0.2 −0.1 0.0 0.1 0.2 0.0 2.5 5.0 7.5 10.0 MAE MAE Δ 
+
+Error: MAE ↓ (×10 −3 )
+
+0.0 2.5 5.0 7.5 10.0 0.0 2.5 5.0 7.5 10.0 0.0 2.5 5.0 7.5 10.0 0 1 2 3 4MSE MSE Δ 
+
+Error: MSE ↓ (×10 −3 )
+
+0 1 2 3 4 0 1 2 3 4 0 1 2 3 4
+
+Paired improvement over State (ours − State; sign-fl ipped for ↓ metrics, so right = ours better) 
+
+Ours better (95% CI > 0) State better (95% CI < 0) Inconclusive (CI spans 0) 
+
+Figure 5. Paired improvement over the compared model on 23 cell-eval metrics, for each of four held-out cell lines, with 95% bootstrap confidence intervals ( 10 ,000 resamples, paired per perturbation). Positive is better for Z O-1; the sign is flipped for the two error metrics so that right is always better. 86 of 92 cells favour Z O-1 significantly; the two orange diamonds are the two significant losses, both precision at large k on RPE1. 
+
+20 Retrieval, not pretraining: Zo-1 10 0
+
+10 1
+
+10 2
+
+10 3
+
+10 4
+
+> Ours: predicted # DE genes + 1
+
+HepG2 held out (n = 380) 
+
+mean pred / real: 150 / 215 pred < real: 55% pred > real: 31% pred = 0: 16% 
+
+K562 held out (n = 407) 
+
+mean pred / real: 105 / 153 pred < real: 47% pred > real: 47% pred = 0: 7% 
+
+RPE1 held out (n = 421) 
+
+mean pred / real: 193 / 305 pred < real: 62% pred > real: 38% pred = 0: 0% 
+
+Jurkat held out (n = 449) 
+
+mean pred / real: 100 / 141 pred < real: 49% pred > real: 49% pred = 0: 3% 
+
+10 0 10 1 10 2 10 3 10 4
+
+Real # DE genes + 1 
+
+10 0
+
+10 1
+
+10 2
+
+10 3
+
+10 4
+
+> State: predicted # DE genes + 1
+
+mean pred / real: 180 / 215 pred < real: 65% pred > real: 18% pred = 0: 66% 
+
+10 0 10 1 10 2 10 3 10 4
+
+Real # DE genes + 1 
+
+mean pred / real: 132 / 153 pred < real: 68% pred > real: 17% pred = 0: 64% 
+
+10 0 10 1 10 2 10 3 10 4
+
+Real # DE genes + 1 
+
+mean pred / real: 404 / 305 pred < real: 48% pred > real: 50% pred = 0: 35% 
+
+10 0 10 1 10 2 10 3 10 4
+
+Real # DE genes + 1 
+
+mean pred / real: 136 / 141 pred < real: 72% pred > real: 20% pred = 0: 63% 
+
+Figure 6. Predicted against measured number of significant differentially expressed genes, one point per perturbation, log –log on count +1 .ZO-1 (top) is spread around the diagonal and under-calls on average; the compared model (bottom) is bimodal, predicting zero genes for most perturbations and of order 10 3 for the rest. The fitted condition means behind these two rows differ far less than the rows do. 
+
+21 Retrieval, not pretraining: Zo-1 10 6 10 7 10 8 10 9 10 10 
+
+Trained parameters (log) 
+
+0.44 0.46 0.48 0.50 0.52 
+
+> HepG2 Pearson Δ
+
+X-Cell's STATE retrain (size not reported) operator A 0.52M + fl ow head 20.0M 
+
+Ours 0.501 20.5M X-Cell 0.514 55M 
+
+X-Cell 4.87B: no HepG2 B7 number 
+
+a X-Cell protocol (cell-eval 0.6.8, 32 ctrl) 
+
+10 6 10 7
+
+Trained params (log) 
+
+0.350 0.375 0.400 0.425 0.450 0.475 0.500 0.525 State 0.371 2.54M Ours 0.502 
+
+b State protocol (cell-eval 0.8.2) 
+
+> State ST: 2.54M trained (8.97M stored incl. unused GPT-2 token table). Ours bar: 3 control draws.
+
+Figure 7. Trained parameters against HepG2 Pearson ∆. (a) The private model’s own protocol, the only one with numbers for all three model families; Z O-1 loses to it here. (b) The released foundation model’s protocol, which cannot be compared with (a). Counts exclude parameters that never received a gradient. 
+
+22 Retrieval, not pretraining: Zo-1 0.2 0.4 0.6 0.8 1.0 
+
+Coverage (fraction answered) 
+
+> 0.5 0.6 0.7 0.8 0.9
+> Mean Pearson Δ, answered
+
+a Selective prediction     
+
+> Oracle (true accuracy) Reliability head |prediction| only Random order
+> 0.2 0.4 0.6 0.8 1.0
+
+Predicted Pearson Δ 
+
+> 0.2 0.4 0.6 0.8 1.0
+> Realized Pearson Δ
+> ECE 0.051 per line 0.038-0.065 5 bins/line, n = 1657
+
+b Calibration   
+
+> HepG2 K562 RPE1 Jurkat
+> Q1 low Q2 Q3 Q4 high
+
+Predicted reliability quartile 
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Mean Pearson Δ
+> 69% 84% 91% 92%
+
+c Ours vs State (label: % ours > State) 
+
+> Ours State
+
+Figure 8. The model knows where it is weak. (a) Mean realised Pearson ∆ of the answered queries as coverage falls, answering in order of predicted reliability, against an oracle that orders by true accuracy and against random order; thin lines are the four held-out cell lines. The dashed line is the single feature ∥ˆμ∥, which recovers most of the head’s ordering on its own. (b) Calibration: mean predicted against mean realised Pearson ∆ in five equal-size bins per line. Every line’s lowest bin sits below the diagonal — the head is over-confident on exactly the queries a gate should reject — and the upper bins sit above it. (c) Mean Pearson ∆ for Z O-1 and the compared model within each quartile of predicted reliability, labelled with the share of queries we win. The compared model’s wins concentrate in the queries the head already flags. 
+
+23

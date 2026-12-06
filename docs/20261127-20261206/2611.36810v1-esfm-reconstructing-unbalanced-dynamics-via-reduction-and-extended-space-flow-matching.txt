@@ -1,0 +1,5116 @@
+ESFM: Reconstructing Unbalanced Dynamics via Reduction and
+Extended-Space Flow Matching
+Ruoyu Wang2,†,
+Xinyu Wang1,†,
+Tiejun Li1,2,3,4,∗
+1 LMAM and School of Mathematical Sciences, Peking University.
+2 Center for Machine Learning Research, Peking University.
+3 National Engineering Laboratory for Big Data Analysis and Applications.
+4 Center for Data Science, Peking University.
+† These authors contribute equally to this work.
+∗Correspondence: tieli@pku.edu.cn
+ABSTRACT
+Biological population dynamics are often unbalanced, involving simultaneous
+changes in cellular states and population abundance. Existing unbalanced flow-
+matching methods typically rely on cone geometry-based loss formulations. While
+mathematically consistent, these formulations often induce biologically unfavorable
+state evolutions. We propose Extended Space Flow Matching (ESFM), which
+lifts unbalanced dynamics into conservative transport in an extended space of state
+and log mass. This jointly models state transitions and abundance changes as a
+single conservative process, enabling prescribed conditional paths to be integrated
+with compatible endpoint couplings and simulation-free flow matching objectives.
+For linear interpolation of state and log mass, ESFM admits an analytical reduction
+to a tractable optimal transport formulation. On synthetic and real single-cell
+snapshot datasets, ESFM accurately predicts both state and abundance dynamics.
+Extended space formulations thus offer a flexible, biologically preferred framework
+for unbalanced flow matching.
+1
+INTRODUCTION
+Single-cell RNA sequencing (scRNA-seq) provides discrete snapshots of a continuously evolving
+biological system. Because sequencing is destructive, individual cells cannot be followed over time,
+while experimental cost limits data collection to a few time points [1–3]. Single-cell trajectory
+inference therefore seeks to recover continuous dynamics from population snapshots [4, 5].
+Continuous-time models provide several approaches to this problem. Neural ordinary differential
+equations (ODEs) parameterize time-dependent velocity fields but typically require repeated numeri-
+cal integration during training [5–7]. Dynamic optimal transport (OT) provides a complementary
+geometric view, with the Benamou–Brenier formulation linking static endpoint couplings to least-
+action continuous flows [8]. Flow matching (FM) instead learns continuous flows by regressing
+conditional vector fields without simulating the ODE during training [9–13]. In general FM construc-
+tions, the endpoint coupling and conditional path may be specified separately. OT conditional flow
+matching (OT-CFM) links them through a common transport geometry by combining OT endpoint
+couplings with displacement interpolation [14, 15]. This coupling–path consistency provides a princi-
+pled geometric basis for flow matching. However, standard FM and OT-CFM operate on normalized
+probability measures and do not directly model changes in total population abundance.
+Biological populations can grow or decline through proliferation, death, and differential survival [16–
+19]. Unbalanced OT relaxes mass conservation through source terms or relaxed marginal constraints
+[20–22], and recent unbalanced flow matching methods incorporate mass variation through unbal-
+anced couplings, explicit growth dynamics, or unbalanced transport geometries [23–26]. A prominent
+class of unbalanced flow-matching methods derives endpoint couplings and conditional dynamics
+1
+arXiv:2611.36810v1  [cs.LG]  27 Nov 2026
+
+
+ time
+Unbalanced population dynamics
+Extended space
+4. Flow matching regression
+coupling–path
+consistency
+1. Prescribed conditional path
+2. Microscopic Action Functional 
+3. Static problem
+Coupling
+learned trajectory
+Figure 1: Overview of Extended Space Flow Matching (ESFM). ESFM lifts unbalanced dynamics
+to conservative transport in the extended space w = (x, ln m), starts from a prescribed conditional
+path, and derives a compatible endpoint coupling and flow matching objective.
+from a prescribed unbalanced transport geometry, particularly WFR formulation [20–22, 25]. These
+approaches follow a forward design principle: a prescribed transport geometry or growth penalty in
+expression state space determines both the endpoint coupling and the associated conditional dynam-
+ics. While this construction ensures internal consistency, it does not necessarily yield biologically
+favorable state evolutions, as the resulting dynamics are driven solely by a prescribed, simplistic loss
+function.
+We address unbalanced dynamics through a reduction approach in an extended space and propose the
+Extended Space Flow Matching (ESFM) framework for unbalanced single-cell dynamics. ESFM
+introduces a log mass coordinate alongside the cell state, lifting nonconservative dynamics into
+conservative transport in an extended space. In this representation, state transitions and relative
+growth are modeled jointly, while physical population mass is recovered by projection.
+Within this formulation, ESFM adopts a path-first construction for the specific instance studied here,
+where linear interpolation of cell state and log mass is paired with a compatible action, endpoint
+coupling, and simulation-free flow matching objective. This design allows application specific
+dynamical assumptions to be incorporated through path specification and admits an analytical
+reduction to a static optimal transport problem. More general path and action designs can also be
+incorporated into the extended space. Figure 1 summarizes the overall construction.
+Our main contributions are as follows:
+• We introduce an extended space formulation for unbalanced flow matching that lifts unbal-
+anced dynamics into conservative transport by introducing a log mass coordinate alongside
+the state space. This formulation enables state transport and relative growth to be modeled
+jointly, while conditional paths and endpoint couplings are derived consistently from a
+common extended-space transport formulation.
+• We establish theoretical connections between the extended-space dynamic formulation and
+its static transport counterpart. For linear state motion and linear interpolation in log mass,
+corresponding to constant relative growth, we analytically eliminate the latent log mass
+coordinate and derive a reduced optimal transport problem with an explicit abundance
+change cost.
+2
+
+
+• We develop an entropically regularized Sinkhorn-like solver and a simulation-free flow
+matching objective for jointly learning single-cell state transport and population growth.
+Experiments demonstrate accurate prediction of state and abundance dynamics on synthetic
+and real single-cell snapshot datasets.
+2
+RELATED WORK
+Flow matching.
+Flow matching learns continuous dynamics by regressing vector fields associated
+with tractable conditional probability paths, avoiding ODE simulation during training [9–11]. A key
+design choice is the conditional path: many methods use simple linear interpolation, while others
+adapt or learn interpolants from data geometry, conditioning variables, or multiple observed snapshots
+[10, 13, 27–29]. Flow matching has also been applied directly to temporal single-cell snapshots using
+OT-based couplings and coupling refinement [30]. Another key choice is the endpoint coupling,
+which determines how source and target samples are paired and may be independent, prescribed, or
+data dependent [31]. In general flow matching constructions, the coupling and conditional path can
+be specified independently and need not arise from a common geometric or variational principle.
+Optimal transport and coupling–path consistency.
+Optimal transport links endpoint coupling and
+conditional paths through a common geometry. In quadratic OT, the static Kantorovich and dynamic
+Benamou–Brenier formulations induce the same squared Euclidean endpoint cost and constant-speed
+linear interpolation [8, 32]. OT-CFM exploits this correspondence by sampling endpoint pairs from
+the OT coupling and regressing velocities along the associated displacement paths [14]. Related
+methods extend this construction through minibatch couplings, entropic regularization, Schr¨odinger
+bridges, or geometry-aware paths [12, 15, 27, 33]. Lagrangian Flow Matching further derives least-
+action paths and static transport costs from a prescribed Lagrangian [34]. These methods start from a
+prescribed geometry or action. ESFM instead starts from a prescribed conditional path together with
+a compatible action and derives the corresponding endpoint coupling.
+Unbalanced transport and single-cell dynamics.
+Changes in cell abundance due to prolifera-
+tion and death make unbalanced transport particularly relevant for single-cell snapshot dynamics.
+Unbalanced OT relaxes mass conservation, while WFR jointly models state transport and popula-
+tion growth [20–22, 35, 36]. These ideas have motivated continuous single-cell models including
+TIGON, DeepRUOT, Var-RUOT, stVCR, and MIOFlow 2.0 [16–19, 37], as well as simulation-free
+approaches based on relaxed couplings, explicit growth fields, branching dynamics, or general growth
+penalties [23, 24, 26, 38, 39]. WFR-FM and its extensions derive conditional paths and couplings
+from WFR geometry, while SUDO generalizes this geometry-first view to convex growth penalties
+[25, 26, 40, 41]. ESFM instead adopts a path-first design, deriving a compatible action, endpoint
+coupling, and flow matching objective from a prescribed conditional path.
+3
+MATHEMATICAL BACKGROUND
+Conditional flow matching.
+Flow matching learns a time-dependent vector field that transports a
+source distribution to a target distribution. Conditional flow matching (CFM) avoids requiring the
+marginal probability path and its velocity field in closed form by introducing tractable conditional
+probability paths [9, 14]. For a condition z, typically an endpoint pair z = (x0, x1), CFM minimizes
+LCFM(θ) = Et,z,x∼ρt(·|z)
+h
+∥uθ(x, t) −ut(x | z)∥2i
+.
+(3.1)
+Thus, an endpoint-conditioned CFM construction involves two key components: the distribution of
+endpoint pairs and the conditional path associated with each pair. Additional background on marginal
+flow matching is provided in Appendix A.1.
+OT and coupling–path consistency.
+Optimal transport provides a principled way to link these
+two components through a common transport geometry. For quadratic OT, the static Kantorovich
+3
+
+
+problem determines an optimal endpoint coupling, while the corresponding particle-level geodesic is
+the constant-speed interpolation
+xt = (1 −t)x0 + tx1,
+ut(xt | x0, x1) = x1 −x0.
+The endpoint coupling and conditional path therefore arise from the same transport geometry. OT-
+CFM exploits this correspondence by sampling endpoint pairs from the OT coupling and regressing
+the velocity field along the associated displacement interpolation [8, 14]. We refer to this shared
+geometric origin as coupling–path consistency.
+Unbalanced dynamics and WFR geometry.
+To describe changes in population abundance, the
+state velocity is augmented by a growth field. Along a particle trajectory carrying physical mass
+mt > 0, the growth rate is
+gt = d ln mt
+dt
+= ˙mt
+mt
+.
+(3.2)
+At the population level, a finite mass density ρt evolves according to the unbalanced continuity
+equation
+∂tρt(x) + ∇· (ρt(x)ut(x)) = ρt(x)gt(x).
+(3.3)
+A representative geometry for such dynamics is Wasserstein–Fisher–Rao (WFR), whose dynamic
+formulation jointly penalizes state transport and growth [20, 22]:
+inf
+ρ,u,g
+Z 1
+0
+Z
+Rd
+
+∥ut(x)∥2 + δ2 |gt(x)|2
+ρt(x) dx dt,
+s.t.
+∂tρt + ∇· (ρtut) = ρtgt,
+ρt=0 = ρ0,
+ρt=1 = ρ1.
+As in balanced OT, the WFR geometry jointly determines endpoint pairing and particle-level interpo-
+lation, providing the geometric basis of WFR-FM [25].
+4
+ESFM FRAMEWORK
+Our starting point is to incorporate assumptions about state and mass evolution through conditional
+particle paths, and to construct a transport problem consistent with those paths. We first introduce
+an extended space in which both state motion and mass change are represented as transport. As
+illustrated in Figure 1, we then prescribe linear state and log-mass paths, construct a compatible
+microscopic action, derive the dynamic and static OT problems, and reduce the latter to a computable
+coupling in the original state space. Finally, this coupling and the prescribed paths provide the
+flow-matching regression targets.
+4.1
+EXTENDED SPACE
+To treat state motion and growth within a single transport description, we represent mass change as
+motion along an additional log-mass coordinate. ESFM defines the dynamics in the extended space
+W = Rd × R, where each particle is described by its cell state x and log mass y = ln m. The joint
+state w = (x, y) evolves according to
+d
+dt
+
+xt
+yt
+
+=
+
+ˆut(xt, yt)
+ˆgt(xt, yt)
+
+.
+Here ˆut and ˆgt denote the state velocity and relative growth field in the extended space. Since
+˙yt = ˙mt/mt, velocity along this coordinate is precisely the relative growth rate. Let ˆρt denote the
+particle number density. Its weighted projection recovers the physical mass density:
+ρt(x) =
+Z
+R
+ey ˆρt(x, y) dy.
+4
+
+
+We assume
+R
+Rd ρ0(x) dx = 1. We assume that each source particle has unit mass at t = 0. The
+observed terminal population specifies physical mass, but does not prescribe how it is distributed over
+the latent log-mass coordinate. Accordingly, the boundary conditions are
+ˆρ0(x, y) = ρ0(x)δ0(y),
+Z
+R
+ey ˆρ1(x, y) dy = ρ1(x).
+(4.1)
+Thus ˆρ0 and ˆρ1 are probability measures, whereas ρ1 need not have unit mass.
+Particle weights change through motion along y, while particle number is conserved in the full
+extended space. This gives the conservative continuity equation:
+∂tˆρt + ∇x · (ˆρt ˆut) + ∂y(ˆρtˆgt) = 0.
+(4.2)
+The following theorem shows that mass-weighted projection of the extended-space continuity equation
+recovers the original unbalanced dynamics in Eq. (3.3).
+Theorem 4.1. Assume that the extended density and growth field satisfy
+lim
+y→±∞ey ˆρt(x, y)ˆgt(x, y) = 0.
+After mass projection onto the physical state space, Equation (4.2) implies Equation (3.3) with the
+corresponding projected velocity and growth fields.
+Intuitively, transport along log mass becomes a growth or death source term after mass-weighted
+projection. Thus, conservation in the extended space is compatible with changing physical population
+mass. The projected fields and proof are given in Appendix A.2.
+4.2
+PRESCRIBED PATH AND COMPATIBLE ACTION
+We now specify the conditional dynamics that will guide the transport construction. Over a short
+interval with approximately stable growth conditions, constant relative growth provides a simple prior
+for mass evolution; straight state motion serves as a local approximation. For extended endpoints
+w0 = (x0, y0) and w1 = (x1, y1), we first prescribe linear interpolation in both state and log mass:
+xt = (1 −t)x0 + tx1,
+yt = (1 −t)y0 + ty1,
+mt = m1−t
+0
+mt
+1.
+(4.3)
+This path corresponds to constant state velocity and constant relative growth between the prescribed
+endpoints.
+To make endpoint pairing reflect these same assumptions, we seek an action whose minimizing paths
+are the prescribed interpolants. A compatible choice is
+Aδ(w) =
+Z 1
+0
+
+∥˙xt∥2 + δ2 | ˙yt|2
+dt,
+(4.4)
+where δ > 0 controls the cost of changing log mass relative to state transport. For fixed endpoints,
+constant extended velocity minimizes this quadratic action. The minimum is therefore the cost of
+connecting the endpoints along the prescribed path:
+c(w0, w1) = ∥x1 −x0∥2 + δ2 |y1 −y0|2 .
+(4.5)
+The optimality argument is given in Appendix A.3.
+More general formulation and examples with different prescribed paths are discussed in Appendix D;
+however, such cases generally do not admit analytically reduced formulations.
+4.3
+EXTENDED SPACE DYNAMIC AND STATIC OT
+The microscopic action specifies the cost of one path; we next seek a population flow that matches
+the observed endpoints at minimum total cost. Integrating the action over the extended particle
+distribution gives the dynamic OT problem, subject to Equations (4.1) and (4.2):
+Bδ(ρ0, ρ1) = inf
+ˆρ,ˆu,ˆg
+Z 1
+0
+Z
+W
+
+∥ˆut(w)∥2 + δ2 |ˆgt(w)|2
+ˆρt(w) dw dt.
+(4.6)
+5
+
+
+To compute an endpoint coupling without optimizing an entire time-dependent flow, we use the
+minimum path cost in Equation (4.5) to formulate the static problem:
+Kδ(ρ0, ρ1) =
+inf
+ˆρ1∈P(W)
+ˆπ∈Π(ˆρ0,ˆρ1)
+Z
+W2 c(w0, w1) dˆπ(w0, w1).
+(4.7)
+Here P(W) denotes the set of probability measures on W, and Π(ˆρ0, ˆρ1) denotes probability cou-
+plings with these marginals, subject to Equation (4.1). Unlike standard OT, ESFM optimizes ˆρ1
+jointly with the coupling, while fixing only its weighted projection. The next theorem shows that this
+endpoint optimization retains the optimal value of the dynamic problem, linking the coupling to the
+chosen action and paths.
+Theorem 4.2. The extended dynamic and static problems have equal optimal values: Bδ(ρ0, ρ1) =
+Kδ(ρ0, ρ1).
+The proof is provided in Appendix A.3.
+4.4
+REDUCED ESFM STATIC OT
+We now investigate how this static problem can be reformulated as an optimal transport problem in
+the original state space.
+The source condition fixes y0 = 0, so the extended plan can be written as π(x0, x1, y1). To bound
+individual particle growth, we impose y1 ≤M with M > 1. The choice of M is described in
+Appendix B.1. Since y1 = ln m1, negative values of y1 remain allowed and correspond to mass
+decay. Define the two semi-couplings
+γ0(x0, x1) =
+Z
+π(x0, x1, y1) dy1,
+γ1(x0, x1) =
+Z
+ey1π(x0, x1, y1) dy1.
+For each endpoint pair, γ0 and γ1 represent the initial and final mass, respectively. Their ratio
+R(x0, x1) = dγ1/ dγ0(x0, x1) is the local growth ratio, with 0 < R(x0, x1) ≤eM.
+The following theorem shows how the extended-space static OT problem in Equation (4.7) can be
+reformulated on the original state space.
+Theorem 4.3. For M > 1, the extended static problem in Equation (4.7) with the additional
+constraint y1 ≤M is equivalent to
+inf
+γ0,γ1≥0
+ZZ h
+∥x1 −x0∥2 + δ2ΦM(R(x0, x1))
+i
+dγ0,
+s.t.
+Z
+γ0(x0, x1) dx1 = ρ0(x0),
+Z
+γ1(x0, x1) dx0 = ρ1(x1),
+0 < R(x0, x1) ≤eM.
+(4.8)
+Here ΦM(·) is given by
+ΦM(r) =
+
+
+
+(ln r)2,
+0 < r ≤ey⋆,
+2y⋆
+ey⋆r + y2
+⋆−2y⋆,
+ey⋆< r ≤eM.
+where y⋆∈(0, 1) is the threshold determined by M through the equaion M 2 −y2
+⋆+ 2y⋆−
+2y⋆eM−y⋆= 0.
+In this reduced formulation, state transport retains its squared Euclidean cost, while mass change is
+penalized through δ2ΦM(R). The reduction preserves the extended-space optimum while making
+the coupling computable using state pairs and growth ratios. The reduction and local optimizer are
+proved in Appendix A.4.
+To compute the reduced coupling efficiently, we introduce entropic regularization and derive an
+iterative solver for the resulting problem.
+6
+
+
+Proposition 4.1. The entropic regularization of Equation (4.8) admits a Sinkhorn-like algorithm with
+explicit alternating row and column updates.
+The update formulas and proof are given in Appendix A.5. For training, sample state pairs from
+normalized γ0, set y0 = 0, and draw y1 from the local optimizer in Equation (A.25).
+We also check that the optimal transport cost is independent of how source mass at a fixed state is
+divided among particles.
+Proposition 4.2. Splitting a source particle into particles at the same state, while preserving its total
+weight, does not change the optimal value of Equation (A.15).
+The proof is given in Appendix A.6.
+4.5
+CONDITIONAL PATHS AND ESFM TRAINING
+The coupling now supplies endpoint pairs and masses. The remaining task is to learn velocity and
+growth fields from the conditional paths connecting these endpoints. We apply the balanced CFM
+construction of Lipman et al. [9] in extended space, using separate networks vθ and gϕ to form
+sθ,ϕ = (vθ, gϕ).
+Marginal objective. For an extended density path ˆρt with velocity components (ˆut, ˆgt), the ideal
+regression objective is
+Lmarg
+ESFM(θ, ϕ) =
+Z 1
+0
+Z
+W
+h
+∥vθ(w, t) −ˆut(w)∥2 + λ |gϕ(w, t) −ˆgt(w)|2 i
+ˆρt(w) dw dt.
+(4.9)
+The population-level fields are unknown, but the velocity and growth rate along each prescribed
+conditional path are explicit. We therefore replace this ideal objective with regression against those
+conditional targets.
+Conditional path. Let z = (w0, w1) ∈Z = W2 have the endpoint distribution q obtained in
+Section 4.4. We use the ESFM geodesic µt(z) = (1 −t)w0 + tw1 as the mean of a Gaussian path
+with fixed covariance:
+ˆρt(w | z) = N
+ w | µt(z), σ2Id+1
+
+.
+As σ →0, the Gaussian path recovers the deterministic ESFM path wt = µt(z). Its conditional
+velocity is constant:
+ˆst(w | z) =
+ ˆut(w | z), ˆgt(w | z)
+
+= w1 −w0.
+Mixing the conditional densities over q gives ˆρt; averaging their velocities conditional on the current
+state gives (ˆut, ˆgt). The explicit formulas are provided in Appendix A.7.
+Conditional objective. The computable training loss is
+Lcond
+ESFM(θ, ϕ) =
+Z 1
+0
+Z
+Z
+Z
+W
+h
+∥vθ(w, t) −ˆut(w | z)∥2
++ λ |gϕ(w, t) −ˆgt(w | z)|2 i
+ˆρt(w | z)q(z) dw dz dt.
+(4.10)
+Here λ > 0 balances the state and log mass regression errors. The following result shows that
+conditional regression has the same parameter gradient as the ideal marginal objective, so these
+tractable targets suffice for training.
+Theorem 4.4. Assume that ˆρt(w) > 0 for all w ∈W and t ∈[0, 1], and that q(z) is independent of
+w and t. Then
+∇θ,ϕLcond
+ESFM(θ, ϕ) = ∇θ,ϕLmarg
+ESFM(θ, ϕ).
+The proof is provided in Appendix A.7.
+7
+
+
+Training thus requires only sampling the endpoint law and evaluating the prescribed paths and their
+derivatives, without ODE integration. The coupling and regression targets are linked through the
+same action and conditional paths.
+Algorithm 1 ESFM conditional flow matching training
+1: Input: endpoint law q(z) with z = (w0, w1); λ, σ; batch size B, training steps K, and learning
+rates ηv, ηg.
+2: for k = 1, . . . , K do
+3:
+Sample {zb = (w0,b, w1,b)}B
+b=1 independently from q(z).
+4:
+for b = 1, . . . , B do
+5:
+Sample tb ∼U[0, 1] and ϵb ∼N(0, Id+1).
+6:
+wt,b ←(1 −tb)w0,b + tbw1,b + σϵb.
+7:
+s⋆
+b ←w1,b −w0,b = (u⋆
+b, g⋆
+b).
+8:
+end for
+9:
+bLu ←B−1 PB
+b=1 ∥vθ(wt,b, tb) −u⋆
+b∥2.
+10:
+bLg ←B−1 PB
+b=1 |gϕ(wt,b, tb) −g⋆
+b|2.
+11:
+θ ←θ −ηv∇θ bLu.
+12:
+ϕ ←ϕ −ηgλ∇ϕ bLg.
+13: end for
+14: Output: the trained vector field in extended space sθ,ϕ = (vθ, gϕ).
+Detailed comparisons with VGFM, WFR-FM, and USB are provided in Appendix C. The inference
+procedure is given in Appendix F.
+5
+NUMERICAL RESULTS
+We evaluate ESFM through four questions: Q1: Can a prescribed path consistent with known
+growth prior improve recovery of state-dependent growth dynamics? Q2: Does the numerical ESFM
+construction recover the expected path–coupling consistency? Q3: Does the prescribed path design
+preserve accurate state and mass prediction? Q4: Does ESFM generalize to unseen snapshots in
+real single-cell data? Implementation settings and metric definitions are provided in Appendices B.1
+and B.2.
+Recovery of state-dependent growth dynamics (Q1).
+We first test whether a prescribed growth
+path consistent with known qualitative growth behavior improves recovery of the underlying growth
+field. We use a controlled variant of the Simulation Gene benchmark with a known state-dependent
+growth field, containing a proliferative branch with growth near gmax and an approximately quiescent
+branch with near-zero growth. ESFM and WFR-FM are trained on the same population snapshots
+and evaluated against the ground-truth growth field.
+8
+
+
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+PC2
+a   Ground truth
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+PC2
+b   ESFM
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+PC2
+c   WFR-FM
+-0.040
+-0.020
+0.000
+0.020
+0.040
+Growth rate g
+Growth-Field Recovery
+Figure 2: Growth field recovery on the saturating growth Simulation Gene benchmark. (a) Ground-
+truth growth rate. (b) ESFM prediction. (c) WFR-FM prediction.
+As shown in Figure 2, ESFM recovers both the near-zero growth of the quiescent population
+and the saturated growth of the proliferative branch. Using the coefficient of determination R2,
+ESFM achieves R2 = 0.922, whereas WFR-FM underestimates the growth magnitude and yields
+R2 = −0.931. Thus, in this controlled setting, ESFM more faithfully recovers the underlying
+state-dependent growth dynamics. Additional comparisons with VGFM, DeepRUOT and Var-RUOT,
+including growth-field and trajectory recovery on held-out snapshots, are provided in Appendix B.3.
+Numerical verification of path–coupling consistency (Q2).
+We compare the static coupling cost
+Astat with the dynamic action Adyn of ESFM’s learned dynamics. The static value is obtained by
+solving the entropy-regularized static OT problem and evaluating the coupling’s cost. The dynamic
+value is computed by numerical integration along ODE trajectories generated by the learned velocity
+and growth fields. Across the evaluated datasets, Table 1 shows close agreement between the two
+values, indicating that the learned dynamics approximately recover the corresponding static coupling
+costs. These results provide numerical support for ESFM’s path–coupling consistency. Computational
+details are provided in Appendix B.6.
+Table 1: Static coupling cost and learned dynamic action.
+Dataset
+Astat
+Adyn
+Gap (%)
+Gene
+2.405
+2.340
+2.677
+Dyngen
+29.628
+30.187
+1.885
+Gaussian
+13.343
+13.159
+1.374
+EMT
+1.304
+1.280
+1.819
+EB
+886.117
+884.563
+0.175
+CITE
+3251.004
+3228.955
+0.678
+Mouse
+310.677
+304.636
+1.944
+Predictive accuracy under prescribed path design (Q3).
+We next test whether imposing the
+prescribed path compromises predictive accuracy. ESFM is evaluated on Simulation Gene, Dyngen,
+and a 1000D Gaussian mixture using the 1-Wasserstein distance W1 for distributional accuracy and
+relative mass error (RME) for mass prediction. Additional results are provided in Appendix B.3.
+As shown in Table 2, ESFM achieves the best W1 and RME on Gene and Dyngen, and the lowest
+RME on Gaussian while remaining competitive in distributional accuracy. These results show that
+the prescribed path design preserves accurate endpoint prediction while providing reliable mass
+estimation.
+9
+
+
+Gene X1
+Gene X2
+Simulation Gene
+Time
+T0
+T1
+T2
+T3
+T4
+Ground Truth
+Predicted
+Trajectory
+Gene X1
+Gene X2
+Dyngen
+Time
+T0
+T1
+T2
+T3
+T4
+Ground Truth
+Predicted
+Trajectory
+a
+b
+Figure 3: Qualitative trajectory reconstruction by ESFM on synthetic benchmarks. Crosses denote
+observed target samples, circles denote ESFM predictions, and gray curves denote propagated source
+trajectories.
+Table 2: Synthetic benchmark performance measured by mean W1 and RME. RME is reported only
+for unbalanced methods.
+Method
+Gene (2D)
+Dyngen (5D)
+Gaussian (1000D)
+W1 (↓)
+RME (↓)
+W1 (↓)
+RME (↓)
+W1 (↓)
+RME (↓)
+MMFM [13]
+0.298
+—
+1.371
+—
+2.833
+—
+SF2M [33]
+0.224±0.007
+—
+1.277±0.017
+—
+3.543±0.002
+—
+MIOFlow [7]
+0.148
+—
+0.965
+—
+2.858
+—
+DeepRUOT [17] 0.043±0.002 0.017±0.001 0.623±0.032 0.065±0.011
+3.785±0.009
+0.303±0.070
+Var-RUOT [18]
+0.079±0.003 0.008±0.002 0.522±0.008 0.177±0.007
+2.813±0.004
+0.041±0.006
+UOT-FM [23]
+0.093
+0.010
+1.204
+0.097
+2.771
+0.033
+VGFM [24]
+0.046
+0.006
+0.598
+0.037
+3.010
+0.037
+WFR-FM [25]
+0.019
+0.001
+0.135
+0.005
+2.233
+0.044
+USB [39]
+0.019±0.000 0.002±0.000 0.131±0.001 0.007±0.000 2.136±0.002 0.004±0.004
+OT-MFM [27]
+0.311
+—
+1.767
+—
+3.794
+—
+WLF-UOT [42]
+0.618
+—
+2.056
+—
+4.101
+—
+OTP-FM [43]
+0.433
+—
+1.142
+—
+2.139
+—
+ESFM (ours)
+0.017
+0.0005
+0.111
+0.003
+2.428
+0.0001
+Figure 3 visualizes the learned dynamics on Gene and Dyngen. The predicted endpoint distributions
+closely match the observed targets, while the propagated source trajectories illustrate the learned state
+evolution.
+Generalization to held-out single-cell snapshots (Q4).
+Finally, we evaluate ESFM on unseen
+snapshots using hold-one-out interpolation on EMT, embryoid body (EB), CITE-seq, and mouse
+hematopoiesis. We report the mean 1-Wasserstein distance W1 over held-out time points. Addi-
+tional results, including held-out growth maps and trajectory comparisons with WFR-FM, VGFM,
+DeepRUOT and Var-RUOT, are provided in Appendices B.4 and B.5.
+As shown in Table 3, ESFM achieves the lowest reported mean on EMT and the second-lowest on
+EB and Mouse. These results show that ESFM maintains competitive distributional prediction and
+generalizes well to unseen snapshots across diverse real single-cell systems.
+Computational efficiency on the 100D EB dataset, including training time and memory, is reported in
+Appendix B.5 (Figure 13).
+10
+
+
+Table 3: Hold-one-out interpolation performance on real single-cell datasets.
+Method
+EMT (10D)
+EB (50D)
+CITE (50D)
+Mouse (50D)
+MMFM
+0.323
+11.213
+38.521
+8.263
+SF2M
+0.308±0.001
+10.986±0.006
+38.333±0.002
+8.646±0.004
+MIOFlow
+0.325
+10.960
+39.574
+7.779
+TIGON
+0.360
+11.080
+38.159
+6.868
+DeepRUOT
+0.323±0.002
+10.075±0.004
+37.892±0.002
+6.847±0.003
+Var-RUOT
+0.320±0.003
+11.035±0.017
+38.393±0.029
+8.672±0.040
+UOT-FM
+0.322
+11.344
+38.649
+9.332
+VGFM
+0.301
+10.370
+37.386
+8.496
+WFR-FM
+0.298
+10.157
+37.221
+6.586
+USB
+0.298±0.0001
+10.177±0.0001
+37.087±0.0001
+6.988±0.0001
+OT-MFM
+0.314
+10.726
+36.217
+7.753
+WLF-UOT
+0.314
+11.616
+36.990
+9.040
+OTP-FM
+0.315
+10.953
+37.160
+8.286
+ESFM (ours)
+0.295
+10.134
+37.147
+6.714
+6
+CONCLUSION, LIMITATIONS, AND DISCUSSION
+We introduced ESFM, an extended space flow matching framework for unbalanced dynamics from
+population snapshots. ESFM lifts nonconservative dynamics to conservative transport in a joint space
+of state and log mass, where state transport and relative growth are modeled jointly. For the linear state
+and log mass paths studied here, we use a compatible quadratic action and derive the corresponding
+static transport problem. The terminal log mass coordinate can be eliminated analytically, yielding
+a tractable reduced coupling problem and a simulation-free flow matching objective. Experiments
+demonstrate improved recovery of state-dependent growth dynamics while maintaining competitive
+predictive performance.
+Several limitations remain. The prescribed path is an inductive prior rather than a uniquely identifiable
+biological trajectory, and solving the static transport problem can be costly at scale. Minibatch and
+entropic approximations improve efficiency but require further study. Future work could explore
+more biologically informed path and action designs within the extended space framework.
+ACKNOWLEDGEMENTS
+This work was supported by the National Key R&D Program of China (No. 2021YFA1003301 to
+T.L.) and the National Natural Science Foundation of China (NSFC No. 12288101 to T.L.). We
+acknowledge support from the High-performance Computing Platform of Peking University for
+computation.
+REFERENCES
+[1] Grace X. Y. Zheng, Jessica M. Terry, Phillip Belgrader, Paul Ryvkin, Zachary W. Bent, Ryan
+Wilson, Solongo B. Ziraldo, Tobias D. Wheeler, Geoff P. McDermott, Junjie Zhu, et al. Mas-
+sively parallel digital transcriptional profiling of single cells. Nature Communications, 8(1):
+14049, 2017. doi: 10.1038/ncomms14049.
+[2] Charlotte Bunne, Geoffrey Schiebinger, Andreas Krause, Aviv Regev, and Marco Cuturi.
+Optimal transport for single-cell and spatial omics. Nature Reviews Methods Primers, 4(1):58,
+2024. doi: 10.1038/s43586-024-00334-2.
+[3] Zhenyi Zhang, Yuhao Sun, Qiangwei Peng, Tiejun Li, and Peijie Zhou. Integrating dynamical
+systems modeling with spatiotemporal scRNA-Seq data analysis. Entropy, 27(5):453, 2025.
+doi: 10.3390/e27050453.
+[4] Geoffrey Schiebinger, Jian Shu, Marcin Tabaka, Brian Cleary, Vidya Subramanian, Aryeh
+Solomon, Joshua Gould, Siyan Liu, Stacie Lin, Peter Berube, Lia Lee, Jenny Chen, Justin
+11
+
+
+Brumbaugh, Philippe Rigollet, Konrad Hochedlinger, Rudolf Jaenisch, Aviv Regev, and Eric S.
+Lander. Optimal-transport analysis of single-cell gene expression identifies developmental
+trajectories in reprogramming. Cell, 176(4):928–943.e22, 2019. doi: 10.1016/j.cell.2019.01.
+006.
+[5] Alexander Tong, Jessie Huang, Guy Wolf, David van Dijk, and Smita Krishnaswamy. Trajecto-
+ryNet: A dynamic optimal transport network for modeling cellular dynamics. In Proceedings
+of the 37th International Conference on Machine Learning, volume 119 of Proceedings of
+Machine Learning Research, pages 9526–9536, 2020. URL https://proceedings.mlr.
+press/v119/tong20a.html.
+[6] Ricky T. Q. Chen, Yulia Rubanova, Jesse Bettencourt, and David K. Duvenaud. Neural ordinary
+differential equations. In Advances in Neural Information Processing Systems, volume 31,
+pages 6571–6583, 2018. URL https://proceedings.neurips.cc/paper_files/
+paper/2018/hash/69386f6bb1dfed68692a24c8686939b9-Abstract.html.
+[7] Guillaume Huguet, Daniel Sumner Magruder, Alexander Tong, Oluwadamilola Fasina, Manik
+Kuchroo, Guy Wolf, and Smita Krishnaswamy. Manifold interpolating optimal-transport flows
+for trajectory inference. In Advances in Neural Information Processing Systems, volume 35,
+pages 29705–29718, 2022. doi: 10.52202/068431-2154.
+[8] Jean-David Benamou and Yann Brenier. A computational fluid mechanics solution to the
+Monge–Kantorovich mass transfer problem. Numerische Mathematik, 84(3):375–393, 2000.
+doi: 10.1007/s002110050002.
+[9] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le. Flow
+matching for generative modeling. In The Eleventh International Conference on Learning
+Representations, 2023. URL https://openreview.net/forum?id=PqvMRDCJT9t.
+[10] Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate
+and transfer data with rectified flow. In The Eleventh International Conference on Learning
+Representations, 2023. URL https://openreview.net/forum?id=XVjTT1nw5z.
+[11] Michael S. Albergo and Eric Vanden-Eijnden. Building normalizing flows with stochastic
+interpolants. In The Eleventh International Conference on Learning Representations, 2023.
+URL https://openreview.net/forum?id=li7qeBbCR1t.
+[12] Dominik Klein, Th´eo Uscidda, Fabian Theis, and Marco Cuturi. GENOT: Entropic (Gromov)
+Wasserstein flow matching with applications to single-cell genomics. In Advances in Neural
+Information Processing Systems, volume 37, pages 103897–103944, 2024. doi: 10.52202/
+079017-3301.
+[13] Martin
+Rohbeck,
+Edward
+De
+Brouwer,
+Charlotte
+Bunne,
+Jan-Christian
+Huetter,
+Anne Biton, Kelvin Y. Chen, Aviv Regev, and Romain Lopez.
+Modeling com-
+plex system dynamics with flow matching across time and conditions.
+In The
+Thirteenth
+International
+Conference
+on
+Learning
+Representations,
+2025.
+URL
+https://proceedings.iclr.cc/paper_files/paper/2025/hash/
+206b764b00195b8c896c5af8bde80726-Abstract-Conference.html.
+[14] Alexander Tong, Kilian Fatras, Nikolay Malkin, Guillaume Huguet, Yanlei Zhang, Jarrid Rector-
+Brooks, Guy Wolf, and Yoshua Bengio. Improving and generalizing flow-based generative
+models with minibatch optimal transport. Transactions on Machine Learning Research, 2024.
+URL https://openreview.net/forum?id=CD9Snc73AW.
+[15] Aram-Alexandre Pooladian, Heli Ben-Hamu, Carles Domingo-Enrich, Brandon Amos, Yaron
+Lipman, and Ricky T. Q. Chen. Multisample flow matching: Straightening flows with minibatch
+couplings. In Proceedings of the 40th International Conference on Machine Learning, volume
+202 of Proceedings of Machine Learning Research, pages 28100–28127, 2023. URL https:
+//proceedings.mlr.press/v202/pooladian23a.html.
+12
+
+
+[16] Yutong Sha, Yuchi Qiu, Peijie Zhou, and Qing Nie. Reconstructing growth and dynamic
+trajectories from single-cell transcriptomics data. Nature Machine Intelligence, 6(1):25–39,
+2024. doi: 10.1038/s42256-023-00763-w.
+[17] Zhenyi
+Zhang,
+Tiejun
+Li,
+and
+Peijie
+Zhou.
+Learning
+stochastic
+dynamics
+from snapshots through regularized unbalanced optimal transport.
+In The Thir-
+teenth
+International
+Conference
+on
+Learning
+Representations,
+2025.
+URL
+https://proceedings.iclr.cc/paper_files/paper/2025/hash/
+32b8a612105de5c22db337b774ce7b61-Abstract-Conference.html.
+[18] Yuhao Sun, Zhenyi Zhang, Zihan Wang, Tiejun Li, and Peijie Zhou. Variational regularized
+unbalanced optimal transport: Single network, least action. In Advances in Neural Information
+Processing Systems, volume 38, pages 19150–19192, 2025. doi: 10.52202/085713-0572.
+[19] Qiangwei Peng, Peijie Zhou, and Tiejun Li. stVCR: Spatiotemporal dynamics of single cells.
+Nature Methods, 23(3):542–553, 2026. doi: 10.1038/s41592-026-03010-3.
+[20] Matthias Liero, Alexander Mielke, and Giuseppe Savar´e. Optimal transport in competition
+with reaction: The Hellinger–Kantorovich distance and geodesic curves. SIAM Journal on
+Mathematical Analysis, 48(4):2869–2911, 2016. doi: 10.1137/15M1041420.
+[21] L´ena¨ıc Chizat, Gabriel Peyr´e, Bernhard Schmitzer, and Franc¸ois-Xavier Vialard. An interpolat-
+ing distance between optimal transport and Fisher–Rao metrics. Foundations of Computational
+Mathematics, 18(1):1–44, 2018. doi: 10.1007/s10208-016-9331-y.
+[22] L´ena¨ıc Chizat, Gabriel Peyr´e, Bernhard Schmitzer, and Franc¸ois-Xavier Vialard. Unbalanced
+optimal transport: Dynamic and Kantorovich formulations. Journal of Functional Analysis, 274
+(11):3090–3123, 2018. doi: 10.1016/j.jfa.2018.03.008.
+[23] Luca Eyring, Dominik Klein, Th´eo Uscidda, Giovanni Palla, Niki Kilbertus, Zeynep
+Akata, and Fabian J. Theis.
+Unbalancedness in neural Monge maps improves unpaired
+domain translation.
+In The Twelfth International Conference on Learning Representa-
+tions, 2024. URL https://proceedings.iclr.cc/paper_files/paper/2024/
+hash/022a39052abf9ca467e268923057dfc0-Abstract-Conference.html.
+[24] Dongyi Wang, Yuanwei Jiang, Zhenyi Zhang, Xiang Gu, Peijie Zhou, and Jian Sun. Joint
+velocity-growth flow matching for single-cell dynamics modeling. In Advances in Neural
+Information Processing Systems, volume 38, pages 178180–178216, 2025. doi: 10.52202/
+085713-5363.
+[25] Qiangwei Peng, Zihan Wang, Junda Ying, Yuhao Sun, Qing Nie, Lei Zhang, Tiejun Li, and Peijie
+Zhou. WFR-FM: Simulation-free dynamic unbalanced optimal transport. In The Fourteenth
+International Conference on Learning Representations, 2026. URL https://openreview.
+net/forum?id=1nqu7bK1mm.
+[26] Junda Ying, Yuxuan Wang, Bowen Yang, Peijie Zhou, and Lei Zhang. Simulation-free unbal-
+anced dynamic optimal transport with general growth penalty. arXiv preprint arXiv:2609.04710,
+2026.
+[27] Kacper Kapusniak, Peter Potaptchik, Teodora Reu, Leo Zhang, Alexander Tong, Michael Bron-
+stein, Joey Bose, and Francesco Di Giovanni. Metric flow matching for smooth interpolations
+on the data manifold. In Advances in Neural Information Processing Systems, volume 37, pages
+135011–135042, 2024. doi: 10.52202/079017-4291.
+[28] Justin Lee, Behnaz Moradijamei, and Heman Shakeri. Multi-marginal stochastic flow match-
+ing for high-dimensional snapshot data at irregular time points. In Proceedings of the 42nd
+International Conference on Machine Learning, volume 267 of Proceedings of Machine Learn-
+ing Research, pages 33476–33498, 2025. URL https://proceedings.mlr.press/
+v267/lee25x.html.
+13
+
+
+[29] Oskar Kviman, Kirill Tamogashev, Nicola Branchini, V´ıctor Elvira, Jens Lagergren, and Nikolay
+Malkin. Multi-marginal flow matching with adversarially learnt interpolants. In The Fourteenth
+International Conference on Learning Representations, 2026.
+[30] Siyu Pu, Qingqing Long, Xiaohan Huang, Haotian Chen, Jiajia Wang, Meng Xiao, Xiao
+Luo, Hengshu Zhu, Yuanchun Zhou, and Xuezhi Wang.
+From snapshots to trajectories:
+Learning single-cell gene expression dynamics via conditional flow matching. arXiv preprint
+arXiv:2605.22340, 2026.
+[31] Michael Samuel Albergo, Mark Goldstein, Nicholas Matthew Boffi, Rajesh Ranganath, and Eric
+Vanden-Eijnden. Stochastic interpolants with data-dependent couplings. In Proceedings of the
+41st International Conference on Machine Learning, volume 235 of Proceedings of Machine
+Learning Research, pages 921–937, 2024. URL https://proceedings.mlr.press/
+v235/albergo24a.html.
+[32] Leonid V. Kantorovich. On the translocation of masses. Doklady Akademii Nauk SSSR, 37:
+199–201, 1942.
+[33] Alexander Y. Tong, Nikolay Malkin, Kilian Fatras, Lazar Atanackovic, Yanlei Zhang, Guillaume
+Huguet, Guy Wolf, and Yoshua Bengio. Simulation-free Schr¨odinger bridges via score and flow
+matching. In Proceedings of the 27th International Conference on Artificial Intelligence and
+Statistics, volume 238 of Proceedings of Machine Learning Research, pages 1279–1287, 2024.
+URL https://proceedings.mlr.press/v238/tong24a.html.
+[34] Shukai Du, Junzhe Zhang, and Yiming Li. Lagrangian flow matching: A least-action framework
+for principled path design. arXiv preprint arXiv:2605.15419, 2026.
+[35] Jean-David Benamou. Numerical resolution of an unbalanced mass transport problem. ESAIM:
+Mathematical Modelling and Numerical Analysis, 37(5):851–868, 2003. doi: 10.1051/m2an:
+2003058.
+[36] Stanislav Kondratyev, L´eonard Monsaingeon, and Dmitry Vorotnikov. A new optimal transport
+distance on the space of finite Radon measures. Advances in Differential Equations, 21(11/12):
+1117–1164, 2016. doi: 10.57262/ade/1476369298.
+[37] Xingzhi Sun, Jo˜ao Felipe Rocha, Brett Phelan, Dhananjay Bhaskar, Guillaume Huguet, Yanlei
+Zhang, Daniel Sumner Magruder, Alexander Tong, Ke Xu, Oluwadamilola Fasina, Mark
+Gerstein, Guy Wolf, Natalia Ivanova, Christine L. Chaffer, and Smita Krishnaswamy. MIOFlow
+2.0: A unified framework for inferring cellular stochastic dynamics from single cell and spatial
+transcriptomics data. arXiv preprint arXiv:2603.22564, 2026.
+[38] Suryanarayana Maddu, Victor Chard`es, and Michael J. Shelley. Learning biophysical models of
+gene regulation with probability flow matching. arXiv preprint arXiv:2604.25062, 2026. URL
+https://arxiv.org/abs/2604.25062.
+[39] Junda Ying, Yuxuan Wang, Bowen Yang, Peijie Zhou, and Lei Zhang. Beyond continu-
+ity: Simulation-free reconstruction of discrete branching dynamics from single-cell snap-
+shots. In Forty-Third International Conference on Machine Learning, 2026. URL https:
+//openreview.net/forum?id=IABjbJlinz.
+[40] Qiangwei Peng, Lezhi Chen, and Peijie Zhou. Multiscale supervised unbalanced optimal
+transport flow matching. arXiv preprint arXiv:2605.16529, 2026. URL https://arxiv.
+org/abs/2605.16529.
+[41] Xinyu Wang, Ruoyu Wang, Qiangwei Peng, Peijie Zhou, and Tiejun Li. WFR-MFM: One-
+step inference for dynamic unbalanced optimal transport. In Forty-Third International Con-
+ference on Machine Learning, 2026. URL https://openreview.net/forum?id=
+yVGbbB3ERW.
+14
+
+
+[42] Kirill Neklyudov, Rob Brekelmans, Alexander Tong, Lazar Atanackovic, Qiang Liu, and
+Alireza Makhzani. A computational framework for solving Wasserstein Lagrangian flows.
+In Proceedings of the 41st International Conference on Machine Learning, volume 235 of
+Proceedings of Machine Learning Research, pages 37461–37485, 2024. URL https://
+proceedings.mlr.press/v235/neklyudov24a.html.
+[43] Raghav Kansal, David Crair, Nghia Nguyen, Scott Pope, and Bradley Parry. Multimarginal flow
+matching with optimal transport potentials. In International Conference on Machine Learning,
+2026. URL https://arxiv.org/abs/2606.05327.
+[44] Matthias Liero, Alexander Mielke, and Giuseppe Savar´e. Optimal entropy-transport problems
+and a new Hellinger–Kantorovich distance between positive measures. Inventiones Mathemati-
+cae, 211(3):969–1117, 2018. doi: 10.1007/s00222-017-0759-8.
+[45] Dominik Klein, Jonas Simon Fleck, Daniil Bobrovskiy, Lea Zimmermann, S¨oren Becker,
+Alessandro Palma, Leander Dony, Alejandro Tejada-Lapuerta, Guillaume Huguet, Hsiu-Chuan
+Lin, Nadezhda Azbukina, F´atima Sanch´ıs-Calleja, Th´eo Uscidda, Artur Szalata, Manuel Gander,
+Aviv Regev, Barbara Treutlein, J. Gray Camp, and Fabian J. Theis. CellFlow enables generative
+single-cell phenotype modeling with flow matching. bioRxiv, 2025. doi: 10.1101/2025.04.
+11.648220. URL https://www.biorxiv.org/content/10.1101/2025.04.11.
+648220.
+[46] Adam Paszke, Sam Gross, Soumith Chintala, Gregory Chanan, Edward Yang, Zachary DeVito,
+Zeming Lin, Alban Desmaison, Luca Antiga, and Adam Lerer. Automatic differentiation in
+PyTorch. In NIPS 2017 Workshop on Autodiff, 2017. URL https://openreview.net/
+forum?id=BJJsrmfCZ.
+[47] Robrecht Cannoodt, Wouter Saelens, Louise Deconinck, and Yvan Saeys. Spearheading future
+omics analyses using dyngen, a multi-modal simulator of single cells. Nature Communications,
+12(1):3942, 2021. doi: 10.1038/s41467-021-24152-2.
+[48] Kevin R. Moon, David van Dijk, Zheng Wang, Scott Gigante, Daniel B. Burkhardt, William S.
+Chen, Kristina Yim, Antonia van den Elzen, Matthew J. Hirn, Ronald R. Coifman, Natalia B.
+Ivanova, Guy Wolf, and Smita Krishnaswamy. Visualizing structure and transitions in high-
+dimensional biological data. Nature Biotechnology, 37(12):1482–1492, 2019. doi: 10.1038/
+s41587-019-0336-3.
+[49] David P. Cook and Barbara C. Vanderhyden. Context specificity of the EMT transcriptional
+response. Nature Communications, 11(1):2142, 2020. doi: 10.1038/s41467-020-16066-2.
+[50] Christopher Lance, Malte D. Luecken, Daniel B. Burkhardt, Robrecht Cannoodt, Pia Raut-
+enstrauch, Anna Laddach, Aidyn Ubingazhibov, Zhi-Jie Cao, Kaiwen Deng, Sumeer Khan,
+Qiao Liu, Nikol Russkikh, Gleb Ryazantsev, Uwe Ohler, NeurIPS 2021 Multimodal Data
+Integration Competition Participants, Angela Oliveira Pisco, Jonathan Bloom, Smita Krish-
+naswamy, and Fabian J. Theis. Multimodal single-cell data integration challenge: Results
+and lessons learned. In Proceedings of the NeurIPS 2021 Competitions and Demonstrations
+Track, volume 176 of Proceedings of Machine Learning Research, pages 162–176, 2022. URL
+https://proceedings.mlr.press/v176/lance22a.html.
+[51] Caleb Weinreb, Alejo Rodriguez-Fraticelli, Fernando D. Camargo, and Allon M. Klein. Lineage
+tracing on transcriptional landscapes links state to fate during differentiation. Science, 367
+(6479):eaaw3381, 2020. doi: 10.1126/science.aaw3381.
+[52] Aymeric Baradat and Hugo Lavenant. Regularized Unbalanced Optimal Transport as Entropy
+Minimization with Respect to Branching Brownian Motion, volume 458 of Ast´erisque. Soci´et´e
+Math´ematique de France, 2025. ISBN 978-2-37905-211-8. doi: 10.24033/ast.1247.
+15
+
+
+A
+MATHEMATICAL DERIVATIONS AND PROOFS
+A.1
+ADDITIONAL BACKGROUND ON FLOW MATCHING AND DYNAMIC OT
+This section provides additional background, including marginal flow matching and the dynamic–
+static correspondence underlying OT-based conditional flow matching.
+Flow matching.
+Consider normalized endpoint distributions ρ0, ρ1 ∈P(Rd). Flow matching
+learns a time-dependent vector field whose ODE transports samples from ρ0 to ρ1:
+dxt
+dt = ut(xt).
+(A.1)
+Given a probability path {ρt}t∈[0,1] and its velocity field ut, the marginal flow-matching objective is
+LFM(θ) = Et,x∼ρt
+h
+∥uθ(x, t) −ut(x)∥2i
+.
+The learned vector field is used for inference by integrating Equation (A.1). In practice, the marginal
+path ρt and marginal velocity ut are generally unavailable in closed form, which motivates the
+conditional formulation used in Equation (3.1).
+Dynamic optimal transport.
+In the balanced setting, a density ρt and velocity field ut satisfy the
+continuity equation
+∂tρt + ∇· (ρtut) = 0.
+The Benamou–Brenier formulation selects the interpolation of minimum kinetic energy [8]:
+W 2
+2 (ρ0, ρ1) = inf
+ρ,u
+Z 1
+0
+Z
+Rd ∥ut(x)∥2 ρt(x) dx dt,
+s.t.
+∂tρt + ∇· (ρtut) = 0,
+ρt=0 = ρ0,
+ρt=1 = ρ1.
+For a pair of Dirac measures at x0 and x1, the minimizing particle path is
+xt = (1 −t)x0 + tx1,
+ut = x1 −x0.
+(A.2)
+Thus, the dynamic OT geometry determines the conditional path and its velocity at the particle level.
+Static OT and endpoint coupling.
+The Benamou–Brenier dynamic problem is equivalent to the
+quadratic Kantorovich problem
+π⋆∈arg
+min
+π∈Π(ρ0,ρ1)
+Z
+Rd×Rd ∥x1 −x0∥2 dπ(x0, x1).
+The static formulation determines which source and target states are paired, whereas the corresponding
+dynamic formulation determines how each pair moves between its endpoints. Aggregating the Dirac-
+to-Dirac geodesics in Equation (A.2) over the optimal coupling π⋆recovers the balanced displacement
+interpolation. This dynamic–static correspondence is the geometric basis of OT-CFM [14].
+Extension to unbalanced dynamics.
+For mass-changing systems, the conservative continuity
+equation is replaced by
+∂tρt + ∇· (ρtut) = ρtgt,
+where gt is the growth rate defined in Equation (3.2). Dynamic unbalanced OT formulations, including
+WFR, augment the transport action with a growth penalty and admit corresponding static formulations
+based on relaxed couplings or semi-couplings [21, 44].
+The same construction principle can therefore be used in unbalanced flow matching: a dynamic
+transport geometry determines the single-particle state and mass paths, while its static formulation
+determines the endpoint pairing. Examples include relaxed-coupling approaches such as UOT-
+FM and CellFlow [23, 45], semi-relaxed growth estimation as in VGFM [24], and WFR-geodesic
+constructions such as WFR-FM and MUST-FM [25, 40]. Related methods model stochastic branching
+or mechanistic gene-regulatory dynamics, including USB and PFM [38, 39].
+16
+
+
+A.2
+PROOF OF THEOREM 4.1
+Let y = ln m and let ˆρt(x, y) be a particle number density. The physical density is
+ρt(x) =
+Z
+R
+ey ˆρt(x, y) dy.
+If the extended velocity is (ˆut, ˆgt), then the physical velocity and growth rate are weighted averages:
+ut(x) =
+R
+R ˆut(x, y)ˆρt(x, y)ey dy
+ρt(x)
+,
+gt(x) =
+R
+R ˆgt(x, y)ˆρt(x, y)ey dy
+ρt(x)
+.
+The conservative extended equation is
+∂tˆρt + ∇x · (ˆρt ˆut) + ∂y(ˆρtˆgt) = 0.
+(A.3)
+We now derive the physical nonconservative continuity equation in Equation (3.3). Multiplying
+Equation (A.3) by ey and integrating over y gives
+Z
+R
+ey∂tˆρt dy +
+Z
+R
+ey∇x · (ˆρt ˆut) dy +
+Z
+R
+ey∂y(ˆρtˆgt) dy = 0.
+(A.4)
+The first two terms are the projected time derivative and flux:
+Z
+R
+ey∂tˆρt(x, y) dy = ∂tρt(x),
+(A.5)
+Z
+R
+ey∇x · (ˆρt(x, y)ˆut(x, y)) dy = ∇x · (ρt(x)ut(x)) ,
+(A.6)
+where the second identity follows from the definition of the weighted physical velocity. For the
+y-transport term, integration by parts gives
+Z
+R
+ey∂y (ˆρt(x, y)ˆgt(x, y)) dy = [ey ˆρt(x, y)ˆgt(x, y)]+∞
+−∞−
+Z
+R
+ey ˆρt(x, y)ˆgt(x, y) dy
+= −ρt(x)gt(x),
+(A.7)
+where the boundary term vanishes by the assumption in Theorem 4.1. Since y = ln m, the two limits
+correspond to particle masses approaching zero and infinity. Substituting Equations (A.5) to (A.7)
+into Equation (A.4) yields
+∂tρt + ∇x · (ρtut) = ρtgt,
+which is the physical unbalanced continuity equation in Equation (3.3).
+A.3
+PROOF OF THEOREM 4.2
+Following the dynamic–static equivalence arguments of Benamou and Brenier [8] and Chizat et al.
+[22], we present the proof from a particle-trajectory perspective in the extended space
+W = Rd × R,
+∥(a, b)∥2
+δ := ∥a∥2 + δ2 |b|2 .
+Single-particle optimality.
+Indeed, for any absolutely continuous path connecting w0 and w1, the Cauchy–Schwarz inequality
+gives
+Z 1
+0
+∥˙xt∥2 dt ≥
+
+Z 1
+0
+˙xt dt
+
+2
+= ∥x1 −x0∥2 ,
+Z 1
+0
+| ˙yt|2 dt ≥|y1 −y0|2 ,
+with equality when ˙xt and ˙yt are constant in time. Thus the path in Equation (4.3) minimizes
+Equation (4.4), with minimum Equation (4.5).
+Let Bδ and Kδ denote the values of Equations (4.6) and (4.7), respectively. We prove the two
+inequalities separately.
+17
+
+
+Dynamic cost is no smaller than static cost: Bδ ≥Kδ.
+For a dynamic solution represented by a particle flow, let ˆst = (ˆut, ˆgt). Let Wt(w0) denote the
+extended state reached at time t by a particle that starts from w0 and follows the extended velocity
+field ˆst; equivalently, Wt(w0) satisfies
+˙Wt(w0) = ˆst
+ Wt(w0)
+
+,
+W0(w0) = w0.
+The extended continuity equation implies
+ˆρt = (Wt)#ˆρ0.
+Hence
+ˆπ := (id, W1)#ˆρ0
+is a coupling between ˆρ0 and ˆρ1. Its terminal marginal is the same ˆρ1 as in the dynamic problem and
+therefore satisfies the required weighted projection onto ρ1.
+Using the pushforward identity and then Cauchy–Schwarz along each particle path gives
+Z 1
+0
+Z
+W
+∥ˆst(w)∥2
+δ dˆρt(w) dt
+=
+Z
+W
+Z 1
+0
+ ˙Wt(w0)
+
+2
+δ dt dˆρ0(w0)
+≥
+Z
+W
+∥W1(w0) −w0∥2
+δ dˆρ0(w0)
+=
+ZZ
+W2 ∥w1 −w0∥2
+δ dˆπ(w0, w1) ≥Kδ(ρ0, ρ1).
+Since this holds for every feasible dynamic solution, taking the infimum gives
+Bδ(ρ0, ρ1) ≥Kδ(ρ0, ρ1).
+Static cost is no smaller than dynamic cost: Kδ ≥Bδ.
+Conversely, let (ˆπ, ˆρ1) be any feasible static solution and define the straight conditional path
+Wt(w0, w1) := (1 −t)w0 + tw1,
+ˆρt := (Wt)#ˆπ.
+The boundary conditions follow from the two marginals of ˆπ. At an intermediate state w, define the
+macroscopic extended velocity as the conditional average
+ˆst(w) := Eˆπ [w1 −w0 | Wt = w] .
+Applying the chain rule to a smooth test function along every straight path and then integrating over
+ˆπ shows that (ˆρt, ˆst) satisfies the extended continuity equation in the weak sense.
+Indeed, let φ ∈C1
+c ([0, 1] × W). Along each path,
+d
+dtφ
+ t, Wt(w0, w1)
+
+= ∂tφ(t, Wt) + ∇wφ(t, Wt) · (w1 −w0).
+Integrating first over t and then over the endpoint pairs gives
+Z
+W
+φ(1, w) dˆρ1(w) −
+Z
+W
+φ(0, w) dˆρ0(w)
+=
+Z 1
+0
+ZZ
+W2
+h
+∂tφ(t, Wt) + ∇wφ(t, Wt) · (w1 −w0)
+i
+dˆπ dt
+=
+Z 1
+0
+Z
+W
+h
+∂tφ(t, w) + ∇wφ(t, w) · ˆst(w)
+i
+dˆρt(w) dt.
+18
+
+
+The last equality uses ˆρt = (Wt)#ˆπ and the definition of ˆst as the conditional mean. This identity is
+precisely the weak form of
+∂tˆρt + divw
+ ˆρtˆst
+
+= 0,
+which is the extended continuity equation in Equation (4.6).
+We next compare the costs. For fixed t, the definition of the conditional mean and Jensen’s inequality
+imply
+∥ˆst(w)∥2
+δ = ∥Eˆπ [w1 −w0 | Wt = w]∥2
+δ
+≤Eˆπ
+h
+∥w1 −w0∥2
+δ | Wt = w
+i
+.
+Since ˆρt = (Wt)#ˆπ, averaging this inequality over the intermediate states w recovers the expectation
+over all endpoint pairs:
+Z
+W
+∥ˆst(w)∥2
+δ dˆρt(w) ≤
+Z
+W
+Eˆπ
+h
+∥w1 −w0∥2
+δ | Wt = w
+i
+dˆρt(w)
+= Eˆπ
+h
+∥w1 −w0∥2
+δ
+i
+=
+ZZ
+W2 ∥w1 −w0∥2
+δ dˆπ.
+Integrating over t ∈[0, 1] therefore yields
+Z 1
+0
+Z
+W
+∥ˆst(w)∥2
+δ dˆρt(w) dt ≤
+ZZ
+W2 ∥w1 −w0∥2
+δ dˆπ.
+Thus every feasible static solution generates a feasible dynamic solution with no larger cost. Taking
+the infimum gives
+Bδ(ρ0, ρ1) ≤Kδ(ρ0, ρ1).
+Combining the two inequalities gives
+Bδ(ρ0, ρ1) = Kδ(ρ0, ρ1),
+which proves the equivalence of Equations (4.6) and (4.7).
+A.4
+PROOF OF THEOREM 4.3
+This section proves Theorem 4.3 by first eliminating y0 and then solving the local optimization over
+y1.
+Source reduction and the local problem.
+Since ˆρ0(x0, y0) = ρ0(x0)δ0(y0), every feasible extended plan is concentrated on y0 = 0. After
+imposing y1 ≤M, the static problem becomes
+inf
+π≥0
+ZZZ h
+∥x1 −x0∥2 + δ2y2
+1
+i
+π(x0, x1, y1) dx0 dx1 dy1,
+s.t.
+supp π ⊆Rd × Rd × (−∞, M],
+ZZ
+π(x0, x1, y1) dx1 dy1 = ρ0(x0),
+ZZ
+ey1π(x0, x1, y1) dx0 dy1 = ρ1(x1).
+(A.8)
+For a fixed endpoint state pair, write A = γ0(x0, x1), B = γ1(x0, x1), r = B/A, and f(y1) =
+π(x0, x1, y1). We consider A > 0 and B > 0; pairs with A = B = 0 contribute nothing. The state
+19
+
+
+cost is fixed, and the two moments of f must remain equal to A and B. Removing the common
+coefficient δ2 gives the local problem:
+inf
+f∈M+((−∞,M])
+Z M
+−∞
+y2f(y) dy,
+s.t.
+Z M
+−∞
+f(y) dy = A,
+Z M
+−∞
+eyf(y) dy = B.
+(A.9)
+Let r = B/A. Feasibility requires 0 < r ≤eM.
+Lagrangian and dual problem.
+The Lagrangian associated with Equation (A.9) is
+L =
+Z M
+−∞
+ y2 −λ1 −λ2ey
+f(y) dy + λ1A + λ2B.
+Minimization over f ∈M+
+ (−∞, M]
+
+requires
+y2 −λ1 −λ2ey ≥0,
+for y ≤M.
+Hence
+λ1 ≤inf
+y≤M
+ y2 −λ2ey
+.
+Define
+gλ2(y) := y2 −λ2ey.
+For fixed λ2, the dual objective is maximized by taking
+λ1 = inf
+y≤M gλ2(y).
+Therefore, the dual problem can be written as
+sup
+λ2∈R
+
+A inf
+y≤M gλ2(y) + λ2B
+
+.
+(A.10)
+Solving the dual problem and determining y⋆.
+To solve the dual problem in Equation (A.10), we first examine the minimum of gλ2 over (−∞, M].
+Its derivative is
+g′
+λ2(y) = 2y −λ2ey.
+An interior stationary point y⋆(λ2) satisfies
+2y⋆(λ2)e−y⋆(λ2) = λ2.
+The extrema of gλ2 have the following structure:
+• If λ2 ≤0, then g′
+λ2(y) = 0 has a unique solution, and the minimizer satisfies y⋆(λ2) ≤0.
+• If 0 < λ2 < 2
+e, the function
+ϕ(y) := 2ye−y
+reaches its maximum 2
+e at y = 1. In this case, g′
+λ2(y) = 0 has two roots, and its unique
+local minimum satisfies
+y⋆(λ2) ∈(0, 1).
+The global minimum may occur either at this interior point or at the boundary point M.
+• If λ2 ≥2
+e, then g′
+λ2(y) ≤0 for all y. Thus, gλ2 is decreasing and reaches its minimum at
+M.
+20
+
+
+Consequently,
+inf
+y≤M gλ2(y) = min
+
+gλ2
+ y⋆(λ2)
+
+, gλ2(M)
+	
+.
+Moreover,
+gλ2
+ y⋆(λ2)
+
+−gλ2(M) = y⋆(λ2)2 −M 2 + λ2
+
+eM −ey⋆(λ2)
+.
+By the envelope theorem,
+d
+dλ2
+
+gλ2
+ y⋆(λ2)
+
+−gλ2(M)
+
+= eM −ey⋆(λ2) > 0.
+Thus, as λ2 increases, the global minimizer switches from the interior point y⋆(λ2) to the boundary
+point M. Let λ∗
+2 be the switching value and denote the corresponding interior minimizer by
+y⋆:= y⋆(λ∗
+2).
+At the switching point,
+gλ∗
+2(y⋆) = gλ∗
+2(M).
+(A.11)
+Therefore,
+ymin(λ2) =
+
+
+
+
+
+
+
+y⋆(λ2),
+λ2 < λ∗
+2,
+y⋆or M,
+λ2 = λ∗
+2,
+M,
+λ2 > λ∗
+2.
+We now determine y⋆. Since it is an interior local minimizer,
+λ∗
+2 = 2y⋆e−y⋆.
+Substituting this identity into Equation (A.11) gives
+y2
+⋆−
+ 2y⋆e−y⋆
+ey⋆= M 2 −
+ 2y⋆e−y⋆
+eM.
+After simplification,
+M 2 −y2
+⋆+ 2y⋆−2y⋆eM−y⋆= 0.
+(A.12)
+Define
+h(y) := M 2 −y2 + 2y −2yeM−y.
+Then
+h′(y) = 2(y −1)
+ eM−y −1
+
+.
+For M > 1,
+h(0) = M 2 > 0,
+h(1) = M 2 + 1 −2eM−1 < 0,
+h(M) = 0.
+Moreover, h is strictly decreasing on (0, 1) and strictly increasing on (1, M). Hence, besides the
+trivial root y = M, the equation h(y) = 0 has a unique nontrivial solution y⋆∈(0, 1), which is
+uniquely determined by M.
+Maximizing the dual objective and recovering the optimizer.
+Define the dual objective
+D(λ2) := Agλ2
+ ymin(λ2)
+
++ λ2B.
+By the envelope theorem,
+D′(λ2) = B −Aeymin(λ2).
+Therefore, if D′(λ2) = 0, the desired minimizer satisfies
+ymin(λ2) = ln B
+A.
+The solution has two cases, depending on the position of ln(B/A) relative to y⋆.
+21
+
+
+Case 1: ln(B/A) ≤y⋆. In this case, D′(λ2) = 0 can be satisfied before λ2 reaches λ∗
+2. Hence
+ymin(λ2) = y⋆(λ2) = ln B
+A.
+The optimal plan is concentrated at the single point ln(B/A):
+f ∗(y) = Aδ
+
+y −ln B
+A
+
+.
+The corresponding minimum is
+inf
+f
+Z M
+−∞
+y2f(y) dy = A
+
+ln B
+A
+2
+.
+Case 2: y⋆≤ln(B/A) ≤M. When λ2 < λ∗
+2,
+ymin(λ2) = y⋆(λ2) < y⋆≤ln B
+A,
+and therefore
+D′(λ2) = B −Aeymin(λ2) > 0.
+When λ2 > λ∗
+2,
+ymin(λ2) = M ≥ln B
+A,
+and therefore
+D′(λ2) = B −AeM ≤0.
+Thus, the dual objective reaches its maximum at λ∗
+2. At this point,
+gλ∗
+2(y⋆) = gλ∗
+2(M),
+and the optimal plan is supported on y⋆and M:
+f ∗(y) = w1δ(y −y⋆) + w2δ(y −M).
+The weights are uniquely determined by
+w1 + w2 = A,
+w1ey⋆+ w2eM = B,
+which gives
+w1 = AeM −B
+eM −ey⋆,
+w2 = B −Aey⋆
+eM −ey⋆.
+The corresponding minimum is
+inf
+f
+Z M
+−∞
+y2f(y) dy = w1y2
+⋆+ w2M 2
+= AeM −B
+eM −ey⋆y2
+⋆+ B −Aey⋆
+eM −ey⋆M 2.
+Writing r = B/A, an optimizer is
+f ⋆(y1) =
+
+
+
+
+
+Aδ(y1 −ln r) ,
+0 < r ≤ey⋆,
+A
+ eM −r
+eM −ey⋆δ(y1 −y⋆) + r −ey⋆
+eM −ey⋆δ(y1 −M)
+
+,
+ey⋆< r ≤eM.
+(A.13)
+22
+
+
+The minimum is denoted by AΦM(r), where
+ΦM(r) =
+
+
+
+
+
+(ln r)2,
+0 < r ≤ey⋆,
+eM −r
+eM −ey⋆y2
+⋆+ r −ey⋆
+eM −ey⋆M 2,
+ey⋆< r ≤eM.
+Using the critical equation,
+M 2 −y2
+⋆
+eM −ey⋆= 2y⋆
+ey⋆,
+eMy2
+⋆−ey⋆M 2
+eM −ey⋆
+= y2
+⋆−2y⋆.
+Therefore,
+ΦM(r) =
+
+
+
+(ln r)2,
+0 < r ≤ey⋆,
+2y⋆
+ey⋆r + y2
+⋆−2y⋆,
+ey⋆< r ≤eM.
+(A.14)
+This function is continuous and continuously differentiable at r = ey⋆.
+Recovering the reduced problem.
+For any feasible plan in Equation (A.8), the local bound gives
+Z M
+−∞
+y2
+1π(x0, x1, y1) dy1 ≥γ0(x0, x1)ΦM(R(x0, x1)).
+Integrating over endpoint state pairs bounds its cost from below by the reduced objective in Equa-
+tion (4.8). Conversely, for any feasible (γ0, γ1) in that reduced problem, use Equation (A.13) at each
+pair with A = γ0 and r = R. The resulting plan has marginals γ0 and γ1, satisfies the growth cap,
+and attains the local bound. Thus the two problems have the same infimum. This proves Theorem 4.3.
+A.5
+PROOF OF PROPOSITION 4.1 AND UPDATE RULES
+This section derives the Sinkhorn-like updates and proves Proposition 4.1.
+Discrete reduced problem.
+Let the empirical source and target measures be
+ρ0 =
+n
+X
+i=1
+aiδx0
+i ,
+ρ1 =
+m
+X
+j=1
+bjδx1
+j,
+Define the state space cost
+Cij =
+x0
+i −x1
+j
+2 .
+We write Γij for the discrete base coupling γ0 and Rij for the local growth ratio dγ1/ dγ0. Then
+Equation (4.8) becomes
+min
+Γ≥0, 0<R≤eM
+n
+X
+i=1
+m
+X
+j=1
+
+Cij + δ2ΦM(Rij)
+
+Γij,
+s.t.
+m
+X
+j=1
+Γij = ai,
+i = 1, . . . , n,
+n
+X
+i=1
+RijΓij = bj,
+j = 1, . . . , m.
+(A.15)
+Entropic regularization and Lagrangian.
+23
+
+
+For computation we add an entropy term to the base coupling:
+min
+Γ≥0, 0<R≤eM
+X
+ij
+h
+CijΓij + δ2ΓijΦM(Rij) + εΓij(ln Γij −1)
+i
+,
+(A.16)
+subject to the same constraints as in Equation (A.15). Introduce row dual variables ui and column
+dual variables vj. The Lagrangian of Equation (A.16) is
+L(Γ, R; u, v) =
+X
+ij
+Γij
+
+Cij + δ2ΦM(Rij) + ε(ln Γij −1) −ui −vjRij
+
++
+X
+i
+uiai +
+X
+j
+vjbj.
+For fixed R, stationarity with respect to Γij gives
+Γij = exp
+ui + vjRij −Cij −δ2ΦM(Rij)
+ε
+
+.
+(A.17)
+Substituting Equation (A.17) into the Lagrangian gives the dual function
+inf
+Γ L(Γ, R; u, v) =
+X
+i
+uiai +
+X
+j
+vjbj −ε
+X
+ij
+exp
+ui + vjRij −Cij −δ2ΦM(Rij)
+ε
+
+.
+Thus the remaining local step is a scalar maximization over the growth ratio. We make this step
+explicit next.
+The scalar R subproblem.
+For a fixed target index j and dual variable vj, define the scalar objective for the growth-ratio update
+as
+hj(R; vj) := vjR −δ2ΦM(R),
+0 < R ≤eM.
+Define the column value function as the optimal value of this one-dimensional problem:
+Hj(vj) :=
+max
+0<R≤eM hj(R; vj).
+Using the piecewise expression of ΦM in Equation (A.14), the objective hj becomes
+hj(R; vj) =
+
+
+
+
+
+vjR −δ2(ln R)2,
+0 < R ≤ey⋆,
+
+vj −δ2 2y⋆
+ey⋆
+
+R + δ2(2y⋆−y2
+⋆),
+ey⋆< R ≤eM.
+The slope of the second branch is
+vj −δ2 2y⋆
+ey⋆,
+and its sign determines the following three regimes.
+Interior branch. If vj < δ22y⋆/ey⋆, the second branch is decreasing, so the maximizer lies on the
+first branch. Setting p = ln R and differentiating gives
+vj −2δ2pe−p = 0.
+Thus the interior optimizer is
+R⋆(vj) = exp
+h
+−W0
+
+−vj
+2δ2
+i
+,
+where W0 denotes the principal branch of the Lambert W function, defined by W0(z)eW0(z) = z.
+The principal branch W0 is increasing on [−1/e, ∞). Since the argument −vj/(2δ2) decreases as vj
+increases, the optimizer R⋆(vj) = exp[−W0(−vj/(2δ2))] is increasing in vj.
+24
+
+
+Transition branch. If vj = δ22y⋆/ey⋆, the derivative on the first branch is
+∂
+∂Rhj(R; vj) = 2δ2
+ y⋆
+ey⋆−ln R
+R
+
+.
+For 0 < R ≤ey⋆and y⋆< 1, we have ln R/R ≤y⋆/ey⋆, so the first branch is nondecreasing and
+reaches its maximum at R = ey⋆. The second branch is flat and has the same value as this boundary
+value. Every point in [ey⋆, eM] is therefore optimal.
+Capped branch. If vj > δ22y⋆/ey⋆, the second branch is increasing, so the maximizer is attained at
+the growth cap R = eM.
+Combining the three regimes gives the optimal set
+R⋆(vj) = arg max
+0<R≤eM hj(R; vj) =
+
+
+
+
+
+
+
+
+
+
+
+
+
+n
+exp
+h
+−W0
+
+−vj
+2δ2
+io
+,
+vj < δ2 2y⋆
+ey⋆,
+[ey⋆, eM],
+vj = δ2 2y⋆
+ey⋆,
+{eM},
+vj > δ2 2y⋆
+ey⋆.
+The corresponding value function is
+Hj(vj) =
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+δ2 h
+2 ln R⋆(vj) −
+ ln R⋆(vj)
+2i
+,
+vj < δ2 2y⋆
+ey⋆,
+δ2(2y⋆−y2
+⋆),
+vj = δ2 2y⋆
+ey⋆,
+
+vj −δ2 2y⋆
+ey⋆
+
+eM + δ2(2y⋆−y2
+⋆),
+vj > δ2 2y⋆
+ey⋆.
+After this elimination, the dual problem can be written as
+max
+u,v
+D(u, v) =
+X
+i
+uiai +
+X
+j
+vjbj −ε
+X
+ij
+exp
+ui + Hj(vj) −Cij
+ε
+
+.
+(A.18)
+In what follows, Rj denotes a selected element of R⋆(vj). By the envelope theorem, H′
+j(vj) = Rj
+when the maximizer is unique; on the transition branch, the same relation is understood as a
+subgradient condition with Rj ∈[ey⋆, eM]. Taking derivatives of D in Equation (A.18) with respect
+to ui and vj gives
+∂D
+∂ui
+= ai −
+X
+j
+exp
+ui + Hj −Cij
+ε
+
+,
+∂D
+∂vj
+= bj −Rj
+X
+i
+exp
+ui + Hj −Cij
+ε
+
+,
+where Hj = Hj(vj). Setting these conditions to zero yields
+ai =
+X
+j
+exp
+ui + Hj −Cij
+ε
+
+,
+(A.19a)
+bj = Rj
+X
+i
+exp
+ui + Hj −Cij
+ε
+
+.
+(A.19b)
+Alternating updates in (u, H).
+The explicit solver uses ui and the column values Hj as update variables. Given H, the row condition
+Equation (A.19a) gives the closed-form update
+ui = ε ln ai −ε log
+X
+j
+exp
+Hj −Cij
+ε
+
+.
+(A.20)
+25
+
+
+Given u, define
+Kj :=
+bj
+P
+i exp((ui −Cij)/ε).
+(A.21)
+The column condition Equation (A.19b) becomes
+Rj exp(Hj/ε) = Kj,
+or
+ln Rj + Hj
+ε = ln Kj.
+(A.22)
+We solve this scalar relation by cases. The only nontrivial case is the interior branch, where the
+left-hand side is a strictly increasing function of ln Rj because ln Rj ≤y⋆< 1; the transition and
+capped branches give explicit values. Thus, once the branch is selected by Kj, ln Rj and Hj is
+unique. Define
+T1 := y⋆+ δ2(2y⋆−y2
+⋆)
+ε
+,
+T2 := M + δ2(2y⋆−y2
+⋆)
+ε
+.
+(A.23)
+Using the thresholds in Equation (A.23), the three regimes give the following updates.
+Interior branch. If ln Kj ≤T1, set pj = ln Rj. On this branch,
+Hj = δ2(2pj −p2
+j),
+so Equation (A.22) gives
+pj + δ2
+ε (2pj −p2
+j) = ln Kj.
+Solving the quadratic and taking the root with pj ≤y⋆yields
+pj = (ε + 2δ2) −
+p
+(ε + 2δ2)2 −4δ2ε ln Kj
+2δ2
+,
+and then
+Rj = epj,
+Hj = δ2(2pj −p2
+j).
+Transition branch. If T1 < ln Kj ≤T2, the column value is constant:
+Hj = δ2(2y⋆−y2
+⋆).
+Then Equation (A.22) gives
+Rj = Kj exp
+
+−δ2(2y⋆−y2
+⋆)
+ε
+
+.
+The threshold condition is exactly the statement that Rj lies in [ey⋆, eM].
+Capped branch. If ln Kj > T2, the maximizer is Rj = eM. Equation (A.22) gives
+Rj = eM,
+Hj = ε(ln Kj −M).
+Recovery and sampling quantities.
+After convergence, the base coupling and the target-mass coupling are recovered as
+Γ(0)
+ij = exp
+ui + Hj −Cij
+ε
+
+,
+Γ(1)
+ij = RjΓ(0)
+ij .
+(A.24)
+The recovered base coupling Γ(0) is used to sample (x0, x1) and fix the initial log-mass as y0 = 0.
+The terminal log-mass y1 is then sampled according to the normalized version of the local optimizer
+in Equation (A.13), using the recovered growth ratio Rj:
+f ∗(y1) =
+
+
+
+
+
+δ(y1 −ln Rj),
+0 < Rj ≤ey⋆,
+eM −Rj
+eM −ey⋆δ(y1 −y⋆) + Rj −ey⋆
+eM −ey⋆δ(y1 −M),
+ey⋆< Rj ≤eM.
+(A.25)
+Thus, if Rj ≤ey⋆, we set y1 = ln Rj; otherwise we sample y1 = y⋆with probability (eM −
+Rj)/(eM −ey⋆) and y1 = M with probability (Rj −ey⋆)/(eM −ey⋆).
+The complete Sinkhorn-like solver is summarized below; it computes the recovered couplings and
+growth ratios used for endpoint and terminal log-mass sampling.
+26
+
+
+Algorithm 2 Entropic Solver for the ESFM Static Coupling
+1: Input: source weights and states {ai, x0
+i }n
+i=1, target weights and states {bj, x1
+j}m
+j=1, parameters
+δ, M, ε.
+2: Compute Cij =
+x0
+i −x1
+j
+2 and solve for y⋆∈(0, 1) using Equation (A.12).
+3: Check P
+j bj ≤eM P
+i ai.
+4: Initialize Hj.
+5: repeat
+6:
+Update every ui using Equation (A.20).
+7:
+Compute every Kj using Equation (A.21).
+8:
+Update every Hj and Rj using the three branch formulas above.
+9: until the marginal residuals or iterate changes are below tolerance
+10: Recover Γ(0) and Γ(1) using Equation (A.24).
+11: Output: Γ(0), Γ(1), and R.
+A.6
+PROOF OF PROPOSITION 4.2
+Consider the discrete problem
+min
+Γ≥0, 0<R≤eM
+X
+i,j
+
+Cij + δ2ΦM(Rij)
+
+Γij,
+s.t.
+X
+j
+Γij = ai,
+X
+i
+RijΓij = bj.
+(A.26)
+Let ai = ai1 + ai2 with ai1, ai2 > 0.
+Proof. Because the two split particles remain at the same location as the original particle,
+Ci1j = Ci2j = Cij.
+First consider any feasible solution of the split problem, allowing Ri1j and Ri2j to be chosen
+independently. For each target particle j, define
+Γij = Γi1j + Γi2j,
+and, whenever Γij > 0,
+Rij = Ri1jΓi1j + Ri2jΓi2j
+Γi1j + Γi2j
+.
+If Γij = 0, choose any Rij ∈(0, eM]; the corresponding transport and growth contributions are zero.
+This aggregation preserves the source and target constraints as well as the bound 0 < Rij ≤eM. The
+spatial contribution is unchanged because the split particles are at the same location. Since ΦM is
+convex, Jensen’s inequality gives
+Γi1jΦM(Ri1j) + Γi2jΦM(Ri2j) ≥ΓijΦM(Rij).
+Therefore aggregation cannot increase the objective. The optimal value of the original problem is
+consequently no larger than that of the split problem.
+To attain equality, take any feasible solution (Γ, R) of the original problem and define
+α = ai1
+ai
+.
+Construct a feasible split solution by setting
+Γi1j = αΓij,
+Γi2j = (1 −α)Γij,
+Ri1j = Rij,
+Ri2j = Rij,
+This choice gives equality in Jensen’s inequality and preserves both marginal constraints and the
+objective value. Therefore, the original and split problems have the same optimal value.
+27
+
+
+A.7
+PROOF OF THEOREM 4.4
+The endpoint distribution q(z) is defined on Z = W ×W, with z = (w0, w1). Write the conditional
+field as ˆst(w | z) = (ˆut(w | z), ˆgt(w | z)). The marginal path and fields used in Equation (4.9)
+and Theorem 4.4 are
+ˆρt(w) =
+Z
+Z
+ˆρt(w | z)q(z) dz,
+(A.27)
+ˆut(w) =
+R
+Z ˆut(w | z)ˆρt(w | z)q(z) dz
+ˆρt(w)
+,
+(A.28)
+ˆgt(w) =
+R
+Z ˆgt(w | z)ˆρt(w | z)q(z) dz
+ˆρt(w)
+.
+(A.29)
+Proof of Theorem 4.4. We prove the claim for the state velocity component; the log mass growth
+component is identical with scalar products. The conditional velocity part of Equation (4.10) is
+Lcond
+v
+(θ) =
+Z 1
+0
+Z
+W
+Z
+Z
+∥vθ(w, t) −ˆut(w | z)∥2 ˆρt(w | z)q(z) dz dw dt.
+Expanding the square gives
+Lcond
+v
+(θ) =
+Z 1
+0
+Z
+W
+"
+∥vθ(w, t)∥2
+Z
+Z
+ˆρt(w | z)q(z) dz
+−2
+
+vθ(w, t),
+Z
+Z
+ˆut(w | z)ˆρt(w | z)q(z) dz
+
++
+Z
+Z
+∥ˆut(w | z)∥2 ˆρt(w | z)q(z) dz
+#
+dw dt.
+Expanding the marginal velocity loss in Equation (4.9) gives
+Lmarg
+v
+(θ) =
+Z 1
+0
+Z
+W
+h
+∥vθ(w, t)∥2 −2 ⟨vθ(w, t), ˆut(w)⟩+ ∥ˆut(w)∥2 i
+ˆρt(w) dw dt,
+By Equation (A.27), the first square term in the conditional expansion equals the corresponding term
+in the marginal expansion. By Equation (A.28),
+Z
+Z
+ˆut(w | z)ˆρt(w | z)q(z) dz = ˆut(w)ˆρt(w),
+so the cross term also matches. The remaining target-field square terms do not depend on θ. Therefore,
+Lcond
+v
+(θ) = Lmarg
+v
+(θ) + Cv.
+The same expansion applies to the scalar growth component gϕ, using Equation (A.29) in place of
+Equation (A.28). Hence the conditional and marginal growth losses differ only by a ϕ-independent
+constant. Since λ is fixed during training, the full losses satisfy
+Lcond
+ESFM(θ, ϕ) = Lmarg
+ESFM(θ, ϕ) + C,
+with C independent of (θ, ϕ), and taking gradients with respect to both parameter sets gives the
+result.
+28
+
+
+B
+DATASET DETAILS AND ADDITIONAL NUMERICAL RESULTS
+B.1
+EXPERIMENTAL DETAILS
+Experiments were run on an NVIDIA A100 GPU cluster with 128 CPU cores or a laptop with an
+NVIDIA RTX 5060 Laptop GPU. We use two separate multilayer perceptrons for velocity and growth,
+with five and three hidden layers, respectively. Both take (t, x, y) as input and use LeakyReLU
+activations. The prediction experiments use 256 hidden units per layer, while held-out experiments
+use 512. The models are implemented in PyTorch [46] and trained with Adam.
+Coupling parameter δ.
+The parameter δ > 0 weights the mass change cost relative to the state
+transport cost when solving the static coupling problem in Equation (4.8):
+inf
+γ0,γ1≥0
+ZZ h
+∥x1 −x0∥2 + δ2ΦM(R(x0, x1))
+i
+dγ0,
+s.t.
+Z
+γ0(x0, x1) dx1 = ρ0(x0),
+Z
+γ1(x0, x1) dx0 = ρ1(x1),
+0 < R(x0, x1) ≤eM.
+Increasing δ penalizes growth or decay more strongly, favoring state transport when matching the
+endpoint distributions. Decreasing δ makes mass variation less costly. This balance determines the
+optimal coupling, including the endpoint pairing and terminal log mass allocation, and hence the
+conditional samples used for training.
+Training weight λ.
+The parameter λ > 0 balances the velocity and growth regression errors in the
+conditional ESFM loss from Equation (4.10):
+Lcond
+ESFM(θ, ϕ) =
+Z 1
+0
+Z
+Z
+Z
+W
+h
+∥vθ(w, t) −ut(w | z)∥2
++ λ |gϕ(w, t) −gt(w | z)|2 i
+ˆρt(w | z)q(z) dw dz dt.
+A larger λ gives greater weight to the growth regression error relative to the velocity error. This
+parameter acts only during training and does not change the transport action, coupling, or conditional
+targets.
+Choice of M.
+The parameter M sets the upper bound on the local growth ratio through R ≤eM
+and determines the mass cost function ΦM in Equation (4.8), thereby affecting the computation of
+the optimal coupling.
+Increasing M enlarges the feasible set of the local mass problem, so ΦM(r) is nonincreasing in M
+for any fixed feasible growth ratio r. By Equation (A.12), the threshold y⋆tends to zero as M →∞.
+For any fixed r > 1, the second branch of ΦM in Theorem 4.3 applies for sufficiently large M, giving
+ΦM(r) = 2y⋆
+ey⋆r + y2
+⋆−2y⋆−→0
+as M →∞.
+A finite growth bound therefore limits individual particle growth and keeps the mass cost strictly
+positive for any fixed feasible growth ratio r > 1.
+For two adjacent snapshots containing n0 and n1 cells, the observed average growth ratio is n1/n0.
+We choose the maximum allowed growth ratio as a multiple of this average:
+eM = κn1
+n0
+,
+κ > 1.
+Thus, the maximum growth ratio of a single particle is κ times the population average n1/n0. To
+maintain the assumption M > 1 used in the derivation, our implementation sets
+M = max
+
+1.05, log
+
+κn1
+n0
+
+.
+29
+
+
+We use κ = 2 as the default choice for most datasets, which allows individual particles to grow by up
+to twice the observed average population growth ratio. This is an empirical choice that provides room
+for heterogeneous growth while limiting extreme mass allocation. The values used for individual
+datasets are reported below.
+B.2
+EVALUATION METRICS
+We use two metrics to evaluate prediction results: the 1-Wasserstein distance (W1) to measure the
+difference between normalized predicted and observed distributions, and relative mass error (RME)
+to assess the accuracy of total mass prediction. They are defined as
+W1(p, q) =
+min
+π∈Π(p,q)
+Z
+∥x −x′∥2 dπ(x, x′),
+RME(tk) = |P
+i mi(tk) −nk|
+nk
+.
+Here p and q are the normalized predicted and observed empirical distributions, and Π(p, q) is the
+set of couplings between them. The target cell count at time tk is denoted by nk, and mi(tk) is the
+predicted mass of particle i at that time. Lower values of both metrics indicate better performance.
+We report RME only for methods that model mass variation.
+For ESFM, each prediction starts from the previous observed snapshot with mi = 1, corresponding to
+yi = 0, consistent with the source condition of the interval coupling. We solve the learned ODE in the
+extended space to obtain the predicted cell states xi(tk) and log masses yi(tk). The prediction in the
+original state space is the weighted particle distribution P
+i eyi(tk)δxi(tk): each particle contributes at
+its predicted cell state with mass mi(tk) = eyi(tk). This is the weighted projection of the extended
+distribution. We compute W1 between its normalized form and the normalized observed distribution
+using POT, with distances measured in the cell state space. We compute RME by comparing its total
+mass P
+i mi(tk) with the observed cell count nk. For the held-out experiments, we exclude one
+intermediate snapshot from training and predict it from the previous observed snapshot. We report
+the mean W1 over the held-out time points.
+To compare ESFM with other methods, we run the available reference implementations with method
+and dataset specific configurations. For WFR-FM [25], VGFM [24] and USB [39], we use their
+reference configurations as the starting point and retain their respective network architectures and
+training procedures. For MMFM [13], Metric FM [27], SF2M [33] and UOT-FM [23], we use the
+corresponding released model and matching implementations, with learning rates, training budgets
+and sample sizes set separately for each method and dataset. Cosine annealing is used in WFR-FM,
+USB and MMFM training scripts. For MIOFlow [7], TIGON [16], DeepRUOT [17] and Var-RUOT
+[18], we retain the method specific optimization procedures, including local and global training in
+MIOFlow, density estimation in TIGON and the staged training pipeline in DeepRUOT. For methods
+with stochastic inference, we report the mean and standard deviation over five inference runs using a
+fixed trained model.
+B.3
+SYNTHETIC BENCHMARKS
+We evaluate ESFM on Simulation Gene, Saturating-Growth Data, Dyngen and a Gaussian mixture
+benchmark. The aggregate prediction results are reported in Table 2; dataset descriptions and
+additional results are provided below. In the Dyngen prediction table, entries with ± report the mean
+and standard deviation over five inference runs with different random seeds using a fixed trained
+model.
+30
+
+
+Table 4: Sensitivity analysis of δ, λ and κ on the Simulation Gene dataset.
+Parameter
+Value
+W1 (↓)
+RME (↓)
+δ
+1.0
+0.027
+0.008
+δ
+2.0
+0.018
+0.001
+δ
+3.0
+0.024
+0.013
+κ
+1.2
+0.018
+0.001
+κ
+1.5
+0.018
+0.001
+κ
+3.0
+0.018
+0.001
+λ
+1.0
+0.018
+0.001
+λ
+4.0
+0.018
+0.001
+λ
+8.0
+0.017
+0.001
+Simulation Gene.
+The Simulation Gene dataset is generated from a synthetic gene regulatory
+network [17]. The expression levels of three genes evolve according to
+dX1
+dt
+=
+α1X2
+1 + β
+1 + α1X2
+1 + γ2X2
+2 + γ3X2
+3 + β −δ1X1 + η1ξ1,t,
+dX2
+dt
+=
+α2X2
+2 + β
+1 + γ1X2
+1 + α2X2
+2 + γ3X2
+3 + β −δ2X2 + η2ξ2,t,
+dX3
+dt
+=
+α3X2
+3
+1 + α3X2
+3
+−δ3X3 + η3ξ3,t.
+(B.1)
+Here Xi(t) is the expression level of gene i. Genes X1 and X2 form a toggle switch: each gene
+activates itself and inhibits the other. The external signal β activates both genes, while X3 inhibits
+them. The parameter αi controls self-activation, γi controls inhibition and δi controls degradation.
+The term ηiξi,t represents random noise with strength ηi. Cells divide randomly, with a growth rate
+determined by X2:
+g(X) = αg
+X2
+2
+1 + X2
+2
+,
+where αg controls the growth scale. After division, daughter cells inherit the parent’s gene expression
+state with small random perturbations. The simulation starts from two cell populations: one changes
+its state and proliferates, while the other remains a steady state. This setting tests whether a model
+can distinguish population growth from cell state transitions. Snapshots are collected at times 0, 8, 16,
+24 and 32. We use X1 and X2 as the model inputs and set the hyperparameters to δ = 2.0, λ = 4.0
+and κ = 2.0. The sensitivity analysis is reported in Table 4. The results show that δ affects prediction
+performance, whereas the tested values of κ and λ give similar results.
+Saturating-Growth Data.
+This variant follows the same gene regulatory dynamics as Simulation
+Gene in Equation (B.1), but replaces the growth law with
+g(X) = αg
+X8
+2
+0.28 + X8
+2
+,
+where αg denotes the maximum growth rate. The growth rate increases with X2 and then stays close
+to αg. One population grows at a nearly constant rate, while the other shows almost no growth. This
+experiment tests whether ESFM can identify which cells grow and accurately predict their growth
+rates. Snapshots are collected at times 0, 4, 8, 16 and 32. We retain all three gene coordinates for
+training and use PCA for visualization. We set the hyperparameters to δ = 2.0, λ = 1.0 and κ = 2.0.
+To compute the coefficient of determination R2 reported in Q1, we pool all N = 2772 observed
+31
+
+
+cells across the five snapshots and evaluate each cell at its own observation time ti. Let (Xj,k, Yj,k)
+denote the resulting particles at tk. At the initial time, the particles are the observed source cells with
+Yj,0 = 0.
+Physical growth and its particle estimate. The projection in Theorem 4.1 defines the physical
+density and growth field as
+ρt(x) =
+Z
+R
+ey ˆρt(x, y) dy,
+gt(x) =
+R
+R ˆgt(x, y)ˆρt(x, y)ey dy
+ρt(x)
+.
+The ODE provides particles {(Xj(t), Yj(t))}n
+j=1 whose states generally do not coincide with the
+observed cells. To evaluate growth at an observed state x, we use nearby particles to form the local
+kernel estimate
+ˆρ h
+t (x, dy) = 1
+n
+n
+X
+j=1
+Kh(x −Xj(t))δYj(t)( dy),
+Kh(z) = exp
+ 
+−∥z∥2
+2h2
+!
+.
+The kernel acts only on the state coordinates; common normalization factors cancel in the ratio.
+Substituting this local measure into the projection and using the learned growth field gϕ gives
+bg h
+t (x) :=
+R
+R gϕ(x, y, t)ey ˆρ h
+t (x, dy)
+R
+R ey ˆρ h
+t (x, dy)
+=
+P
+j Kh(x −Xj(t))eYj(t)gϕ(x, Yj(t), t)
+P
+j Kh(x −Xj(t))eYj(t)
+.
+We set h to the distance to the 16th nearest generated state, without using growth labels, and include
+all particles in the estimate. WFR-FM is evaluated directly through its physical growth head at (x, tk).
+Let gi = g(Xi) be its true growth rate and bgi its predicted rate. We compute
+R2 = 1 −
+PN
+i=1(bgi −gi)2
+PN
+i=1(gi −¯g)2 ,
+¯g = 1
+N
+N
+X
+i=1
+gi.
+As shown in Figure 2, ESFM predicts growth rates close to the true values for both populations.
+WFR-FM predicts lower growth rates, including negative values for some cells even though their true
+growth rates are nonnegative.
+Additional growth-field comparisons. We extend the comparison to VGFM, DeepRUOT and Var-
+RUOT, using the same dataset. ESFM is evaluated through the physical growth projection described
+above; the baselines are evaluated through their physical growth heads, expressed in the same time
+units. Growth labels are used only for evaluation. Figure 4 shows the predicted fields. ESFM captures
+both the proliferative and approximately quiescent populations. VGFM predicts appreciable positive
+growth in part of the approximately quiescent population.
+32
+
+
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+PC2
+a   Ground truth
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+PC2
+b   ESFM
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+PC2
+c   WFR-FM
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+PC2
+d   VGFM
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+PC2
+e   DeepRUOT
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+PC2
+f   Var-RUOT
+-0.040
+-0.020
+0.000
+0.020
+0.040
+Growth rate g
+Growth-Field Recovery
+Figure 4: Growth-field recovery on Saturating-Growth Data using all five observed snapshots. Ground
+truth and the predictions of ESFM, WFR-FM, VGFM, DeepRUOT and Var-RUOT are shown on the
+same 2,772 cell coordinates.
+Growth recovery on held-out snapshots. For each method, we mask the snapshots at t = 4, 8, 16
+one at a time and train a separate hold-out model for each masked time point using the remaining
+snapshots. We compare the predicted growth rates at these time points with the ground truth and
+display the results together in Figure 5. The results show that ESFM recovers the ground-truth growth
+rates at the held-out time points.
+33
+
+
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−0.50
+−0.25
+0.00
+0.25
+0.50
+0.75
+1.00
+1.25
+1.50
+PC2
+a   Ground truth
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−0.50
+−0.25
+0.00
+0.25
+0.50
+0.75
+1.00
+1.25
+1.50
+PC2
+b   ESFM
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−0.50
+−0.25
+0.00
+0.25
+0.50
+0.75
+1.00
+1.25
+1.50
+PC2
+c   WFR-FM
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−0.50
+−0.25
+0.00
+0.25
+0.50
+0.75
+1.00
+1.25
+1.50
+PC2
+d   VGFM
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−0.50
+−0.25
+0.00
+0.25
+0.50
+0.75
+1.00
+1.25
+1.50
+PC2
+e   DeepRUOT
+−1.0
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC1
+−0.50
+−0.25
+0.00
+0.25
+0.50
+0.75
+1.00
+1.25
+1.50
+PC2
+f   Var-RUOT
+−0.04
+−0.03
+−0.02
+−0.01
+0.00
+0.01
+0.02
+0.03
+0.04
+Growth rate g
+Growth-Field Recovery on Held-Out Snapshots
+Figure 5: Growth-field recovery on held-out snapshots at t = 4, 8, 16. Each prediction uses a model
+trained without the evaluated snapshot.
+Trajectory recovery on held-out snapshots. Using the same three hold-out models trained by
+masking t = 4, 8, 16 one at a time, we predict trajectories and cell positions at the corresponding
+held-out time points. We compare the predicted positions with the observed snapshots and display
+the results together with the model-generated trajectories in Figure 6.
+34
+
+
+−2
+−1
+0
+1
+2
+PC1
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC2
+a   Ground truth
+−2
+−1
+0
+1
+2
+PC1
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC2
+b   ESFM
+−2
+−1
+0
+1
+2
+PC1
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC2
+c   WFR-FM
+−2
+−1
+0
+1
+2
+PC1
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC2
+d   VGFM
+−2
+−1
+0
+1
+2
+PC1
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC2
+e   DeepRUOT
+−2
+−1
+0
+1
+2
+PC1
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+PC2
+f   Var-RUOT
+Saturating-Growth: held-out trajectory recovery
+T0
+T4
+T8
+T16
+T32
+Ground truth
+Prediction
+Trajectory
+Figure 6: Held-out trajectory and marginal recovery on Saturating-Growth Data.
+Dyngen.
+The Dyngen dataset is generated using the dyngen single-cell simulator [47] and contains
+728 cells across five snapshots. The simulated trajectories bifurcate into two branches with unequal
+cell abundance, providing a test of joint state and mass prediction. We use a five-dimensional PHATE
+representation [48] and set the hyperparameters to δ = 2.5, λ = 6.25 and κ = 1.5. The prediction
+results in Table 5 show that ESFM achieves the lowest distribution and mass errors at most prediction
+times.
+Table 5: Comparison of method performance over time on the Dyngen dataset.
+Method
+t = 1
+t = 2
+t = 3
+t = 4
+W1
+RME
+W1
+RME
+W1
+RME
+W1
+RME
+MMFM
+0.574
+—
+1.704
+—
+1.499
+—
+1.706
+—
+Metric FM
+0.892
+—
+2.347
+—
+2.030
+—
+1.799
+—
+SF2M
+0.637
+—
+1.266
+—
+1.415
+—
+1.790
+—
+MIOFlow
+0.420
+—
+0.640
+—
+1.537
+—
+1.263
+—
+TIGON
+0.446
+0.033
+0.584
+0.060
+0.415
+0.023
+0.603
+0.071
+DeepRUOT
+0.454
+0.011
+0.481
+0.070
+0.870
+0.104
+0.688
+0.074
+Var-RUOT
+0.315
+0.128
+0.548
+0.336
+0.630
+0.222
+0.593
+0.023
+UOT-FM
+0.652
+0.008
+0.780
+0.077
+1.252
+0.090
+2.130
+0.213
+VGFM
+0.335
+0.001
+0.312
+0.073
+1.109
+0.041
+0.634
+0.033
+WFR-FM
+0.110
+0.003
+0.098
+0.007
+0.211
+0.008
+0.121
+0.002
+USB
+0.109±0.0002
+0.002±0.0000
+0.093±0.0002
+0.002±0.0001
+0.180±0.0013
+0.015±0.0004
+0.142±0.0040
+0.008±0.0008
+ESFM (ours)
+0.135
+0.0002
+0.093
+0.008
+0.132
+0.0028
+0.085
+0.0003
+As an additional visualization, we realize the learned population dynamics on the Dyngen dataset
+through a birth–death process. Cells follow the learned velocity field, with division and apoptosis
+events determined by the inferred growth rates. As shown in Figure 7, this realization produces
+explicit division and death events, complementing the continuous population-level representation.
+35
+
+
+2
+1
+0
+1
+2
+3
+Dimension x1
+2
+1
+0
+1
+2
+3
+4
+Dimension x2
+Death
+Division
+Data Manifold
+Particle Trajectory
+Branching Event
+Death Event
+Figure 7: Birth–death simulation on the Dyngen dataset. Discrete particle trajectories generated
+from the learned ESFM dynamics, with division and apoptosis events determined by the inferred
+growth rates.
+Gaussian mixture.
+The Gaussian mixture benchmark contains two snapshots in 1000 dimensions
+[24]. The source contains 500 samples, with 100 in an upper component and 400 in a lower component.
+In the target, the upper component expands to 1000 samples, while the lower population splits into
+two components of 200 samples each. The benchmark therefore combines population growth with
+branching transport in a high dimensional state space. We set the hyperparameters to δ = 1.2,
+λ = 1.44 and κ = 4.0. As shown in Figure 8, the predicted endpoints capture the three target modes,
+with little movement in the upper population and splitting trajectories in the lower population.
+Gene X1
+Gene X2
+Gaussian
+Time
+T0
+T1
+Ground Truth
+Predicted
+Trajectory
+Figure 8: ESFM trajectory prediction on the 1000D Gaussian mixture benchmark.
+36
+
+
+B.4
+REAL SINGLE-CELL BENCHMARKS
+We evaluate ESFM on four real single-cell datasets: EMT, embryoid body differentiation (EB),
+CITE-seq, and mouse hematopoiesis. The aggregate held-out results are shown in Table 3. Detailed
+dataset descriptions and prediction results are provided below. For the prediction tables below, entries
+with ± report the mean and standard deviation over five inference runs with different random seeds
+using a fixed trained model.
+Additional held-out growth and trajectory visualizations. We supplement the held-out experiments
+on EMT, EB, CITE-seq and Mouse with ESFM growth-field visualizations and trajectory comparisons
+with WFR-FM, VGFM, DeepRUOT and Var-RUOT. The results are presented below for each dataset.
+EMT.
+The epithelial–mesenchymal transition (EMT) dataset contains A549 lung cancer cells
+collected at four time points during the transition [49]. We use an autoencoder to reduce the gene
+expression data to 10 dimensions. These snapshots capture changes in both transcriptional state and
+observed cell abundance. We evaluate ESFM on this dataset with hyperparameters set to δ = 1.5,
+λ = 2.25, and κ = 2.0. As shown in Table 6, ESFM achieves the lowest distribution error at t = 2, 3
+and the second-lowest at t = 1, while maintaining low mass error.
+Table 6: Comparison of method performance over time on the 10D EMT dataset.
+Method
+t = 1
+t = 2
+t = 3
+W1
+RME
+W1
+RME
+W1
+RME
+MMFM
+0.258
+—
+0.287
+—
+0.310
+—
+Metric FM
+0.261
+—
+0.297
+—
+0.305
+—
+SF2M
+0.257
+—
+0.281
+—
+0.290
+—
+MIOFlow
+0.244
+—
+0.267
+—
+0.284
+—
+TIGON
+0.243
+0.002
+0.266
+0.003
+0.285
+0.001
+DeepRUOT
+0.290
+0.001
+0.319
+0.011
+0.329
+0.002
+Var-RUOT
+0.254
+0.075
+0.267
+0.014
+0.268
+0.041
+UOT-FM
+0.254
+0.002
+0.270
+0.013
+0.277
+0.010
+VGFM
+0.235
+0.016
+0.242
+0.011
+0.245
+0.018
+WFR-FM
+0.210
+0.001
+0.227
+0.002
+0.235
+0.001
+USB
+0.183±0.000
+0.000±0.000
+0.216±0.000
+0.009±0.000
+0.231±0.000
+0.009±0.000
+ESFM (ours)
+0.197
+0.000
+0.189
+0.001
+0.198
+0.000
+Held-out visualizations for EMT. Figure 9a shows ESFM’s physical growth predictions pooled over
+the held-out snapshots at t = 1, 2. Using the corresponding hold-out models, we predict trajectories
+and cell positions at these time points. We compare the predicted positions with the observed
+snapshots and display the results together with the model-generated trajectories in Figure 9b.
+37
+
+
+−0.4
+−0.3
+−0.2
+−0.1
+0.0
+0.1
+0.2
+0.3
+0.4
+PC1
+−0.4
+−0.2
+0.0
+0.2
+0.4
+PC2
+EMT
+−0.05
+0.00
+0.05
+0.10
+0.15
+0.20
+Predicted growth rate g
+(a) ESFM growth predictions.
+−0.4
+−0.2
+0.0
+0.2
+0.4
+PC1
+−0.4
+−0.2
+0.0
+0.2
+0.4
+0.6
+PC2
+a   Ground truth
+−0.4
+−0.2
+0.0
+0.2
+0.4
+PC1
+−0.4
+−0.2
+0.0
+0.2
+0.4
+0.6
+PC2
+b   ESFM
+−0.4
+−0.2
+0.0
+0.2
+0.4
+PC1
+−0.4
+−0.2
+0.0
+0.2
+0.4
+0.6
+PC2
+c   WFR-FM
+−0.4
+−0.2
+0.0
+0.2
+0.4
+PC1
+−0.4
+−0.2
+0.0
+0.2
+0.4
+0.6
+PC2
+d   VGFM
+−0.4
+−0.2
+0.0
+0.2
+0.4
+PC1
+−0.4
+−0.2
+0.0
+0.2
+0.4
+0.6
+PC2
+e   DeepRUOT
+−0.4
+−0.2
+0.0
+0.2
+0.4
+PC1
+−0.4
+−0.2
+0.0
+0.2
+0.4
+0.6
+PC2
+f   Var-RUOT
+EMT: held-out trajectory recovery
+T0
+T1
+T2
+T3
+Ground truth
+Prediction
+Trajectory
+(b) Trajectory and marginal comparison.
+Figure 9: Growth-field and trajectory predictions on the held-out 10D EMT snapshots at t = 1, 2.
+Embryoid body.
+The human embryoid body (EB) dataset contains 16,819 cells sampled at five
+time points over a 27-day differentiation experiment [48]. This experimental system models early
+embryonic development and captures the emergence of diverse cell states. We evaluate PCA repre-
+sentations with 5, 50 and 100 dimensions to examine prediction performance at different dimensions.
+The hyperparameter settings are δ = 2.0, λ = 1.0 and κ = 2.0 for 5D; δ = 24.0, λ = 5.0 and
+κ = 2.0 for 50D; and δ = 18.0, λ = 3.0 and κ = 2.0 for 100D. The prediction results in Tables 7
+to 9 show that ESFM achieves the lowest W1 across all tested dimensions and prediction times. It
+also achieves the lowest mass error at three of the four prediction times in the 5D representation.
+Table 7: Comparison of method performance over time on the 5D EB dataset.
+Method
+t = 1
+t = 2
+t = 3
+t = 4
+W1
+RME
+W1
+RME
+W1
+RME
+W1
+RME
+MMFM
+0.477
+—
+0.554
+—
+0.781
+—
+0.872
+—
+Metric FM
+0.449
+—
+0.552
+—
+0.583
+—
+0.597
+—
+SF2M
+0.556
+—
+0.715
+—
+0.750
+—
+0.650
+—
+MIOFlow
+0.442
+—
+0.585
+—
+0.651
+—
+0.670
+—
+TIGON
+0.386
+0.002
+0.502
+0.015
+0.602
+0.021
+0.600
+0.027
+DeepRUOT
+0.386
+0.005
+0.497
+0.017
+0.591
+0.021
+0.585
+0.030
+Var-RUOT
+0.416
+0.111
+0.486
+0.144
+0.509
+0.054
+0.511
+0.022
+UOT-FM
+0.544
+0.032
+0.670
+0.029
+0.729
+0.016
+0.852
+0.041
+VGFM
+0.402
+0.046
+0.494
+0.018
+0.525
+0.035
+0.573
+0.021
+WFR-FM
+0.324
+0.003
+0.401
+0.001
+0.431
+0.005
+0.510
+0.005
+USB
+0.331±2 × 10−5
+0.006±2 × 10−6
+0.408±2 × 10−5
+0.023±4 × 10−6
+0.427±2 × 10−5
+0.018±6 × 10−6
+0.450±4 × 10−5
+0.019±1 × 10−5
+ESFM (ours)
+0.313
+0.005
+0.310
+0.000
+0.330
+0.003
+0.343
+0.001
+38
+
+
+Table 8: Comparison of method performance over time on the 50D EB dataset.
+Method
+t = 1
+t = 2
+t = 3
+t = 4
+W1
+RME
+W1
+RME
+W1
+RME
+W1
+RME
+MMFM
+9.124
+—
+10.474
+—
+11.022
+—
+11.480
+—
+Metric FM
+8.506
+—
+9.795
+—
+10.621
+—
+12.042
+—
+SF2M
+9.247
+—
+10.882
+—
+11.650
+—
+12.154
+—
+MIOFlow
+8.447
+—
+9.229
+—
+9.436
+—
+10.123
+—
+TIGON
+8.433
+0.067
+9.275
+0.022
+9.802
+0.179
+10.148
+0.101
+DeepRUOT
+8.169
+0.003
+9.049
+0.038
+9.378
+0.088
+9.733
+0.004
+Var-RUOT
+9.442
+0.128
+9.709
+0.081
+10.482
+0.031
+10.735
+0.030
+UOT-FM
+8.717
+0.063
+10.858
+0.009
+11.813
+0.022
+12.733
+0.018
+VGFM
+7.951
+0.089
+8.747
+0.042
+9.244
+0.019
+9.620
+0.044
+WFR-FM
+7.664
+0.008
+8.659
+0.006
+9.182
+0.004
+9.914
+0.004
+USB
+7.992±2 × 10−5
+0.008±7 × 10−7
+8.973±5 × 10−5
+0.019±1 × 10−6
+9.421±2 × 10−5
+0.008±2 × 10−6
+9.963±2 × 10−5
+0.017±3 × 10−6
+ESFM (ours)
+7.419
+0.013
+7.634
+0.040
+7.716
+0.007
+7.918
+0.015
+Table 9: Comparison of method performance over time on the 100D EB dataset.
+Method
+t = 1
+t = 2
+t = 3
+t = 4
+W1
+RME
+W1
+RME
+W1
+RME
+W1
+RME
+MMFM
+11.460
+—
+13.879
+—
+14.441
+—
+14.907
+—
+Metric FM
+10.806
+—
+12.348
+—
+13.622
+—
+16.801
+—
+SF2M
+11.333
+—
+12.982
+—
+13.718
+—
+14.945
+—
+MIOFlow
+11.387
+—
+12.331
+—
+11.905
+—
+12.908
+—
+TIGON
+10.547
+0.014
+12.926
+0.052
+13.897
+0.107
+14.945
+0.096
+DeepRUOT
+10.256
+0.002
+11.103
+0.074
+11.529
+0.136
+12.406
+0.047
+Var-RUOT
+11.746
+0.091
+12.237
+0.024
+12.957
+0.150
+13.335
+0.074
+UOT-FM
+10.757
+0.056
+12.799
+0.037
+13.761
+0.044
+15.657
+0.022
+VGFM
+10.313
+0.048
+11.278
+0.035
+11.703
+0.028
+12.637
+0.066
+WFR-FM
+9.941
+0.009
+11.040
+0.006
+11.516
+0.008
+12.664
+0.005
+USB
+10.206±5 × 10−5
+0.016±5 × 10−7
+11.297±6 × 10−5
+0.010±8 × 10−7
+11.758±9 × 10−6
+0.002±2 × 10−6
+12.888±5 × 10−5
+0.003±3 × 10−6
+ESFM (ours)
+9.825
+0.020
+10.728
+0.014
+11.130
+0.009
+11.768
+0.005
+Held-out visualizations for EB. We use the 50D representation for the additional visualizations.
+Figure 10a pools ESFM growth predictions from the three models withholding t = 1, 2, 3, respectively.
+Using the corresponding hold-out models, we predict trajectories and cell positions at these time
+points. We compare the predicted positions with the observed snapshots and display the results
+together with the model-generated trajectories in Figure 10b.
+−10
+−5
+0
+5
+10
+15
+PC1
+−20
+−15
+−10
+−5
+0
+5
+10
+15
+PC2
+EB
+−0.1
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Predicted growth rate g
+(a) ESFM growth predictions.
+−15
+−10
+−5
+0
+5
+10
+15
+PC1
+−20
+−15
+−10
+−5
+0
+5
+10
+15
+20
+PC2
+a   Ground truth
+−15
+−10
+−5
+0
+5
+10
+15
+PC1
+−20
+−15
+−10
+−5
+0
+5
+10
+15
+20
+PC2
+b   ESFM
+−15
+−10
+−5
+0
+5
+10
+15
+PC1
+−20
+−15
+−10
+−5
+0
+5
+10
+15
+20
+PC2
+c   WFR-FM
+−15
+−10
+−5
+0
+5
+10
+15
+PC1
+−20
+−15
+−10
+−5
+0
+5
+10
+15
+20
+PC2
+d   VGFM
+−15
+−10
+−5
+0
+5
+10
+15
+PC1
+−20
+−15
+−10
+−5
+0
+5
+10
+15
+20
+PC2
+e   DeepRUOT
+−15
+−10
+−5
+0
+5
+10
+15
+PC1
+−20
+−15
+−10
+−5
+0
+5
+10
+15
+20
+PC2
+f   Var-RUOT
+Embryoid body: held-out trajectory recovery
+T0
+T1
+T2
+T3
+T4
+Ground truth
+Prediction
+Trajectory
+(b) Trajectory and marginal comparison.
+Figure 10: Growth-field and trajectory predictions on the held-out 50D EB snapshots at t = 1, 2, 3.
+39
+
+
+CITE-seq.
+The CITE-seq dataset contains 31,240 cells collected at four time points [50]. Although
+the original data include both gene expression and surface protein measurements, our experiments
+use only the gene expression matrix, reduced to 50 dimensions by PCA. The large number of cells
+and variation in snapshot size provide a test of prediction on unbalanced single-cell data. We set the
+hyperparameters to δ = 1.5, λ = 1.0 and κ = 3.0. As shown in Table 10, ESFM achieves the lowest
+distribution error at t = 2, 3 and the third-lowest at t = 1, although some baselines attain lower mass
+errors.
+Table 10: Comparison of method performance over time on the 50D CITE dataset.
+Method
+t = 1
+t = 2
+t = 3
+W1
+RME
+W1
+RME
+W1
+RME
+MMFM
+33.971
+—
+36.854
+—
+43.721
+—
+Metric FM
+28.314
+—
+28.617
+—
+33.212
+—
+SF2M
+29.543
+—
+32.655
+—
+36.265
+—
+MIOFlow
+28.290
+—
+28.524
+—
+32.230
+—
+TIGON
+28.196
+0.186
+27.921
+0.545
+32.846
+0.653
+DeepRUOT
+28.245
+0.168
+27.908
+0.525
+32.950
+0.634
+Var-RUOT
+30.219
+0.331
+32.702
+0.325
+40.613
+0.486
+UOT-FM
+33.531
+0.009
+32.795
+0.046
+49.751
+0.097
+VGFM
+29.449
+0.020
+29.722
+0.057
+33.752
+0.001
+WFR-FM
+27.831
+0.043
+27.478
+0.045
+34.784
+0.022
+USB
+27.021±5 × 10−5
+0.002±1 × 10−6
+28.081±1 × 10−4
+0.015±2 × 10−6
+38.447±0.003
+0.010±5 × 10−5
+ESFM (ours)
+27.860
+0.055
+26.609
+0.095
+28.813
+0.094
+Held-out visualizations for CITE-seq. Figure 11a shows the learned ESFM growth fields at the two
+held-out times t = 1, 2. Using the corresponding hold-out models, we predict trajectories and cell
+positions at these time points. We compare the predicted positions with the observed snapshots and
+display the results together with the model-generated trajectories in Figure 11b.
+−50
+0
+50
+100
+PC1
+−60
+−40
+−20
+0
+20
+40
+60
+80
+PC2
+CITE
+−2.0
+−1.5
+−1.0
+−0.5
+0.0
+0.5
+1.0
+Predicted growth rate g
+(a) ESFM growth predictions.
+−50
+0
+50
+100
+150
+PC1
+−75
+−50
+−25
+0
+25
+50
+75
+100
+PC2
+a   Ground truth
+−50
+0
+50
+100
+150
+PC1
+−75
+−50
+−25
+0
+25
+50
+75
+100
+PC2
+b   ESFM
+−50
+0
+50
+100
+150
+PC1
+−75
+−50
+−25
+0
+25
+50
+75
+100
+PC2
+c   WFR-FM
+−50
+0
+50
+100
+150
+PC1
+−75
+−50
+−25
+0
+25
+50
+75
+100
+PC2
+d   VGFM
+−50
+0
+50
+100
+150
+PC1
+−75
+−50
+−25
+0
+25
+50
+75
+100
+PC2
+e   DeepRUOT
+−50
+0
+50
+100
+150
+PC1
+−75
+−50
+−25
+0
+25
+50
+75
+100
+PC2
+f   Var-RUOT
+CITE-seq: held-out trajectory recovery
+T0
+T1
+T2
+T3
+Ground truth
+Prediction
+Trajectory
+(b) Trajectory and marginal comparison.
+Figure 11: Growth-field and trajectory predictions on the held-out 50D CITE-seq snapshots at
+t = 1, 2.
+Mouse hematopoiesis.
+The mouse hematopoiesis dataset contains 49,302 lineage-traced cells
+collected at three time points [51]. Its large cell population and substantial changes in cell abundance
+make it useful for evaluating both prediction and the computational cost of coupling construction. We
+use PCA to reduce the gene expression data to 50 dimensions, and set the hyperparameters to δ = 15,
+40
+
+
+λ = 225 and κ = 1.5, using mini-batch coupling with a mini-batch size of 2000. The prediction
+results in Table 11 show that ESFM achieves the lowest W1 and RME at t = 2, while WFR-FM and
+USB attain lower distribution errors at t = 1.
+Table 11: Comparison of method performance over time on the 50D Mouse dataset.
+Method
+t = 1
+t = 2
+W1
+RME
+W1
+RME
+MMFM
+7.647
+—
+10.156
+—
+Metric FM
+7.788
+—
+11.449
+—
+SF2M
+8.217
+—
+11.086
+—
+MIOFlow
+6.313
+—
+6.746
+—
+TIGON
+6.140
+0.382
+6.973
+0.326
+DeepRUOT
+6.052
+0.062
+6.757
+0.041
+Var-RUOT
+7.951
+0.131
+10.862
+0.154
+UOT-FM
+8.114
+0.035
+9.170
+0.011
+VGFM
+6.274
+0.076
+6.796
+0.070
+WFR-FM
+5.486
+0.012
+6.211
+0.011
+USB
+5.589±1 × 10−6
+0.013±6 × 10−8
+6.548±4 × 10−6
+0.008±4 × 10−7
+ESFM (ours)
+5.604
+0.073
+5.539
+0.004
+Held-out visualizations for Mouse. Figure 12a shows ESFM’s physical growth predictions for
+the held-out intermediate snapshot at t = 1. Using the corresponding hold-out models, we predict
+trajectories and cell positions at this time point. We compare the predicted positions with the observed
+snapshot and display the results together with the model-generated trajectories in Figure 12b.
+−5
+0
+5
+10
+15
+20
+25
+30
+PC1
+−10
+−5
+0
+5
+10
+15
+20
+25
+PC2
+Mouse
+−0.25
+0.00
+0.25
+0.50
+0.75
+1.00
+1.25
+1.50
+1.75
+Predicted growth rate g
+(a) ESFM growth predictions.
+−10
+0
+10
+20
+30
+40
+PC1
+−10
+0
+10
+20
+30
+PC2
+a   Ground truth
+−10
+0
+10
+20
+30
+40
+PC1
+−10
+0
+10
+20
+30
+PC2
+b   ESFM
+−10
+0
+10
+20
+30
+40
+PC1
+−10
+0
+10
+20
+30
+PC2
+c   WFR-FM
+−10
+0
+10
+20
+30
+40
+PC1
+−10
+0
+10
+20
+30
+PC2
+d   VGFM
+−10
+0
+10
+20
+30
+40
+PC1
+−10
+0
+10
+20
+30
+PC2
+e   DeepRUOT
+−10
+0
+10
+20
+30
+40
+PC1
+−10
+0
+10
+20
+30
+PC2
+f   Var-RUOT
+Mouse hematopoiesis: held-out trajectory recovery
+T0
+T1
+T2
+Ground truth
+Prediction
+Trajectory
+(b) Trajectory and marginal comparison.
+Figure 12: Growth-field and trajectory predictions on the held-out 50D Mouse snapshot at t = 1.
+Sensitivity to mini-batch coupling size.
+We examine the effect of coupling mini-batch size on
+the Mouse dataset in Table 12. Mini-batch coupling greatly reduces runtime compared with full
+coupling while maintaining comparable prediction performance. The mini-batch sizes reported in the
+table yield similar runtime and comparable accuracy in both distribution and mass prediction. Full
+coupling yields slightly lower distribution error but requires much more computation. These results
+support mini-batch coupling as an efficient approximation, with the selected batch size providing a
+balance between prediction quality and computational cost.
+41
+
+
+Table 12: Sensitivity analysis for the batch size of mini-batch coupling on the 50D Mouse dataset.
+Batch Size
+t = 1
+t = 2
+Time (s)
+W1
+RME
+W1
+RME
+1000
+5.712
+0.113
+5.583
+0.0003
+444
+1500
+5.618
+0.076
+5.538
+0.0007
+407
+2000
+5.604
+0.073
+5.539
+0.004
+389
+2500
+5.597
+0.084
+5.522
+0.003
+386
+3000
+5.611
+0.116
+5.520
+0.003
+394
+4000
+5.560
+0.097
+5.518
+0.002
+407
+w/o mini-batch
+5.483
+0.101
+5.459
+0.001
+5570
+B.5
+EFFICIENCY ON THE 100D EB DATASET
+We evaluate the computational efficiency of ESFM on the 100-dimensional embryoid body dataset
+(EB100) by comparing prediction accuracy, runtime and memory. As shown in Figure 13, ESFM
+achieves the lowest mean W1 among the methods in the comparison, reaching W1 = 10.863 in
+only 42 seconds with 0.4 GB of memory. This runtime includes coupling computation, endpoint
+pair presampling and network training. ESFM also has the shortest reported runtime and lowest
+reported memory usage in the figure, demonstrating an efficient combination of accurate prediction
+and low computational cost on this large scale dataset. Detailed prediction results, including RME,
+are provided in Table 9.
+Figure 13: Efficiency comparison on the 100D EB dataset.
+B.6
+EVALUATION OF STATIC AND LEARNED DYNAMIC ACTIONS
+Static action.
+For an adjacent interval [tk, tk+1] of duration Tk = tk+1 −tk with nk source
+particles, let Γ(k)
+ij and R(k)
+ij denote the source coupling weight and endpoint mass ratio returned by
+the entropy-regularized static solver. We compute the geometric cost without the entropy term:
+A(k)
+stat =
+1
+nkTk
+X
+i,j
+Γ(k)
+ij
+h
+∥xk+1
+j
+−xk
+i ∥2 + δ2ΦM(R(k)
+ij )
+i
+.
+Network dynamic action.
+We initialize every observed source cell at wi(tk) = (xk
+i , 0) and
+integrate ˙wi(t) = (vθ(wi(t), t), gϕ(wi(t), t)). The action is evaluated along these network-generated
+42
+
+
+trajectories:
+A(k)
+dyn = 1
+nk
+nk
+X
+i=1
+Z tk+1
+tk
+h
+∥vθ(wi(t), t)∥2 + δ2|gϕ(wi(t), t)|2i
+dt.
+We use forward Euler with 400 steps per interval.
+Intervals and numerical checks.
+For each dataset, we compute the static and dynamic actions
+separately within each interval between observed time points. The reported actions are obtained by
+summing over all these intervals:
+Astat =
+X
+k
+A(k)
+stat,
+Adyn =
+X
+k
+A(k)
+dyn,
+Gap = |Adyn −Astat|
+Astat
+× 100%.
+C
+RELATION TO OTHER UNBALANCED FLOW MATCHING METHODS
+C.1
+RELATION TO VGFM
+Both VGFM [24] and ESFM jointly learn velocity and growth. They also use the same form of
+conditional interpolation once the endpoint states and masses are fixed. These paths and their targets
+are
+xt = (1 −t)x0 + tx1,
+mt = m1−t
+0
+mt
+1,
+yt = ln mt,
+ˆut(wt | z) = x1 −x0,
+ˆgt(wt | z) = y1 −y0 = ln(m1/m0).
+Let z = (w0, w1), where wk = (xk, yk) and yk = ln mk for k = 0, 1, and let t ∼U[0, 1]. The
+sampling laws qV and qE are induced by the OT solutions P ⋆and (Γ⋆, R⋆), respectively, as specified
+below. The conditional matching losses are
+Lcond
+VGFM(θ, ω) = Et∼U[0,1]
+z∼qV
+h
+∥vθ(xt, t) −ˆut(wt | z)∥2
++ |gω(xt, t) −ˆgt(wt | z)|2 i
+,
+Lcond
+ESFM(θ, ϕ) = Et∼U[0,1]
+z∼qE
+h
+∥vθ(wt, t) −ˆut(wt | z)∥2
++ λ |gϕ(wt, t) −ˆgt(wt | z)|2 i
+.
+The main difference lies in the couplings underlying qV and qE, which are used to sample endpoint
+pairs and growth labels. This changes the distribution of conditional regression targets and can
+therefore lead to different learned velocity fields.
+For ESFM, the prescribed linear path in (x, y), y = ln m, minimizes the following action for fixed
+endpoints:
+Aδ(w) =
+Z 1
+0
+
+∥˙xt∥2 + δ2 | ˙yt|2
+dt.
+Its minimum is the endpoint cost c(w0, w1) = ∥x1 −x0∥2 + δ2 |y1 −y0|2, which induces the static
+OT formulation on the extended space W = Rd × R (Equation (4.7)):
+Kδ(ρ0, ρ1) =
+inf
+ˆρ1∈P(W)
+ˆπ∈Π(ˆρ0,ˆρ1)
+Z
+W2 c(w0, w1) dˆπ(w0, w1).
+43
+
+
+For empirical weights ai, bj, let a = (ai)n
+i=1, write Cij =
+x0
+i −x1
+j
+2 and let Rij be the local
+growth ratio. The discrete reduced problem is (Equation (A.15)):
+(Γ⋆, R⋆) ∈
+arg min
+Γ≥0,0<R≤eM
+n
+X
+i=1
+m
+X
+j=1
+
+Cij + δ2ΦM(Rij)
+
+Γij,
+s.t.
+m
+X
+j=1
+Γij = ai,
+i = 1, . . . , n,
+n
+X
+i=1
+RijΓij = bj,
+j = 1, . . . , m.
+In contrast, VGFM obtains its coupling from a direct extension of quadratic Wasserstein OT (VGFM,
+Eq. (11)):
+P ⋆∈arg min
+P ≥0
+n
+X
+i=1
+m
+X
+j=1
+CijPij + τ KL(P1 ∥a) ,
+s.t.
+n
+X
+i=1
+Pij = bj,
+j = 1, . . . , m.
+VGFM computes its coupling using an extension of quadratic Wasserstein optimal transport, whereas
+ESFM uses the pairwise growth cost induced by its extended-space action. Although the conditional
+interpolations have the same form, ESFM derives its coupling and conditional paths from a common
+action, whereas VGFM combines a semi-relaxed OT coupling with a separately chosen constant
+relative-growth interpolation. VGFM does not establish that its coupling minimizes the action
+associated with the conditional paths used for training.
+Coupling–path consistency matters because endpoint pairing and the path connecting each pair
+should reflect the same dynamical assumptions. The coupling determines which endpoints are paired,
+while the conditional path specifies how state and mass evolve between them. In ESFM, the cost
+of each extended endpoint pair is exactly the minimum action of the prescribed path connecting
+it. The coupling therefore minimizes the total action of the conditional paths used for training. If
+the coupling is instead chosen using a different cost, its preferred pairings and growth allocations
+need not minimize this action, even when the same interpolation formula is subsequently applied.
+Consistency therefore allows the assumed dynamics to inform the entire construction, from endpoint
+selection to conditional evolution. Under the assumptions of our static–dynamic equivalence theorem,
+the coupling and path construction together solve a fully specified OT problem.
+An additional difference is the input state: ESFM parameterizes vθ(w, t) and gϕ(w, t), with w =
+(x, y) and y = ln m, whereas VGFM uses vθ(x, t) and gω(x, t). Including log mass as an input
+expands the class of dynamics ESFM can represent.
+C.2
+RELATION TO WFR-FM
+WFR-FM [25] is designed as a simulation-free flow matching solver for the dynamic Wasserstein–
+Fisher–Rao optimal transport problem:
+WFR2
+δ(ρ0, ρ1) :=
+inf
+ρt,ut,gt
+Z 1
+0
+Z
+Rd
+
+∥ut(x)∥2 + δ2 |gt(x)|2
+ρt(x) dx dt,
+s.t.
+∂tρt + ∇x · (ρtut) = ρtgt,
+ρt=0 = ρ0,
+ρt=1 = ρ1.
+(C.1)
+WFR-FM builds its tractable solver from the traveling-Dirac geodesic between two Dirac measures.
+This geodesic provides the conditional state and mass paths together with their velocity and growth
+targets. The equivalence between the dynamic and static WFR formulations provides an OET
+coupling that can be computed with a Sinkhorn solver. Converting the OET coupling into a WFR
+44
+
+
+semi-coupling specifies the paired endpoints and their masses. WFR-FM samples from this semi-
+coupling and trains its velocity and growth networks with a conditional regression loss weighted by
+mass.
+ESFM reverses the usual design: it specifies a single-particle path first and then derives its action and
+coupling. The ESFM path enforces monotonic mass interpolation between its endpoints. This can
+better align with applications in which monotonic population change over an interval is an appropriate
+prior, whereas WFR geodesics may exhibit nonmonotonic mass evolution. More generally, choosing
+the WFR Dirac path within the extended space framework recovers the standard dynamic and static
+WFR formulations; WFR-FM is therefore a special case of the generalized ESFM framework. A
+detailed derivation is provided in Appendix D.4.
+C.3
+RELATION TO USB
+Like ESFM, USB [39] learns a growth rate and avoids ODE or SDE trajectory simulation during
+training. It models the dynamics as a stochastic process:
+dxt = ut(xt) dt + ν dWt,
+d ln mt = gt(xt) dt.
+This model connects USB to the Branching Schr¨odinger Bridge (BSB) problem. Following Baradat
+and Lavenant [52], USB relates BSB to a dynamic RUOT relaxation. Because the corresponding
+RUOT semi-coupling is not available in a tractable static form, its practical solver approximates the
+RUOT problem by WFR and computes a WFR/OET semi-coupling [25].
+For a sampled endpoint pair z = (x0, x1) ∼γ0, USB sets m0(z) = 1 and m1(z) = γ1(z)/γ0(z). It
+then prescribes the Poisson–Brownian conditional measure path
+ρt(x | z) = m0(z)1−tm1(z)tN
+ x
+ (1 −t)x0 + tx1, ν2t(1 −t)I
+
+,
+The state component follows a Brownian bridge with diffusion amplitude ν, and the mass varies
+linearly on the log scale. USB uses neural networks to learn the probability flow velocity vθ(x, t),
+growth rate gθ(x, t), and score sθ(x, t) through an objective for conditional unbalanced score
+matching.
+The approximation of RUOT by WFR means that USB does not solve the original BSB problem
+exactly. However, USB uses a WFR semi-coupling together with a Poisson–Brownian conditional
+path, so coupling–path consistency is not established. By contrast, ESFM does not begin with a
+preselected OT functional. It first specifies the desired path in the extended state space, constructs an
+action for which this path is a geodesic, and then derives the corresponding dynamic problem, static
+OT formulation, and endpoint coupling. Consequently, the ESFM conditional path and coupling are
+consistent by construction.
+D
+GENERAL LAGRANGIANS AND ALTERNATIVE GEODESICS
+The extended-space formulation also supports other choices of action and conditional path. We
+present an action-first construction: starting from a Lagrangian, we obtain minimizing paths, the
+induced endpoint cost and coupling, and the corresponding FM targets. This complements the
+path-first design of the specific ESFM action in the main text. Appendix D.1 gives the general
+construction and explains how to obtain minimizing paths. Appendix D.2 considers an action whose
+geodesics are linear in physical mass, while Appendix D.4 recovers WFR formulation.
+D.1
+FROM A LAGRANGIAN TO MINIMIZING PATHS
+Single-particle action and paths. Let w = (x, y) ∈W = Rd × R, with y = ln m. We start from a
+nonnegative Lagrangian L(w, v), which assigns a cost to the extended velocity v at state w. For an
+absolutely continuous path, define
+AL(w) =
+Z 1
+0
+L(wt, ˙wt) dt,
+cL(w0, w1) =
+inf
+w: w0→w1 AL(w).
+45
+
+
+The conditional path is obtained by minimizing this action with fixed endpoints:
+Ψ(w0, w1) ∈arg min
+w: w0→w1
+AL(w),
+cL(w0, w1) = AL(Ψ(w0, w1)) .
+We refer to these minimizing paths as the geodesics associated with L. When L is the squared
+velocity norm of a Riemannian metric, they are constant-speed minimizing geodesics of that metric.
+Computing the geodesics. For smooth L and a regular minimizing path, the first variation gives the
+Euler–Lagrange boundary-value problem
+d
+dt∂vL(w, v) = ∂wL(w, v),
+Ψ0 = w0,
+Ψ1 = w1.
+Here w = Ψt and v = ∂tΨt. This equation identifies candidate paths; minimality must still be
+verified. For the main ESFM choice L((x, y), (u, g)) = ∥u∥2+δ2g2, it yields ∂2
+t Ψt = 0, hence Ψt =
+(1 −t)w0 + tw1. Cauchy–Schwarz verifies minimality and gives cL = ∥x1 −x0∥2 + δ2(y1 −y0)2.
+Dynamic and static transport. Integrating the single-particle action over the extended distribution
+gives
+inf
+ˆρ,ˆu,ˆg
+Z 1
+0
+Z
+Rd×R
+L((x, y), (ˆut, ˆgt)) ˆρt(x, y) dx dy dt,
+s.t.
+∂tˆρt + ∇x · (ˆρt ˆut) + ∂y(ˆρtˆgt) = 0,
+ˆρ0(x, y) = ρ0(x)δ0(y),
+Z
+R
+ey ˆρ1(x, y) dy = ρ1(x).
+(D.1)
+The endpoint cost cL defines the corresponding extended static problem,
+inf
+ˆπ,ˆρ1≥0
+ZZZZ
+cL((x0, y0), (x1, y1)) ˆπ(x0, y0, x1, y1) dx0 dy0 dx1 dy1,
+s.t.
+ZZ
+ˆπ(x0, y0, x1, y1) dx1 dy1 = ˆρ0(x0, y0) = ρ0(x0)δ0(y0),
+ZZ
+ˆπ(x0, y0, x1, y1) dx0 dy0 = ˆρ1(x1, y1),
+Z
+R
+ey1 ˆρ1(x1, y1) dy1 = ρ1(x1).
+(D.2)
+If L is convex in velocity, admissible dynamics admit trajectory decompositions, and minimizing
+paths can be selected measurably, Equations (D.1) and (D.2) have the same optimal value. The proof
+follows the particle-trajectory argument in Appendix A.3, using the convexity of L in place of the
+quadratic-action inequality.
+Conditional FM targets. Given a coupling from the static problem, sample endpoint pairs from its
+normalized law and set wt = Ψt(w0, w1). The regression targets are
+(u⋆
+t , g⋆
+t ) = ∂tΨt(w0, w1),
+g⋆
+t = d
+dt ln mt.
+The networks (vθ, gϕ) are trained with
+E
+h
+∥vθ(xt, yt, t) −u⋆
+t ∥2 + λ |gϕ(xt, yt, t) −g⋆
+t |2i
+,
+λ > 0,
+(D.3)
+where t ∼U[0, 1].
+The construction therefore proceeds as
+Lagrangian and action =⇒minimizing paths and endpoint cost
+=⇒coupling =⇒FM targets.
+An explicit endpoint cost or an efficient solver still depends on the chosen L.
+46
+
+
+D.2
+EXAMPLE: ESFM WITH LINEAR PHYSICAL MASS
+We now replace the log-mass-linear ESFM geodesic by one that is linear in physical mass. For
+positive endpoint masses m0, m1 > 0, define
+xt = (1 −t)x0 + tx1,
+mt = (1 −t)m0 + tm1,
+yt = ln mt.
+This is the constant-speed straight path in the coordinate (x, m). It minimizes
+Alin(x, m) =
+Z 1
+0
+
+∥˙xt∥2 + δ2 | ˙mt|2
+dt
+=
+Z 1
+0
+
+∥˙xt∥2 + δ2e2yt | ˙yt|2
+dt,
+where the second line rewrites exactly the same action in the ESFM coordinate y = ln m. By
+Cauchy–Schwarz, its endpoint cost is
+clin(w0, w1) = ∥x1 −x0∥2 + δ2 (ey1 −ey0)2 .
+Hence this is still ESFM on (x, y), but with the nonconstant mass-coordinate metric factor e2y instead
+of the constant metric used in the main text.
+As in the main ESFM formulation, normalize the source particle mass to m0 = 1, so y0 = 0. The
+extended static problem becomes
+inf
+π≥0
+ZZZ h
+∥x1 −x0∥2 + δ2(ey1 −1)2i
+π(x0, x1, y1) dx0 dx1 dy1,
+s.t.
+ZZ
+π(x0, x1, y1) dx1 dy1 = ρ0(x0),
+ZZ
+ey1π(x0, x1, y1) dx0 dy1 = ρ1(x1).
+For a fixed spatial pair with A > 0, let f be the nonnegative measure of terminal log-mass and set
+A =
+Z
+R
+df(y1),
+B =
+Z
+R
+ey1 df(y1),
+R = B
+A.
+The local mass problem is
+inf
+f≥0
+Z
+R
+(ey1 −1)2 df(y1),
+Z
+R
+df = A,
+Z
+R
+ey1 df = B.
+Normalize f to the probability measure µ by dµ(y1) = df(y1)/A. The two constraints then give
+Z
+R
+dµ = 1,
+Z
+R
+ey1 dµ(y1) = B
+A = R.
+Therefore, applying Jensen’s inequality to the strictly convex function ϕ(r) = (r −1)2 gives
+Z
+R
+(ey1 −1)2 df(y1) = A
+Z
+R
+ϕ(ey1) dµ(y1)
+≥Aϕ
+Z
+R
+ey1 dµ(y1)
+
+= A(R −1)2.
+Since ϕ is strictly convex, equality holds if and only if ey1 = R, or equivalently y1 = ln R. Hence
+f ⋆= Aδln R.
+Unlike the capped log-mass quadratic cost in the main ESFM model, this local problem does not
+require a two-point optimizer: all local mass is assigned the deterministic terminal value y1 = ln R.
+47
+
+
+Defining the semi-couplings γ0 and γ1 as in the main text, with R = dγ1/ dγ0 > 0 , eliminates y1
+and gives
+inf
+γ0,γ1≥0
+ZZ "
+∥x1 −x0∥2 + δ2
+ dγ1
+dγ0
+−1
+2#
+dγ0,
+s.t.
+Z
+γ0(x0, x1) dx1 = ρ0(x0),
+Z
+γ1(x0, x1) dx0 = ρ1(x1).
+(D.4)
+The only change from the main ESFM reduced problem is therefore the local growth penalty: ΦM(R)
+is replaced by (R −1)2.
+D.3
+ENTROPIC COUPLING AND CONDITIONAL TARGETS FOR THE EXAMPLE
+For discrete measures with source weights ai, target weights bj, and Cij =
+x0
+i −x1
+j
+2, an entropic
+version of Equation (D.4) is
+min
+Γij≥0, Rij>0
+X
+i,j
+
+CijΓij + δ2Γij(Rij −1)2 + εΓij(ln Γij −1)
+
+,
+s.t.
+X
+j
+Γij = ai,
+X
+i
+RijΓij = bj.
+Introducing row and column dual variables ui and vj, elimination of R uses the one-dimensional
+conjugate
+Hj(vj) = sup
+R>0
+
+vjR −δ2(R −1)2	
+.
+On the interior branch, its maximizer and value are
+Rj = 1 + vj
+2δ2 ,
+Hj = δ2(R2
+j −1).
+(D.5)
+The row update has the familiar ESFM form
+ui = ε ln ai −ε ln
+X
+j
+exp
+Hj −Cij
+ε
+
+.
+For fixed u, define
+Kj =
+bj
+P
+i exp((ui −Cij)/ε).
+The column constraint and Equation (D.5) reduce the column update to the scalar equation
+ln Rj + δ2
+ε (R2
+j −1) = ln Kj.
+(D.6)
+Its left-hand side is strictly increasing on Rj > 0, so Equation (D.6) has a unique positive solution.
+The semi-couplings are recovered as
+Γ(0)
+ij = exp
+ui + Hj −Cij
+ε
+
+,
+Γ(1)
+ij = RjΓ(0)
+ij .
+Thus changing the geodesic changes the scalar growth update, but preserves the same coupling
+architecture used by ESFM.
+Finally, sample (i, j) from the normalized base coupling Γ(0), set m0 = 1 and m1 = Rj, and use
+xt = (1 −t)x0
+i + tx1
+j,
+mt = 1 + t(Rj −1),
+yt = ln(1 + t(Rj −1)) ,
+u⋆
+t = x1
+j −x0
+i ,
+g⋆
+t = ˙yt =
+Rj −1
+1 + t(Rj −1) = (Rj −1)e−yt.
+Substitution of these targets into Equation (D.3) gives a simulation-free ESFM training objective for
+the linear-mass geodesic.
+48
+
+
+D.4
+EXAMPLE: RECOVERING WFR FROM THE WFR GEODESIC
+The general construction in Appendix D.1 also contains WFR as a particular choice of extended space
+geometry. Keep the coordinate y = ln m, but replace the main ESFM action by the microscopic
+action
+AWFR(w) =
+Z 1
+0
+eyt 
+∥˙xt∥2 + δ2 | ˙yt|2
+dt.
+(D.7)
+Because mt = eyt and ˙yt = ˙mt/mt, this is exactly the microscopic WFR action. Its minimizing
+Dirac-to-Dirac paths are the WFR geodesics, including the traveling Dirac in the moving regime.
+Define
+cos+(s) = cos
+
+min
+n
+s, π
+2
+o
+,
+s ≥0.
+The endpoint cost induced by Equation (D.7) is
+cWFR(w0, w1) = 4δ2h
+ey0 + ey1 −2 cos+
+∥x1 −x0∥
+2δ
+
+e(y0+y1)/2i
+.
+Apply the extended static construction in Equation (D.2) with y0 = 0. At a fixed spatial pair, let f
+denote the terminal log-mass measure and set
+A =
+Z
+df(y1),
+B =
+Z
+ey1 df(y1).
+The Cauchy–Schwarz inequality gives
+Z
+ey1/2 df(y1)
+2
+≤AB,
+and the bound is attained by f ∗= Aδln(B/A). Consequently, the optimized local cost is
+4δ2
+
+A + B −2 cos+
+∥x1 −x0∥
+2δ
+ √
+AB
+
+.
+Defining the semi-couplings γ0 =
+R
+π dy1 and γ1 =
+R
+ey1π dy1 and integrating the local value over
+spatial pairs therefore yields
+inf
+(γ0,γ1)∈Γ(ρ0,ρ1) 4δ2
+ZZ h
+γ0(x0, x1) + γ1(x0, x1)
+−2 cos+
+∥x1 −x0∥
+2δ
+ p
+γ0(x0, x1)γ1(x0, x1)
+i
+dx0 dx1,
+where Γ(ρ0, ρ1) imposes the source marginal on γ0 and the target marginal on γ1. This is the standard
+static WFR semi-coupling functional corresponding to Equation (C.1), equivalent to the formulation
+used in WFR-FM [25, Equation (3.7)]. Our action omits their overall factor of 1/2, which leaves the
+optimal couplings unchanged. Using the same geodesic to construct conditional targets and retaining
+eyt = mt as the regression weight gives the mass-weighted conditional loss used by WFR-FM. Hence
+WFR-FM is a special case of the generalized extended space framework when the WFR geodesic and
+action are selected.
+E
+INTUITION AND LIMITATIONS OF MINIBATCH OT
+For large single-cell datasets, ESFM may use mini-batch or chunked coupling computations for mem-
+ory reasons. This is a practical approximation to the full reduced coupling problem in Equation (4.8).
+As in WFR-FM, the theoretical convergence of mini-batch unbalanced or extended space couplings
+to the full coupling is not established here. Empirically, chunking is used as an engineering device.
+We also conducted an ablation study on the choice of OT batch size on the Mouse dataset (see
+Table 12). Prediction performance remains broadly stable across the tested batch sizes, suggesting
+that ESFM is robust to the choice of mini-batch coupling size in this setting.
+49
+
+
+F
+PSEUDOCODE FOR ESFM INFERENCE
+Given the trained field (vθ, gϕ), inference starts from (x0, 0) and solves
+d
+dt
+
+xt
+yt
+
+=
+
+vθ(xt, yt, t)
+gϕ(xt, yt, t)
+
+.
+The predicted physical density is recovered by
+ρpred
+1
+(x) =
+Z
+ey ˆρpred
+1
+(x, y) dy.
+Algorithm 3 summarizes the inference procedure using forward Euler steps.
+Algorithm 3 ESFM inference workflow
+1: Input: initial samples {x(i)
+0 }N
+i=1, trained field sθ,ϕ = (vθ, gϕ), final time T, step size ∆t.
+2: Initialize x(i) ←x(i)
+0 , y(i) ←0, and t ←0 for all i.
+3: while t < T do
+4:
+Set ∆tstep ←min(∆t, T −t).
+5:
+for i = 1, . . . , N do
+6:
+Evaluate (v, g) = sθ,ϕ(x(i), y(i), t).
+7:
+Update x(i) ←x(i) + v ∆tstep.
+8:
+Update y(i) ←y(i) + g ∆tstep.
+9:
+end for
+10:
+Set t ←t + ∆tstep.
+11: end while
+12: Output: evolved extended particles {(x(i), y(i))}N
+i=1 and physical weights {ey(i)}N
+i=1.
+50

@@ -1,0 +1,2176 @@
+Title: Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs
+
+URL Source: https://arxiv.org/pdf/2611.40400v1
+
+Published Time: Tue, 01 Dec 2026 04:50:44 GMT
+
+Number of Pages: 31
+
+Markdown Content:
+# LEARN THE DYNAMICS , N OT THE NOISE : A SEMIGROUP -F ACTORIZED SOLVER FOR STOCHASTIC PDE S
+
+A P REPRINT 
+
+Bingcheng Hu ∗
+
+Department of Mathematics Shanghai Normal University Shanghai, China 
+
+Qi Xu ∗
+
+Department of Mathematics Shanghai Normal University Shanghai, China 
+
+Zhaoxiang Li †
+
+Department of Mathematics Shanghai Normal University Shanghai, China 
+
+## ABSTRACT 
+
+Accurate pathwise simulation of stochastic partial differential equations (SPDEs) remains challenging due to the interplay between irregular stochastic forcing and nonlinear dynamics. To address this challenge, we propose Bridge-informed Residual Learning in Semigroup Exponential Integration (BRiSE) , which separates the known stochastic response from the nonlinear dynamics to be learned. BRiSE combines Ornstein–Uhlenbeck bridge-informed path features with a semigroup-factorized decoder, enabling continuous-time trajectory reconstruction with a single network evaluation per interval. The model is trained through pathwise mild-equation residual minimization without requiring reference solution data. Theoretically, we establish decoder consistency and perturbation stability, together with a residual-based global error estimate without an additional stiffness-dependent time-step restriction. A temporal interpolation argument provides a quantitative relationship between the continuous mild loss and the global mean-square trajectory error. Under suitable assumptions, we further establish half-order strong temporal convergence at fixed spectral resolution and a unified error estimate accounting for spectral truncation, stochastic-path approximation, and residual-induced errors. Experiments on six SPDE benchmarks demonstrate that BRiSE consistently achieves the lowest mean space-time relative L2 error among five classical and neural baselines, reducing errors by 11.6%–89.0% relative to the strongest competing methods. More broadly, this work suggests a promising paradigm for scientific machine learning: leveraging known mathematical structures to focus neural approximation on the dynamics that genuinely need to be learned. 
+
+Keywords Stochastic partial differential equations · Ornstein–Uhlenbeck bridge features · Stochastic convolution ·
+
+Semigroup-based exponential integration · Neural time integration. 
+
+## 1 Introduction 
+
+1.1 Background and Motivation 
+
+Stochastic partial differential equations (SPDEs) provide a mathematical framework for modeling spatially distributed systems subject to random perturbations, arising in applications such as fluid dynamics, reaction-diffusion processes, and statistical physics [8, 10, 12, 13]. Unlike deterministic PDEs, SPDEs describe solution trajectories that depend on individual realizations of the driving noise [15]. Beyond characterizing statistical quantities such as expectations and 
+
+> ∗
+
+These authors contributed equally. 
+
+> †
+
+Corresponding author, email: zxli@shnu.edu.cn arXiv:2611.40400v1 [math.NA] 30 Nov 2026 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+variances, accurately resolving these trajectories is essential for understanding how stochastic fluctuations influence the evolution of complex systems. Consequently, accurate pathwise simulation of nonlinear SPDEs constitutes an important computational task in scientific modeling. Accurate pathwise simulation of nonlinear SPDEs presents substantial mathematical and computational challenges. The temporal irregularity of Wiener forcing makes stochastic solution trajectories difficult to approximate, while nonlinear interactions propagate the effects of random perturbations throughout the evolution [21, 30]. Moreover, spatial differential operators can introduce widely separated time scales, requiring numerical schemes to balance stability and accuracy [2, 19]. These difficulties become particularly pronounced when resolving individual stochastic realizations over extended time horizons. Consequently, the central challenge lies in accurately capturing the interplay between irregular stochastic forcing and nonlinear dynamics while maintaining computational efficiency. These challenges highlight the need for computational approaches that achieve accurate pathwise simulation without excessive computational cost. In particular, an effective SPDE solver should exploit the mathematical structure of the governing equations while remaining flexible enough to capture nonlinear dynamics under different stochastic realizations. Equally important is the ability to approximate new stochastic trajectories without relying on expensive reference solution data or repeated optimization for each noise realization. Together, these considerations motivate the development of structure-aware and solution-data-free learning frameworks that combine numerical accuracy, computational efficiency, and generalization across stochastic paths. 
+
+1.2 Related Work Classical numerical methods for SPDEs. Classical numerical methods for SPDEs typically combine spatial dis-cretization with temporal integration schemes, including Euler–Maruyama [20], implicit–explicit methods [3], and exponential integrators [16]. While Euler-type methods offer straightforward time stepping, explicit schemes may face restrictive stability constraints when applied to stiff spatial operators [1]. Exponential integrators exploit the underlying semigroup structure to treat linear dynamics analytically and incorporate stochastic convolutions. Recent convergence results further demonstrate that sampling stochastic convolutions, rather than relying solely on Wiener increments, can substantially improve temporal convergence rates for certain nonlinear SPDEs with additive noise [11]. These findings underscore the importance of retaining analytically tractable stochastic structures. Nevertheless, accurately approximating the nonlinear drift integral remains challenging, particularly under coarse temporal discretization, where unresolved stochastic fluctuations can significantly influence nonlinear evolution. 
+
+Physics-informed and neural SPDE solvers. Neural approaches offer flexible alternatives for learning PDE and SPDE solutions. DeepONet [26] and FNO [24] learn solution operators from data, while PINO [25] incorporates governing equations into operator learning. For stochastic systems, Neural SPDE [32] learns solution operators conditioned on initial states and noise realizations, accommodating stochastic forcing through a mild-solution-based architecture. More recently, Wiener-chaos-based neural operators [33] represent stochastic inputs through chaos features and reconstruct solution trajectories by learning their associated coefficients. Although effective for amortized prediction, these supervised approaches rely on reference solution data, which can be expensive to generate for nonlinear SPDEs. In contrast, physics-informed methods, including PINNs [31], NN-DO/BO [34], and NeS-PINN [4], incorporate governing equations or stochastic modal structures to reduce dependence on labeled solutions. Other approaches address different prediction targets, such as expected solutions in LEC [29] and probability density evolution in Neural Kolmogorov Equations [5]. Despite these advances, accurately resolving individual stochastic trajectories without supervised solution data remains a distinct challenge, particularly when nonlinear evolution must be learned consistently with each realization of the driving noise. 
+
+Neural time integration and spectral architectures. Neural ODEs [9] provide a continuous-time modeling frame-work by parameterizing state dynamics with neural networks and integrating the resulting trajectories numerically. Building on this paradigm, NeuSA [6] combines spectral representations with Neural ODEs to learn the evolution of PDE solutions in a finite-dimensional coefficient space. NEXT [27] further incorporates exponential time differencing, analytically handling stiff linear dynamics while learning the nonlinear remainder. These advances demonstrate the benefits of combining neural approximation with structured numerical integration. However, their formulations pri-marily target deterministic PDEs, whereas pathwise SPDE simulation introduces an additional challenge: stochastic forcing continuously perturbs the state and influences the nonlinear evolution within each time interval. Consequently, extending neural time integration to SPDEs requires more than incorporating random inputs into learned dynamics; it calls for a principled treatment of stochastic propagation and its interaction with nonlinear drift. This motivates a framework that explicitly preserves analytically tractable stochastic structures while learning only the nonlinear corrections informed by the realized noise. 2Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT SPDE interval    
+
+> State + OU path
+> Stochastic convolution
+> OU bridge features
+> Known linear dynamics
+> Same realized OU path
+> Explicit stochastic component
+> Neural coefficient predictor
+> Analytic semigroup kernels
+> Semigroup -factorized
+> decoder Remainder
+> +
+> Reconstructed solution
+> One network evaluation per interval
+> Pathwise mild residual
+> No reference solution data Training on model -generated rollouts
+> Endpoint + integrated OU innovations ds
+
+Figure 1: BRiSE framework. 
+
+1.3 Main Contributions 
+
+To address these challenges, we propose Bridge-informed Residual Learning in Semigroup Exponential Integration (BRiSE) , a structure-aware neural solver for nonlinear SPDEs with additive noise that combines stochastic path encoding, semigroup-factorized time integration, and physics-informed learning, whose framework is shown in Figure 1. The key idea is to separate what can be computed analytically from what must be learned. Rather than learning stochastic solution trajectories from expensive reference data, BRiSE explicitly accounts for the stochastic convolution and focuses neural approximation on path-dependent nonlinear dynamics. By combining the analytical structure of exponential integration with learnable temporal corrections, BRiSE improves the approximation of nonlinear evolution beyond prescribed time-stepping updates. Moreover, its physics-informed training requires no reference solution trajectories and enables inference across unseen noise realizations without path-specific retraining. Our main contributions are summarized as follows: • We introduce an Ornstein–Uhlenbeck (OU) bridge-informed encoding strategy that combines endpoint and integrated innovations to capture complementary information about within-interval stochastic forcing, enabling path-conditioned neural time integration. • We develop a semigroup-factorized neural decoder that parameterizes nonlinear temporal corrections through path-conditioned coefficients and analytically integrates them against the known semigroup, enabling continuous-time trajectory reconstruction with a single network evaluation per interval. • We establish a solution-data-free learning framework that trains the proposed decoder by enforcing pathwise mild-equation consistency along model-generated rollouts, using the same stochastic realizations for path encoding and residual evaluation without requiring reference solution trajectories. • We establish a theoretical framework that separates spectral truncation, stochastic-path approximation, and residual-induced errors, together with stability and conditional convergence results that characterize how mild-equation residuals control global pathwise accuracy without stiffness-dependent time-step restrictions. 
+
+1.4 Organization 
+
+This paper is organized as follows: Section 2 introduces the mathematical preliminaries, followed by the proposed BRiSE framework in Section 3. Section 4 develops the theoretical analysis and proves the guarantees stated in Section 3. Section 5 presents numerical experiments, while Section 6 provides hyperparameter, ablation, and noise robustness studies. Section 7 closes the paper, with additional details provided in the Appendix. 
+
+## 2 Preliminaries 
+
+In this section, we introduce the mathematical foundations of BRiSE, including the mild formulation of semilinear SPDEs, stochastic convolution decomposition, and spectral Galerkin representation. 3Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+2.1 Problem Setup and Stochastic Convolution 
+
+We consider a class of semilinear SPDEs with additive noise, defined on a Hilbert space H = L2(D), where D ⊂ Rdsp 
+
+is a bounded spatial domain and dsp is the spatial dimension. The governing equation is given by 
+
+du(t) = ( Au (t) + F (u(t))) d t + σ dW Qt ,u(0) = u0, (1) where t ∈ [0 , T ], A is a linear operator generating a strongly continuous semigroup S(t) = etA , F denotes the nonlinear drift, and W Qt is a Q-Wiener process with covariance operator Q. The parameter σ controls the noise intensity. We assume prescribed homogeneous or periodic boundary conditions and that the SPDE is well-posed in the considered spatial setting. Applying the variation-of-constants formula [10] to Equation (1) gives the mild formulation 
+
+u(t) = S(t)u0 +
+
+Z t
+
+> 0
+
+S(t − s)F (u(s)) d s + σ
+
+Z t
+
+> 0
+
+S(t − s) d W Qs . (2) This representation decomposes the solution into three components, which are the linear propagation of the initial condition, the accumulated nonlinear drift, and the stochastic convolution induced by the noise. In particular, the semigroup S(t) governs the propagation of both deterministic and stochastic contributions, providing a natural analytical framework for separating the stochastic forcing from the nonlinear dynamics. To decouple the stochastic forcing from the nonlinear dynamics, we introduce the stochastic convolution Z(t) and the remainder v(t), defined as 
+
+Z(t) = σ
+
+Z t
+
+> 0
+
+S(t − s) d W Qs , v(t) = u(t) − Z(t). (3) Substituting u = v + Z from Equation (3) into Equation (2) and subtracting Z(t) gives 
+
+v(t) = S(t)u0 +
+
+Z t
+
+> 0
+
+S(t − s)F  v(s) + Z(s) ds. (4) This decomposition isolates the stochastic convolution, which is determined by the known linear operator and noise process, leaving a nonlinear evolution driven by the realized stochastic path. Consequently, the remainder can be treated pathwise without differentiating the irregular noise trajectory. This representation provides the mathematical foundation for the noise-conditioned neural time integration developed in BRiSE. 
+
+2.2 Spectral Galerkin Representation 
+
+To obtain a finite-dimensional representation of the remainder dynamics, we employ a spectral Galerkin approximation. We assume that the linear operator A and the covariance operator Q admit a common orthonormal eigenbasis {ϕk}k≥1
+
+of H [7], satisfying 
+
+Aϕ k = −λkϕk, Qϕ k = qkϕk, (5) where λk ≥ 0 and qk ≥ 0. Truncating the spectral expansions to K modes, we represent the remainder and stochastic convolution as 
+
+vK (t) = 
+
+> K
+
+X
+
+> k=1
+
+ak(t)ϕk, ZK (t) = 
+
+> K
+
+X
+
+> k=1
+
+zk(t)ϕk. (6) Substituting the truncated expansions from Equation (6) into Equation (4) and projecting onto ϕk gives a scalar integral equation with kernel e−λk (t−s) by Equation (5). Differentiating in time and collecting the K coefficients gives 
+
+˙a(t) = −Λa(t) + G(a(t), z (t)) , (7) where a, z ∈ RK , Λ = diag( λ1, . . . , λ K ), and the nonlinear term is defined componentwise by 
+
+Gk(a, z ) = 
+
+*
+
+F
+
+ KX
+
+> j=1
+
+(aj + zj )ϕj
+
+
+
+, ϕ k
+
++
+
+> H
+
+, (8) where ⟨· , ·⟩ H denotes the inner product in H. Throughout, ∥u∥ denotes the spatial L2 norm of u ∈ H , and ∥x∥2 denotes the Euclidean norm of a finite-dimensional vector x. For a matrix B, ∥B∥op is the induced Euclidean operator norm. For paths on a time interval I, we write 
+
+∥w∥∞,I = sup 
+
+> t∈I
+
+∥w(t)∥2 for coefficient paths , ∥u∥∞,I ;H = sup 
+
+> t∈I
+
+∥u(t)∥ for spatial fields .
+
+4Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+For a random vector X, we write ∥X∥L2(Ω) = ( E[∥X∥22]) 1/2, using |X| in place of ∥X∥2 for a random scalar. In particular, the root-mean-square error of a coefficient path w on I is (E[∥w∥2 
+
+> ∞,I
+
+]) 1/2. This formulation reduces the infinite-dimensional SPDE remainder dynamics to a finite-dimensional stochastically driven system, providing the foundation for BRiSE to construct a neural time integrator in the spectral coefficient space. Substituting the stochastic convolution in Equation (6) into Equation (3) and projecting the resulting expression onto 
+
+ϕk, we obtain zk(t) = σ√qk
+
+R t 
+
+> 0
+
+e−λk (t−s) dβ k(s). Its differential form is 
+
+dzk(t) = −λkzk(t) d t + σ√qk dβ k(t), zk(0) = 0 , (9) where {βk}Kk=1 are independent standard Brownian motions. This representation characterizes the stochastic forcing in the spectral domain and provides the basis for the interval-wise OU path encoding introduced in Section 3.1. Building on this spectral formulation, we next introduce BRiSE, which leverages the OU path structure and known semigroup dynamics to construct a neural time integrator. 
+
+## 3 Methodology 
+
+In this section, we propose BRiSE, which combines OU bridge-informed path features, a semigroup-factorized decoder, and pathwise residual training. We describe each component and discuss its implications for numerical accuracy. The corresponding analytical framework and theoretical proofs are presented in Section 4. 
+
+3.1 OU Bridge-Informed Path Encoding 
+
+To characterize the stochastic forcing within each integration interval, we partition [0 , T ] into N coarse intervals 
+
+[tn, t n+1 ], with length H = T /N and nodes tn = nH . Let zn = z(tn) denote the stochastic convolution coefficients at the beginning of the interval, and define Es = e−Λs. Solving Equation (9) from tn to tn + s gives the propagated state Eszn plus a stochastic integral over this interval. We define the latter as the OU innovation 
+
+Yn(s) = z(tn + s) − Eszn, s ∈ [0 , H ]. (10) By subtracting the deterministic propagation Eszn, this representation isolates the stochastic forcing accumulated within the current interval. To capture both the terminal and accumulated effects of the stochastic forcing, we take the endpoint and the time integral of the innovation in Equation (10) with 
+
+ηn = Yn(H), Jn =
+
+Z H
+
+> 0
+
+Yn(s) d s. (11) Given Yn(H) = ηn, the conditional law of Yn is an OU bridge from zero to ηn. The integral Jn contains the integral of the conditional mean and the integral of the centered bridge fluctuations. Thus ηn describes the terminal forcing, while Jn also captures fluctuations within the interval. BRiSE uses the integral of the realized innovation directly as its bridge-informed feature. Let xn denote the predicted remainder coefficients at tn, with x0 = a(0) for exact initialization. We combine this state with the stochastic features and interval length to form the neural input 
+
+χn = [ xn, z n, η n, bJn, H ] ∈ R4K+1 , (12) where bJn denotes the numerical approximation of Jn. All stochastic features are extracted from the same OU realization used in the pathwise residual evaluation. This representation enables BRiSE to condition its nonlinear temporal corrections on both the current system state and the stochastic forcing within each interval. Further details on OU path sampling and the numerical construction of the integrated innovation are provided in Appendix A.1. Building on this path-conditioned representation, we next introduce a semigroup-factorized neural decoder that reconstructs continuous-time trajectories from interval-wise correction coefficients. 
+
+3.2 Semigroup-Factorized Neural Decoder 
+
+Building on the OU path-conditioned representation, we develop a semigroup-factorized neural decoder that reconstructs continuous-time trajectories through a single coefficient prediction per integration interval. Applying the variation-of-constants formula to Equation (7) on [tn, t n + s] gives 
+
+a(tn + s) = Esa(tn) + 
+
+Z s
+
+> 0
+
+Es−r G a(tn + r), z (tn + r) dr. (13) 5Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+For an interval starting from the predicted state xn, BRiSE approximates the nonlinear forcing by a polynomial in the normalized time r/H by 
+
+Gn +
+
+> M
+
+X
+
+> j=1
+
+pj (r/H )cθ,n,j . (14) Here Gn = G(xn, z n), pj (τ ) = τ j , and M is the highest correction degree. The neural network Nθ, with trainable parameters θ, maps χn ∈ R4K+1 to the tuple of coefficient vectors (cθ,n,j )Mj=1 ∈ (RK )M . Substituting Equation (14) for the nonlinear forcing in Equation (13), using xn as the initial state, and integrating term by term gives the decoder 
+
+baθ,n (s) = Esxn + DsGn +
+
+> M
+
+X
+
+> j=1
+
+Ψj (s; H) ⊙ cθ,n,j , (15) where the constant and polynomial forcing terms have respective weights 
+
+Ds =
+
+Z s
+
+> 0
+
+Es−r dr, Ψj,k (s; H) = 
+
+Z s
+
+> 0
+
+e−λk (s−r)pj (r/H ) d r. (16) Here Ψj (s; H) = (Ψ j,k (s; H)) Kk=1 and ⊙ denotes elementwise multiplication. We adopt M = 2 , corresponding to linear and quadratic temporal corrections. This factorization incorporates the known semigroup dynamics while allowing the neural coefficients to adapt to individual noise realizations. The resulting decoder reconstructs continuous-time trajectories with a single network evaluation per interval, without additional neural evaluations at intermediate times. Further details on the semigroup-integrated temporal basis functions are provided in Appendix A.2. We next introduce a pathwise mild-equation learning objective to train these correction coefficients without reference solution trajectories. The decoder preserves the prescribed interval state xn and its initial drift −Λxn + Gn. Under the trajectory-wise Lipschitz bounds in Section 4.1, its sensitivity to the initial state, noise, and correction coefficients is bounded by Lemma 4.1. The semigroup basis constants introduce no dependence on the largest eigenvalue. The complete statement and proof are in Section 4.2. 
+
+3.3 Solution-Data-Free Pathwise Learning 
+
+To train BRiSE without reference solution trajectories, we introduce a physics-informed learning objective that enforces the pathwise mild formulation on the reconstructed trajectories. We insert the decoder from Equation (15) into Equation (13) with initial state xn and subtract the right-hand side from the left to define the residual 
+
+Rθ,n (s) = baθ,n (s) − Esxn −
+
+Z s
+
+> 0
+
+Es−r G baθ,n (r), z (tn + r) dr. (17) To relate the residual to rollout error, let z be the exact stochastic convolution path in coefficient coordinates and ez the path supplied to the numerical method. For an inexact path, Rθ,n is evaluated with ez in place of z, and the decoder and its inputs use that same path. Let La, L z be the Lipschitz bounds for G in its remainder and noise arguments, respectively, as specified in Section 4.1. 
+
+Theorem 3.1 (Pathwise residual-based error estimate) . In the setting of Section 4.1, let a be the exact Galerkin remainder and ba the rollout driven by ez. Set e0 = a(0) − ba(0) and ρn = ∥R θ,n ∥∞,[0 ,H ] with the residual evaluated along ez. Then 
+
+∥a − ba∥∞,[0 ,T ] ≤ eLaT 
+
+∥e0∥2 + 
+
+> N−1
+
+X
+
+> n=0
+
+ρn + Lz
+
+Z T
+
+> 0
+
+∥z(t) − ez(t)∥2 dt
+
+
+
+. (18) Subtracting the residual identity from Equation (13) and applying Grönwall’s inequality over successive intervals gives the bound above. The proof and mean-square extension are given in Section 4.2. Although the decoder analytically incorporates the semigroup structure, the residual is generally nonzero because its learned temporal forcing approximation need not coincide with the physical nonlinearity. We therefore minimize this residual to learn correction coefficients that are consistent with the governing dynamics. Applying quadrature to the integral in Equation (17) gives the numerical residual bRθ,n (s). Given B sampled noise paths, N coarse intervals, and Nc collocation points per interval, the training objective is defined as 
+
+Lmild (θ) = EW Q
+
+"
+
+1
+
+N 
+
+> N−1
+
+X
+
+> n=0
+
+Es∼U (0 ,H )
+
+ ∥R θ,n (s)∥22
+
+H2
+
+#
+
+≈ 1
+
+BN N c
+
+> B
+
+X 
+
+> b=1
+> N−1
+
+X
+
+> n=0
+> Nc
+
+X
+
+> m=1
+
+bR(b)
+
+> θ,n
+
+(sm) 22
+
+H2 . (19) 6Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Here E[·] denotes expectation. The outer expectation is taken over realizations of the driving Wiener process W Q, and the inner expectation is taken over the local time s sampled uniformly from (0 , H ) for each fixed path. In the discrete loss, sm is the m-th collocation time and the superscript (b) identifies the b-th sampled path. Dividing the residual by 
+
+H before squaring measures the defect per unit interval length. Crucially, the stochastic path used for residual evaluation is identical to that used for OU feature extraction, ensuring consistent pathwise constraints. During training, the predicted endpoint initializes the next interval via xn+1 = baθ,n (H).This allows BRiSE to optimize its temporal corrections along its own predicted trajectories, without relying on reference solutions for training or checkpoint selection. Further details on residual quadrature and rollout-based optimization are provided in Appendix A.3. Once trained, BRiSE advances the solution through successive coarse intervals using the predicted endpoint states, while reconstructing the full stochastic trajectory by combining the neural remainder with the corresponding stochastic convolution. The continuous loss also controls rollout error when residual derivatives are bounded. Write J = Lmild (θ) and define 
+
+DR = E
+
+
+
+max  
+
+> n
+
+sup 
+
+> s∈[0 ,H ]
+
+∥R ′
+
+> θ,n
+
+(s)∥22
+
+!1/2
+
+.
+
+The next theorem follows by using the residual derivative bound to estimate the sum of interval suprema in Equation (18) in terms of the continuous loss in Equation (19). 
+
+Theorem 3.2 (Continuous-loss control of the rollout) . Work in the setting of Section 4.1, with deterministic La, L z ,exact initial data and paths, and measurable C1([0 , H ]; RK )-valued residuals with finite J, DR. Then 
+
+
+
+E[∥a − ba∥2 
+
+> ∞,[0 ,T ]
+
+]
+
+1/2
+
+≤ 2T e LaT 
+
+J1/2 + D1/3 
+
+> R
+
+J1/3
+
+. (20) 
+
+No independence between residuals or their regularity bounds is required. 
+
+This result provides a conditional accuracy guarantee for BRiSE’s continuous-loss formulation. The proof is given in Section 4.2; extending the guarantee to empirical training requires quadrature and sampling control. 
+
+## 4 Further Theoretical Analysis 
+
+This section proves the decoder, residual, and loss guarantees in Section 3, then extends them to discrete training and temporal–spatial errors. All paths share the same Wiener realization. The analysis uses contractive semigroup estimates [14, 17] and stability of the BRiSE mild residual. 
+
+4.1 Analytical Setting 
+
+The error estimates compare two trajectories in the same Galerkin space. We first specify the paths and the region on which their drifts can be compared, then record the endpoint update that links successive intervals. Fix a spectral dimension K, a final time T > 0, and a uniform partition with H = T /N . Let PK denote the orthogonal projection onto VK = span {ϕ1, . . . , ϕ K }, and let IK x = PKk=1 xkϕk. By orthonormality of the Galerkin basis, 
+
+∥IK x∥ = ∥x∥2. The exact Galerkin remainder a satisfies ˙a = −Λa + G(a, z ), with a(0) = I−1 
+
+> K
+
+PK u0. The predicted interval states are denoted by xn. We work with Λ = diag( λ1, . . . , λ K ) with 0 ≤ λ1 ≤ · · · ≤ λK . The paths 
+
+z, ez belong to C([0 , T ]; RK ), and the exact Galerkin solution exists on [0 , T ]. Here ez is the path used for numerical reconstruction and residual evaluation; ez = z corresponds to exact path information. On the states compared below, the nonlinear drift admits finite constants La, L z ≥ 0 such that 
+
+∥G(x, y ) − G(¯ x, ¯y)∥2 ≤ La∥x − ¯x∥2 + Lz ∥y − ¯y∥2 (21) for all pairs of states compared in the analysis. The bound in Equation (21) may hold globally or on a specified bounded region containing the relevant trajectories. In the latter case, the conclusions apply only while those trajectories remain in that region. For the semilinear heat benchmark, with A = ∂xx and F (u) = −u − sin u, one can take La = Lz = 2 
+
+independently of K. Polynomial reaction terms and derivative nonlinearities generally require localization or a different function-space analysis. For Allen–Cahn, Fisher–KPP, and Gray–Scott, we use local Lipschitz bounds on the compared trajectories. At fixed 
+
+K, spectral discretization also gives local coefficient-space bounds for the derivative nonlinearities in Burgers and 7Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Cahn–Hilliard; their constants may depend on K. For a trained network, population expectations are taken over independent evaluation paths, with network parameters fixed or conditional on the realized training data. The decoder and residual use the same interval coefficients and realized path. Endpoints are propagated exactly by the decoder, with no additional interface jump. Writing Equation (15) in diagonal matrix form and evaluating it at s = H
+
+gives 
+
+vn(s) = Esxn + DsG(xn, ez(tn)) + 
+
+> M
+
+X
+
+> j=1
+
+Bj (s)cn,j ,xn+1 = vn(H), Bj (s) = diag(Ψ j, 1(s; H), . . . , Ψj,K (s; H)) .
+
+(22) Here cn,j = cθ,n,j and M = 2 in BRiSE. The global remainder approximation is ba(tn + s) = vn(s). The analysis is pathwise and allows coefficients to depend on within-interval innovations. 
+
+4.2 Decoder Stability and Residual Error Bounds 
+
+We begin with a single decoder interval to identify how input perturbations affect the reconstructed trajectory. The two rollout estimates of Section 3.3 then require two further steps. We first track how the interval residuals accumulate along a path, then bound their accumulated size by the continuous training loss. In the setting of Section 4.1, the decoder in Equation (22) has the following consistency and stability properties. Here 
+
+vn = baθ,n in the notation of Section 3. 
+
+Lemma 4.1 (Decoder consistency and perturbation stability) . The decoder satisfies vn(0) = xn and v′
+
+> n
+
+(0) = 
+
+−Λxn + G(xn, ez(tn)) . For two interval decoders with the same H, Λ and data (x, y, c j ) and (¯ x, ¯y, ¯cj ), where y
+
+denotes the initial noise state and cj the forcing coefficients, 
+
+∥v − ¯v∥∞,[0 ,H ] ≤ (1 + HL a)∥x − ¯x∥2 + HL z ∥y − ¯y∥2 + H
+
+> M
+
+X
+
+> j=1
+
+∥cj − ¯cj ∥2
+
+j + 1 . (23) 
+
+The numerical basis constants are independent of K and λK .
+
+The decoder is continuously differentiable. Using the operator norm induced by the Euclidean vector norm, we obtain the following bounds for the semigroup and basis matrices in Lemma 4.1. We have 
+
+∥Es∥op ≤ 1, ∥Ds∥op ≤ s, ∥Bj (s)∥op ≤ sj+1 
+
+(j + 1) Hj , 0 ≤ s ≤ H. (24) These bounds include zero eigenvalues. 
+
+Proof of Lemma 4.1. Every diagonal entry of Es lies in [0 , 1] . Consequently, 
+
+∥Ds∥op ≤
+
+Z s
+
+> 0
+
+1 d r = s, ∥Bj (s)∥op ≤
+
+Z s
+
+> 0
+
+(r/H )j dr = sj+1 
+
+(j + 1) Hj .
+
+These bounds also hold for zero eigenvalues. Differentiating the integral representations of Ds and Bj (s) with respect to the local time s, with the step size H held fixed, gives 
+
+D′ 
+
+> s
+
+= −ΛDs + I, B′ 
+
+> j
+
+(s) = −ΛBj (s) + ( s/H )j I. 
+
+Substituting these derivatives into the derivative of Equation (22) gives 
+
+v′
+
+> n
+
+(s) = −Λvn(s) + fn(s), fn(s) = G(xn, ez(tn)) + 
+
+> M
+
+X
+
+> j=1
+
+(s/H )j cn,j . (25) At s = 0 , the integral and nonconstant forcing terms vanish, proving consistency. Subtraction and Equation (21) give 
+
+∥v(s) − ¯v(s)∥2 ≤ (1 + sL a)∥x − ¯x∥2 + sL z ∥y − ¯y∥2 +
+
+> M
+
+X
+
+> j=1
+
+sj+1 
+
+(j + 1) Hj ∥cj − ¯cj ∥2.
+
+Taking the supremum over 0 ≤ s ≤ H proves Equation (23). 8Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+If the stacked coefficient network is LN -Lipschitz in the Euclidean norms of the unscaled input and stacked output, Cauchy–Schwarz gives 
+
+> M
+
+X
+
+> j=1
+
+∥cj − ¯cj ∥2
+
+j + 1 ≤ βM LN ∥χ − ¯χ∥2, βM =
+
+
+
+> M
+
+X
+
+> j=1
+
+(j + 1) −2
+
+
+
+> 1/2
+
+. (26) For identical noise inputs, a perturbation of the starting remainder state thus propagates by at most 1 + H(La + βM LN )
+
+per step, or exp(( La + βM LN )T ) over the horizon. This sensitivity constant differs from the residual stability constant in Theorem 3.1. For a feedforward network, a sufficient Lipschitz bound is the product of the weight operator norms and activation Lipschitz constants, multiplied by the norms of any input and output scaling operators. For two OU paths with supremum distance εz on an interval, their innovations differ by at most 2εz , their endpoint innovations by at most 2εz , and their exact integrated innovations by at most 2Hε z . An error in the numerical integrated feature contributes an additional input perturbation through Equation (26). 
+
+Residual error and mean-square extension. We now follow the residuals from one interval to the next to bound the error along a single path, then take a mean-square norm over paths. Define e0 = a(0) − x0, ρn = ∥Rn∥∞,[0 ,H ], and the continuous mild residual Rn = Rθ,n by 
+
+Rn(s) = vn(s) − Esxn −
+
+Z s
+
+> 0
+
+Es−r G(vn(r), ez(tn + r)) d r. (27) We now have the ingredients for the proof of Theorem 3.1. Contractivity of Es and the drift bound control the error within one interval. The identity xn+1 = vn(H) carries its endpoint error into the next interval. 
+
+Proof of Theorem 3.1. Solve Equation (27) for vn(s) and subtract it from the exact mild solution in Equation (13). Let 
+
+εn(s) = ∥a(tn + s) − vn(s)∥2, dn =
+
+Z H
+
+> 0
+
+∥z(tn + r) − ez(tn + r)∥2 dr. 
+
+Contractivity and Equation (21) imply 
+
+εn(s) ≤ εn(0) + ρn + Lz dn + La
+
+Z s
+
+> 0
+
+εn(r) d r. (28) Writing bn = εn(0) + ρn + Lz dn, iteration of this scalar integral inequality gives 
+
+εn(s) ≤ bnm−1X
+
+> ℓ=0
+
+(Las)ℓ
+
+ℓ! + sup 
+
+> r∈[0 ,H ]
+
+εn(r)
+
+!
+
+(Las)m
+
+m! .
+
+The final term tends to zero as m → ∞ , since εn is continuous on a compact interval. Hence 
+
+sup 
+
+> r≤s
+
+εn(r) ≤ eLas(εn(0) + ρn + Lz dn).
+
+By the endpoint update in Equation (22), the error at the end of one interval is the initial error on the next, εn(H) = 
+
+εn+1 (0) . Iterating the interval estimate at these shared endpoints gives 
+
+εn(0) ≤ eLatn ∥e0∥2 + X
+
+> i<n
+
+eLa(tn−ti)(ρi + Lz di).
+
+Combining the last two inequalities and bounding each propagation factor by eLaT proves Equation (18). Across N = T /H intervals, local defects of size Hε thus contribute at most T ε before multiplication by the stability factor eLaT . This estimate requires no additional restriction on Hλ K .If La, L z are deterministic and the terms on the right have finite second moments, taking the L2(Ω) norm in Equa-tion (18) and applying Minkowski’s inequality to the sum and the integral gives 
+
+ E[∥a − ba∥2 
+
+> ∞,[0 ,T ]
+
+]1/2 ≤ eLaT
+
+
+
+∥e0∥L2(Ω) + 
+
+> N−1
+
+X
+
+> n=0
+
+∥ρn∥L2(Ω) + Lz
+
+Z T
+
+> 0
+
+∥z(t) − ez(t)∥L2(Ω) dt
+
+
+
+. (29) For locally Lipschitz nonlinearities, the proof applies while all compared trajectories remain in the region on which Equation (21) holds. 9Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Continuous-loss control. We now use the population training loss to bound the residual contribution in Theorem 3.1 [28]. Define 
+
+J = E
+
+"
+
+1
+
+N H 3 
+
+> N−1
+
+X
+
+> n=0
+
+Z H
+
+> 0
+
+∥Rn(s)∥22 ds
+
+#
+
+, DR = E
+
+"
+
+max  
+
+> n
+
+sup 
+
+> s∈[0 ,H ]
+
+∥R′
+
+> n
+
+(s)∥22
+
+#! 1/2
+
+.
+
+Here J denotes the population loss, distinct from the integrated innovation Jn in Section 3.1; for exact paths, J =
+
+Lmild (θ). Expectations are over evaluation paths for fixed trained parameters. For one noise realization ω, define its normalized loss by 
+
+Jω = 1
+
+N 
+
+> N−1
+
+X
+
+> n=0
+
+1
+
+H
+
+Z H
+
+> 0
+
+∥Rn(s)∥22
+
+H2 ds, J = E[Jω ]. (30) The residual bound underlying Theorem 3.2 also holds for inexact initial data and paths. Work in the setting of Section 4.1, with deterministic La, L z . Suppose the residuals are measurable C1([0 , H ]; RK )-valued random variables and 
+
+DR = max  
+
+> 0≤n<N
+
+sup 
+
+> s∈[0 ,H ]
+
+∥R′
+
+> n
+
+(s)∥2, DR = ∥D R∥L2(Ω) < ∞, J < ∞.
+
+Then N −1X
+
+> n=0
+
+ρn
+
+> L2(Ω)
+
+≤ 2T
+
+
+
+J1/2 + D 1/3 
+
+> R
+
+J1/3
+
+. (31) Equation (31) controls the sum of the interval suprema and allows DR and Jω to be dependent. For exact initial data and paths, this is the only error term in Equation (18), giving Equation (20). With bounded La, the conditions J → 0
+
+and DRJ → 0 yield convergence through Equation (20). Section 4.3 translates these conditions into empirical-residual criteria. A small time-averaged loss can hide a short residual peak. A bound on the residual derivative limits how narrow a peak of a given height can be. The following lemma uses this observation to bound the peak height from the time average of the squared residual. 
+
+Lemma 4.2 (A temporal interpolation estimate) . Let f : [0 , 1] → RK be Lf -Lipschitz, and let l = ∥f ∥L2(0 ,1; RK ). Then 
+
+∥f ∥∞,[0 ,1] ≤ 2l + 2 L1/3 
+
+> f
+
+l2/3. (32) 
+
+The numerical constants are independent of K.Proof. If Lf = 0 , the function is constant. Otherwise write Mf = ∥f ∥∞,[0 ,1] . The case Mf = 0 is immediate. At a maximizer τ∗, the reverse triangle inequality implies ∥f (τ )∥2 ≥ Mf /2 whenever |τ − τ∗| ≤ Mf /(2 Lf ). Intersecting this neighborhood with [0 , 1] gives a set of length at least min {1, M f /(2 Lf )}. Consequently, 
+
+l2 ≥ M 2
+
+> f
+
+4 min 
+
+
+
+1, Mf
+
+2Lf
+
+
+
+.
+
+If the minimum is 1, then Mf ≤ 2l. Otherwise M 3 
+
+> f
+
+≤ 8Lf l2. Taking the sum of the two resulting bounds proves Equation (32). Lemma 4.2 completes the preparation for the proof of Theorem 3.2. After rescaling each interval to [0 , 1] , we can apply the lemma to its residual and sum the resulting bounds in the pathwise estimate of Theorem 3.1. 
+
+Proof of Theorem 3.2. Set rn(τ ) = Rn(Hτ )/H and l2 
+
+> n
+
+= R 10 ∥rn(τ )∥22 dτ . The Lipschitz constant of rn is bounded by DR, since r′
+
+> n
+
+(τ ) = R′
+
+> n
+
+(Hτ ). Lemma 4.2 implies 
+
+ρn ≤ 2H(ln + D1/3 
+
+> R
+
+l2/3 
+
+> n
+
+).
+
+The change of variables s = Hτ in Equation (30) gives Jω = N −1 P 
+
+> n
+
+l2
+
+> n
+
+. Cauchy–Schwarz and concavity then give 
+
+1
+
+N
+
+X
+
+> n
+
+ln ≤ J1/2 
+
+> ω
+
+, 1
+
+N
+
+X
+
+> n
+
+l2/3 
+
+> n
+
+≤ J1/3 
+
+> ω
+
+.
+
+10 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Using N H = T yields the pathwise inequality 
+
+X
+
+> n
+
+ρn ≤ 2T (J1/2 
+
+> ω
+
++ D1/3 
+
+> R
+
+J1/3 
+
+> ω
+
+). (33) For the mixed term, Hölder’s inequality with exponents 3 and 3/2 gives 
+
+E[D2/3 
+
+> R
+
+J2/3 
+
+> ω
+
+] ≤ (E[D2
+
+> R
+
+]) 1/3(E[Jω ]) 2/3.
+
+Take square roots and apply the L2(Ω) triangle inequality to Equation (33) to obtain Equation (31). For Equation (20), take the L2(Ω) norm of Equation (18), keeping P 
+
+> n
+
+ρn together as a single random variable, and then apply Equa-tion (31). Together, Theorems 3.1 and 3.2 justify the choice of the mild residual as the training objective in Section 3.3. The first theorem shows how interval residuals propagate into the trajectory error. The second shows that, for exact initial data and noise paths and a uniform bound on DR, a small population residual loss guarantees a small root-mean-square rollout error for the Galerkin solution. The residual regularity assumption can be expressed in terms of the actual decoder. Inserting the mild solution of Equation (25) for vn(s) in Equation (27) cancels the common term Esxn and gives 
+
+Rn(s) = 
+
+Z s
+
+> 0
+
+Es−r δn(r) d r, δn(r) = fn(r) − G(vn(r), ez(tn + r)) .
+
+Since ez is continuous, 
+
+R′ 
+
+> n
+
+= −ΛRn + δn, DR ≤ (1 + λK H) max  
+
+> n
+
+∥δn∥∞,[0 ,H ].
+
+If ∥G(xn, ez(tn)) ∥2 ≤ B0, ∥cn,j ∥2 ≤ Cj , and ∥G(vn(s), ez(tn + s)) ∥2 ≤ BF uniformly in n, s , with square-integrable random bounds, then 
+
+DR ≤ (1 + λK H)
+
+∥B0∥L2(Ω) + X
+
+> j
+
+∥Cj ∥L2(Ω) + ∥BF ∥L2(Ω) 
+
+ . (34) Equation (34) controls residual regularity through the forcing defect and λK H, without differentiating the OU path. Uniform refinement estimates require the displayed bound to remain controlled. 
+
+4.3 Discrete Training and Convergence Estimates 
+
+The continuous-loss estimate involves an expectation and a time integral, whereas training uses finitely many paths and collocation times. We first quantify this discrepancy and derive a convergence criterion from the sampled loss. We then obtain a temporal estimate at fixed K from OU increments and the sizes of the learned coefficients. Finally, we include spatial truncation and identify which constants must be controlled when the spatial and temporal resolutions vary together. For a single realized path, let bRn(sm) denote the quadrature residual bRθ,n (sm) in Appendix A.3, using the path ez.Define 
+
+δc = sup 
+
+> s∈[0 ,H ]
+
+min  
+
+> m
+
+|s − sm|, εquad ,n = max  
+
+> m
+
+∥Rn(sm) − bRn(sm)∥2, ℓn = 1
+
+Nc
+
+> Nc
+
+X
+
+> m=1
+
+∥ bRn(sm)∥22
+
+H2 .
+
+Comparison with the nearest collocation point gives 
+
+ρn ≤ HpNcℓn + εquad ,n + DRδc,
+
+X
+
+> n
+
+ρn ≤ T
+
+q
+
+Nc bJω + X
+
+> n
+
+εquad ,n + N DRδc, bJω = 1
+
+N
+
+X
+
+> n
+
+ℓn. (35) Indeed, the largest sampled residual is at most the square root of the sum of its squared values, and Cauchy–Schwarz bounds N −1 P
+
+> n
+
+√ℓn by 
+
+qbJω .The term DRδc bounds how much a residual peak can exceed the values at the collocation times. The quadrature error εquad ,n arises when evaluating the residual at those times. To see how this error depends on the quadrature 11 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+mesh, consider composite left quadrature with maximum panel size δq . Suppose gn(r) = G(vn(r), ez(tn + r)) satisfies 
+
+∥gn∥∞,[0 ,H ] ≤ Bg and [gn]Cα([0 ,H ]) ≤ Cg , where [g]Cα(I) = sup r,r ′∈I, r ̸ =r′ ∥g(r) − g(r′)∥2/|r − r′|α is the Hölder seminorm for 0 < α ≤ 1. For r, r ′ ∈ [0 , s ],
+
+∥Es−r gn(r) − Es−r′ gn(r′)∥2 ≤ Cg |r − r′|α + Bg λK |r − r′|.
+
+Integrating this difference on each quadrature panel proves 
+
+εquad ,n ≤ H(Cg δαq + Bg λK δq ). (36) Comparison with both panel endpoints gives the same bound for composite trapezoidal quadrature. For the exponential product integration rule in Appendix A.3, the semigroup kernel is integrated exactly against the piecewise-linear interpolant of gn. Contractivity and the interpolation error bound Cg δαq then give εquad ,n ≤ HC g δαq .The population loss J(θ) uses the exact mild integral in the residual. Replacing that integral by numerical quadrature gives JQ(θ), which still averages over the path and time distributions. Averaging the same numerical residual loss over the sampled paths and collocation times gives the empirical loss bJ(θ). If the normalized residual quadrature error has population L2 norm at most εq , the triangle inequality gives 
+
+|pJ(θ) −
+
+q
+
+JQ(θ)| ≤ εq .
+
+Let Θ be the admissible parameter set of the shared coefficient network and εopt ≥ 0 the empirical optimization tolerance. Assume that |JQ(θ) − bJ(θ)| ≤ g for all θ ∈ Θ and that the returned parameter bθ ∈ Θ satisfies 
+
+bJ(bθ) ≤ inf 
+
+> θ∈Θ
+
+bJ(θ) + εopt .
+
+For any comparator θ∗ ∈ Θ,
+
+JQ(bθ) ≤ bJ(bθ) + g ≤ bJ(θ∗) + εopt + g ≤ JQ(θ∗) + 2 g + εopt .
+
+Taking square roots and applying the quadrature bound twice yields 
+
+q
+
+J(bθ) ≤ pJ(θ∗) + 2 εq + p2g + εopt . (37) The comparator uses the shared coefficient network. Its error includes temporal forcing approximation, OU encoding, and feature-to-coefficient approximation; the estimate assumes the stated optimization and uniform risk gaps. Equation (37) bounds the population loss at a given step size. Applying Theorem 3.2 as H decreases turns that bound into a criterion for temporal convergence. 
+
+Corollary 4.3 (A residual-loss criterion for temporal convergence) . Fix K, T and 0 < H ≤ min {1, T } with T /H ∈ N.Assume the hypotheses of Theorem 3.2 for each H, with exact initial data and paths and La ≤ L∗ independently of H.Fix the trained parameters, or condition on training data. Suppose 
+
+pJH ≤ ηH , DR,H ≤ CD Hβ , ηH ≤ Cη Hq ,
+
+where CD , C η are finite deterministic constants in this conditional setting, independent of H, q > 0, and β + 2 q > 0.Then 
+
+ E[∥a − baH ∥2 
+
+> ∞,[0 ,T ]
+
+]1/2 ≤ 2T e L∗T 
+
+ηH + C1/3 
+
+> D
+
+Hβ/ 3η2/3
+
+> H
+
+
+
+≤ 2T e L∗T 
+
+Cη Hq + C1/3 
+
+> D
+
+C2/3 
+
+> η
+
+H(β+2 q)/3
+
+. (38) 
+
+Thus the guaranteed rate is p = min {q, (β + 2 q)/3}. In particular, a uniformly bounded DR,H and JH = O(H3/2)
+
+suffice for a root-mean-square error of order H1/2.For an empirical certificate, it suffices that the normalized quadrature error is bounded by εq,H and |JQ,H (bθH ) −
+
+bJH (bθH )| ≤ gH for the returned model. One may then take 
+
+ηH = εq,H +
+
+qbJH (bθH ) + gH . (39) 
+
+Alternatively, under the uniform risk and optimization hypotheses leading to Equation (37) , one may take ηH =pJH (θ∗ 
+
+> H
+
+) + 2 εq,H + p2gH + εopt ,H .
+
+12 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Proof. Theorem 3.2 bounds the error by 2T e L∗T (√JH + D1/3 
+
+> R,H
+
+J1/3 
+
+> H
+
+). By monotonicity in JH , substitute √JH ≤ ηH
+
+and then the two assumed power bounds to obtain Equation (38). Since H ≤ 1, each power is bounded above by Hp
+
+with the stated p. For Equation (39), the population triangle inequality and the risk-gap bound give 
+
+q
+
+JH (bθH ) ≤ εq,H +
+
+q
+
+JQ,H (bθH ) ≤ εq,H +
+
+qbJH (bθH ) + gH .
+
+The alternative choice follows from Equation (37). For example, when β = 0 , sufficient empirical conditions for the half-order bound are εq,H = O(H3/4) and 
+
+bJH (bθH ) + gH = O(H3/2), together with the uniform residual-derivative and stability bounds. If the risk certificate is conditional on a training-data event, the estimate holds on that event. 
+
+Conditional temporal convergence. We next derive a temporal convergence rate at fixed spectral dimension by estimating the local forcing error from the OU increments and the predicted correction coefficients. This complements the rate in Corollary 4.3, which is expressed in terms of residual decay. At fixed K, let QK = diag( q1, . . . , q K ) be the covariance restricted to the retained modes, expressed in coefficient coordinates. The OU increments satisfy 
+
+E[∥z(t + s) − z(t)∥22] ≤ 2σ2 Tr( QK )s, Tr( QK ) = 
+
+> K
+
+X
+
+> k=1
+
+qk. (40) For moment regularity, see [23]. For each interval, let a∗ 
+
+> n
+
+be the exact local remainder solution driven by z and initialized at the predicted state xn. The next theorem combines OU increment regularity with a correction-coefficient bound to give BRiSE a strong temporal convergence estimate. 
+
+Theorem 4.4 (Conditional strong temporal estimate) . Fix K, T and let H = T /N ↓ 0. Let z be the zero-initial OU process defined in Section 2, with independent Brownian coordinates, finite Tr( QK ), and deterministic noise amplitude 
+
+σ. Work in the setting of Section 4.1 with deterministic, H-independent La, L z , exact path information ez = z, and 
+
+x0 = a(0) . Suppose the local solutions a∗ 
+
+> n
+
+∈ C1([0 , H ]; RK ) exist and the measurable coefficient vectors satisfy 
+
+sup 
+
+> n,s
+
+∥(a∗
+
+> n
+
+)′(s)∥L2(Ω) ≤ Ba,
+
+> M
+
+X
+
+> j=1
+
+∥cn,j ∥L2(Ω) 
+
+j + 1 ≤ CcH1/2, (41) 
+
+uniformly in n, H , with finite deterministic Ba, C c. Then 
+
+ E[∥a − ba∥2 
+
+> ∞,[0 ,T ]
+
+]1/2 ≤ T e LaT (1 + LaH)
+
+ LaBa
+
+2 H +
+
+ 2√23 Lz |σ|pTr( QK ) + Cc
+
+
+
+H1/2
+
+
+
+. (42) 
+
+For fixed K, the root-mean-square temporal error is O(H1/2), with the dependence on T, L a, L z , B a, C c, σ, Q K given by the displayed bound. 
+
+Theorem 4.4 gives temporal convergence at fixed spectral resolution under the coefficient bound in Equation (41). Its proof follows below. The zero-correction choice cn,j = 0 also satisfies Equation (41). Corollary 4.3 provides a complementary error estimate directly from the population or certified empirical residual. We first derive Equation (40). The exact OU transition decomposes an increment into (Es − I)z(t) and an independent innovation. Thus 
+
+E[∥z(t + s) − z(t)∥22] = σ2
+
+> K
+
+X
+
+> k=1
+
+qk
+
+
+
+(1 − e−λk s)2bk(t)2 + bk(s)2
+
+
+
+,
+
+where bk is defined in Appendix A.1. For λk > 0, use bk(t)2 ≤ (2 λk)−1, (1 − e−x)2 ≤ 2x, and bk(s)2 ≤ s. A zero mode contributes exactly σ2qks. Summation proves Equation (40). 
+
+Proof of Theorem 4.4. Let g∗
+
+> n
+
+(s) = G(a∗
+
+> n
+
+(s), z (tn + s)) . Since a∗
+
+> n
+
+(0) = xn, its initial forcing agrees with that in Equation (25). Minkowski’s inequality, Equation (41), and Equation (40) imply 
+
+∥g∗
+
+> n
+
+(s) − g∗
+
+> n
+
+(0) ∥L2(Ω) ≤ LaBas + √2Lz |σ|pTr( QK )s1/2.
+
+The exact local mild equation and the decoder formula give, pathwise, 
+
+∥a∗ 
+
+> n
+
+− vn∥∞,[0 ,H ] ≤
+
+Z H
+
+> 0
+
+∥g∗
+
+> n
+
+(r) − g∗
+
+> n
+
+(0) ∥2 dr + H
+
+> M
+
+X
+
+> j=1
+
+∥cn,j ∥2
+
+j + 1 .
+
+13 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Taking the L2(Ω) norm and integrating the preceding increment estimate yields 
+
+ E[∥a∗ 
+
+> n
+
+− vn∥2
+
+> ∞,[0 ,H ]
+
+]1/2 ≤ LaBa
+
+2 H2 + 2√23 Lz |σ|pTr( QK ) + Cc
+
+!
+
+H3/2.
+
+To connect this local comparison with the residual, subtract the exact local mild formula from Equation (27): 
+
+Rn(s) = vn(s) − a∗
+
+> n
+
+(s) + 
+
+Z s
+
+> 0
+
+Es−r [G(a∗
+
+> n
+
+(r), z (tn + r)) − G(vn(r), z (tn + r))] d r. 
+
+Consequently, 
+
+∥ρn∥L2(Ω) ≤ (1 + LaH) E[∥a∗ 
+
+> n
+
+− vn∥2
+
+> ∞,[0 ,H ]
+
+]1/2.
+
+Sum over N = T /H intervals and apply Equation (29) with zero initial and path errors. This gives Equation (42). More generally, Equation (18) implies an order-p pathwise bound if ρn ≤ Cr Hp+1 , ∥e0∥2 ≤ C0Hp, and ∥z −
+
+ez∥∞,[0 ,T ] ≤ Cz Hp, with constants independent of H:
+
+∥a − ba∥∞,[0 ,T ] ≤ eLaT (C0 + T C r + Lz T C z )Hp.
+
+For a local forcing polynomial fn, set εf,n = ∥g∗ 
+
+> n
+
+− fn∥∞,[0 ,H ]. Direct subtraction gives 
+
+∥a∗ 
+
+> n
+
+− vn∥∞,[0 ,H ] ≤ Hε f,n , ρn ≤ H(1 + LaH)εf,n .
+
+For α-Hölder forcing, freezing g∗ 
+
+> n
+
+gives εf,n ≤ [g∗
+
+> n
+
+]Cα Hα. Finite-dimensional OU paths admit every exponent 
+
+α < 1/2. An O(H3) forcing approximation instead requires three bounded time derivatives and matching coefficient accuracy. 
+
+Spatial truncation and total error. We now pass from the Galerkin trajectory to the full SPDE solution by adding the spatial truncation error to the temporal and noise-path errors in the retained modes. The full reconstruction is 
+
+bu = IK (ba + ez) and the exact Galerkin solution is uK = IK a + ZK , where ZK = PK Z = IK z. Hence 
+
+u − bu = ( u − uK ) + IK (a − ba) + IK (z − ez). (43) Generally uK̸ = PK u. For a globally Lipschitz map F : H → H with constant L, define 
+
+U0,K = ∥(I − PK )u0∥, F tail  
+
+> K
+
+= sup 
+
+> t≤T
+
+∥(I − PK )F (u(t)) ∥, Ztail  
+
+> K
+
+= sup 
+
+> t≤T
+
+∥(I − PK )Z(t)∥.
+
+For existing continuous solutions, subtracting the continuous and projected remainder equations and using 
+
+F (u) − PK F (uK ) = ( I − PK )F (u) + PK (F (u) − F (uK )) 
+
+gives 
+
+∥v(t) − vK (t)∥ ≤ U0,K + T F tail  
+
+> K
+
++ LT Z tail  
+
+> K
+
++ L
+
+Z t
+
+> 0
+
+∥v(r) − vK (r)∥ dr. 
+
+Applying Grönwall’s inequality to this remainder bound and adding the noise tail Ztail  
+
+> K
+
+using u − uK = ( v − vK ) + (Z − ZK ) gives 
+
+∥u − uK ∥∞,[0 ,T ]; H ≤ eLT (U0,K + T F tail  
+
+> K
+
+) + (1 + LT e LT )Ztail  
+
+> K
+
+=: Esp (K). (44) Related spectral Galerkin estimates appear in [17, 22]. Here the spatial tail follows directly from the preceding inequality. For r ≥ 0 and w ∈ D(( I − A)r/ 2), Parseval’s identity gives 
+
+∥(I − PK )w∥2 = X
+
+> k>K
+
+|⟨ w, ϕ k⟩| 2 ≤ (1 + inf  
+
+> k>K
+
+λk)−r ∥(I − A)r/ 2w∥2.
+
+Applying this inequality to the three tails in Equation (44) requires the corresponding uniform-in-time regularity norms. A root-mean-square supremum estimate additionally requires their second moments. In contrast, the exact identity 
+
+E∥(I − PK )Z(t)∥2 = σ2 X
+
+> k>K
+
+qkbk(t)2
+
+is only a fixed-time bound and cannot be substituted for the expected temporal supremum. The spatial tail estimate now controls the first term in Equation (43). Combining it with the residual estimate for the retained modes gives the following bound for the full reconstruction. 14 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Corollary 4.5 (Conditional total error bound) . Assume the hypotheses of Theorem 3.1, the general residual moment and regularity hypotheses of Equation (31) , and the globally Lipschitz spatial setting of Equation (44) . Suppose Esp (K), e0,and εpath = ∥z − ez∥∞,[0 ,T ] have finite second moments. Then 
+
+ E∥u − bu∥2 
+
+> ∞,[0 ,T ]; H
+
+ 1/2 ≤ ∥E sp (K)∥L2(Ω) + (1 + Lz T e LaT )∥εpath ∥L2(Ω) 
+
++ eLaT 
+
+∥e0∥L2(Ω) + 2 T
+
+
+
+J1/2 + D 1/3 
+
+> R
+
+J1/3 
+
+. (45) 
+
+All spectral, network, step-size and noise dependence is retained through the displayed constants and error quantities. If the empirical-risk hypotheses of Section 4.3 hold, J1/2 may be bounded by Equation (37) .Proof. Use the isometry of IK in Equation (43), apply Equation (44), and then take L2(Ω) norms. Apply the pathwise estimate Equation (18) while keeping the sum of residuals together, and use Equation (31). The reconstructed noise contributes ∥εpath ∥L2(Ω) directly and Lz T e LaT ∥εpath ∥L2(Ω) through the remainder equation. For a prescribed OU subgrid of width δz , linear interpolation of exact nodal values satisfies ∥z − ez∥∞,[0 ,T ] ≤
+
+[z]Cα([0 ,T ]) δαz whenever the realized path is α-Hölder. The trapezoidal integrated feature satisfies 
+
+∥Jn − bJn∥2 ≤ H[Yn]Cα([0 ,H ]) δαz , [Yn]Cα([0 ,H ]) ≤ [z]Cα([0 ,T ]) + λK ∥z(tn)∥2H1−α.
+
+These follow by integrating the error of the piecewise-linear interpolant. The a posteriori residual accounts for the effect of feature approximation on the predicted coefficients. 
+
+Dependence on discretization and network parameters. To interpret the total error bound under refinement, we identify which constants depend on the retained modes, the quadrature mesh, and the trained network. The semigroup and basis bounds in Equation (24) are uniform in the spectrum. The nonlinear constant need not be: for a reaction term 
+
+u − u3, a bound ∥u∥L∞(D) ≤ M∞ gives La, L z ≤ 1 + 3 M 2
+
+> ∞
+
+. If only a coefficient radius is known, the estimate 
+
+∥IK x∥L∞(D) ≤ CK ∥x∥2, CK = sup 
+
+> ξ∈D
+> K
+
+X
+
+> k=1
+
+|ϕk(ξ)|2
+
+!1/2
+
+uses the Euclidean pointwise norm for vector-valued basis functions and the corresponding essential-supremum norm for systems, and introduces spectral dependence. Derivative nonlinearities can introduce additional powers of the largest retained wavenumber. Network weights and normalization affect LN , coefficient moments and DR. Noise enters through σ2 Tr( QK ), covariance tails and trajectory moments. Inner quadrature introduces λK δq in Equation (36). Therefore a joint limit K → ∞ , H → 0 requires control of all these quantities. 
+
+## 5 Numerical Experiments 
+
+5.1 Experimental Setup and Results Baselines, benchmarks and implementation details. We compare BRiSE against five baselines, including two physics-informed neural methods: PINN [31] and NeS-PINN [4]; three classical numerical solvers: Euler–Maruyama (EM) [20], Exponential Euler (Exp Euler) [16], and implicit–explicit Euler (IMEX Euler) [3]. We consider six SPDE benchmarks described in Section 5.2, which includes stochastic Burgers, stochastic Heat, stochastic Fisher–KPP, stochastic Allen–Cahn, stochastic Cahn–Hilliard, and stochastic Gray–Scott equations. These benchmarks cover linear and nonlinear dynamics, reaction-diffusion systems, and higher-order differential operators. BRiSE and the classical solvers use 20 time intervals across all benchmarks, except for Allen–Cahn, where 100 intervals are employed. All experiments are conducted on a workstation equipped with a single NVIDIA GeForce RTX 4090 GPU (24 GB). More details on the experimental setup are provided in Appendix B. 
+
+Evaluation metrics. We evaluate the accuracy of each method using the space-time relative L2 error, defined as 
+
+Rel . L 2 = ∥uθ − uref ∥L2([0 ,T ]×D)
+
+∥uref ∥L2([0 ,T ]×D)
+
+. (46) Here uθ and uref are the predicted and reference solutions for the same Wiener realization. For Gray–Scott, the squared pointwise magnitude in the product-space L2 norm sums the squared errors for both species in the numerator and their squared reference values in the denominator. Both norms are evaluated on a common grid {(τi, ξ j ) : 0 ≤ i ≤ Nt, 1 ≤
+
+j ≤ Nx}, where Nt counts the evaluation time intervals and Nx counts the spatial evaluation points. The times τi
+
+specify the evaluation grid, and tn denotes a coarse integration node. We report the mean and sample standard deviation over eight held-out Wiener paths. 15 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Table 1: Space-time relative L2 errors across 6 SPDE benchmarks. Results are reported as the mean ± std over 8 held-out Wiener paths; lower is better. The best mean error in each column is highlighted in green , and the second best is underlined. Improvement denotes the relative reduction in mean error of BRiSE over the second-best method. Values > 1, highlighted in red , indicate failure to converge. Method Burgers Heat Fisher–KPP Allen–Cahn Cahn–Hilliard Gray–Scott PINN 8.55e-02 ± 5.94e-03 7.81e-01 ± 5.36e-02 2.58e-02 ± 3.31e-03 1.56e-01 ± 5.88e-03 > 1 6.56e-01 ± 5.37e-03 NeS-PINN 1.36e-01 ± 1.25e-02 4.95e-01 ± 3.56e-02 2.69e-02 ± 1.34e-03 9.69e-02 ± 3.91e-03 2.53e-01 ± 7.04e-03 2.23e-02 ± 1.33e-04 EM > 1 4.72e-02 ± 4.80e-03 > 1 4.17e-03 ± 1.15e-04 > 1 > 1                               
+
+> Exp Euler 2.20e-01 ± 1.42e-01 3.75e-02 ± 3.25e-03 1.02e-02 ± 1.06e-03 4.01e-03 ± 1.37e-04 7.69e-02 ± 1.11e-04 6.06e-03 ± 8.87e-04 IMEX Euler 8.97e-02 ± 2.02e-02 4.95e-01 ± 3.57e-02 1.07e-02 ± 1.04e-03 4.16e-03 ± 1.11e-04 2.06e-01 ± 6.78e-03 1.06e-02 ± 4.69e-04
+> BRiSE 7.56e-02 ± 8.52e-03 4.11e-03 ± 6.70e-04 1.92e-03 ± 2.80e-04 2.05e-03 ± 3.10e-04 1.61e-02 ± 4.20e-05 3.86e-03 ± 9.50e-04 Improvement ↑11.58% ↑89.04% ↑81.18% ↑48.88% ↑79.06% ↑36.30% Burgers
+> BRiSE IMEX Euler
+> Prediction Error
+> Fisher-KPP
+> Prediction
+> BRiSE
+> Error
+> Exp Euler
+> Allen -Cahn
+> Prediction
+> BRiSE
+> Error
+> NeS-PINN
+
+Figure 2: Space-time predictions and error fields for the Burgers, Fisher–KPP, and Allen–Cahn benchmarks. For each benchmark, BRiSE is compared with the baseline indicated above the corresponding panels. The top row shows predicted solutions, and the bottom row shows their error fields. 
+
+Main results. Table 1 reports the space-time relative L2 errors across six SPDE benchmarks. BRiSE achieves the lowest mean error on all six problems, consistently outperforming both physics-informed neural baselines and classical numerical solvers. Compared with the strongest baseline on each benchmark, BRiSE reduces the relative error by 89.04% on Heat, 81.18% on Fisher–KPP, and 79.06% on Cahn–Hilliard. Substantial improvements are also observed on Allen–Cahn (48.88%) and Gray–Scott (36.30%), while BRiSE achieves a more modest gain of 11.58% on Burgers. Among the baselines, Exponential Euler is generally the most competitive, whereas Euler–Maruyama fails to converge on four of the six benchmarks. These results demonstrate that BRiSE delivers consistently accurate pathwise approximations across diverse stochastic dynamics without requiring reference solution data during training. Besides, Figure 2 visualizes the numerical solution between several numerical methods across different SPDE benchmarks. Moreover, Appendix C discusses the computational cost of BRiSE is comparable to that of classical solvers, as it requires only a single network evaluation per coarse interval, while achieving superior accuracy. Figure 3 reports the temporal evolution of the relative spatial L2 error across eight held-out Wiener realizations for each of the six benchmarks, complementing the aggregate space-time errors in Table 1. 
+
+5.2 SPDE Benchmarks 
+
+We consider the following six SPDE benchmarks. Boundary conditions, spectral discretizations, and noise configurations are detailed in Appendix B. 
+
+5.2.1 Example 1: Stochastic Burgers Equation. 
+
+We first consider the one-dimensional stochastic Burgers equation with nonlinear convection and additive noise: 
+
+du = (0 .01 uxx − uu x) d t + 0 .1 d W Qt ,u(0 , x ) = sin( πx ), x ∈ (0 , 1) , t ∈ [0 , 1] . (47) 16 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 0.0 0.5 1.0 
+
+> t
+> 0.00 0.04 0.08 0.12
+
+(a) Burgers   
+
+> 0510
+> t
+> 0.0 1.5 3.0 4.5 ×10 −3
+
+(b) Allen–Cahn   
+
+> 0.0 0.5 1.0
+> t
+> 0.0 0.5 1.0 1.5 ×10 −2
+
+(c) Heat    
+
+> 0.0 0.5 1.0
+> t
+> 0.0 1.5 3.0 4.5 ×10 −3
+
+(d) Fisher–KPP   
+
+> 050 100
+> t
+> 0.0 0.4 0.8 1.2 ×10 −2
+
+(e) Gray–Scott   
+
+> 0.0 0.5 1.0
+> t
+> 0.00 0.25 0.50 0.75
+
+(f) Cahn–Hilliard Pathwise relative  L2 error        
+
+> Path 1 Path 2 Path 3 Path 4 Path 5 Path 6 Path 7 Path 8
+
+Figure 3: Time evolution of the relative spatial L2 error of BRiSE across six SPDE benchmarks. Each curve represents one of eight held-out Wiener realizations, with errors evaluated against the corresponding numerical reference solutions at each time point. The stochastic Burgers equation is a simplified model for nonlinear fluid transport subject to random external forcing. The nonlinear convection term describes wave steepening, while the diffusion term accounts for viscous dissipation. It provides a representative test of the interplay between nonlinear transport, diffusion, and stochastic perturbations. Figure 4 compares the numerical reference solution and BRiSE prediction under the same Wiener realization, together with the pointwise absolute error. 0 0.5 1
+
+> x
+> 00.5 1
+> t
+
+Reference   
+
+> 00.5 1
+> x
+> 00.5 1
+> t
+
+Ours   
+
+> 00.5 1
+> x
+> 00.5 1
+> t
+
+Absolute error 
+
+> 00.5 1
+> u
+> 00.0505 0.101
+> |e|
+
+Figure 4: Space-time visualization of the stochastic Burgers equation, comparing the numerical reference solution, BRiSE prediction, and absolute error for the same Wiener realization. 17 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+5.2.2 Example 2: Stochastic Allen–Cahn Equation 
+
+We next consider the stochastic Allen–Cahn equation, characterized by a cubic reaction term and weak diffusion: 
+
+du =  10 −4uxx + u − u3 dt + 0 .01 d W Qt ,u(0 , x ) = sin( πx ), x ∈ (0 , 1) , t ∈ [0 , 10] . (48) The stochastic Allen–Cahn equation arises in the modeling of phase transitions and interface evolution in materials science. The cubic reaction term is associated with a double-well potential, while the diffusion term controls interfacial smoothing. Stochastic forcing represents random fluctuations that may influence phase evolution and interface dynamics. Figure 5 compares the numerical reference solution and BRiSE prediction under the same Wiener realization, together with the pointwise absolute error. 0 0.5 1    
+
+> x
+> 0510
+> t
+> Reference
+> 00.5 1
+> x
+> 0510
+> t
+> Ours
+> 00.5 1
+> x
+> 0510
+> t
+> Absolute error
+> 00.555 1.11
+> u
+> 00.00891 0.0178
+> |e|
+
+Figure 5: Space-time visualization of the stochastic Allen–Cahn equation, comparing the numerical reference solution, BRiSE prediction, and absolute error for the same Wiener realization. 
+
+5.2.3 Example 3: Stochastic Heat Equation 
+
+We also consider a semilinear stochastic heat equation with nonlinear reaction and additive noise: 
+
+du = ( uxx − u − sin u) d t + d W Qt ,u(0 , x ) = sin(2 πx ), x ∈ (0 , 1) , t ∈ [0 , 1] . (49) The stochastic heat equation describes diffusion processes subject to random forcing. In this semilinear variant, the Laplacian governs spatial diffusion, while the nonlinear reaction term introduces state-dependent dissipation. The stochastic perturbation models random environmental fluctuations or external sources. Figure 6 compares the numerical reference solution and BRiSE prediction under the same Wiener realization, together with the pointwise absolute error. 0 0.5 1    
+
+> x
+> 00.5 1
+> t
+> Reference
+> 00.5 1
+> x
+> 00.5 1
+> t
+> Ours
+> 00.5 1
+> x
+> 00.5 1
+> t
+> Absolute error
+> -1 01
+> u
+> 00.0017 0.00341
+> |e|
+
+Figure 6: Space-time visualization of the stochastic Heat equation, comparing the numerical reference solution, BRiSE prediction, and absolute error for the same Wiener realization. 18 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+5.2.4 Example 4: Stochastic Fisher–KPP Equation 
+
+To examine reaction–diffusion dynamics with nonlinear growth, we consider the stochastic Fisher–KPP equation: 
+
+du = (0 .01 uxx + 6 u(1 − u)) d t + 0 .1 d W Qt ,u(0 , x ) = 0 .5 + 0 .3 cos(2 πx ), x ∈ (0 , 1) , t ∈ [0 , 1] . (50) The stochastic Fisher–KPP equation is widely used to describe population growth and spatial spreading in random environments. The logistic reaction term models population growth with limited resources, while diffusion accounts for spatial dispersal. Random forcing captures environmental variability affecting population dynamics and propagating fronts. Figure 7 compares the numerical reference solution and BRiSE prediction under the same Wiener realization, together with the pointwise absolute error. 0 0.5 1    
+
+> x
+> 00.5 1
+> t
+> Reference
+> 00.5 1
+> x
+> 00.5 1
+> t
+> Ours
+> 00.5 1
+> x
+> 00.5 1
+> t
+> Absolute error
+> 0.2 0.63 1.06
+> u
+> 00.00262 0.00524
+> |e|
+
+Figure 7: Space-time visualization of the stochastic Fisher–KPP equation, comparing the numerical reference solution, BRiSE prediction, and absolute error for the same Wiener realization. 
+
+5.2.5 Example 5: Stochastic Gray–Scott Equation 
+
+To investigate coupled nonlinear dynamics in two spatial dimensions, we consider the stochastic Gray–Scott system: 
+
+dU =  0.0016∆ U − U V 2 + 0 .029(1 − U ) dt, 
+
+dV =  0.0008∆ V + U V 2 − 0.086 V  dt + 0 .005 d W QV 
+
+> t
+
+.U (0 , x, y ) = 1 − 0.5g(x, y ), V (0 , x, y ) = 0 .25 g(x, y ),
+
+(x, y ) ∈ [0 , 1] 2, t ∈ [0 , 100] ,
+
+(51) where 
+
+g(x, y ) = exp 
+
+
+
+− dT(x, 0.5) 2 + dT(y, 0.5) 2
+
+2(0 .1) 2
+
+
+
+, dT(a, b ) = min {| a − b|, 1 − | a − b|} . (52) Here dT(a, b ) is the shortest distance between a and b on the unit interval with its endpoints identified, so g uses the periodic distance in each spatial coordinate. The stochastic Gray–Scott system models autocatalytic reactions on the product space H = L2(D; R2), with state u = ( U, V ). Its linear part is A = diag(0 .0016∆ , 0.0008∆) , and its displayed noise can be written with σ = 0 .005 and covariance diag(0 , Q V ) on the product space, where QV is the covariance in the V equation. Thus the absence of direct noise in U is represented by a zero covariance block. The common-eigenbasis condition in Section 2 still requires compatible Laplacian and covariance eigenfunctions. The system describes chemical reactions coupled with spatial diffusion. The variables U and V represent the concentrations of two interacting chemical species, whose nonlinear reaction kinetics can generate complex spatial patterns. The stochastic forcing accounts for random fluctuations in the reaction–diffusion dynamics. Figure 8 compares the numerical reference solution and BRiSE prediction under the same Wiener realization, together with the pointwise absolute error. 
+
+5.2.6 Example 6: Stochastic Cahn–Hilliard Equation 
+
+Finally, we consider the stochastic Cahn–Hilliard equation, which involves a fourth-order spatial differential operator: 
+
+du =  −uxxxx + ∂xx (u3 − u) dt + d W Qt ,u(0 , x ) = √2 cos( πx ), x ∈ (0 , 1) , t ∈ [0 , 1] . (53) 19 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 0 0.5 1          
+
+> x
+> 00.5 1
+> y
+> Reference
+> 00.5 1
+> x
+> 00.5 1
+> y
+> Ours
+> 00.5 1
+> x
+> 00.5 1
+> y
+> Absolute error
+> 0.983 0.987 0.991
+> U
+> 00.00168 0.00335
+> |e|
+> 00.5 1
+> x
+> 00.5 1
+> y
+> Reference
+> 00.5 1
+> x
+> 00.5 1
+> y
+> Ours
+> 00.5 1
+> x
+> 00.5 1
+> y
+> Absolute error
+> -0.0315 -0.00457 0.0223
+> V
+> 00.0034 0.0068
+> |e|
+
+Figure 8: Spatial snapshots of the 2D stochastic Gray–Scott system at t = 100 , comparing the numerical reference solution, BRiSE prediction, and pointwise absolute error for both U (top row) and V (bottom row) under the same Wiener realization. The stochastic Cahn–Hilliard equation arises in the description of phase separation and coarsening phenomena in binary mixtures. The fourth-order diffusion operator and nonlinear chemical potential govern the evolution of interfaces between different phases. Stochastic forcing represents random fluctuations affecting the phase-separation process. Figure 9 compares the numerical reference solution and BRiSE prediction under the same Wiener realization, together with the pointwise absolute error. 0 0.5 1    
+
+> x
+> 00.5 1
+> t
+> Reference
+> 00.5 1
+> x
+> 00.5 1
+> t
+> Ours
+> 00.5 1
+> x
+> 00.5 1
+> t
+> Absolute error
+> -1.41 01.41
+> u
+> 00.00736 0.0147
+> |e|
+
+Figure 9: Space-time visualization of the stochastic Cahn–Hilliard equation, comparing the numerical reference solution, BRiSE prediction, and absolute error for the same Wiener realization. 
+
+## 6 Additional Experiments 
+
+In this section, we conduct hyperparameter analysis and ablation studies on the stochastic Fisher-KPP equation to investigate the sensitivity of BRiSE to its model configurations and assess the contributions of its key components. 20 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 10 20 40 80            
+
+> Number of intervals, N
+> 012345
+> (a) Time steps
+> 64 128 256 512
+> Hidden width, d
+> 012345
+> (b) Network width
+> Full = 2 = 0 = 1 = 3 w/o OU w/o SC
+> Model variant
+> 0510 15
+> (c) Ablation
+> Space –time relative  L2 error (×10 −3 )
+> Mean ± std (8 paths) Default setting
+> MMMM
+
+Figure 10: Hyperparameter sensitivity and ablation studies on the stochastic Fisher-KPP equation. (a) Effect of the number of time intervals N . (b) Effect of network width d. (c) Ablation of correction order M , OU bridge integral features (OU), and stochastic convolution factorization (SC). All results are reported as mean ± std of the space-time relative L2 error over eight held-out Wiener paths. Blue markers indicate the default configuration ( N = 20 , d = 128 ,
+
+M = 2 ). Specifically, we examine the effects of temporal resolution and network width, followed by ablations on correction order, OU bridge integral features, and stochastic convolution factorization. All variants are evaluated on the same eight held-out Wiener paths using a common space-time evaluation grid. We further assess robustness of our method to noise intensity and spatial regularity on the stochastic Burgers equation. 
+
+6.1 Hyperparameter Analysis 6.1.1 Time interval Sensitivity 
+
+We investigate the effect of temporal resolution by varying the number of time intervals N ∈ { 10 , 20 , 40 , 80 }. Figure 10 (a) shows that as N increases, the space-time relative L2 error consistently decreases from 4.28 × 10 −3 to 4.94 × 10 −4,corresponding to an 88.5% reduction. These results demonstrate that finer temporal discretization substantially improves the accuracy of BRiSE in approximating stochastic dynamics. 
+
+6.1.2 Network Capacity Sensitivity 
+
+We investigate the effect of network capacity by varying the hidden width d ∈ { 64 , 128 , 256 , 512 }. Figure 10 (b) shows that the space-time relative L2 errors remain within a narrow range of 1.85 × 10 −3 to 2.09 × 10 −3, with no consistent improvement as the network width increases. Notably, increasing d from 128 to 512 yields only a marginal reduction in error, from 1.86 × 10 −3 to 1.85 × 10 −3. These results suggest that BRiSE achieves competitive accuracy with relatively compact networks and exhibits limited sensitivity to network width under the considered settings. 
+
+6.2 Ablation Study 
+
+We conduct ablation studies on the stochastic Fisher-KPP equation to evaluate the contributions of the key components of BRiSE, and the results are shown in Figure 10 (c). With M = 0 , the decoder retains the semigroup propagation and the frozen drift term DsGn, and the reconstruction adds the stochastic convolution. This increases the space-time relative L2 error from 1.86 × 10 −3 to 9.65 × 10 −3. Increasing the correction order to M = 2 yields the lowest error, while M = 3 provides no further improvement. Removing the integrated innovation feature bJn while retaining the endpoint innovation ηn increases the error to 4.25 × 10 −3, highlighting the importance of capturing intra-interval stochastic information beyond endpoint innovations. Removing the explicit decomposition of the solution into the remainder and stochastic convolution leads to a substantial error increase to 1.35 × 10 −2, approximately 7.26 times that of the full model. These results demonstrate the effectiveness of the proposed stochastic feature representation and factorized solution structure. 21 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+6.3 Robustness to Noise Intensity and Spatial Regularity 
+
+To assess the robustness of BRiSE under varying stochastic forcing conditions, we investigate its sensitivity to noise intensity and spatial regularity using the stochastic Burgers equation as below, 
+
+du = (0 .01 uxx − uu x) d t + σ dW eQαQ ,32  
+
+> t
+
+,u(0 , x ) = sin( πx ), x ∈ [0 , 1] , (54) with homogeneous Dirichlet boundary conditions and T = 1 . The truncated Q-Wiener process is defsined as 
+
+W eQαQ ,32  
+
+> t
+
+(x) = 
+
+> 32
+
+X
+
+> j=1
+
+qeq(αQ) 
+
+> j
+
+βj (t)ej (x), (55) where ej (x) = √2 sin( jπx ) and the covariance eigenvalues are normalized as 
+
+eq(αQ) 
+
+> j
+
+= S(1) 
+
+S(αQ) (1 + j2)−αQ , S(α) = 
+
+> 32
+
+X
+
+> k=1
+
+(1 + k2)−α. (56) Here, σ controls the noise intensity, while αQ governs its spatial regularity through the decay of the covariance eigenvalues, with larger αQ corresponding to smoother spatial noise. The covariance eQαQ has eigenvalues eq(αQ) 
+
+> j
+
+on the 32 retained sine modes and zero on all other modes. The normalization ensures that Tr( eQαQ ) remains constant across different values of αQ, allowing us to isolate the effect of spatial regularity from changes in total noise variance. We investigate these two factors separately by varying σ at fixed αQ = 1 and varying αQ at fixed σ = 0 .1.
+
+Experimental setup. We conduct two controlled experiments: (i) varying the noise intensity σ ∈ { 0.05 , 0.1, 0.2, 0.3}
+
+with fixed αQ = 1 , and (ii) varying the spatial regularity αQ ∈ { 0, 1, 2} with fixed σ = 0 .1. All configurations employ 32 sine modes, 256 spatial quadrature points, and N = 20 time intervals. BRiSE uses two hidden layers of width 128 with tanh activations and correction order M = 2 . We compare BRiSE against 20-step Exponential Euler on eight held-out Wiener paths. Results are reported as the mean and sample standard deviation of the space–time relative L2
+
+error. Table 2: Robustness to noise intensity and spatial regularity on the stochastic Burgers equation. Results are reported as mean ± std of the space–time relative L2 error over eight held-out Wiener paths; lower is better. Better results are highlighted in green , while failures (errors exceeding 1) are highlighted in red . Noise setting BRiSE Exp Euler 
+
+Noise intensity ( αQ = 1 )
+
+σ = 0 .05 3.94e-02 ± 2.37e-03 1.26e-01 ± 2.42e-02 
+
+σ = 0 .10 7.54e-02 ± 8.50e-03 2.20e-01 ± 1.42e-01 
+
+σ = 0 .20 > 1 > 1
+
+σ = 0 .30 > 1 > 1
+
+Noise regularity ( σ = 0 .10 )
+
+αQ = 0 7.17e-02 ± 3.61e-03 > 1
+
+αQ = 1 7.54e-02 ± 8.50e-03 2.20e-01 ± 1.42e-01 
+
+αQ = 2 4.65e-02 ± 5.42e-03 9.13e-02 ± 1.97e-02 
+
+6.3.1 Noise Intensity 
+
+We first investigate the effect of noise intensity by varying σ ∈ { 0.05 , 0.1, 0.2, 0.3} while fixing αQ = 1 . Table 2 shows that as σ increases from 0.05 to 0.1, the space–time relative L2 error of BRiSE increases from 3.94 × 10 −2 to 
+
+7.54 × 10 −2, reflecting the growing difficulty of resolving stronger stochastic fluctuations and their interactions with nonlinear dynamics. Nevertheless, BRiSE reduces the error by approximately 69% and 66% compared with Exponential Euler at these two noise levels, respectively. Under stronger stochastic forcing ( σ ≥ 0.2), BRiSE fails to complete training, while Exponential Euler exhibits errors exceeding one. These results demonstrate the accuracy advantage of BRiSE under moderate noise intensities, while revealing the limitations of its training stability as stochastic forcing becomes stronger. 22 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+6.3.2 Noise Regularity 
+
+We further investigate the effect of spatial noise regularity by varying αQ ∈ { 0, 1, 2} while keeping σ = 0 .1 and the covariance trace fixed. Unlike noise intensity, spatial regularity controls how stochastic energy is distributed across spatial frequencies. Smaller values of αQ lead to slower spectral decay and stronger high-frequency fluctuations, making the stochastic forcing spatially rougher. As shown in Table 2, at αQ = 0 , Exponential Euler produces errors exceeding one, whereas BRiSE maintains a space–time relative L2 error of 7.17 × 10 −2. As the noise becomes smoother at 
+
+αQ = 2 , BRiSE achieves a lower error of 4.65 × 10 −2, compared with 9.13 × 10 −2 for Exponential Euler. Notably, BRiSE exhibits comparable accuracy at αQ = 0 and αQ = 1 , despite their substantially different spectral distributions. These findings suggest that BRiSE can accommodate changes in spatial noise regularity while maintaining accurate pathwise approximations, even under rougher stochastic forcing. 
+
+## 7 Discussions and Conclusions 
+
+What does BRiSE achieve? In this work, we introduce BRiSE, a structure-aware neural time integrator for semilinear SPDEs with additive noise. Across six SPDE benchmarks, BRiSE consistently achieved the lowest mean space-time relative L2 errors, reducing errors by 11.6%–89.0% compared with the strongest competing methods. Notably, BRiSE requires no reference solution trajectories for training and generalizes to unseen stochastic realizations without path-specific optimization. With only one neural network evaluation per time interval, BRiSE provides an accurate and reusable framework for pathwise stochastic simulation. 
+
+Why does BRiSE work? The success of BRiSE suggests a broader insight: accurate stochastic simulation may benefit more from learning the right dynamics than from learning the entire solution. By explicitly separating the stochastic convolution, BRiSE shifts the learning burden toward nonlinear corrections that depend on individual noise realizations. Yet this separation alone is insufficient, as the nonlinear evolution remains sensitive to stochastic fluctuations within each time interval. OU bridge-informed features address this challenge by preserving information beyond endpoint innovations, while the semigroup-factorized decoder translates the learned corrections into continuous-time trajectories. Our ablation studies reinforce this perspective, showing substantial accuracy degradation when either stochastic convolution factorization or bridge information is removed. These findings highlight the importance of combining analytical structure with selective neural approximation, rather than treating stochastic dynamics as an entirely black-box learning problem. 
+
+Where can BRiSE go next? Looking ahead, the principles underlying BRiSE offer opportunities for extending structure-aware neural solvers to broader classes of stochastic systems. The current framework focuses on semilinear SPDEs with additive noise and tractable spectral representations, where stochastic convolutions can be handled explicitly. Extending this approach to multiplicative noise, more general differential operators, and complex spatial geometries presents promising directions for future research. More broadly, BRiSE illustrates a perspective for scientific machine learning in which known mathematical structures guide neural approximation, shifting the emphasis from learning entire stochastic solutions to learning the dynamics that genuinely require approximation. 
+
+## Data Availability 
+
+The datasets generated during and/or analysed during the current study are available from the corresponding author on request. 
+
+## Conflict of interest 
+
+The authors declared that they have no conflict of interest. 
+
+## Acknowledgments 
+
+This work was supported by the National Natural Science Foundation of China (12671434, 12571391, 12271366). 
+
+## References 
+
+[1] Assyr Abdulle and Giacomo Rosilho de Souza. Explicit stabilized multirate method for stiff stochastic differential equations. SIAM Journal on Scientific Computing , 44(4):A1859–A1883, 2022. 23 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+[2] Assyr Abdulle and Grigorios A Pavliotis. Numerical methods for stochastic partial differential equations with multiple scales. Journal of Computational Physics , 231(6):2482–2497, 2012. [3] Uri M Ascher, Steven J Ruuth, and Brian TR Wetton. Implicit-explicit methods for time-dependent partial differential equations. SIAM Journal on Numerical Analysis , 32(3):797–823, 1995. [4] Ricardo Baptista, Edoardo Calvello, Matthieu Darcy, Houman Owhadi, Andrew M. Stuart, and Xianjin Yang. Solving roughly forced nonlinear pdes via misspecified kernel methods and neural networks. Mathematics of Computation , 2026. [5] Arthur Bizzi and Olga Fink. Neural kolmogorov equations: Parallelizable learning of stochastic dynamics under general noise. arXiv preprint arXiv:2607.19173 , 2026. [6] Arthur Bizzi, Leonardo Moreira, Márcio Marques, Leonardo Mendonça, Christian de Oliveira, Vitor Balestro, Lucas dos Santos Fernandez, Daniel Yukimura, Pavel Petrov, João Pereira, et al. Neuro-spectral architectures for causal physics-informed networks. Advances in Neural Information Processing Systems , 38:54419–54449, 2026. [7] Charles-Edouard Bréhier, Martin Hairer, and Andrew M Stuart. Weak error estimates for trajectories of spdes under spectral galerkin discretization. Journal of Computational Mathematics , pages 159–182, 2018. [8] Sandra Cerrai. Stochastic reaction-diffusion systems with multiplicative noise and non-lipschitz reaction term. 
+
+Probability Theory and Related Fields , 125(2):271–304, 2003. [9] Ricky TQ Chen, Yulia Rubanova, Jesse Bettencourt, and David K Duvenaud. Neural ordinary differential equations. Advances in Neural Information Processing Systems , 31, 2018. [10] Giuseppe Da Prato and Jerzy Zabczyk. Stochastic equations in infinite dimensions . Cambridge university press, 2014. [11] Ana Djurdjevac, Máté Gerencsér, and Helena Kremp. Higher order approximation of nonlinear spdes with additive space-time white noise. The Annals of Probability , 54(6):2788–2826, 2026. [12] Franco Flandoli. Random perturbation of PDEs and fluid dynamic models: école d’été de probabilités de saint-flour XL–2010 , volume 2015. Springer Science & Business Media, 2011. [13] Martin Hairer. A theory of regularity structures. Inventiones Mathematicae , 198(2):269–504, 2014. [14] Marlis Hochbruck and Alexander Ostermann. Exponential integrators. Acta Numerica , 19:209–286, 2010. [15] Arnulf Jentzen and Peter E Kloeden. The numerical approximation of stochastic partial differential equations. 
+
+Milan Journal of Mathematics , 77(1):205–244, 2009. [16] Arnulf Jentzen and Peter E Kloeden. Overcoming the order barrier in the numerical approximation of stochastic partial differential equations with additive space–time noise. Proceedings of the Royal Society A: Mathematical, Physical and Engineering Sciences , 465(2102):649–667, 2009. [17] Arnulf Jentzen, Peter E. Kloeden, and Georg Winkel. Efficient simulation of nonlinear parabolic SPDEs with additive noise. The Annals of Applied Probability , 21(3):908–950, 2011. [18] Diederik P Kingma and Jimmy Ba. Adam: A method for stochastic optimization. In 3rd International Conference on Learning Representations , 2015. [19] Katharina Klioba and Mark Veraar. Pathwise uniform convergence of time discretization schemes for spdes. IMA Journal of Numerical Analysis , 45(4):2060–2131, 2025. [20] Peter E Kloeden and RA Pearson. The numerical solution of stochastic differential equations. The ANZIAM Journal , 20(1):8–12, 1977. [21] Mihály Kovács, Stig Larsson, and Fredrik Lindgren. On the backward euler approximation of the stochastic allen-cahn equation. Journal of Applied Probability , 52(2):323–338, 2015. [22] Raphael Kruse. Optimal error estimates of galerkin finite element methods for stochastic partial differential equations with multiplicative noise. IMA Journal of Numerical Analysis , 34(1):217–251, 2014. [23] Raphael Kruse and Stig Larsson. Optimal regularity for semilinear stochastic partial differential equations with multiplicative noise. Electronic Journal of Probability , 17(65):1–19, 2012. [24] Zongyi Li, Nikola Borislavov Kovachki, Kamyar Azizzadenesheli, Burigede liu, Kaushik Bhattacharya, An-drew Stuart, and Anima Anandkumar. Fourier neural operator for parametric partial differential equations. In 
+
+International Conference on Learning Representations , 2021. [25] Zongyi Li, Hongkai Zheng, Nikola Kovachki, David Jin, Haoxuan Chen, Burigede Liu, Kamyar Azizzadenesheli, and Anima Anandkumar. Physics-informed neural operator for learning partial differential equations. ACM/IMS Journal of Data Science , 1(3):1–27, 2024. 24 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+[26] Lu Lu, Pengzhan Jin, Guofei Pang, Zhongqiang Zhang, and George Em Karniadakis. Learning nonlinear operators via deeponet based on the universal approximation theorem of operators. Nature Machine Intelligence , 3(3): 218–229, 2021. [27] Márcio Marques, Leonardo Mendonça, Leonardo M Moreira, Christian Júnior de Oliveira, Vitor Balestro, Tiago Novello, Daniel Yukimura, Pavel Petrov, and Lucas Nissenbaum. Next: Physics-informed neuro-spectral exponential time differencing architectures. arXiv preprint arXiv:2609.31539 , 2026. [28] Siddhartha Mishra and Roberto Molinaro. Estimates on the generalization error of physics-informed neural networks for approximating PDEs. IMA Journal of Numerical Analysis , 43(1):1–43, 2023. [29] Ísak Pétursson and María Óskarsdóttir. Chaos into order: Neural framework for expected value estimation of stochastic partial differential equations. arXiv preprint arXiv:2502.03670 , 2025. [30] Jacques Printems. On the discretization in time of parabolic stochastic partial differential equations. ESAIM: Mathematical Modelling and Numerical Analysis , 35(6):1055–1078, 2001. [31] Maziar Raissi, Paris Perdikaris, and George E Karniadakis. Physics-informed neural networks: A deep learning framework for solving forward and inverse problems involving nonlinear partial differential equations. Journal of Computational physics , 378:686–707, 2019. [32] Cristopher Salvi, Maud Lemercier, and Andris Gerasimovics. Neural stochastic pdes: Resolution-invariant learning of continuous spatiotemporal dynamics. Advances in Neural Information Processing Systems , 35:1333–1344, 2022. [33] Dai Shi, Lequan Lin, Andi Han, Luke Thompson, José Miguel Hernández-Lobato, Zhiyong Wang, and Junbin Gao. Expanding the chaos: Neural operator for stochastic (Partial) differential equations. In Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research ,pages 111889–111926. PMLR, 06–11 Jul 2026. [34] Dongkun Zhang, Ling Guo, and George Em Karniadakis. Learning in modal space: Solving time-dependent stochastic pdes using physics-informed neural networks. SIAM Journal on Scientific Computing , 42(2):A639– A665, 2020. 25 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+# Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs – Appendix Contents 
+
+A Additional Mathematical Details 26 
+
+A.1 OU Path Construction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26 A.2 Semigroup-Integrated Temporal Basis. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 A.3 Numerical Residual Evaluation and Rollout Training . . . . . . . . . . . . . . . . . . . . . . . . . . 27 
+
+B Experimental and Reproducibility Details 28 
+
+B.1 Spectral Discretization . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 28 B.2 Network Architecture . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29 B.3 Training Configuration . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29 B.4 Data Generator . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29 
+
+C Computational Cost 30 
+
+C.1 Offline Training Cost of BRiSE . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30 C.2 Computational Cost at Test Time . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30 
+
+## A Additional Mathematical Details 
+
+In this section, we provide supplementary mathematical details of BRiSE, including the construction of OU path features, the analytical derivation of semigroup-integrated temporal basis functions, the structural consistency of the neural decoder, and the numerical evaluation of pathwise mild-equation residuals. 
+
+A.1 OU Path Construction 
+
+We start from the modal OU dynamics in Equation (9), 
+
+dzk(t) = −λkzk(t) d t + σ√qk dβ k(t), zk(0) = 0 , (57) where {βk}Kk=1 are independent standard Brownian motions. Applying the integrating factor eλk t to Equation (57) over 
+
+[t, t + h] gives the exact transition 
+
+zk(t + h) = e−λk hzk(t) + σ√qk bk(h)ξk, (58) where ξk ∼ N (0 , 1) . By the Itô isometry, bk(h)2 = R h 
+
+> 0
+
+e−2λk r dr, so 
+
+bk(h) = 
+
+s
+
+1 − e−2λk h
+
+2λk
+
+, λk > 0,
+
+√h, λk = 0 .
+
+(59) The Gaussian innovations are sampled independently across spectral modes and disjoint time increments. This transition enables exact sampling of the truncated OU process at discrete time points. For each coarse interval [tn, t n + H], subtracting the propagated initial state as in Equation (10) leaves the stochastic integral 
+
+Yn,k (s) = σ√qk
+
+Z tn+stn
+
+e−λk (tn+s−r) dβ k(r). (60) 26 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+To construct the integrated innovation feature, we sample the OU trajectory on a subgrid 0 = ζ0 < · · · < ζ L = H and apply the trapezoidal rule to the integral defining Jn,k in Equation (11), giving 
+
+bJn,k =
+
+> L−1
+
+X
+
+> ℓ=0
+
+ζℓ+1 − ζℓ
+
+2 (Yn,k (ζℓ) + Yn,k (ζℓ+1 )) . (61) While the OU transitions are exact at the sampled time points, the integrated innovation remains a numerical approx-imation. Importantly, the path features and the mild-equation residual are evaluated using the same OU realization, ensuring consistent stochastic forcing throughout training. 
+
+A.2 Semigroup-Integrated Temporal Basis. 
+
+Substituting pj (r/H ) = ( r/H )j into Equation (16) and integrating by parts for j = 1 , 2 gives, for λk > 0,
+
+Ψ1,k (s; H) = λks − 1 + e−λk s
+
+Hλ 2
+
+> k
+
+,
+
+Ψ2,k (s; H) = λ2
+
+> k
+
+s2 − 2λks + 2(1 − e−λk s)
+
+H2λ3
+
+> k
+
+.
+
+(62) When λk = 0 , the kernel is one, so integrating the two monomials directly gives 
+
+Ψ1,k (s; H) = s2
+
+2H , Ψ2,k (s; H) = s3
+
+3H2 . (63) To improve numerical stability for small λks, the basis functions can equivalently be expressed using the exponential integrator φ-functions 
+
+Ψj,k (s; H) = j! sj+1 
+
+Hj φj+1 (−λks), (64) where 
+
+φm(x) = 
+
+> ∞
+
+X
+
+> ℓ=0
+
+xℓ
+
+(ℓ + m)! . (65) These analytical basis functions depend only on the linear operator, the interval length, and the evaluation time, allowing precomputation on fixed temporal grids. 
+
+Structural consistency. Evaluating the decoder in Equation (15) and its derivative at s = 0 gives two consistency properties. Since E0 = I, D0 = 0 , and Ψj (0; H) = 0 , the reconstructed trajectory satisfies the initial-state consistency condition baθ,n (0) = xn. Moreover, the temporal basis functions satisfy ∂sΨj (0; H) = 0 for j ≥ 1, ensuring initial-drift consistency: 
+
+dds baθ,n (s)
+
+> s=0
+
+= −Λxn + Gn. (66) These properties hold independently of the learned coefficients, ensuring that neural corrections preserve the prescribed initial state and the known initial drift. 
+
+A.3 Numerical Residual Evaluation and Rollout Training 
+
+The residual uses exponential product integration with a piecewise-linear interpolant of the nonlinear forcing. For a collocation time sm, let 0 = rm, 0 < · · · < r m,Q m = sm be the partition used for the mild integral, and set 
+
+gθ,n (r) = G(baθ,n (r), z (tn + r)) . Let ℓm,i be the piecewise-linear basis function that is one at rm,i and zero at the other nodes. Substituting P 
+
+> i
+
+ℓm,i (r)gθ,n (rm,i ) for the forcing in Equation (17) and integrating each basis function against the semigroup gives 
+
+bRθ,n (sm) = baθ,n (sm) − Esm xn −
+
+> Qm
+
+X
+
+> i=0
+
+Wm,i gθ,n (rm,i ),Wm,i =
+
+Z sm
+
+> 0
+
+Esm−r ℓm,i (r) d r. 
+
+(67) The diagonal matrices Wm,i account for the exponential kernel in each mode, including the zero mode if present. All collocation and quadrature states are reconstructed from the same interval-wise coefficient prediction. The OU values 27 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+are taken from the realization used to construct the path features. With approximate path information, gθ,n uses the same ez as the decoder and its inputs. Training initializes the projected remainder state from the prescribed initial condition and recursively propagates the predicted interval endpoints. Gradients are backpropagated through the unrolled trajectory and nonlinear evaluations while holding each sampled noise realization fixed. Fresh noise paths are generated across optimization iterations, and model selection is based on held-out full-horizon physics residuals rather than reference solution errors. 
+
+## B Experimental and Reproducibility Details 
+
+In this section, we provide additional implementation details of BRiSE, including the spectral discretization, neural network architecture, and training configurations used across the six SPDE benchmarks to facilitate reproducibility. 
+
+B.1 Spectral Discretization 
+
+BRiSE employs an orthonormal spectral Galerkin discretization, where the solution states are represented by real-valued spectral coefficients. The Galerkin linear operator in coefficient coordinates is AK = I−1 
+
+> K
+
+PK AI K = −Λ, allowing its semigroup Es = e−Λs to be evaluated analytically. Nonlinear terms are computed by reconstructing the physical fields on spatial quadrature grids and projecting the resulting nonlinearities onto the retained spectral modes. The spectral bases are chosen according to the boundary conditions of each SPDE, including Fourier sine, cosine, and periodic Fourier bases. For two-dimensional Gray-Scott, complex Fourier transforms are used internally, while the neural network operates on real-valued spectral coordinates. The spatial discretization and truncated noise configurations are summarized in Table 3. Then we will introduce different spectral basis we used in the experiments. 
+
+Fourier sine basis. For Burgers, Allen–Cahn, and Heat, we employ the orthonormal Fourier sine basis on D = (0 , 1) ,
+
+ϕk(x) = √2 sin( kπx ), k = 1 , . . . , 32 . (68) This basis satisfies the homogeneous Dirichlet boundary conditions. For the diffusion operator A = ν∂ xx , the corresponding eigenvalues are λk = ν(kπ )2, enabling diagonal semigroup propagation. The nonlinear terms are evaluated on spatial quadrature grids and projected onto the 32 retained modes. 
+
+Fourier cosine basis. For Cahn–Hilliard, we employ the orthonormal Fourier cosine basis on D = (0 , 1) ,
+
+ϕk(x) = √2 cos( kπx ), k = 1 , . . . , 32 . (69) This basis satisfies the homogeneous boundary conditions ux = uxxx = 0 . The constant mode is excluded, restricting the spectral representation to zero-mean states. The fourth-order linear operator is diagonal in this basis, with eigenvalues 
+
+λk = ( kπ )4. Nonlinear terms are evaluated using midpoint quadrature and projected onto the retained cosine modes. 
+
+One-dimensional periodic Fourier basis. For Fisher–KPP, we employ the one-dimensional periodic Fourier basis on D = (0 , 1) ,
+
+ϕ0(x) = 1 , ϕck(x) = √2 cos(2 πkx ), ϕsk(x) = √2 sin(2 πkx ), (70) with k = 1 , . . . , 16 . The resulting representation contains one constant mode and 16 sine-cosine pairs, yielding 33 real spectral coefficients. The constant mode is retained with zero linear decay rate, for which the semigroup-integrated basis functions are evaluated using Equation (63). 
+
+Two-dimensional periodic Fourier basis. For the Gray–Scott system, we adopt a two-dimensional periodic Fourier representation on D = (0 , 1) 2, retaining wavevectors k = ( kx, k y ) satisfying 
+
+|kx| ≤ 15 , |ky | ≤ 15 .
+
+The Fourier coefficients satisfy conjugate symmetry for real-valued fields and are packed into an equivalent real-valued representation. Each species contains 31 2 = 961 real spectral degrees of freedom, resulting in a combined state dimension of 1,922. Spatial reconstruction and nonlinear projection are performed using fast Fourier transforms (FFTs) on a 64 × 64 grid. 28 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Table 3: Spectral discretization and noise configurations of BRiSE across six SPDE benchmarks. Here, K denotes the number of real-valued spectral coefficients, qk denotes the noise covariance eigenvalues, and σ is the noise intensity.                                                 
+
+> SPDE Spectral basis KSpatial grid Noise spectrum
+> Burgers Fourier sine 32 256 qk= (1 + k2)−1
+> Allen–Cahn Fourier sine 32 128 qk= 1
+> Heat Fourier sine 32 256 qk= 1
+> Fisher–KPP Periodic Fourier 33 256 q0= 1 ,qk= (1 + k2)−1
+> Gray–Scott Periodic Fourier 1922 64 ×64 qU
+> k= 0 ,qV
+> k= (1 + |k|2)−2
+> Cahn–Hilliard Fourier cosine 32 256 q1= 0 ,qk= [ k(log k)2]−1, k ≥2
+
+B.2 Network Architecture 
+
+BRiSE employs a global feedforward multilayer perceptron (MLP) with Tanh activations to predict the temporal correction coefficients in the spectral domain. Rather than processing each spectral mode independently, the network jointly takes all retained spectral coefficients and stochastic path features as input. Specifically, for K spectral modes, the input consists of the current remainder state xn, stochastic convolution state zn, OU endpoint innovation ηn,numerically integrated OU innovation bJn, and interval length H, resulting in an input dimension of 4K + 1 . The network outputs 2K coefficients corresponding to the linear and quadratic temporal correction channels. All hidden layers have width 128, with two hidden layers for Burgers, Allen–Cahn, Heat, and Fisher–KPP, and five for Gray–Scott and Cahn–Hilliard. The output layer uses a linear activation, with its weights and biases initialized to zero, while the remaining layers retain the default PyTorch initialization. This initialization yields zero temporal corrections before training, while the analytical semigroup terms remain active. The detailed network configurations are summarized in Table 4. Table 4: Network architecture configurations of BRiSE across six SPDE benchmarks.                             
+
+> SPDE Input Depth Width Params
+> Burgers 129 2128 41,408 Allen–Cahn 129 2128 41,408 Heat 129 2128 41,408 Fisher–KPP 133 2128 42,178 Gray–Scott 7689 5128 1,546,244 Cahn–Hilliard 129 5128 90,944
+
+B.3 Training Configuration 
+
+We train a separate BRiSE model for each SPDE benchmark using the Adam optimizer [18] and the pathwise mild-equation residual, without requiring reference solution trajectories. At each optimization iteration, fresh stochastic paths are sampled to construct the OU features and evaluate the corresponding physics residuals. Each coarse time interval is divided into 32 subintervals for stochastic path construction, with eight nonzero temporal collocation points used for residual evaluation. The sampled loss in Equation (19) uses the quadrature residual in Equation (67). Training employs fully differentiable rollouts, where predicted endpoint states are propagated across consecutive intervals without detaching gradients. For model selection, we evaluate the full-horizon physics residual on an independent set of validation paths every 50 optimization updates. Validation uses a refined temporal grid with 64 subdivisions and 64 nonzero collocation points per interval. The checkpoint achieving the lowest validation residual is selected, without accessing reference solutions. Most benchmarks are trained for 1,500 updates using a learning rate of 10 −3 and a batch size of 16, while Gray–Scott employs a learning rate of 10 −5 and a batch size of 4. For Burgers, we adopt a rollout curriculum that covers the first 10 intervals during the initial 200 updates before extending to the full 20-interval horizon; all other benchmarks use full-horizon training throughout. The problem-specific training configurations are summarized in Table 5. 
+
+B.4 Data Generator 
+
+To construct numerical reference solutions, we first project each SPDE onto a finite-dimensional spectral Galerkin space, yielding a system of stochastic evolution equations for the retained spectral coefficients. The driving Wiener 29 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Table 5: Training configurations of BRiSE across six SPDE benchmarks. H denotes the coarse time step and N the number of intervals.                                    
+
+> SPDE HNLearning Rate Batch Size Iters
+> Burgers 0.05 20 10 −316 1,500 Allen–Cahn 0.1 100 10 −316 1,500 Heat 0.05 20 10 −316 1,500 Fisher–KPP 0.05 20 10 −316 1,500 Gray–Scott 5.0 20 10 −541,500 Cahn–Hilliard 0.05 20 10 −316 1,500
+
+processes are sampled on fine temporal grids, and the resulting Galerkin systems are advanced using problem-specific numerical integrators. At each time step, nonlinear terms are evaluated on spatial quadrature grids and projected back onto the retained spectral modes. The resulting spectral coefficients are then reconstructed at the evaluation times to obtain the reference trajectories uref . All methods are evaluated along the same underlying Wiener paths. Reference accuracy is assessed by comparing time resolutions under the same noise realizations at fixed spatial resolution. 
+
+## C Computational Cost 
+
+In this section, we further analyze the computational cost of BRiSE across the six SPDE benchmarks. We separately report the offline training cost and the test-time solution cost. The former includes the complete training budget and periodic physics-based validation, while the latter measures the time required to solve a batch of eight held-out Wiener paths. Unlike BRiSE, which performs forward inference with a pretrained model, PINN and NeS-PINN require path-specific optimization at test time. We therefore report their optimization costs separately to distinguish them from forward-solve latency. 
+
+C.1 Offline Training Cost of BRiSE 
+
+We report the offline training cost of BRiSE across six SPDE benchmarks in Table 6. All models are trained for 1,500 optimization steps on a single NVIDIA GeForce RTX 4090 GPU. The reported wall-clock training time includes the complete optimization process and periodic physics-based validation. As shown in Table 6, training takes between 65.6 and 352 seconds across the six benchmarks, with model sizes ranging from approximately 41K to 1.55M parameters. The Allen–Cahn benchmark incurs the highest training cost due to its finer temporal discretization ( N = 100 ), compared with N = 20 for the remaining benchmarks. Table 6: Offline training cost of BRiSE across six SPDE benchmarks. 
+
+SPDE Parameters Intervals N Iters Training (s) 
+
+Burgers 41,408 20 1,500 65.6 Heat 41,408 20 1,500 70.7 Fisher–KPP 42,178 20 1,500 70.0 Allen–Cahn 41,408 100 1,500 352 Cahn–Hilliard 90,944 20 1,500 82.0 Gray–Scott 1,546,244 20 1,500 134 
+
+C.2 Computational Cost at Test Time 
+
+We compare the test-time computational costs of BRiSE with five baselines across six SPDE benchmarks. BRiSE performs forward inference using a pretrained model, whereas classical numerical solvers directly integrate each stochastic trajectory. In contrast, PINN and NeS-PINN require path-specific optimization at test time. We therefore distinguish forward-solve times from optimization-based solution times in Table 7. BRiSE achieves substantially lower test-time costs than the two physics-informed neural baselines, although classical numerical solvers generally remain faster per solve. These results highlight the advantage of BRiSE in efficiently generating new stochastic trajectories without repeated neural network optimization. 30 Learn the Dynamics, Not the Noise: A Semigroup-Factorized Solver for Stochastic PDEs A P REPRINT 
+
+Table 7: Computational cost at test time across six SPDE benchmarks, reported in milliseconds for a batch of eight Wiener paths. Method Burgers Heat Fisher–KPP Allen–Cahn Cahn–Hilliard Gray–Scott 
+
+Pretrained inference / Numerical solvers 
+
+BRiSE 8.23 7.95 30.2 39.9 11.2 17.0 EM 1.95 1210 3.50 9.27 2.93 6.41 ExpEuler 2.00 2.11 2.45 9.52 2.37 6.55 IMEX Euler 1.95 2.13 2.67 9.37 2.92 6.51 
+
+Path-specific optimization 
+
+PINN 166000 83200 86200 306000 93200 1550000 NeS-PINN 10100 10100 11000 48100 13800 79000 31

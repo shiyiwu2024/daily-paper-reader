@@ -1,0 +1,416 @@
+Title: PerturbAlign: Adaptive Multi-Reference Learning for Cell Perturbation Response Prediction with LLMs
+
+URL Source: https://arxiv.org/pdf/2612.01864v1
+
+Published Time: Wed, 02 Dec 2026 04:08:54 GMT
+
+Number of Pages: 9
+
+Markdown Content:
+# PerturbAlign: Adaptive Multi-Reference Learning for Cell Perturbation Response Prediction with LLMs 
+
+## Jie Deng 1,2 , Dan Liu 1,2 , Libo Zhang 1∗
+
+> 1
+
+Institute of Software, Chinese Academy of Sciences 
+
+> 2
+
+University of Chinese Academy of Sciences dengjie242@mails.ucas.ac.cn, libo@iscas.ac.cn 
+
+Abstract 
+
+Cell perturbation response prediction asks how gene expres-sion changes after a genetic or chemical intervention. LLM-based methods cast this task as conditional gene-sequence generation, but destructive transcriptomic profiling yields in-dependently sampled control and perturbed populations with-out observed cell-level counterfactual pairs. Fixing one ran-domly sampled, condition-matched response for each control turns an arbitrary correspondence into token-level supervi-sion, introducing pairing bias. We introduce PerturbAlign, a multi-reference learning framework for LLM-based gene-sequence training on unpaired perturbation data. Dynamic Matching adaptively updates supervised fine-tuning targets through confidence-gated balanced matching, while a multi-reference reward evaluates each Group Relative Policy Opti-mization (GRPO) rollout against multiple condition-matched references. Across sci-Plex3 and LINCS L1000, PerturbAlign improves Kendall correlation by 8.7 percentage points and reduces MMD by 0.074 on average across out-of-distribution (OOD) evaluations relative to Random-pairing SFT. Its multi-reference reward also consistently outperforms its single-reference counterpart. By preserving response multiplicity rather than fixing arbitrary cell-level pairs, PerturbAlign aligns LLM supervision with the set-valued structure of perturbation data. 
+
+## 1 Introduction 
+
+Cell perturbation response prediction aims to model how gene expression changes after a genetic or chemical inter-vention. Given the state of a control cell and a perturbation condition, such as gene knockout, gene activation, or drug treatment, the task is to predict the cell state observed after the intervention. Such predictions can help identify gene func-tions and regulatory relationships (Dixit et al. 2016; Norman et al. 2019; Replogle et al. 2022), characterize how drugs affect cellular processes (Subramanian et al. 2017; Ye et al. 2018; Srivatsan et al. 2020), compare intervention effects across different cellular contexts, and support drug screening, early-stage drug development, and therapeutic target identi-fication (Qi et al. 2024). A key characteristic of perturbation-response data is that control and perturbed states are not observed as matched before-and-after pairs. Measuring gene expression typically 
+
+> ∗
+
+Corresponding author. 
+
+Figure 1: Unpaired perturbation data. Destructive tran-scriptomic profiling measures separate control and perturbed populations, so no cell-level correspondence is observed. requires cell lysis, which destroys the measured cells and prevents the same cells from being profiled both before and after an intervention (Chen et al. 2022; Armbrust et al. 2026). Control and perturbed states are therefore collected from sep-arate samples or independently observed cell populations, as illustrated in Figure 1. Moreover, the same perturbation con-dition can produce multiple different responses because of biological and experimental variation (Bunne et al. 2021; Song et al. 2023). The observed data thus provide sets of control and condition-matched response states, but no ex-perimentally established correspondence between individual observations in the two sets. Prior work has primarily learned perturbation effects from continuous gene-expression profiles. Methods such as scGen (Lotfollahi, Wolf, and Theis 2019) and CPA (Lotfollahi et al. 2023) use latent shifts or factorized representations, while GEARS (Roohani, Huang, and Leskovec 2024) incorporates gene-interaction structure to predict post-perturbation ex-pression. Other methods address the unpaired structure more directly at the population level. CellOT (Bunne et al. 2021) learns a transport map between control and response distri-butions, while PerturbDiff (Yuan et al. 2026) models pertur-bation responses through distribution-level generation. More recently, LLM-based methods have represented cel-lular states as gene sequences and formulated perturbation prediction as conditional generation. Cell2Sentence (C2S) (Levine et al. 2024) serializes each cellular state as a ranked gene sequence, and C2S-Scale (Rizvi et al. 2025) extends arXiv:2612.01864v1 [cs.LG] 1 Dec 2026 this formulation to larger models and multi-stage training. CellDuality (Chen et al. 2026b) further explores forward and inverse prediction objectives, while SC-Arena (Zhao et al. 2026) provides a unified evaluation framework for cellular generation tasks. For perturbation prediction, C2S and C2S-Scale construct sequence-level supervision by ran-domly pairing control and response observations from the same condition, whereas SC-Arena evaluates generated re-sponses against a condition-level mean profile. Randomly fixing one response introduces pairing bias, while averag-ing the response population discards variation among the observed states. Our key insight is simple: LLM training should preserve each condition-matched response set instead of commit-ting to a single sequence target. 
+
+Based on this insight, we propose PerturbAlign. During SFT, Dynamic Matching constructs concrete targets through balanced matching within a condition-consistent response pool. Candidate assignments are scored using model com-patibility and perturbation-direction consistency, and a con-fidence gate updates the default assignment only when the proposed matching is sufficiently reliable. During GRPO, the multi-reference reward evaluates each generated response against multiple responses observed under the same condi-tion rather than a single fixed reference. PerturbAlign there-fore uses the same response set in forms suited to token-level supervision and scalar reward optimization. Across sci-Plex3 and LINCS OOD-cell and OOD-pert splits, SFT with Dynamic Matching (Dynamic SFT) im-proves ordering, retrieval, and distributional metrics over Random-pairing SFT. Multi-reference GRPO further im-proves Kendall correlation and lowers MMD relative to its single-reference counterpart across both datasets and OOD settings. 
+
+Contributions. 
+
+• We formulate set-valued supervision for LLM-based gene-sequence perturbation prediction and identify the pairing bias and information loss introduced by reduc-ing condition-matched response sets to randomly fixed or averaged sequence targets. 
+
+• We introduce PerturbAlign, which retains multiple condition-matched responses and constructs objective-specific supervision through Dynamic Matching for SFT and a multi-reference reward for GRPO. 
+
+• We evaluate PerturbAlign on sci-Plex3 and LINCS under OOD-cell and OOD-pert splits, demonstrating improve-ments in ordering, retrieval, and distributional fidelity. Controlled ablations and control-state analyses further isolate the effects of the matching and reward compo-nents. 
+
+## 2 Problem Setup 
+
+Perturbation prediction as sequence generation. Let V
+
+be a gene vocabulary of size V and z ∈ RV 
+
+> +
+
+a cell’s expression profile. Following the cell-sentence representa-tion, we encode the cell as sk(z) = ( gπ1 , . . . , g πk ), where 
+
+zπ1 ≥ · · · ≥ zπk are the k highest expression values. A condition c = ( u, p ) combines a cellular context u, instan-tiated primarily as cell-line identity in our datasets, with a perturbation specification p that includes intervention iden-tity, dose, and exposure time when available. The context 
+
+u defines the experimental setting, whereas z captures the expression state of an individual cell. Given a control sen-tence x = sk(zctrl ) and c, the task is to generate a perturbed sentence y = sk(zpert ) with 
+
+pθ (y | x, c ) = 
+
+> k
+
+Y
+
+> t=1
+
+pθ (yt | y<t , x, c ). (1) 
+
+Unpaired response sets. Sequencing consumes the as-sayed cells, so the same cell cannot be observed both before and after perturbation. For each condition c, we therefore observe an independently measured control set 
+
+X (c) = {xi}Nc 
+
+> i=1
+
+and response set R(c) = {yj }Mc
+
+> j=1
+
+, with no correspondence between their members. The observed training unit is therefore the pair of sets (X (c), R(c)) . Each 
+
+yj is a response observation from the appropriate condition-level population. Sequence training constructs targets from these two independently observed sets. 
+
+## 3 Method 
+
+PerturbAlign addresses the supervision mismatch in LLM-based gene-sequence perturbation prediction by treating condition-matched responses as a set. For each condition 
+
+c, the control set X (c) and response set R(c) are indepen-dently sampled, so the data do not identify a cell-level cor-respondence between a control and a response. Rather than fixing an arbitrary matching, PerturbAlign preserves the re-sponse set and derives learning signals from its condition-level structure. Dynamic Matching constructs a balanced, model-adaptive matching within a small condition-consistent matching pool (Section 3.1); the multi-reference reward eval-uates each generated response against multiple observations from R(c) (Section 3.2). Together, the two components con-vert the same set-valued observations into complementary training signals without discarding the multiplicity of valid responses. 
+
+3.1 Dynamic Matching 
+
+In unpaired data, a control is compatible with a response set rather than with a uniquely observed target. Random-pairing SFT nevertheless fixes one sampled condition-matched re-sponse during data preparation and keeps that matching throughout training. Dynamic Matching revisits this match-ing as the model evolves: it scores all candidate matches in a condition-consistent matching pool, proposes a balanced one-to-one matching, and changes the selected matches only when the proposal is sufficiently reliable. 
+
+Condition-consistent matching pools. For a condi-tion c we sample a matching pool of Bmatch con-trols {x1, . . . , x Bmatch } ⊂ X (c) and Bmatch responses 
+
+{y1, . . . , y Bmatch } ⊂ R (c). All 2Bmatch sentences are real observations from the same condition. Restricting the match-ing to a pool bounds its cost and ensures that every candidate response comes from the same condition-consistent response set. Figure 2: Dynamic Matching. From a condition-consistent matching pool of Bmatch controls (blue) and Bmatch observed responses (orange), every candidate match is scored by (a) length-normalized model compatibility and (b) perturbation-direction consistency. The composite compatibility scores form a Bmatch × Bmatch matrix, from which the Hungarian algorithm proposes a balanced one-to-one matching. A confidence gate adopts the proposal when its gain over the default matching meets a threshold; the selected matches then define the sequence-level training targets. Dashed lines show candidate matches and solid red lines show the selected matches. 
+
+Model compatibility. For each candidate match (xi, y j ),the model compatibility score measures whether the cur-rent generator regards yj as plausible under control xi and condition c. We use the length-normalized teacher-forcing log-likelihood 
+
+Lij = 1
+
+|yj | 
+
+> |yj|
+
+X
+
+> t=1
+
+log pθ (yj,t | yj,<t , x i, c ) , (2) computed without gradients. Length normalization prevents a systematic preference for shorter responses, while reeval-uating Lij as θ changes allows the matching to adapt to the model’s evolving capabilities. 
+
+Perturbation-direction consistency. The perturbation-direction consistency score is independent of the current model and captures whether a candidate match reflects the condition-level shift shared by the response set. We map each top-k sentence to a normalized rank vector r(·) ∈ [0 , 1] V
+
+over the gene vocabulary (rank 0 is the top gene; absent genes take the bottom rank 1). From the pool we compute the mean displacement ¯d = r(x) − r(y) and measure the alignment of each candidate match’s displacement with this direction: 
+
+Dij = cos  r(xi) − r(yj ), ¯d. (3) This score favors candidate matches that agree with the shared perturbation direction, even when the observed con-trols and responses have no cell-level correspondence. 
+
+Composite compatibility score. The two scores encode complementary evidence: Lij reflects model compatibility, whereas Dij reflects perturbation-direction consistency. Be-cause they have different scales, we standardize each score within the matching pool. Specifically, for A ∈ { L, D }, we compute 
+
+ˆAij = Aij − μA
+
+max( σA, 10 −6) , (4) where μA and σA are computed across all B2match entries of the corresponding score matrix. We then combine the standardized scores as 
+
+Sij = (1 − w) ˆLij + w ˆDij , (5) where w ∈ [0 , 1] controls the balance between model com-patibility and perturbation-direction consistency. The com-posite compatibility score rewards candidate matches that are both plausible to the current generator and consistent with the observed perturbation shift. 
+
+Balanced one-to-one matching. We select the matching that maximizes total compatibility subject to a one-to-one constraint, 
+
+π⋆ = arg max 
+
+> π
+
+P 
+
+> i
+
+Si π (i), (6) solved with the Hungarian algorithm. Using each response exactly once preserves target diversity and prevents the su-pervision from concentrating on a few easy-to-generate re-sponses. The random pairing created during data preparation is stored by pool row order and defines the default matching 
+
+π0(i) = i. At initialization, when the model compatibil-ity score is not yet informative, the first 10% of sequence-training updates retain π0. For subsequent updates, the con-fidence gate measures the proposal gain 
+
+∆S = 1
+
+Bmatch 
+
+> Bmatch
+
+X
+
+> i=1
+
+Si,π ⋆(i) − 1
+
+Bmatch 
+
+> Bmatch
+
+X
+
+> i=1
+
+Si,π 0(i).
+
+(7) We use ji = π⋆(i) when ∆S ≥ δ and retain ji = π0(i)
+
+otherwise. The resulting sequence-level objective is 
+
+LSFT (θ) = − 1
+
+Bmatch 
+
+X
+
+> i
+
+1
+
+|yji |
+
+X
+
+> t
+
+log pθ (yji,t | yji,<t , x i, c ) .
+
+(8) Table 1: Main results on OOD-cell and OOD-pert splits. Ordering (Kendall, Pearson) and retrieval (P@50) are reported as percentages. Distributional distances MMD and Wasserstein (Wass) use ↓, meaning lower is better. SFT Dy . denotes SFT with Dynamic Matching, and GRPO MR denotes subsequent GRPO with the multi-reference reward. 
+
+OOD-cell OOD-pert 
+
+Method Kend. Pears. P@50 MMD ↓ Wass ↓ Kend. Pears. P@50 MMD ↓ Wass ↓
+
+sci-Plex3 
+
+CellOT 36.02 41.06 31.97 0.035 0.123 — — — — —scGen 36.58 41.96 33.05 0.021 0.118 — — — — —chemCPA 36.21 41.42 32.22 0.027 0.123 37.15 42.90 34.09 0.030 0.123 PerturbDiff 36.11 41.03 30.79 0.033 0.120 36.82 42.13 32.18 0.035 0.120 
+
+C2S-Scale-2B 44.74 55.43 56.04 0.399 0.268 46.07 56.96 57.68 0.392 0.267 Vanilla SFT Random 46.40 56.84 47.90 0.414 0.258 46.84 57.49 47.98 0.423 0.261 
+
+PerturbAlign w/ SFT Dy . 47.69 58.67 50.17 0.373 0.247 48.54 59.77 51.18 0.374 0.246 
+
+PerturbAlign w/ SFT Dy . + GRPO MR 58.16 66.01 54.33 0.341 0.242 58.42 65.97 56.01 0.342 0.239 LINCS 
+
+CellOT 61.37 70.37 56.49 0.557 0.265 — — — — —scGen 70.19 80.96 71.06 0.551 0.190 — — — — —chemCPA 66.11 75.95 64.18 0.553 0.225 69.36 79.71 68.98 0.267 0.186 
+
+PerturbDiff 54.96 62.05 44.61 0.273 0.280 57.71 66.43 51.32 0.239 0.254 Vanilla SFT Random 70.13 81.11 73.60 0.304 0.194 67.95 79.04 70.19 0.392 0.223 
+
+PerturbAlign w/ SFT Dy . 74.06 84.47 78.00 0.227 0.163 71.02 81.74 73.32 0.375 0.204 
+
+PerturbAlign w/ SFT Dy . + GRPO MR 77.65 87.30 80.51 0.179 0.144 71.77 82.38 73.39 0.376 0.205 
+
+Notes. Bold marks the best reported result within each available split; for sci-Plex3 distributional distances, we also highlight the best cell-sentence result separately. CellOT and scGen cannot evaluate held-out perturbations (—). On sci-Plex3, expression-space baselines attain substantially lower distributional distances, whereas cell-sentence methods are stronger on ordering or retrieval. These metrics capture complementary aspects of response quality. Shading marks the complete pipeline. 
+
+3.2 Multi-reference Reward 
+
+The same response-set formulation extends naturally to gen-erated responses. For a prompt q = ( x, c ), let Rref (q) de-note the condition-consistent reference set used to compute the reward, and let {ˆyi}Ni=1 be rollouts sampled from the old policy. A generated response should be judged against these references rather than against an arbitrary single reference. We therefore average a pairwise ranking score ρ over the reference set: 
+
+ri = r(ˆ yi; q) = 1
+
+|R ref (q)|
+
+X 
+
+> y∈R ref (q)
+
+ρ(ˆ yi, y ). (9) The resulting multi-reference rewards are standardized within the rollout group, Ai = (ri − ¯r)/(sr + ϵ), to form group-relative advantages. Let ui,t = πθ (ˆ yi,t |
+
+hi,t )/π old (ˆ yi,t | hi,t ) be the token-level importance ratio. We define the clipped surrogate and reference-policy penalty as 
+
+ℓclip  
+
+> i,t
+
+= min( ui,t Ai, clip( ui,t , 1 − ε, 1 + ε)Ai) , (10) 
+
+di,t = DKL (πθ (· | hi,t )∥πref (· | hi,t )) . (11) The resulting GRPO objective is 
+
+LGRPO (θ) = − 1
+
+N
+
+X
+
+> i
+
+1
+
+|ˆyi|
+
+X
+
+> t
+
+h
+
+ℓclip  
+
+> i,t
+
+− βd i,t 
+
+i
+
+. (12) This construction keeps the reward tied to condition-consistent references: every rollout receives feedback from multiple observed responses instead of being evaluated against an arbitrarily selected target. 
+
+## 4 Experiments 
+
+4.1 Setup 
+
+Datasets. We evaluate on sci-Plex3(Srivatsan et al. 2020), a single-cell chemical screen across cell lines, doses, and ex-posure times, and LINCS L1000(Subramanian et al. 2017), a bulk screen over 978 landmark genes spanning chemical and genetic perturbations. Profiles are represented by their top-200 expressed genes, and perturbations by the intervention name (with SMILES for drugs), dose, and exposure time. We construct two condition-level OOD splits. For OOD-cell, a test cell context has not been observed with its test per-turbation, although that context may appear in training with other perturbations. OOD-pert instead holds out entire per-turbation identities. The remaining conditions form disjoint SFT and GRPO sets. Evaluation uses eight control states per sci-Plex3 condition and three per LINCS condition; dataset sizes are summarized in Table 2. 
+
+Model and training. We fully fine-tune Qwen3-1.7B-Base (Yang et al. 2025). SFT uses 32K-token sequences, global batch size 256, and learning rate 2 × 10 −5, with Bmatch =4 
+
+for sci-Plex3 and Bmatch =3 for LINCS. Dynamic Matching begins after a 10% random-pairing warmup with w=0 .5 and 
+
+δ=0 .02 . GRPO continues from the Dynamic SFT checkpoint with eight rollouts per prompt and 32 condition-matched ref-erences for sci-Plex3 and 3 for LINCS, Kendall’s τa reward, learning rate 4 × 10 −6, temperature 1.0, and KL coefficient 
+
+5 × 10 −3.Table 2: Dataset sizes. SFT counts supervised examples, GRPO counts training prompts (not online rollouts), and OOD-cell/OOD-pert count expanded prediction examples. K denotes thousands (e.g., 222 K means 222 ,000 ).             
+
+> Dataset SFT GRPO OOD-cell OOD-pert sci-Plex3 222K 1,568 1,888 1,984
+> LINCS 536K 5,610 3,756 3,789
+
+Baselines. We compare three groups of methods. We re-train the official implementations of CellOT, scGen, chem-CPA, and PerturbDiff on our splits; CellOT and scGen do not support unseen perturbations, while on LINCS chem-CPA and PerturbDiff use chemical descriptors when avail-able and identity fallback otherwise. We evaluate C2S-Scale-2B zero-shot on sci-Plex3. Random-pairing SFT is an identi-cally configured Qwen3 baseline with fixed random targets; it is labeled Vanilla SFT Random in Table 1 and Vanilla SFT in Table 4. 
+
+Metrics. We evaluate response quality using two groups of metrics: 
+
+• Response-level metrics. Kendall’s τa and Pearson cor-relation measure gene ordering, while P@50 measures top-gene retrieval. Kendall and Pearson are mapped to 
+
+[0 , 1] and reported as percentages. 
+
+• Distribution-level metrics. Maximum mean discrepancy (MMD) and 1-Wasserstein distance (Wass) compare the predicted and observed response distributions. Kendall, Pearson, and P@50 are higher-is-better, whereas MMD and Wass are lower-is-better. 
+
+4.2 Main Results 
+
+Table 1 reports both datasets and OOD splits with ordering (Kendall and Pearson), retrieval (P@50), and distributional metrics (MMD and Wasserstein). 
+
+Dynamic SFT improves every reported metric. On both datasets and both OOD splits, Dynamic SFT improves over the identically configured Random-pairing SFT baseline across ordering, retrieval, and distributional metrics. On sci-Plex3 it gains +1 .3/+1 .7 percentage points in Kendall and 
+
++2 .3/+3 .2 percentage points in P@50 (OOD-cell / OOD-pert); on LINCS the gains are larger, +3 .9/+3 .1 percent-age points in Kendall and +4 .4/+3 .1 percentage points in P@50, with MMD falling by up to 0.077 . The two mod-els share packing, optimizer, objective, and data, and differ only in how they select targets during training. The observed gains support adapting the matches as the model evolves. Their consistency across both OOD splits further demon-strates transfer beyond the training conditions. 
+
+Multi-reference GRPO. Multi-reference GRPO contin-ues training from the Dynamic SFT checkpoint and improves all ordering and retrieval metrics, although the P@50 change on LINCS OOD-pert is marginal ( +0 .07 percentage points). On sci-Plex3, Kendall rises from 47 .7% to 58 .2% on OOD-cell and from 48 .5% to 58 .4% on OOD-pert; on LINCS Table 3: Reward-aggregation ablation on both datasets. Kendall (%) and MMD are reported separately for OOD-cell and OOD-pert. The ↑ marker means higher is better, whereas ↓ means lower is better. Single-Ref uses one fixed reference per prompt; the multi-reference variants differ only in score aggregation.                                  
+
+> Aggregation OOD-cell OOD-pert Kendall ↑MMD ↓Kendall ↑MMD ↓
+> sci-Plex3
+> Single-Ref 55.86 0.357 56.22 0.358 Multi-Ref-Max 54.34 0.337 54.95 0.344 Multi-Ref-Avg 58.16 0.341 58.42 0.342 LINCS
+> Single-Ref 76.44 0.193 71.51 0.393 Multi-Ref-Max 77.53 0.180 71.78 0.389 Multi-Ref-Avg 77.65 0.179 71.77 0.376
+
+it rises from 74 .1% to 77 .6% and from 71 .0% to 71 .8% ,respectively. The larger sci-Plex3 gains may partly reflect greater headroom: its Dynamic SFT scores are lower, and its predictions range over a much larger transcriptomic gene vocabulary. LINCS is restricted to 978 landmark genes and already reaches strong SFT performance, leaving less room for further improvement. GRPO also improves both distribu-tional distances on LINCS OOD-cell; on LINCS OOD-pert, the Dynamic SFT checkpoint remains marginally better on these two population-level metrics. Taken together, the im-provements on single-cell sci-Plex3 and bulk LINCS show that PerturbAlign is effective across distinct transcriptomic measurement settings. 
+
+External baselines. PerturbAlign achieves the strongest ordering results across both datasets and OOD splits, and leads retrieval on LINCS; C2S-Scale remains slightly stronger on sci-Plex3 retrieval. Expression-space and population-oriented baselines show complementary strengths. CellOT and scGen attain substantially lower MMD and Wasserstein on sci-Plex3, while chemCPA and Perturb-Diff lead individual distributional metrics on some other splits, consistent with methods that directly model contin-uous profiles or response populations. These distributional advantages do not uniformly extend to Kendall or P@50, where cell-sentence methods are often stronger. Thus, the method families exhibit different strengths, and no single metric fully characterizes response quality. 
+
+4.3 Ablation Studies 
+
+Reward Aggregation We isolate how reference choice af-fects the scalar GRPO reward by comparing a fixed response reference (Single-Ref) with multi-reference rewards reduced by either maximum or average aggregation. All variants start from the same Dynamic SFT checkpoint and share the rollout budget, three-epoch schedule, and per-reference score ρ; they differ only in which condition-consistent references enter the reward and how their scores are reduced. Table 3 reports Kendall and MMD separately on OOD-cell and OOD-pert, without combining the two regimes. Table 4: Component ablation of Dynamic Matching on the sci-Plex3 development subset. L and D denote the likelihood and direction-consistency scores. ∆K is the percentage-point change from Vanilla SFT under the same packing configu-ration. Kendall (%) and MMD/Wass are marked with ↑ for higher-is-better and ↓ for lower-is-better, respectively. 
+
+Variant Kend. ∆K MMD ↓ Wass ↓
+
+Vanilla SFT 43.54 +0 .00 0.346 0.194 Random permutation 43.73 +0 .19 0.372 0.202 PerturbAlign w/ L 44.87 +1 .34 0.316 0.190 PerturbAlign w/ D 44.32 +0 .78 0.301 0.186 PerturbAlign w/ L+D 46.36 +2 .82 0.284 0.182 
+
+PerturbAlign w/ L+D + gate 47.14 +3.60 0.271 0.179 
+
+Multi-Ref-Avg improves over Single-Ref on both metrics in all four evaluations. Kendall increases by 2.30 /2.20 per-centage points on sci-Plex3 and 1.21 /0.26 percentage points on LINCS (OOD-cell/OOD-pert), while MMD decreases by 0.016 /0.016 and 0.014 /0.017 , respectively. Multi-Ref-Max is less consistent: although it reduces MMD relative to Single-Ref in all four evaluations, it lowers Kendall by 
+
+1.52 /1.27 percentage points on sci-Plex3 OOD-cell/OOD-pert. Across the tested aggregation rules, averaging obtains the highest Kendall in three of four evaluations and the low-est MMD in three of four. Maximum aggregation retains isolated advantages—the lowest sci-Plex3 OOD-cell MMD and a 0.01 -percentage-point Kendall edge on LINCS OOD-pert—but does not improve every metric over Single-Ref. These results show that using multiple references is not suf-ficient by itself: how their scores are aggregated materially affects the trade-off between gene ordering and distributional fidelity. In our experiments, averaging provides the more con-sistent aggregation rule; on sci-Plex3, maximum aggregation instead improves distributional proximity at the expense of ordering quality. 
+
+Dynamic Matching We isolate the scoring signals and confidence gate of Dynamic Matching on a sci-Plex3 devel-opment subset ( 14 K training rows; 928 held-out develop-ment rows), while holding the model, data, packing, and cross-entropy objective fixed (Table 4). All variants use 
+
+Bmatch =4 . We denote the likelihood score by L and the direction-consistency score by D.
+
+Score components. Random permutation yields a Kendall gain of only 0.19 percentage points and worsens both distri-butional distances, showing that changing pairings without an informative score is insufficient. Under the same Hun-garian matching procedure, likelihood L improves Kendall by 1.34 percentage points over Random-pairing SFT and re-duces MMD/Wasserstein from 0.346 /0.194 to 0.316 /0.190 .Direction consistency D yields a smaller Kendall gain of 
+
+0.78 percentage points but lower distributional distances of 
+
+0.301 /0.186 . Thus, the two individual signals favor differ-ent aspects of response quality: L better preserves gene or-dering, whereas D better matches the response distribution. Combining L and D gives the best ungated result on every 0 4 8 12             
+
+> +1.29 +10.47
+> +11.76
+> +1.70 +9.88
+> +11.58
+> +3.93 +3.59
+> +7.52
+> +3.07 +0.75
+> +3.82
+> sci-Plex3 LINCS
+> cell pert cell pert
+> (a) Kendall's τ
+> 02468
+> +2.27 +4.16
+> +6.43
+> +3.20 +4.83
+> +8.03
+> +4.40 +2.51
+> +6.91
+> +3.13 +0.07
+> +3.20
+> (b) P@50
+> Gain over Random SFT (pp)
+> Dynamic SFT MR-GRPO
+
+Figure 3: Observed performance progression across learning stages. Gains over Random-pairing SFT in Kendall and P@50. Blue compares Dynamic SFT with Random-pairing SFT; orange is the further gain after multi-reference GRPO, including policy optimization. metric, with a 2.82 -percentage-point Kendall gain and dis-tances of 0.284 /0.182 . This joint improvement supports the complementarity of model compatibility and data-derived perturbation direction. 
+
+Confidence gate. Adding the gate to the combined score raises Kendall from 46 .36% to 47 .14% and further reduces MMD from 0.284 to 0.271 and Wasserstein from 0.182 to 
+
+0.179 , corresponding to an additional 0.78 percentage points in Kendall and reductions of 0.013 /0.003 in the two dis-tances. Without the gate, every pool accepts the Hungarian proposal, whereas the gate retains the default matching unless the score gain reaches δ. Relative to Random-pairing SFT, the complete configuration improves Kendall by 3.60 per-centage points and reduces MMD and Wasserstein by 0.075 
+
+and 0.015 . The consistent improvement over the ungated 
+
+L+D variant supports confidence gating as an additional refinement of the combined scoring rule. 
+
+## 5 Analysis 
+
+Stagewise Learning Progression. Figure 3 traces the ob-served training progression. Dynamic SFT raises Kendall by 1.29 /1.70 percentage points on sci-Plex3 and 3.93 /3.07 
+
+percentage points on LINCS (OOD-cell/OOD-pert); GRPO adds 10 .47 /9.88 percentage points on sci-Plex3 and 
+
+3.59 /0.75 percentage points on LINCS. The larger sci-Plex3 increment may partly reflect greater headroom, given its lower pre-GRPO scores, whereas LINCS starts from a stronger checkpoint over a smaller landmark-gene space. Ta-ble 3 provides the controlled attribution of reward aggrega-tion. 
+
+Dynamic Matching Across OOD Regimes. The confi-dence gate accepts revised matches for 90 .9% of sci-Plex3 pools and 78 .5% of LINCS pools; the remainder retain the de-fault matching when the candidate gain falls below the thresh-old. Thus, matching remains active while filtering weak pro-posals. Dynamic SFT improves Kendall for 79 .7% /79 .4% 0 5     
+
+> cell pert
+> (a) sci-Plex3
+> +0.92 · 79.7% +1.02 · 79.4%
+> −10 010 20
+> cell pert
+> (b) LINCS
+> +3.02 · 98.6% +2.68 · 83.0%
+> Condition-level Δ Kendall (pp)
+
+Figure 4: Condition-level gains of Dynamic Matching. Dis-tributions of Kendall gains from Dynamic SFT over Random-pairing SFT across conditions. Labels report median gains and percentages of improved conditions. 0 5−5 0510      
+
+> Worst-control gain (pp)  (a) sci-Plex3
+> cell +1.08 · 67.8% pert +1.69 · 75.4%
+> −10 010 20 −10 010 20 30
+> (b) LINCS
+> cell +4.32 · 93.6% pert +3.33 · 81.9%
+> Mean Kendall gain across controls (pp)
+
+Figure 5: Robustness across control states. Gains from Dynamic SFT over Random-pairing SFT in mean and worst-control Kendall. Labels report mean worst-control gains and percentages of improved conditions. of sci-Plex3 conditions and 98 .6% /83 .0% of LINCS con-ditions on OOD-cell/OOD-pert (Figure 4). Median gains are 0.92 /1.02 and 3.02 /2.68 percentage points, respectively. The broader LINCS OOD-pert distribution has a negative tail but retains a positive median and an 83 .0% condition win rate. 
+
+Control-State Robustness Varying the input control while fixing the intervention, Dynamic SFT raises mean worst-control Kendall by 1.08 /1.69 percentage points on sci-Plex3 and 4.32 /3.33 percentage points on LINCS (OOD-cell/OOD-pert). Worst-control scores improve for 
+
+67 .8% /75 .4% and 93 .6% /81 .9% of conditions, respec-tively. Mean and worst-control gains are strongly associated (ρ = 0 .70 /0.81 and 0.79 /0.88 ), so the aggregate advantage extends to lower-performing controls (Figure 5). Generated responses retain input specificity: their top-50 
+
+overlap with the supplied control exceeds overlap with al-ternative controls in every evaluation. This matched-control advantage reaches 2.68 /2.78 percentage points on sci-Plex3 and 10 .47 /4.14 percentage points on LINCS, supporting input-conditioned robustness while retaining the selected match as a training-time target rather than an observed cell-level correspondence. 
+
+## 6 Related Work 
+
+LLMs for cellular modeling. Earlier single-cell founda-tion models, including Geneformer, scGPT, scFoundation, and GeneCompass, pretrain on large expression atlases to learn transferable cellular representations (Theodoris et al. 2023; Cui et al. 2023; Hao et al. 2023; Yang et al. 2024). LLMs instead expose cells through text or gene-sequence in-terfaces: ChatCell (Fang et al. 2024) supports conversational analysis, while Cell2Sentence (Levine et al. 2024) and C2S-Scale (Rizvi et al. 2025) serialize highly expressed genes for annotation and conditional perturbation generation. Sub-sequent work introduces reasoning traces, retrieval, or ver-ifiable rewards, including CellReasoner (Cao et al. 2025), Cell-o1 (Fang et al. 2025), PerturbQA (Wu et al. 2025), Syn-thPert (Phillips et al. 2025), and CellDuality (Chen et al. 2026b). In parallel, CellVerse (Zhang et al. 2026) and SC-Arena (Zhao et al. 2026) broaden evaluation from isolated annotation to multi-omic reasoning and unified cell genera-tion and prediction. Together, these works establish LLMs as a general interface for cellular modeling, but their training still requires concrete input–target records. 
+
+Perturbation learning from independently sampled cells. 
+
+Perturbation screens observe independent control and re-sponse populations, not paired cellular counterfactuals. Methods such as scGen, CPA, and GEARS learn latent shifts, compositional effects, or profile-level predictors from these data. Population-aware approaches instead model the marginals explicitly: CellOT, W1OT, and CMonge learn transport maps (Chen et al. 2024; Driessen et al. 2026); Doloris and scDFM use diffusion or flow matching (Chi et al. 2025; Yu et al. 2026); and PerturbDiff and SCALE operate directly on response distributions (Yuan et al. 2026; Chen et al. 2026a). PerturbAlign addresses the same missing-correspondence problem for LLM training by constructing adaptive SFT targets and set-based rewards without treating selected pairs as observed cell-level correspondences. 
+
+## 7 Conclusion 
+
+Cell perturbation data provide independently observed con-trol and response sets without cell-level correspondence. We formulate this challenge for LLM-based gene-sequence gen-eration as learning from condition-consistent response sets and introduce PerturbAlign to preserve this multi-reference supervision. Dynamic Matching constructs adaptive targets for SFT, while the multi-reference reward evaluates GRPO outputs against multiple observed responses. Across sci-Plex3 and LINCS under OOD-cell and OOD-pert splits, Per-turbAlign improves Kendall correlation by 8.7 percentage points and reduces MMD by 0.074 on average relative to Random-pairing SFT. Ablations and control-state analyses further support the effectiveness and robustness of the pro-posed components. More broadly, our results suggest that autoregressive models trained on unpaired biological data should retain the observed response set rather than treat ar-bitrary fixed matches as ground-truth supervision. References 
+
+Armbrust, N.; Grosshauser, M.; Geilenkeuser, J.; Stroppel, L.; Jozinovic, M.; Levermann, H.; Panne, T.; Wißmann, J.; Goelitz, L.; Schmidt, S.; et al. 2026. Non-destructive tran-scriptomics via vesicular export. Nature Communications .Bunne, C.; Stark, S. G.; Gut, G.; Sarabia del Castillo, J.; Lehmann, K.-V.; Pelkmans, L.; Krause, A.; and Rätsch, G. 2021. Learning single-cell perturbation responses using neu-ral optimal transport. bioRxiv .Cao, G.; Shen, Y.; Wu, J.; Chao, H.; Chen, M.; and Chen, D. 2025. CellReasoner: A reasoning-enhanced large language model for cell type annotation. bioRxiv , 2025–05. Chen, S.; Yu, L.; Jin, K.; Zhang, S.; Wu, H.; Huang, W.; Xu, S.; Qian, Q.; Chen, Q.; Bai, L.; et al. 2026a. SCALE: Scalable Conditional Atlas-Level Endpoint transport for virtual cell perturbation prediction. bioRxiv , 2026–03. Chen, W.; Guillaume-Gentil, O.; Rainer, P. Y.; Gäbelein, C. G.; Saelens, W.; Gardeux, V.; Klaeger, A.; Dainese, R.; Zachara, M.; Zambelli, T.; et al. 2022. Live-seq enables temporal transcriptomic recording of single cells. Nature ,608(7924): 733–740. Chen, Y.; Hu, Z.; Chen, W.; and Huang, H. 2024. Fast and scalable Wasserstein-1 neural optimal transport solver for single-cell perturbation prediction. arXiv preprint arXiv:2411.00614 .Chen, Y.; Tan, Z.; Zhang, R.; Qiu, M.; and Chen, T. 2026b. CellDuality: Unlocking Biological Reasoning in LLMs with Self-Supervised RLVR. In International Conference on Learning Representations (ICLR) .Chi, C.; Xia, J.; Huang, Y.; Ouyang, Z.; Tan, C.; Liu, Y.; Zhou, J.; Yu, C.; Yuan, L.; Li, S.; Zang, Z.; and Li, S. Z. 2025. Doloris: Dual Conditional Diffusion Implicit Bridges with Sparsity Masking Strategy for Unpaired Single-Cell Per-turbation Estimation. arXiv preprint arXiv:2506.21107 .Cui, H.; Wang, C.; Maan, H.; Pang, K.; Luo, F.; and Wang, B. 2023. scGPT: towards building a foundation model for single-cell multi-omics using generative AI. BioRxiv , 2023– 04. Dixit, A.; Parnas, O.; Li, B.; Chen, J.; Fulco, C. P.; Jerby-Arnon, L.; Marjanovic, N. D.; Dionne, D.; Burks, T.; Ray-chowdhury, R.; et al. 2016. Perturb-Seq: dissecting molecu-lar circuits with scalable single-cell RNA profiling of pooled genetic screens. cell , 167(7): 1853–1866. Driessen, A.; Rajwade, D. A.; Harsanyi, B.; Rapsomaniki, M.; and Born, J. 2026. Conditional Monge Gap enables gen-eralizable single-cell perturbation modelling. Nature Ma-chine Intelligence , 1–13. Fang, Y.; Jin, Q.; Xiong, G.; Jin, B.; Zhong, X.; Ouyang, S.; Zhang, A.; Han, J.; and Lu, Z. 2025. Cell-o1: Training llms to solve single-cell reasoning puzzles with reinforce-ment learning. arXiv preprint arXiv:2506.02911 .Fang, Y.; Liu, K.; Zhang, N.; Deng, X.; Yang, P.; Chen, Z.; Tang, X.; Gerstein, M.; Fan, X.; and Chen, H. 2024. Chatcell: facilitating single-cell analysis with natural language. arXiv preprint arXiv:2402.08303 .Hao, M.; Gong, J.; Zeng, X.; Liu, C.; Guo, Y.; Cheng, X.; Wang, T.; Ma, J.; Song, L.; and Zhang, X. 2023. Large scale foundation model on single-cell transcriptomics. biorxiv ,2023–05. Levine, D.; Rizvi, S. A.; Lévy, S.; Pallikkavaliyaveetil, N.; Zhang, D.; Chen, X.; Ghadermarzi, S.; Wu, R.; Zheng, Z.; Vrkic, I.; et al. 2024. Cell2Sentence: teaching large language models the language of biology. BioRxiv , 2023–09. Lotfollahi, M.; Klimovskaia Susmelj, A.; De Donno, C.; Het-zel, L.; Ji, Y.; Ibarra, I. L.; Srivatsan, S. R.; Naghipourfar, M.; Daza, R. M.; Martin, B.; et al. 2023. Predicting cel-lular responses to complex perturbations in high-throughput screens. Molecular systems biology , 19(6): MSB202211517. Lotfollahi, M.; Wolf, F. A.; and Theis, F. J. 2019. scGen predicts single-cell perturbation responses. Nature methods ,16(8): 715–721. Norman, T. M.; Horlbeck, M. A.; Replogle, J. M.; Ge, A. Y.; Xu, A.; Jost, M.; Gilbert, L. A.; and Weissman, J. S. 2019. Ex-ploring genetic interaction manifolds constructed from rich single-cell phenotypes. Science , 365(6455): 786–793. Phillips, L.; Martell, M. B.; Misra, A.; Stoisser, J. L.; Prada-Medina, C. A.; Donovan-Maiye, R.; and Märtens, K. 2025. SynthPert: Enhancing LLM Biological Reasoning via Syn-thetic Reasoning Traces for Cellular Perturbation Prediction. 
+
+arXiv preprint arXiv:2509.25346 .Qi, X.; Zhao, L.; Tian, C.; Li, Y.; Chen, Z.-L.; Huo, P.; Chen, R.; Liu, X.; Wan, B.; Yang, S.; et al. 2024. Predicting tran-scriptional responses to novel chemical perturbations using deep generative model for drug discovery. Nature Commu-nications , 15(1): 9256. Replogle, J. M.; Saunders, R. A.; Pogson, A. N.; Huss-mann, J. A.; Lenail, A.; Guna, A.; Mascibroda, L.; Wagner, E. J.; Adelman, K.; Lithwick-Yanai, G.; et al. 2022. Map-ping information-rich genotype-phenotype landscapes with genome-scale Perturb-seq. Cell , 185(14): 2559–2575. Rizvi, S. A.; Levine, D.; Patel, A.; Zhang, S.; Wang, E.; Perry, C. J.; Constante, N. M.; He, S.; Zhang, D.; Tang, C.; et al. 2025. Scaling large language models for next-generation single-cell analysis. BioRxiv , 2025–04. Roohani, Y.; Huang, K.; and Leskovec, J. 2024. Predicting transcriptional outcomes of novel multigene perturbations with GEARS. Nature Biotechnology , 42(6): 927–935. Song, B.; Liu, D.; Dai, W.; McMyn, N.; Wang, Q.; Yang, D.; Krejci, A.; Vasilyev, A.; Untermoser, N.; Loregger, A.; et al. 2023. Decoding heterogenous single-cell perturbation responses. bioRxiv , 2023–10. Srivatsan, S. R.; McFaline-Figueroa, J. L.; Ramani, V.; Saun-ders, L.; Cao, J.; Packer, J.; Pliner, H. A.; Jackson, D. L.; Daza, R. M.; Christiansen, L.; et al. 2020. Massively multi-plex chemical transcriptomics at single-cell resolution. Sci-ence , 367(6473): 45–51. Subramanian, A.; Narayan, R.; Corsello, S. M.; Peck, D. D.; Natoli, T. E.; Lu, X.; Gould, J.; Davis, J. F.; Tubelli, A. A.; Asiedu, J. K.; et al. 2017. A next generation connectivity map: L1000 platform and the first 1,000,000 profiles. Cell ,171(6): 1437–1452. Theodoris, C. V.; Xiao, L.; Chopra, A.; Chaffin, M. D.; Al Sayed, Z. R.; Hill, M. C.; Mantineo, H.; Brydon, E. M.; Zeng, Z.; Liu, X. S.; et al. 2023. Transfer learning enables predictions in network biology. Nature , 618(7965): 616–624. Wu, M. R.; Littman, R.; Levine, J.; Qiu, L.; Biancalani, T.; Richmond, D.; and Huetter, J.-C. 2025. Contextualizing bio-logical perturbation experiments through language. In Inter-national Conference on Learning Representations , volume 2025, 73598–73624. Yang, A.; Li, A.; Yang, B.; Zhang, B.; Hui, B.; Zheng, B.; Yu, B.; Gao, C.; Huang, C.; Lv, C.; et al. 2025. Qwen3 technical report. arXiv preprint arXiv:2505.09388 .Yang, X.; Liu, G.; Feng, G.; Bu, D.; Wang, P.; Jiang, J.; Chen, S.; Yang, Q.; Miao, H.; Zhang, Y.; et al. 2024. GeneCompass: deciphering universal gene regulatory mechanisms with a knowledge-informed cross-species foundation model. Cell Research , 34(12): 830–845. Ye, C.; Ho, D. J.; Neri, M.; Yang, C.; Kulkarni, T.; Rand-hawa, R.; Henault, M.; Mostacci, N.; Farmer, P.; Renner, S.; et al. 2018. DRUG-seq for miniaturized high-throughput transcriptome profiling in drug discovery. Nature communi-cations , 9(1): 4307. Yu, C.; Wang, C.; Liao, B.; and Wu, T. 2026. scdfm: Distri-butional flow matching model for robust single-cell pertur-bation prediction. arXiv preprint arXiv:2602.07103 .Yuan, X.; Liu, X.; Zhang, Y. S.; Zhang, Z.; Guo, H.; and Tang, J. 2026. Perturbdiff: Functional diffusion for single-cell perturbation modeling. In The 2026 Workshop on Generative and Agentic AI for Biology .Zhang, F.; Liu, T.; Zhu, Z.; Wu, H.; Wang, H.; Zhou, D.; Zheng, Y.; Wang, K.; Wu, X.; and Heng, P.-A. 2026. Cell-Verse: Do Large Language Models Really Understand Cell Biology? Advances in Neural Information Processing Sys-tems , 38. Zhao, J.; Jiang, F.; Qin, S.; Zhang, Z.; Liu, J.; Guo, G.; Alinejad-Rokny, H.; and Yang, M. 2026. SC-Arena: A Natural Language Benchmark for Single-Cell Reasoning with Knowledge-Augmented Evaluation. arXiv preprint arXiv:2602.23199 .

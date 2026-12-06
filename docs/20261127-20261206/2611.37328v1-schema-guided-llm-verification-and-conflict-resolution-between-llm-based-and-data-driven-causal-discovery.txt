@@ -1,0 +1,945 @@
+Title: Schema-Guided LLM Verification and Conflict Resolution between LLM-Based and Data-Driven Causal Discovery
+
+URL Source: https://arxiv.org/pdf/2611.37328v1
+
+Published Time: Mon, 30 Nov 2026 05:01:35 GMT
+
+Number of Pages: 26
+
+Markdown Content:
+# Schema-Guided LLM Verification and Conflict Resolution between LLM-Based and Data-Driven Causal Discovery 
+
+Amana Batool 1, Zhangchi Qiu 1, Christopher P. Carty 2
+
+Michael Schwartz 3, Alan Wee-Chung Liew 1*,
+
+> 1
+
+School of Information and Communication Technology 
+
+> 2
+
+School of Medicine and Dentistry Griffith University, Australia 
+
+> 3
+
+Department of Orthopedic Surgery, University of Minnesota, USA 
+
+amana.batool@griffithuni.edu.au a.liew@griffith.edu.au 
+
+Abstract 
+
+Learning causal structure from observational data requires more than statistical associa-tion. Data-driven causal discovery methods can recover unsupported edges when their as-sumptions are violated, or samples are lim-ited. Large language models (LLMs) can in-terpret variable semantics but may produce judgments unsupported by the data. We in-troduce LLM-based conflict resolution (LLM-CR), a hybrid causal discovery framework that reconciles these complementary sources of evidence. LLM-CR separately constructs a schema-guided, verified LLM graph and a data-driven causal graph, retains agreed edges, and evaluates disputed directions using an uncertainty-aware conflict-resolution score that combines statistical fit, nonlinear dependence evidence, and an LLM prior calibrated by semantic entropy. It further revisits plausi-ble missing edges while preserving acyclic-ity. We evaluate LLM-CR on five primary causal-structure benchmarks, one auxiliary benchmark treated as potentially contaminated (Sachs), and one clinical prediction dataset de-rived from MIMIC-IV. Extensive experiments show that LLM-CR generally improves causal structure recovery over data-driven, LLM-only, and hybrid baselines, while producing useful causal graphs for downstream clinical predic-tion. The source code and publicly share-able datasets are available at https://github. com/Amana-Batool/Framework-LLM-CR .
+
+1 Introduction 
+
+Causal discovery aims to recover directed causal structures from observational data (Glymour et al., 2019) when randomized controlled trials are limited or infeasible because of ethical con-straints (Nichol et al., 2010; Steeger et al., 2021). Traditional data-driven causal discovery methods are grounded in principles from information theory 
+
+> *
+
+Corresponding author. Data-driven only 
+
+> Graph
+> Learning
+> Semantic
+> Reasoning
+> Modeling Assumptions
+> Semantically invalid edges
+> Statistically invalid
+> Dataset
+> LLM only
+> Dataset &
+> metadata
+> LLM-CR
+> Final Graph
+> Resolve
+> &
+> Verify
+
+Figure 1: Conceptual comparison of causal discovery approaches. Data-driven methods emphasize statisti-cal evidence, whereas LLM-only methods emphasize semantic plausibility. Our framework resolves their disagreements through schema-guided verification and uncertainty-aware conflict resolution. 
+
+and graphical models (Zanga et al., 2022), but they are vulnerable to small or noisy samples, Markov equivalence ambiguity (Mooij and Claassen, 2020), and distributional assumptions (Zhou and Chen, 2022). Crucially, these methods discover edges based on statistical dependence alone and have no mechanism for evaluating whether a recovered edge is semantically meaningful in the domain (Du et al., 2025; Peng et al., 2026), a limitation that mo-tivates incorporating external semantic knowledge into the discovery process. Large language models (LLMs) have attracted significant interest as a knowledge source for causal discovery, owing to their ability to encode broad world knowledge and reason over variable seman-tics acquired during pretraining (Kiciman et al., 2024; Ban et al., 2025b; Du et al., 2025). Prior work has therefore used LLMs to directly predict pairwise causal relations (Kiciman et al., 2024), infer causal orderings (Vashishtha et al., 2025), and answer commonsense causal questions (Chi et al., 2024). Despite these advances, LLM-only approaches still face key limitations. First, LLMs arXiv:2611.37328v1 [cs.CL] 27 Nov 2026 behave as unconstrained reasoners that do not en-force structural validity and are prone to overconfi-dence and hallucination (Xiong et al., 2024; Zhang et al., 2025; Du et al., 2025). Second, they gener-ate graphs that lack statistical validation (Kiciman et al., 2024; Zeˇ cevi´ c et al., 2023), making them unreliable as standalone causal decision-makers. These limitations motivate combining LLM se-mantic knowledge with data-driven statistical evi-dence. Some approaches use LLMs as soft priors that reduce the hypothesis space for data-driven search (Darvariu et al., 2024; Ban et al., 2025b), yet these priors are applied without constraining variable roles, semantic categories, or forbidden edge directions in the LLM output. Other methods integrate LLM reasoning into a data-driven discov-ery pipeline, either as edge-orientation assistants for resolving Markov equivalence ambiguity (Long et al., 2023; Vashishtha et al., 2025), or as iterative augmenters that combine LLM proposals with tra-ditional discovery algorithms such as PC (Khatibi et al., 2024; Du et al., 2025). More recently, Cau-Scientist (Peng et al., 2026) has grounded LLM-proposed graph modifications in observed data by accepting modifications that improve a whole-graph BIC score. However, it does not constrain the LLM judgments at their source, combine comple-mentary statistical evidence, or calibrate per-edge LLM confidence when balancing semantic and sta-tistical evidence. To address these limitations, we propose LLM-based conflict resolution (LLM-CR), a hybrid causal discovery framework that treats data-driven and LLM-derived graphs as complementary evi-dence sources. The framework first uses schema-guided LLM reasoning to generate and verify pair-wise causal judgments under semantic and direc-tional constraints. In parallel, a data-driven method estimates a graph from observational data. LLM-CR then unifies the two graphs and applies an uncertainty-aware conflict-resolution score com-posed of three components: BIC score, HSIC score, and an uncertainty-aware LLM prior. Score-based causal discovery methods such as GES commonly use the Bayesian Information Criterion (BIC) to balance model fit against graph complexity (Chick-ering, 2002; Nazaret and Blei, 2024). Kernel-based methods employ the Hilbert–Schmidt Inde-pendence Criterion (HSIC) to detect nonlinear and non-Gaussian dependencies and to assess residual independence in causal direction discovery (Gret-ton et al., 2007; Hoyer et al., 2008; Peters et al., 2014). However, BIC alone may be sensitive to model assumptions, while HSIC does not explic-itly penalize structural complexity or incorporate semantic knowledge. LLM-CR therefore combines local BIC gain, HSIC-based dependence evidence, and an uncertainty-weighted LLM prior to resolve disputed edges using complementary statistical and semantic signals. Finally, a conservative edge-recovery step revisits plausible missing edges and retains only those that improve the hybrid score while preserving DAG validity. Figure 1 concep-tually contrasts data-driven, LLM-only, and LLM-CR causal discovery. We conduct extensive experiments across bench-mark and clinical causal discovery settings, and the results show that LLM-CR more effectively balances statistical evidence with semantic causal knowledge, improving structural accuracy com-pared to data-driven and LLM-driven baselines on the benchmark datasets. To summarize, our contri-butions are: • We propose LLM-CR, a hybrid causal discov-ery framework that integrates schema-guided LLM reasoning with data-driven causal dis-covery to resolve disagreements between se-mantic and statistical evidence. • We introduce a schema-guided LLM gen-eration and verification module that guides LLM reasoning using semantic categories, causal roles, and forbidden-direction con-straints, thereby reducing inconsistency and structurally invalid judgments. • We develop an uncertainty-aware graph refine-ment mechanism that uses a hybrid score to resolve disputed edges and recover plausible missing edges while preserving DAG validity. • Extensive experiments across five datasets demonstrate that LLM-CR consistently out-performs baselines on majority benchmarks. 
+
+2 Related Work 
+
+2.1 Data-driven Causal Discovery 
+
+Current data-driven causal discovery methods in-clude constraint-based, score-based, functional causal models, and optimization-based algorithms. Constraint-based methods like PC (Spirtes et al., 2001) and FCI (Spirtes et al., 2013; Colombo et al., 2012) use conditional independence test-ing and score-based methods like GES (Chicker-ing, 2002) and FGES (Ramsey et al., 2017) as-sign a score, such as likelihood or BIC, to each candidate graph and search for the graph with the best score (Squires and Uhler, 2023). Ei-ther methods cannot distinguish graphs within the same Markov Equivalence classes (Zanga et al., 2022). Functional causal methods such as additive noise models (ANMs) assume that noise is indepen-dent of inputs (Peters et al., 2014), which makes full graph recovery possible rather than Markov equivalent classes, but may fail in linear-Gaussian settings (Zhou and Chen, 2022). Continuous optimization-based methods, such as DAGs with NOTEARS (Zheng et al., 2018), have transformed the combinatorial problem of DAG search into a continuous optimization problem, while a smooth function enforces acyclicity (Zhou and Chen, 2022). These methods reduce time complexity for causal discovery (Wang et al., 2024), but their model flexi-bility remains the main limitation for complex non-linear data, and they struggle to enforce acyclic-ity efficiently (Zhou and Chen, 2022). Overall, data-driven methods provide a principled statisti-cal framework for graph learning, but their perfor-mance is limited by sample size, noise, modeling assumptions, Markov equivalence classes, and a lack of semantic understanding of variables, mak-ing it hard to apply these methods to real-world systems (Du et al., 2025). 
+
+2.2 LLM-based Causal Discovery 
+
+Recent studies have explored the use of LLMs for causal reasoning (Jin et al., 2023), either as a stan-dalone causal reasoner in causal discovery (Long et al., 2022) or in combination with traditional data-driven causal discovery algorithms (Ban et al., 2025a; Wang et al., 2025) due to the promising per-formance of LLMs in causal discovery (Kiciman et al., 2024; Abdulaal et al., 2024). Some meth-ods include prompting LLMs for a causal relation-ship between two or more variables, along with de-scription and contextual knowledge of the variables (Long et al., 2023; Darvariu et al., 2024) and show that LLM can provide useful semantic and domain knowledge but is sensitive to prompts, may behave as imperfect experts, confuse semantic relatedness with direct causality and can infer many incorrect edges (Du et al., 2025; Long et al., 2023; Wan et al., 2025) as (Zeˇ cevi´ c et al., 2023) has stated LLMs as “causal parrots" because LLMs may rely on tex-tual correlation. Therefore, we propose a schema-guided approach for generating and verifying LLM responses, aiming to reduce the number of incor-rect edges. Some studies have attempted to use LLMs to test conditional independencies and then apply them in constraint-based algorithms (Cohrs et al., 2023; Du et al., 2025), indicating growing interest in combining LLMs with traditional causal discovery algorithms. However, these methods rely heavily on LLMs to infer conditional independen-cies, which can vary widely. Some works have integrated LLMs as soft constraints, such as using Bayesian priors (Ban et al., 2025b) or employing them as priors for causal discovery (Darvariu et al., 2024), or some studies have attempted to use LLMs for finding causal order of the variables instead of pairwise causal relationships (Vashishtha et al., 2025). Recently, statistically verified studies have improved reliability by incorporating statistical ev-idence into LLM-based suggestions, but statistical verification governs final acceptance (Peng et al., 2026). The above studies either use an LLM as an imperfect expert and apply consistency constraints such as acyclicity (Long et al., 2023) or rely on sta-tistical evidence for the final decision (Peng et al., 2026). This motivates our framework, which sep-arates LLM reasoning and data-driven discovery into two branches and resolves their disagreement using a balanced approach based on an uncertainty-aware conflict-resolution score. 
+
+3 Method 
+
+LLM-CR treats LLM-derived and data-driven causal evidence as two independently constructed graphs over the same variables and reconciles their edge-level disagreement under an uncertainty-calibrated score. Rather than asking the score to repair an unconstrained LLM graph, we first make the LLM-derived graph auditable through schema-guided generation and verification, and only then resolve the remaining disagreements with the data-driven graph. Figure 2 shows the overall pipeline. 
+
+3.1 Problem Setup and Notation 
+
+Given an observational dataset D over variables 
+
+V, causal discovery aims to estimate a DAG G =(V, E) where E represents edges that capture plausi-ble direct causal relations among the observed vari-ables V. We formulate this task as an uncertainty-aware graph unification problem between two im-perfect evidence sources. The objective is to con-(c) Data-driven Graph Construction            
+
+> (d) Conflict Resolution (a) LLM-driven Graph Construction
+> (b) Uncertainty-aware LLM Prior Calculation
+> Metadata
+> Dataset
+> Schema Generator Response Generator Verifier
+> Causal roles
+> Forbidden edges
+> Direction rules
+> Plausible
+> Implausible
+> Uncertain
+> Keep edge
+> Add edge
+> Reject edge
+> LLM graph
+> Multiple LLM
+> responses
+> Semantic Clustering
+> Semantic
+> Entropy
+> Data Graph
+> Dataset Causal Discovery
+> BIC
+> Gain
+> HSIC
+> Gain LLM
+> Prior
+> Common Edges
+> Disputed Edges
+> Combined
+> Score
+> Calculated
+> Resolved Graph
+> Final Graph
+> Candidate Missing
+> Edges
+> LLM Prior
+> Does X
+> cause Y?
+> Add Reject
+> Score Improved Not Improved
+> Data-based
+> Evidence
+> LLM-based
+> Evidence
+> Plausible
+> Score Calculation
+> Candidate node added
+> to existing parent set of
+> the child node
+> Compute
+> Improved
+> Add
+> Reject
+> Not Improved
+> Weight
+> (e) Missing Edge Recovery
+
+Figure 2: Overview of the proposed LLM-CR framework: (a) schema-guided LLM graph construction through schema generation, repeated causal judgments, and verification; (b) uncertainty-aware LLM prior estimation using semantic clustering, semantic entropy, and reliability weighting; (c) data-driven causal graph construction; (d) conflict resolution, which combines BIC gain, HSIC gain, and the uncertainty-aware LLM prior to evaluate disputed edges while retaining common edges; and (e) missing-edge recovery, which evaluates plausible omitted edges using the combined score and adds only score-improving edges to produce the final graph. 
+
+Stage Representative prompts 
+
+Schema Gen-erator Given the domain and variable metadata, generate a causal schema and causal cate-gories using dataset variables. Return strict JSON. Response Generator Given metadata and the causal schema, as-sess whether the proposed direction X → Y
+
+is scientifically plausible; do not equate as-sociation with causation. Verifier Given the schema, metadata, and prior ma-jority decision for X → Y , keep or correct that decision using a pair-specific causal ra-tionale. 
+
+Table 1: Representative prompts for each stage during LLM-verified graph generation. 
+
+struct a final acyclic graph that preserves edges supported by both evidence and resolves disputed edges using a combined score S.The LLM-CR framework comprises four major stages: 1) Schema-guided LLM inference , which produces a verified LLM graph GLLM ; 2) Data-driven causal discovery , which produces a statis-tical graph GData ; 3) Uncertainty-aware conflict resolution , which resolves disputed edges using a combined score S; and 4) Missing edge recovery ,which adds plausible missing edges only when S
+
+improves and acyclicity is preserved. 
+
+3.2 Schema-Guided LLM Inference 
+
+Prompting LLMs with variable names to infer causal edges is brittle, producing graphs sensitive to phrasing and devoid of structural guarantees. LLM-CR addresses this by decomposing LLM-based causal reasoning into three stages that pro-gressively refine pairwise causal evidence under domain constraints. The schema generator first induces dataset-specific causal constraints from variable metadata. The response generator then queries the LLM for structured pairwise responses conditioned on these constraints. Finally, the ver-ifier checks each aggregated judgment for consis-tency with the schema before admitting it into the LLM-derived graph GLLM . Representative prompts are shown in Table 1, and the Appendix provides detailed prompts and examples for each stage. 
+
+3.2.1 Schema Generator 
+
+Variable names and dataset descriptions are typi-cally weakly structured metadata that offer limited causal guidance on their own. Given the dataset variable names and metadata M , the schema gen-erator uses the LLM to induce a dataset-specific causal schema C comprising three types of con-straints. (1) causal role assignments that clas-sify each variable as a likely root cause, interme-diate, or outcome; (2) semantic categories with category-level direction rules (e.g., demographic variables may cause clinical measurements but not vice versa); and (3) forbidden-edge constraints that exclude structurally inadmissible relations. The resulting schema C conditions all subsequent LLM queries and serves as the reference against which generated judgments are verified. 
+
+3.2.2 Response Generator 
+
+The response generator queries the LLM for struc-tured pairwise causal evidence. For each or-dered variable pair (Xi, X j ), it receives the meta-data M and schema C as context and samples 
+
+R independent responses. Each response is a structured record containing a categorical label 
+
+∈ { plausible , implausible , uncertain }, a causal ex-planation, and token-level log-probabilities. These outputs serve two downstream purposes. The la-bels are aggregated and verified to construct GLLM ,while the explanations and log-probabilities are re-tained for uncertainty quantification via semantic entropy (Farquhar et al., 2024) as shown in Fig-ure 2(b). 
+
+3.2.3 Verifier 
+
+Category-level compatibility alone does not jus-tify a specific edge; for instance, permitting de-mographic variables to influence clinical measure-ments would admit every such pair. The verifier therefore re-examines each judgment and retains an edge only when a pair-specific causal mechanism supports it. The R labels for each pair (Xi, X j )
+
+are first aggregated via majority voting with thresh-old τm to obtain a preliminary label. The verifier then evaluates this label against the role assign-ments, direction rules, and forbidden-edge con-straints in C and M , returning one of four actions. 
+
+Keep-edge and add-edge accept the directed rela-tion, while remove-edge and no-edge reject it. The final graph GLLM contains all pairs assigned keep-edge or add-edge .
+
+3.3 Data-driven Causal Discovery 
+
+In parallel with the LLM branch, a standard causal discovery algorithm is applied to the observational dataset D to produce a data-driven graph GData .The framework is agnostic to the choice of algo-rithm and treats its output as complementary sta-tistical evidence. The resulting graph provides em-pirical support for candidate causal relations but may contain spurious or missing edges due to lim-ited sample size, noisy measurements, or weak domain constraints. Therefore, we treat this graph as statistical evidence and use it in the next stage to compare with the verified LLM-derived graph. 
+
+3.4 Uncertainty-aware Conflict Resolution 
+
+Once GLLM and GData are constructed, the frame-work retains all edges on which the two graphs agree in a common-edge set Ecommon and collects the remaining edges into a disputed set Edisputed .A dispute arises when an edge appears in only one graph or when the two graphs assign opposite di-rections to the same variable pair. For each disputed edge eij = Xi → Xj , the framework temporarily adds Xi to the parent set of Xj in Ecommon and evaluates the candidate us-ing three complementary signals. The local BIC gain (Chickering, 2002) measures whether the edge improves the conditional fit of Xj enough to jus-tify the additional model complexity. The HSIC-based (Gretton et al., 2007) residual dependence re-duction measures whether introducing Xi explains nonlinear dependence that remains in the residual of Xj after conditioning on its current parents. The uncertainty-aware LLM prior measures whether the proposed direction is semantically plausible and consistently supported across repeated LLM judgments. See Appendix B for computational de-tails of each component. For each candidate disputed edge eij = Xi →
+
+Xj , LLM-CR evaluates whether to accept or reject the edge based on improvement in score 
+
+Scombined (e) as follows: 
+
+Scombined (e) = λBIC (e) + βHSIC (e) + γLLM (e)
+
+(1) where λ, β, and γ denote the coefficients that con-trol the contribution of each component in the score. The component scores are standardized across all disputed candidate directions before aggregation so that no single component dominates due to scale differences alone. A disputed edge is accepted only when its combined score is positive and adding it does not introduce a directed cycle. When GData 
+
+and GLLM assign opposite directions to the same unordered pair, both directions are scored, and the higher-scoring eligible direction is kept. The final resolved graph combines Ecommon with all accepted disputed edges (Algorithm 2). Dataset Samples Nodes Edges 
+
+Coma 5,000 5 5Agro 5,000 6 10 Gait 2,000 8 16 Alzheimer 1,000 9 17 CP 2,157 11 30 Sachs 7,463 11 17 MIMIC-IV 4,630 18 –
+
+> Table 2: Dataset statistics.
+
+3.5 Missing Edge Recovery 
+
+After conflict resolution, the framework revisits directed edges that are absent from the resolved graph but receive strong LLM support from the response generator, defined as pLLM (e) ≥ 0.7. For each such candidate e = Xi → Xj , the same three-signal score Scombined (e) is recomputed. Candi-dates whose score exceeds the threshold τr are provisionally added to the graph. Because multiple recovered edges may jointly form a cycle, we sub-sequently repair the graph by repeatedly removing the lowest-scoring newly recovered edge from each detected cycle until the final graph is acyclic. 
+
+4 Experiments 
+
+Our investigation addresses the following research questions: RQ1: To what extent do LLMs show evidence of prior exposure to benchmark causal datasets? RQ2: How does LLM-CR’s performance compare to existing methods? RQ3: How use-ful are the recovered graphs for downstream clini-cal prediction? RQ4: What is the impact of each component in LLM-CR on overall performance? 
+
+RQ5: How do scoring and recovery strategies af-fect graph quality? 
+
+4.1 Experimental Setup Datasets. We evaluate LLM-CR on five datasets with known ground-truth causal structures, in-cluding Coma (Cooper, 1984), Agro (Baudrit et al., 2022), Gait (Steele and Schwartz, 2022), Alzheimer (Nagesh et al., 2026), Cerebral Palsy (CP) (Gill et al., 2023), and on MIMIC-IV (Du et al., 2025) for downstream clinical prediction, where no ground-truth causal graph is available, as shown in Table 2. Sachs (Sachs et al., 2005) is reported separately as an auxiliary benchmark be-cause the contamination analysis indicates a higher risk of prior exposure. See C.2 for details of the datasets. 
+
+Data contamination test. To assess whether the LLM may have memorized the causal structures during pretraining, we adopt the contamination-testing procedure of (Babakov et al., 2025) and report the predicted number of nodes and matched variable names for each dataset. For each dataset, we prompt the LLM with the dataset name and paper title and ask it to produce the number of nodes and their names. Although exact node-name recall does not fully rule out indirect exposure to causal relations, it provides a practical proxy for assessing memorization risk. 
+
+Baselines. We compare three types of baselines: (1) Data-driven methods : PC (Spirtes et al., 2001), GES (Chickering, 2002), PC-ANM (Pe-ters et al., 2014), DirectLiNGAM (Shimizu et al., 2011), NOTEARS (Zheng et al., 2018), DAG-GNN (Yu et al., 2019) and DAGMA-L (Bello et al., 2022). (2) LLM-only methods : GPT-4o (OpenAI, 2024), Qwen3-8B and Qwen3-14B (Qwen Team, 2025). (3) Hybrid LLM-based methods : LLM-greedy (Long et al., 2023) and LLM-CD (Du et al., 2025). For the MIMIC dataset, additional base-lines include FCI (Spirtes et al., 2013), GPT-3.5, GPT-4, GPT-4o-mini 1, LLM-BFS (Jiralerspong et al., 2024), and ChatPC (Cohrs et al., 2023). Ap-pendix C.3 provides more details. 
+
+Metrics. We evaluate graph recovery using stan-dard metrics from prior causal discovery work (Du et al., 2025). We report F1 in the main text as a compact measure of edge-recovery accuracy. Pre-cision, recall, SHD, NHD, and Ratio are provided in Appendix C.4. For MIMIC-IV, following (Du et al., 2025), we report predictive metrics, includ-ing precision, recall, accuracy, and AUC. 
+
+Implementation Details. LLM-CR pairs a GES backbone (Chickering, 2002) with GPT-4o. A sin-gle schema is generated for each dataset, after which every pairwise decision is verified using de-terministic decoding ( temperature = 0 ). The semantic branch obtains 10 independently sam-pled judgments for every ordered variable pair (temperature = 0 .1) and accepts a majority la-bel when at least seven judgments agree. We use a fixed conflict-resolution configuration across all datasets: λBIC , β HSIC , γ LLM = (0 .40 , 0.25 , 0.35) ,with a sparse prior π = 0 .1 and a recovery thresh-old τr = 0 .9 selected using the Sachs dataset and evaluated on other datasets under fixed settings                                                                                                                                                                                                                                                      
+
+> 1https://openai.com/api/ Method CP Gait Coma Agro Alzheimer
+> PC 0.183 ±0.064 0.224 ±0.036 0.571 ±0.000 0.400 ±0.000 0.089 ±0.122 GES 0.502 ±0.126 0.786 ±0.000 0.571 ±0.000 0.588 ±0.000 0.335 ±0.081 PC-ANM 0.233 ±0.064 0.262 ±0.048 0.607 ±0.080 0.500 ±0.000 0.087 ±0.120 Direct-LiNGAM 0.334 ±0.087 0.458 ±0.071 0.756 ±0.040 0.700 ±0.000 0.270 ±0.031 NOTEARS 0.067 ±0.061 0.080 ±0.110 0.000 ±0.000 0.143 ±0.000 0.091 ±0.000 DAG-GNN 0.000 ±0.000 0.021 ±0.047 0.000 ±0.000 0.170 ±0.042 0.109 ±0.038 DAGMA-L 0.182 ±0.029 0.120 ±0.110 0.571 ±0.000 0.125 ±0.000 0.033 ±0.075 GPT-4o 0.371 ±0.044 0.176 ±0.043 0.600 ±0.000 0.073 ±0.100 0.514 ±0.035 + metadata 0.539 ±0.051 0.257 ±0.030 0.667 ±0.000 0.718 ±0.042 0.673 ±0.015 Qwen3-8B 0.567 ±0.000 0.435 ±0.000 0.500 ±0.000 0.667 ±0.000 0.111 ±0.000 + metadata 0.563 ±0.000 0.370 ±0.000 0.800 ±0.000 0.700 ±0.000 0.733 ±0.027 Qwen3-14B 0.437 ±0.044 0.111 ±0.000 0.476 ±0.130 0.000 ±0.000 0.000 ±0.000 + metadata 0.430 ±0.060 0.304 ±0.040 0.800 ±0.000 0.284 ±0.110 0.091 ±0.000 LLM-greedy 0.169 ±0.021 0.240 ±0.000 0.480 ±0.110 0.361 ±0.061 0.013 ±0.030 LLM-CD 0.436 ±0.022 0.400 ±0.050 0.250 ±0.000 0.444 ±0.000 0.608 ±0.011 LLM-CR 0.805 ±0.007 0.683 ±0.009 0.978 ±0.050 0.871 ±0.038 0.881 ±0.013
+
+Table 3: F1 scores (mean ± standard deviation over five runs) for causal graph recovery on five datasets. Dark green and light green indicate the best and second-best mean F1 in each dataset respectively.                                
+
+> Dataset GT Pred. /Match nodes
+> Qwen3-8B Qwen3-14B GPT-4o
+> Sachs 11 11 / 6 11 / 8 12 / 11 CP 11 10 / 1 7 / 1 15 / 4 Coma 54 / 0 6 / 0 8 / 0 Gait 816 / 1 31 / 1 15 / 1 Alzheimer 915 / 0 11 / 0 17 / 1 Agro 619 / 0 8 / 0 12 / 0
+
+Table 4: Data contamination testing. GT, Pred., and Match are the numbers of ground-truth, LLM-predicted, and exactly matched node names. 
+
+(Appendix B.5). For the MIMIC-IV experiment, we follow the downstream prediction setting of (Du et al., 2025) and employ stratified five-fold cross-validation. 
+
+4.2 RQ1: Data contamination 
+
+Table 4 evaluates the extent to which the bench-mark variable names can be recovered from the LLMs’ parametric knowledge. Except for the Sachs dataset, node-name recall is substantially lower across all benchmark datasets. The Sachs dataset shows higher recall across all evaluated models, suggesting its variable names are more likely to have appeared in the pre-training corpora aligned with (Babakov et al., 2025). Moreover, the LLMs frequently generate far more variable names than appear in the ground-truth graphs while matching few or none of the benchmark variables, indicating that most predictions are unrelated or hal-lucinated rather than memorized benchmark nodes. Following the evaluation protocol of (Babakov et al., 2025), we base our principal conclusions ex-clusively on the five lower-recall benchmarks and report Sachs only as an auxiliary result. We treat the remaining benchmarks as lower-risk, while ac-knowledging that the diagnostic cannot rule out prior exposure. 
+
+4.3 RQ2: Main Results 
+
+We first evaluate LLM-CR structural recovery per-formance against the baselines on all datasets ex-cept MIMIC-IV. Table 3 reports compact F1 results for five datasets, but Appendix A provides detailed results for all structural datasets, including Sachs. As shown in Table 3, LLM-CR achieves the high-est F1 on four of the five causal-structure datasets. It outperforms the strongest competing baseline by 22 .3% on Coma, 21 .3% on Agro, 20 .2% on Alzheimer, and 42 .0% on CP. On Gait, which com-prises variables aggregated from multiple variables, GES remains the strongest method, achieving an F1 of 0.786 , while LLM-CR obtains 0.683 , which is 13 .1% lower than GES. These results indicate that LLM-CR generally provides substantial im-provements over the strongest baselines. The re-sults also expose a key limitation of purely data-driven methods: their structural recovery is sensi-tive to data-generating assumptions and distribu-tional properties. Prompt-only LLMs benefit from variable semantics and metadata, with Qwen3-8B and Qwen3-14B with metadata achieving the com-Model ACC ↑ Recall ↑ Prec. ↑ AUC ↑
+
+PC 0.673   
+
+> ±0.0056
+
+0.812   
+
+> ±0.0103
+
+0.637   
+
+> ±0.0025
+
+0.535  
+
+> ±0.0026
+
+FCI 0.558   
+
+> ±0.0041
+
+1.000   
+
+> ±0.0013
+
+0.527   
+
+> ±0.0007
+
+0.550  
+
+> ±0.0139
+
+GPT-3.5 0.525   
+
+> ±0.0062
+
+1.000   
+
+> ±0.0015
+
+0.509   
+
+> ±0.0054
+
+0.551  
+
+> ±0.0192
+
+GPT-4 0.558   
+
+> ±0.0062
+
+1.000   
+
+> ±0.0019
+
+0.527   
+
+> ±0.0027
+
+0.532  
+
+> ±0.0147
+
+GPT-4o 0.557   
+
+> ±0.0081
+
+1.000   
+
+> ±0.0031
+
+0.527   
+
+> ±0.0104
+
+0.520  
+
+> ±0.0124
+
+GPT-4o-mini 0.558   
+
+> ±0.0118
+
+1.000   
+
+> ±0.0016
+
+0.527   
+
+> ±0.0159
+
+0.569  
+
+> ±0.0192
+
+LLM-BFS 0.558   
+
+> ±0.0063
+
+1.000   
+
+> ±0.0072
+
+0.527   
+
+> ±0.0031
+
+0.604  
+
+> ±0.0186
+
+ChatPC 0.547   
+
+> ±0.0053
+
+0.981   
+
+> ±0.0162
+
+0.530   
+
+> ±0.0043
+
+0.613  
+
+> ±0.0181
+
+LLM-greedy 0.558   
+
+> ±0.0058
+
+1.000   
+
+> ±0.0113
+
+0.527   
+
+> ±0.0046
+
+0.608  
+
+> ±0.0158
+
+LLM-CD 0.573   
+
+> ±0.0022
+
+1.000   
+
+> ±0.0036
+
+0.538   
+
+> ±0.0011
+
+0.645  
+
+> ±0.0169
+
+LLM-CR 0.569   
+
+> ±0.0131
+
+1.000   
+
+> ±0.0010
+
+0.539   
+
+> ±0.0076
+
+0.784  
+
+> ±0.0122
+
+Table 5: Five-fold out-of-fold classification performance on MIMIC-IV. Values are reported as mean ± standard deviation across folds. ACC denotes accuracy and Prec. denotes precision. 
+
+petitive baseline NHD on the Coma dataset. LLM-CD integrates LLM knowledge into PC yet per-forms poorly, suggesting that early LLM-guided screening or PC-stage decisions may propagate er-rors on harder datasets. LLM-CR avoids this by ap-plying LLM judgments only to disputed edges and weighting them by semantic-entropy uncertainty, preserving recall gains while reducing instability (See Appendix D for details). We report LLM calls, token usage, estimated API cost, and measured wall time for each dataset in Appendix C.5. 
+
+4.4 RQ3: Downstream Clinical Prediction 
+
+For the MIMIC dataset, we perform downstream prediction for lung cancer patients following (Du et al., 2025). The aim is to find all patients with lung cancer. LLM-CR identifies and evaluates the parent set for lung cancer prediction rather than causal correctness, achieving the highest AUC and second-highest precision among all methods, indi-cating better support for patient-level lung cancer risk stratification across thresholds. In Table 5, while PC achieves the highest precision, it has a lower AUC, indicating a limited ability to rank pa-tients with lung cancer. These results suggest that the variables selected by LLM-CR provide useful predictive information for downstream lung cancer risk stratification. 
+
+Method Alzheimer CP F1 ↑ NHD ↓ F1 ↑ NHD ↓
+
+Full 0.881 0.064 0.805 0.115 
+
+w/o Metadata 0.651 0.161 0.690 0.164 w/o Schema 0.567 0.186 0.714 0.145 w/o Semantic Entropy 0.741 0.116 0.783 0.136 Data-DAG 0.335 0.300 0.502 0.282 
+
+Table 6: Ablation studies on the Alzheimer and CP datasets. Prec. Rec. F1 NHD    
+
+> .25 .50 .75 1.0
+> Prec. Rec. F1 NHD
+> .25 .50 .75 1.0
+> Alzheimer CP
+> Data-assisted LLM-assisted No recovery
+
+Figure 3: Recovery-stage analysis on the Alzheimer and CP datasets. Precision, recall, and F1 are shown directly. NHD is inverted so that higher values indicate better performance. 
+
+4.5 RQ4: Ablation Studies 
+
+We conduct an ablation study by removing four key components of LLM-CR: (1) w/o Metadata ,which removes variable descriptions from the LLM prompt; (2) w/o Schema , which removes schema-guided constraints during reasoning; (3) w/o Se-mantic Entropy , which disables uncertainty-aware calibration of the LLM prior; and (4) Data-DAG ,which relies solely on the data-driven graph without LLM guidance. As shown in Table 6, each compo-nent contributes to LLM-CR’s overall performance, demonstrating that the framework benefits from the complementary integration of structured knowl-edge and statistical evidence. In both datasets, re-moving metadata consistently degrades structural recovery, indicating that semantically rich vari-able descriptions provide essential context for reli-able causal reasoning. Eliminating schema-guided constraints substantially reduces F1 across both datasets, highlighting the role of structured reason-ing in preventing inconsistent or incomplete causal hypotheses. Disabling semantic-entropy calibra-tion degrades overall structural accuracy on both datasets, suggesting that uncalibrated LLM predic-tions may introduce unreliable causal hypotheses Prec. Recall F1 NHD 
+
+> 0.00 0.25 0.50 0.75 1.00
+> Score
+> Alzheimer
+> Prec. Recall F1 NHD
+> CP
+> Combined BIC-only HSIC-only LLM-only
+
+Figure 4: Score-component analysis on the Alzheimer and CP datasets. Precision, recall, and F1 are shown directly. NHD is inverted so that higher values indicate better performance. 
+
+and affect graph structural quality. Data-DAG’s lower performance in these experiments suggests that statistical evidence alone was insufficient to achieve the structural recovery obtained by the full framework. 
+
+4.6 RQ5: Scoring and Recovery Components 
+
+Figure 3 compares LLM-assisted recovery, data-assisted recovery, and the no-recovery variant. LLM-assisted recovery considers omitted edges with strong LLM support, whereas data-assisted recovery revisits omitted edges proposed by the data-driven branch. In data-assisted recovery, all missing edges are revisited, and their scores are recomputed, improving recall in CP data, but over-all structural accuracy drops because many false edges are also recovered. For CP, LLM-assisted recovery did not identify any additional candidate whose score exceeded the recovery threshold. In the Alzheimer dataset, recall is lower for the data-assisted and no-recovery stages, but it improves in the LLM-assisted recovery stage, which also balances overall structural accuracy. Figure 4 high-lights the importance of different components of the overall structural accuracy score. Each score component tends to add more false positives when used separately to resolve the conflict. However, when combined with their weights, they contribute more to true edge recovery across both datasets. 
+
+5 Conclusion 
+
+This work presented an uncertainty-aware frame-work that resolves the conflict between LLMs and data-driven causal discovery. The framework treats schema-guided LLMs as semantic causal knowl-edge sources without making them final decision-makers, and combines them with data-driven causal discovery using a score that combines data fit, de-pendence evidence, and uncertainty-aware LLM prior evidence. The results show that schema guidance improves the LLM-driven causal reason-ing while conflict resolution reduces unsupported edges. Across different datasets, our framework achieves a strong balance between recall, precision, and structural accuracy. Overall, this work demon-strates LLM-assisted causal discovery through ver-ification and evidence-based graph refinement. 
+
+6 Limitations 
+
+LLM-CR is designed for settings where variable names and metadata provide meaningful seman-tic context. When such information is limited, the schema-guided LLM branch may contribute less additional evidence, and the framework naturally relies more on the data-driven component. This does not affect the general conflict-resolution de-sign, but it may reduce the benefit of incorporating LLM-derived priors. The current score combines BIC, HSIC, and an uncertainty-calibrated LLM prior; future work can replace or extend these com-ponents for different data regimes. While LLM-CR enforces DAG validity, explicit treatment of latent confounding remains an important future di-rection. 
+
+7 Ethical Considerations 
+
+This work presents a research framework for causal discovery, not an automated decision-making sys-tem. In clinical settings, interpret any learned graph with domain-expert review, and users should con-sult qualified healthcare professionals for medical concerns. 
+
+Acknowledgments 
+
+This research was supported by the MRFF-funded Motion Connect project (MRFFRD11000028). The first author acknowledges financial support from the Griffith University Postgraduate Research Scholarship and the Griffith University Interna-tional Postgraduate Research Scholarship. 
+
+References 
+
+Ahmed Abdulaal, Adamos Hadjivasiliou, Nina Montana-Brown, Tiantian He, Ayodeji Ijishakin, Ivana Drobnjak, Daniel Castro, and Daniel Alexander. 2024. Causal modelling agents: Causal graph dis-covery through synergising metadata-and data-driven reasoning. In International Conference on Learning Representations .Nikolay Babakov, Ehud Reiter, and Alberto Bugarín Diz. 2025. Scalability of Bayesian network structure elic-itation with large language models: a novel method-ology and comparative analysis. In Proceedings of the 31st International Conference on Computational Linguistics , pages 10685–10711. Taiyu Ban, Lyuzhou Chen, Derui Lyu, Xiangyu Wang, Qinrui Zhu, and Huanhuan Chen. 2025a. Llm-driven causal discovery via harmonized prior. IEEE Transactions on Knowledge and Data Engineering ,37(4):1943–1960. Taiyu Ban, Lyuzhou Chen, Derui Lyu, Xiangyu Wang, Qinrui Zhu, Qiang Tu, and Huanhuan Chen. 2025b. Integrating large language model for improved causal discovery. IEEE Transactions on Artificial Intelli-gence , 6(11):3030–3042. Cedric Baudrit, Patrice Buche, Nadine Leconte, Christophe Fernandez, Maëllis Belna, and Geneviève Gésan-Guiziou. 2022. Decision support tool for the agri-food sector using data annotated by ontology and bayesian network: A proof of concept applied to milk microfiltration. International Journal of Agricultural and Environmental Information Systems (IJAEIS) ,13(1):1–22. Kevin Bello, Bryon Aragam, and Pradeep Ravikumar. 2022. DAGMA: Learning DAGs via M-matrices and a log-determinant acyclicity characterization. Ad-vances in Neural Information Processing Systems ,35:8226–8239. Haoang Chi, He Li, Wenjing Yang, Feng Liu, Long Lan, Xiaoguang Ren, Tongliang Liu, and Bo Han. 2024. Unveiling causal reasoning in large language models: Reality or mirage? Advances in Neural Information Processing Systems , 37:96640–96670. David Maxwell Chickering. 2002. Optimal structure identification with greedy search. Journal of machine learning research , 3(Nov):507–554. Kai-Hendrik Cohrs, Emiliano Diaz, Vasileios Sitokon-stantinou, Gherardo Varando, and Gustau Camps-Valls. 2023. Large language models for constrained-based causal discovery. In AAAI 2024 Workshop on ”Are Large Language Models Simply Causal Par-rots?” .Diego Colombo, Marloes H Maathuis, Markus Kalisch, and Thomas S Richardson. 2012. Learning high-dimensional directed acyclic graphs with latent and selection variables. The Annals of Statistics ,40(1):294–321. Gregory Floyd Cooper. 1984. NESTOR: A computer-based medical diagnostic aid that integrates causal and probabilistic knowledge. Technical Report STAN-CS-84-1031, Stanford University, Department of Computer Science, Stanford, California, USA. Also HPP-84-48; PhD dissertation. Victor-Alexandru Darvariu, Stephen Hailes, and Mirco Musolesi. 2024. Large language models are effective priors for causal graph discovery. arXiv preprint arXiv:2405.13551 .Huaming Du, Yujia Zheng, Baoyu Jing, Yu Zhao, Gang Kou, Guisong Liu, Tao Gu, Weimin Li, and Carl Yang. 2025. Causal discovery through synergiz-ing large language model and data-driven reasoning. In Proceedings of the 31st ACM SIGKDD Confer-ence on Knowledge Discovery and Data Mining V. 2 ,pages 543–554. Sebastian Farquhar, Jannik Kossen, Lorenz Kuhn, and Yarin Gal. 2024. Detecting hallucinations in large language models using semantic entropy. Nature ,630(8017):625–630. Pavreet K Gill, Katherine M Steele, J Maxwell Donelan, and Michael H Schwartz. 2023. Causal modelling demonstrates metabolic power is largely affected by gait kinematics and motor control in children with cerebral palsy. PLoS One , 18(5):e0285667. Clark Glymour, Kun Zhang, and Peter Spirtes. 2019. Review of causal discovery methods based on graph-ical models. Frontiers in genetics , 10:524. Arthur Gretton, Kenji Fukumizu, Choon Teo, Le Song, Bernhard Schölkopf, and Alex Smola. 2007. A ker-nel statistical test of independence. Advances in neu-ral information processing systems , 20:585–592. Pengcheng He, Xiaodong Liu, Jianfeng Gao, and Weizhu Chen. 2021. {DEBERTA}: {DECODING}-{enhanced} {bert} {with} {disentangled} {attention}. In International Conference on Learning Representa-tions .Patrik Hoyer, Dominik Janzing, Joris M Mooij, Jonas Peters, and Bernhard Schölkopf. 2008. Nonlinear causal discovery with additive noise models. Ad-vances in neural information processing systems ,21:689–696. Zhijing Jin, Yuen Chen, Felix Leeb, Luigi Gre-sele, Ojasv Kamal, Zhiheng Lyu, Kevin Blin, Fer-nando Gonzalez Adauto, Max Kleiman-Weiner, Mrinmaya Sachan, and Bernhard Schölkopf. 2023. CLadder: Assessing causal reasoning in language models. In Advances in Neural Information Process-ing Systems , volume 36, pages 31038–31065. Thomas Jiralerspong, Xiaoyin Chen, Yash More, Vedant Shah, and Yoshua Bengio. 2024. Efficient causal graph discovery using large language models. In 
+
+ICLR 2024 Workshop: How Far Are We From AGI .Alistair E. W. Johnson, Lucas Bulgarelli, Lu Shen, Alvin Gayles, Ayad Shammout, Steven Horng, Tom J. Pol-lard, Sicheng Hao, Benjamin Moody, Brian Gow, Li-Wei H. Lehman, Leo A. Celi, and Roger G. Mark. 2023. MIMIC-IV, a freely accessible electronic health record dataset. Scientific Data , 10(1):1. Elahe Khatibi, Mahyar Abbasian, Zhongqi Yang, Iman Azimi, and Amir M Rahmani. 2024. Alcm: Au-tonomous llm-augmented causal discovery frame-work. arXiv preprint arXiv:2405.01744 .Emre Kiciman, Robert Ness, Amit Sharma, and Chen-hao Tan. 2024. Causal reasoning and large language models: Opening a new frontier for causality. Trans-actions on Machine Learning Research . Featured Certification. Stephanie Long, Alexandre Piché, Valentina Zant-edeschi, Tibor Schuster, and Alexandre Drouin. 2023. Causal discovery with language models as imper-fect experts. In ICML 2023 Workshop on Structured Probabilistic Inference & Generative Modeling .Stephanie Long, Tibor Schuster, and Alexandre Piché. 2022. Can large language models build causal graphs? In NeurIPS 2022 Workshop on Causality for Real-world Impact .Joris M Mooij and Tom Claassen. 2020. Constraint-based causal discovery using partial ancestral graphs in the presence of cycles. In Conference on Uncer-tainty in Artificial Intelligence , pages 1159–1168. PMLR. Nitish Nagesh, Elahe Khatibi, Thomas Hughes, Mahdi Bagheri, Pratik Gajane, and Amir M Rahmani. 2026. Evaluating causal discovery algorithms for path-specific fairness and utility in healthcare. arXiv preprint arXiv:2603.15926v1 .Achille Nazaret and David Blei. 2024. Extremely greedy equivalence search. In Proceedings of the Fortieth Conference on Uncertainty in Artificial In-telligence , volume 244 of Proceedings of Machine Learning Research , pages 2716–2745. PMLR. A. D. Nichol, M. Bailey, D. J. Cooper, POLAR Study In-vestigators, EPO-TBI Study Investigators, and Jeffrey Rosenfeld. 2010. Challenging issues in randomised controlled trials. Injury , 41:S20–S23. OpenAI. 2024. GPT-4o system card. arXiv preprint arXiv:2410.21276 .Bo Peng, Sirui Chen, Lei Xu, and Chaochao Lu. 2026. CauScientist: Teaching LLMs to respect data for causal discovery. Preprint , arXiv:2601.13614. Jonas Peters, Joris M. Mooij, Dominik Janzing, and Bernhard Schölkopf. 2014. Causal discovery with continuous additive noise models. Journal of Ma-chine Learning Research , 15(58):2009–2053. Qwen Team. 2025. Qwen3 technical report. Joseph Ramsey, Madelyn Glymour, Ruben Sanchez-Romero, and Clark Glymour. 2017. A million vari-ables and more: the fast greedy equivalence search algorithm for learning high-dimensional graphical causal models, with an application to functional mag-netic resonance images. International journal of data science and analytics , 3(2):121–129. Karen Sachs, Omar Perez, Dana Pe’er, Douglas A Lauffenburger, and Garry P Nolan. 2005. Causal protein-signaling networks derived from multiparam-eter single-cell data. Science , 308(5721):523–529. Marco Scutari. 2010. Learning bayesian networks with the bnlearn r package. Journal of statistical software ,35:1–22. Shohei Shimizu, Takanori Inazumi, Yasuhiro Sogawa, Aapo Hyvärinen, Yoshinobu Kawahara, Takashi Washio, Patrik O. Hoyer, and Kenneth Bollen. 2011. DirectLiNGAM: A direct method for learning a lin-ear non-gaussian structural equation model. Journal of Machine Learning Research , 12(33):1225–1248. Peter Spirtes, Clark Glymour, and Richard Scheines. 2001. Causation, Prediction, and Search , 2 edition. MIT Press, Cambridge, MA. Peter L Spirtes, Christopher Meek, and Thomas S Richardson. 2013. Causal inference in the presence of latent variables and selection bias. arXiv preprint arXiv:1302.4983 .Chandler Squires and Caroline Uhler. 2023. Causal structure learning: A combinatorial perspec-tive. Foundations of Computational Mathematics ,23(5):1781–1815. Christine M. Steeger, Pamela R. Buckley, Fred C. Pam-pel, Charleen J. Gust, and Karl G. Hill. 2021. Com-mon methodological problems in randomized con-trolled trials of preventive interventions. Prevention Science , 22(8):1159–1172. Katherine M Steele and Michael H Schwartz. 2022. Causal effects of motor control on gait kinemat-ics after orthopedic surgery in cerebral palsy: amachine-learning approach. Frontiers in Human Neu-roscience , 16:846205. Aniket Vashishtha, Abbavaram Gowtham Reddy, Ab-hinav Kumar, Saketh Bachu, Vineeth N. Balasubra-manian, and Amit Sharma. 2025. Causal order: The key to leveraging imperfect experts in causal infer-ence. In The Thirteenth International Conference on Learning Representations .Guangya Wan, Yunsheng Lu, Yuqi Wu, Mengxuan Hu, and Sheng Li. 2025. Large language models for causal discovery: Current landscape and future di-rections. In Proceedings of the Thirty-Fourth Inter-national Joint Conference on Artificial Intelligence ,pages 10687–10695. Lei Wang, Shanshan Huang, Shu Wang, Jun Liao, Tingpeng Li, and Li Liu. 2024. A survey of causal discovery based on functional causal model. 
+
+Engineering Applications of Artificial Intelligence ,133:108258. Xiangyu Wang, Taiyu Ban, Lyuzhou Chen, Derui Lyu, Qinrui Zhu, and Huanhuan Chen. 2025. Large-scale hierarchical causal discovery via weak prior knowl-edge. IEEE Transactions on Knowledge and Data Engineering .Miao Xiong, Zhiyuan Hu, Xinyang Lu, Yifei Li, Jie Fu, Junxian He, and Bryan Hooi. 2024. Can llms express their uncertainty? an empirical evaluation of confidence elicitation in llms. In International Conference on Learning Representations .Yue Yu, Jie Chen, Tian Gao, and Mo Yu. 2019. DAG-GNN: DAG structure learning with graph neural net-works. In Proceedings of the 36th International Con-ference on Machine Learning , volume 97 of Pro-ceedings of Machine Learning Research , pages 7154– 7163. PMLR. Alessio Zanga, Elif Ozkirimli, and Fabio Stella. 2022. A survey on causal discovery: Theory and prac-tice. International Journal of Approximate Reason-ing , 151:101–129. Matej Zeˇ cevi´ c, Moritz Willig, Devendra Singh Dhami, and Kristian Kersting. 2023. Causal parrots: Large language models may talk causality but are not causal. 
+
+Transactions on Machine Learning Research .Qinyi Zhang, Sarah Filippi, Arthur Gretton, and Dino Sejdinovic. 2018. Large-scale kernel methods for independence testing. Statistics and Computing ,28(1):113–130. Yue Zhang, Yafu Li, Leyang Cui, Deng Cai, Lemao Liu, Tingchen Fu, Xinting Huang, Enbo Zhao, Yu Zhang, Yulong Chen, Longyue Wang, Anh Tuan Luu, Wei Bi, Freda Shi, and Shuming Shi. 2025. Siren’s song in the ai ocean: A survey on hallucination in large language models. Computational Linguistics ,51(4):1373–1418. Xun Zheng, Bryon Aragam, Pradeep K. Ravikumar, and Eric P. Xing. 2018. DAGs with NO TEARS: Con-tinuous optimization for structure learning. 31:9492– 9503. Wenxiu Zhou and Qingcai Chen. 2022. A survey on causal discovery. In Knowledge Graph and Semantic Computing: Knowledge Graph Empowers the Dig-ital Economy , volume 1669 of Communications in Computer and Information Science , pages 123–135. Springer. 
+
+A Detailed Results 
+
+Tables 7–12 present detailed comparisons with the strongest competing baseline on each dataset. LLM-CR improves recall on the majority of datasets, while matching the recall of GES on Gait. This increased sensitivity involves a pre-cision trade-off. Overall, compared with the strongest dataset-specific baselines, LLM-CR in-creases macro-average recall by 27.0%, reduces av-erage SHD by 40.5%, and improves macro-average F1 by 17.0%. These results indicate that LLM-CR prioritizes recovering true causal relations while maintaining a favorable overall balance between edge-recovery performance and structural error. 
+
+A.1 Stage-wise Ablation 
+
+Table 13 reports F1 for the data-driven graph, veri-fied LLM graph, their shared edges, and two stages of LLM-CR: conflict resolution before recovery (“After CR”) and the full pipeline after recovery. Two additional controls: the union of both graphs and rescoring all edges in their union, including shared edges. Conflict resolution improves on the verified LLM graph for CP, Gait, and Coma; re-covery produces the main gains for Agro, Coma, and Alzheimer, leaves CP unchanged, and lowers F1 for Gait. The full pipeline exceeds both the verified LLM graph and graph union on all five benchmarks, although GES remains stronger on Gait. 
+
+A.2 Alternative Data-driven Backbones 
+
+Table 14 reports each backbone’s graph alone and the final LLM-CR graph obtained from it. This comparison shows how backbone quality affects the reconciled graph and tests whether the integra-tion procedure transfers beyond GES. 
+
+B Additional Methodological Details 
+
+B.1 BIC-based Data Fit Component 
+
+For a candidate edge e = Xi → Xj , we start from the common edge graph Gc, which contains edges ( Ecommon ) supported by both data-driven and verified LLM-driven causal discovery. Then we compute the local BIC gain by comparing the score of the target variable Xj before and after adding 
+
+Xi to its parent set. We define the BIC score gain as: 
+
+∆BIC( e | Gc) = BIC( Xj | Pa Gc (Xj ) ∪ { Xi})
+
+− BIC( Xj | Pa Gc (Xj )) 
+
+(2) Method Prec. ↑ Rec. ↑ F1 ↑ SHD ↓ NHD ↓ Ratio ↓
+
+PC 0.298 ± 0.070 0.133 ± 0.053 0.183 ± 0.064 35.000 ± 1.225 0.318 ± 0.011 1.000 ± 0.035 GES 0.487 ± 0.122 0.520 ± 0.135 0.502 ± 0.126 31.000 ± 8.396 0.282 ± 0.076 0.886 ± 0.240 PC-ANM 0.360 ± 0.068 0.173 ± 0.055 0.233 ± 0.064 33.800 ± 1.483 0.307 ± 0.013 0.966 ± 0.042 Direct-LiNGAM 0.291 ± 0.085 0.393 ± 0.086 0.334 ± 0.087 47.600 ± 8.142 0.433 ± 0.074 1.360 ± 0.233 NOTEARS 0.213 ± 0.197 0.040 ± 0.037 0.067 ± 0.061 33.000 ± 1.871 0.300 ± 0.017 0.943 ± 0.053 DAG-GNN 0.000 ± 0.000 0.000 ± 0.000 0.000 ± 0.000 30.000 ± 0.000 0.273 ± 0.000 0.857 ± 0.000 DAGMA-L 0.461 ± 0.076 0.113 ± 0.018 0.182 ± 0.029 30.600 ± 1.140 0.278 ± 0.010 0.874 ± 0.033 GPT-4o 0.691 ± 0.081 0.253 ± 0.030 0.371 ± 0.044 25.800 ± 1.789 0.235 ± 0.016 0.737 ± 0.051 + metadata 0.651 ± 0.062 0.460 ± 0.043 0.539 ± 0.051 23.600 ± 2.608 0.215 ± 0.024 0.674 ± 0.075 Qwen3-8B 0.514 ± 0.000 0.633 ± 0.000 0.567 ± 0.000 29.000 ± 0.000 0.264 ± 0.000 0.829 ± 0.000 + metadata 0.529 ± 0.000 0.600 ± 0.000 0.563 ± 0.000 28.000 ± 0.000 0.255 ± 0.000 0.800 ± 0.000 Qwen3-14B 0.834 ± 0.110 0.300 ± 0.047 0.437 ± 0.044 23.000 ± 1.225 0.209 ± 0.011 0.657 ± 0.035 + metadata 0.876 ± 0.045 0.287 ± 0.051 0.430 ± 0.060 22.600 ± 1.673 0.205 ± 0.015 0.646 ± 0.048 LLM-greedy 0.200 ± 0.025 0.147 ± 0.018 0.169 ± 0.021 43.200 ± 1.095 0.393 ± 0.010 1.234 ± 0.031 LLM-CD 0.610 ± 0.052 0.340 ± 0.015 0.436 ± 0.022 26.400 ± 1.517 0.240 ± 0.014 0.754 ± 0.043 LLM-CR 0.752 ± 0.012 0.867 ± 0.000 0.805 ± 0.007 12.600 ± 0.548 0.115 ± 0.005 0.360 ± 0.016 
+
+Table 7: Five-run causal discovery performance on the CP dataset. 
+
+Method Prec. ↑ Rec. ↑ F1 ↑ SHD ↓ NHD ↓ Ratio ↓
+
+PC 0.120 ± 0.164 0.071 ± 0.097 0.089 ± 0.122 24.000 ± 2.828 0.333 ± 0.039 1.000 ± 0.118 GES 0.355 ± 0.098 0.318 ± 0.067 0.335 ± 0.081 21.600 ± 3.209 0.300 ± 0.045 0.900 ± 0.134 PC-ANM 0.115 ± 0.157 0.071 ± 0.097 0.087 ± 0.120 24.200 ± 2.588 0.336 ± 0.036 1.008 ± 0.108 Direct-LiNGAM 0.249 ± 0.024 0.294 ± 0.042 0.270 ± 0.031 27.000 ± 0.707 0.375 ± 0.010 1.125 ± 0.029 NOTEARS 0.200 ± 0.000 0.059 ± 0.000 0.091 ± 0.000 20.000 ± 0.000 0.278 ± 0.000 0.833 ± 0.000 DAG-GNN 0.163 ± 0.045 0.082 ± 0.032 0.109 ± 0.038 22.600 ± 0.548 0.314 ± 0.008 0.942 ± 0.023 DAGMA-L 0.057 ± 0.128 0.024 ± 0.053 0.033 ± 0.075 22.400 ± 1.342 0.311 ± 0.019 0.933 ± 0.056 GPT-4o 0.511 ± 0.026 0.518 ± 0.049 0.514 ± 0.035 16.600 ± 0.894 0.231 ± 0.012 0.692 ± 0.037 + metadata 0.594 ± 0.008 0.776 ± 0.026 0.673 ± 0.015 12.800 ± 0.447 0.178 ± 0.006 0.533 ± 0.019 Qwen3-8B 1.000 ± 0.000 0.059 ± 0.000 0.111 ± 0.000 16.000 ± 0.000 0.222 ± 0.000 0.667 ± 0.000 + metadata 0.777 ± 0.032 0.694 ± 0.026 0.733 ± 0.027 8.600 ± 0.894 0.119 ± 0.012 0.358 ± 0.037 Qwen3-14B 0.000 ± 0.000 0.000 ± 0.000 0.000 ± 0.000 17.000 ± 0.000 0.236 ± 0.000 0.708 ± 0.000 + metadata 0.200 ± 0.000 0.059 ± 0.000 0.091 ± 0.000 20.000 ± 0.000 0.278 ± 0.000 0.833 ± 0.000 LLM-greedy 0.015 ± 0.034 0.012 ± 0.026 0.013 ± 0.030 30.400 ± 1.342 0.422 ± 0.019 1.267 ± 0.056 LLM-CD 0.715 ± 0.032 0.529 ± 0.000 0.608 ± 0.011 11.600 ± 0.548 0.161 ± 0.008 0.483 ± 0.023 LLM-CR 0.787 ± 0.020 1.000 ± 0.000 0.881 ± 0.013 4.600 ± 0.548 0.064 ± 0.008 0.192 ± 0.023 
+
+Table 8: Five-run causal discovery performance on the Alzheimer dataset. 
+
+Here, Gc is the current graph, and Pa Gc (Xj ) de-notes the existing parent set of Xj . In our imple-mentation, we use the higher-is-better BIC con-vention, where the score is defined as the log-likelihood minus a model-complexity penalty. A positive ∆BIC( e | Gc) indicates that the candidate edge improves the graph after adding the parent, whereas a negative value indicates that the edge worsens the model fit or introduces unnecessary complexity. This allows BIC to act as a data-driven structural fitness term during disputed-edge resolu-tion. 
+
+B.2 HSIC-based Dependence Component 
+
+HSIC measures whether adding the candidate par-ent reduces the non-linear dependence between the candidate parent and the unexplained residual of the child variable. Starting from the common edge graph Gc, we consider each disputed candi-date edge e = Xi → Xj and fit a local linear model for Xj using its existing parents and com-pute the residuals. Next, we add the candidate parent Xi to the parent set, refit the local model, and compute the new residuals. HSIC is then used to measure the nonlinear dependence between Xi
+
+and the residuals before and after adding the candi-date edge. Let Gc denote the common-edge graph and let e = Xi → Xj be a disputed candidate edge. The existing parent set of Xj is denoted as 
+
+Pa Gc (Xj ). We first compute the residual rj of Xj
+
+using its current parents: Method Prec. ↑ Rec. ↑ F1 ↑ SHD ↓ NHD ↓ Ratio ↓
+
+PC 0.311 ± 0.050 0.175 ± 0.028 0.224 ± 0.036 19.400 ± 0.894 0.346 ± 0.016 1.000 ± 0.046 GES 0.917 ± 0.000 0.688 ± 0.000 0.786 ± 0.000 6.000 ± 0.000 0.107 ± 0.000 0.309 ± 0.000 PC-ANM 0.381 ± 0.106 0.200 ± 0.028 0.262 ± 0.048 18.200 ± 1.789 0.325 ± 0.032 0.938 ± 0.092 Direct-LiNGAM 0.432 ± 0.075 0.488 ± 0.068 0.458 ± 0.071 18.600 ± 3.050 0.332 ± 0.054 0.959 ± 0.157 NOTEARS 0.200 ± 0.274 0.050 ± 0.068 0.080 ± 0.110 18.400 ± 2.191 0.329 ± 0.039 0.948 ± 0.113 DAG-GNN 0.067 ± 0.149 0.013 ± 0.028 0.021 ± 0.047 21.200 ± 2.387 0.379 ± 0.043 1.093 ± 0.123 DAGMA-L 0.300 ± 0.274 0.075 ± 0.068 0.120 ± 0.110 18.000 ± 2.739 0.321 ± 0.049 0.928 ± 0.141 GPT-4o 0.212 ± 0.056 0.150 ± 0.034 0.176 ± 0.043 22.600 ± 1.517 0.404 ± 0.027 1.165 ± 0.078 + metadata 0.242 ± 0.028 0.275 ± 0.034 0.257 ± 0.030 25.400 ± 1.140 0.454 ± 0.020 1.309 ± 0.059 Qwen3-8B 0.714 ± 0.000 0.313 ± 0.000 0.435 ± 0.000 13.000 ± 0.000 0.232 ± 0.000 0.670 ± 0.000 + metadata 0.455 ± 0.000 0.313 ± 0.000 0.370 ± 0.000 17.000 ± 0.000 0.304 ± 0.000 0.876 ± 0.000 Qwen3-14B 0.500 ± 0.000 0.063 ± 0.000 0.111 ± 0.000 16.000 ± 0.000 0.286 ± 0.000 0.825 ± 0.000 + metadata 0.471 ± 0.039 0.225 ± 0.034 0.304 ± 0.040 16.400 ± 0.548 0.293 ± 0.010 0.845 ± 0.028 LLM-greedy 0.333 ± 0.000 0.188 ± 0.000 0.240 ± 0.000 19.000 ± 0.000 0.339 ± 0.000 0.979 ± 0.000 LLM-CD 0.733 ± 0.091 0.275 ± 0.034 0.400 ± 0.050 13.200 ± 1.095 0.236 ± 0.020 0.680 ± 0.056 LLM-CR 0.679 ± 0.018 0.688 ± 0.000 0.683 ± 0.009 10.200 ± 0.447 0.182 ± 0.008 0.526 ± 0.023 
+
+Table 9: Five-run causal discovery performance on the Gait dataset. 
+
+Method Prec. ↑ Rec. ↑ F1 ↑ SHD ↓ NHD ↓ Ratio ↓
+
+PC 0.600 ± 0.000 0.300 ± 0.000 0.400 ± 0.000 9.000 ± 0.000 0.300 ± 0.000 1.000 ± 0.000 GES 0.714 ± 0.000 0.500 ± 0.000 0.588 ± 0.000 7.000 ± 0.000 0.233 ± 0.000 0.778 ± 0.000 PC-ANM 0.667 ± 0.000 0.400 ± 0.000 0.500 ± 0.000 8.000 ± 0.000 0.267 ± 0.000 0.889 ± 0.000 Direct-LiNGAM 0.700 ± 0.000 0.700 ± 0.000 0.700 ± 0.000 6.000 ± 0.000 0.200 ± 0.000 0.667 ± 0.000 NOTEARS 0.250 ± 0.000 0.100 ± 0.000 0.143 ± 0.000 12.000 ± 0.000 0.400 ± 0.000 1.333 ± 0.000 DAG-GNN 0.234 ± 0.023 0.140 ± 0.055 0.170 ± 0.042 13.200 ± 1.304 0.440 ± 0.043 1.467 ± 0.145 DAGMA-L 0.167 ± 0.000 0.100 ± 0.000 0.125 ± 0.000 14.000 ± 0.000 0.467 ± 0.000 1.556 ± 0.000 GPT-4o 0.400 ± 0.548 0.040 ± 0.055 0.073 ± 0.100 9.600 ± 0.548 0.320 ± 0.018 1.067 ± 0.061 + metadata 0.698 ± 0.037 0.740 ± 0.055 0.718 ± 0.042 5.800 ± 0.837 0.193 ± 0.028 0.644 ± 0.093 Qwen3-8B 0.750 ± 0.000 0.600 ± 0.000 0.667 ± 0.000 6.000 ± 0.000 0.200 ± 0.000 0.667 ± 0.000 + metadata 0.700 ± 0.000 0.700 ± 0.000 0.700 ± 0.000 6.000 ± 0.000 0.200 ± 0.000 0.667 ± 0.000 Qwen3-14B 0.000 ± 0.000 0.000 ± 0.000 0.000 ± 0.000 10.000 ± 0.000 0.333 ± 0.000 1.111 ± 0.000 + metadata 0.783 ± 0.217 0.180 ± 0.084 0.284 ± 0.110 8.800 ± 0.837 0.293 ± 0.028 0.978 ± 0.093 LLM-greedy 0.414 ± 0.088 0.320 ± 0.045 0.361 ± 0.061 11.400 ± 1.342 0.380 ± 0.045 1.267 ± 0.149 LLM-CD 0.500 ± 0.000 0.400 ± 0.000 0.444 ± 0.000 10.000 ± 0.000 0.333 ± 0.000 1.111 ± 0.000 LLM-CR 0.773 ± 0.060 1.000 ± 0.000 0.871 ± 0.038 3.000 ± 1.000 0.100 ± 0.033 0.333 ± 0.111 
+
+Table 10: Five-run causal discovery performance on the Agro dataset. 
+
+r−ej = Xj − ˆf (Pa Gc (Xj )) (3) Here, r−ej represents the residual state without edge e. After adding the candidate parent Xi, the updated residual is: 
+
+r+ej = Xj − ˆf (Pa Gc (Xj ) ∪ { Xi}) (4) Here, r+ej represents the residual state with edge 
+
+e. The HSIC gain is then defined as: 
+
+∆HSIC( e | Gc) = HSIC 
+
+
+
+Xi, r −ej
+
+
+
+− HSIC 
+
+
+
+Xi, r +ej
+
+ (5) If adding Xi as a parent substantially reduces this dependence, the candidate edge receives a positive HSIC gain. Therefore, the HSIC component acts as a nonlinear residual dependence-reduction term, supporting edges that explain the remaining depen-dence not captured by the current parent set. In our implementation, HSIC is efficiently approxi-mated using Random Fourier Features (Zhang et al., 2018) with an RBF kernel, and the HSIC compo-nent retains candidate edges only when it yields an improvement. 
+
+B.3 Semantic Entropy Calculation 
+
+Semantic entropy is used in our framework to quan-tify the uncertainty of LLM-based causal judg-ments beyond simple majority voting. For each Method Prec. ↑ Rec. ↑ F1 ↑ SHD ↓ NHD ↓ Ratio ↓
+
+PC 1.000 ± 0.000 0.400 ± 0.000 0.571 ± 0.000 3.000 ± 0.000 0.150 ± 0.000 1.000 ± 0.000 GES 1.000 ± 0.000 0.400 ± 0.000 0.571 ± 0.000 3.000 ± 0.000 0.150 ± 0.000 1.000 ± 0.000 PC-ANM 1.000 ± 0.000 0.440 ± 0.089 0.607 ± 0.080 2.800 ± 0.447 0.140 ± 0.022 0.933 ± 0.149 Direct-LiNGAM 0.720 ± 0.073 0.800 ± 0.000 0.756 ± 0.040 2.600 ± 0.548 0.130 ± 0.027 0.867 ± 0.183 NOTEARS 0.000 ± 0.000 0.000 ± 0.000 0.000 ± 0.000 5.000 ± 0.000 0.250 ± 0.000 1.667 ± 0.000 DAG-GNN 0.000 ± 0.000 0.000 ± 0.000 0.000 ± 0.000 6.800 ± 0.447 0.340 ± 0.022 2.267 ± 0.149 DAGMA-L 1.000 ± 0.000 0.400 ± 0.000 0.571 ± 0.000 3.000 ± 0.000 0.150 ± 0.000 1.000 ± 0.000 GPT-4o 0.600 ± 0.000 0.600 ± 0.000 0.600 ± 0.000 4.000 ± 0.000 0.200 ± 0.000 1.333 ± 0.000 + metadata 0.571 ± 0.000 0.800 ± 0.000 0.667 ± 0.000 4.000 ± 0.000 0.200 ± 0.000 1.333 ± 0.000 Qwen3-8B 0.667 ± 0.000 0.400 ± 0.000 0.500 ± 0.000 4.000 ± 0.000 0.200 ± 0.000 1.333 ± 0.000 + metadata 0.800 ± 0.000 0.800 ± 0.000 0.800 ± 0.000 2.000 ± 0.000 0.100 ± 0.000 0.667 ± 0.000 Qwen3-14B 1.000 ± 0.000 0.320 ± 0.110 0.476 ± 0.130 3.400 ± 0.548 0.170 ± 0.027 1.133 ± 0.183 + metadata 0.800 ± 0.000 0.800 ± 0.000 0.800 ± 0.000 2.000 ± 0.000 0.100 ± 0.000 0.667 ± 0.000 LLM-greedy 0.480 ± 0.110 0.480 ± 0.110 0.480 ± 0.110 5.200 ± 1.095 0.260 ± 0.055 1.733 ± 0.365 LLM-CD 0.333 ± 0.000 0.200 ± 0.000 0.250 ± 0.000 6.000 ± 0.000 0.300 ± 0.000 2.000 ± 0.000 LLM-CR 1.000 ± 0.000 0.960 ± 0.089 0.978 ± 0.050 0.200 ± 0.447 0.010 ± 0.022 0.067 ± 0.149 
+
+Table 11: Five-run causal discovery performance on the Coma dataset. 
+
+Method Prec. ↑ Rec. ↑ F1 ↑ SHD ↓ NHD ↓ Ratio ↓
+
+PC 0.419 ± 0.026 0.576 ± 0.026 0.485 ± 0.026 20.800 ± 1.304 0.189 ± 0.012 1.000 ± 0.063 GES 0.154 ± 0.036 0.282 ± 0.064 0.199 ± 0.046 38.600 ± 2.608 0.351 ± 0.024 1.856 ± 0.125 PC-ANM 0.419 ± 0.026 0.576 ± 0.026 0.485 ± 0.026 20.800 ± 1.304 0.189 ± 0.012 1.000 ± 0.063 Direct-LiNGAM 0.285 ± 0.015 0.576 ± 0.026 0.381 ± 0.018 31.800 ± 1.304 0.289 ± 0.012 1.529 ± 0.063 NOTEARS 0.373 ± 0.037 0.118 ± 0.000 0.179 ± 0.004 18.400 ± 0.548 0.167 ± 0.005 0.885 ± 0.026 DAG-GNN 0.293 ± 0.055 0.165 ± 0.026 0.211 ± 0.035 21.000 ± 1.225 0.191 ± 0.011 1.010 ± 0.059 DAGMA-L 0.270 ± 0.048 0.129 ± 0.026 0.174 ± 0.032 20.800 ± 1.095 0.189 ± 0.010 1.000 ± 0.053 GPT-4o 0.252 ± 0.014 0.447 ± 0.032 0.322 ± 0.019 32.000 ± 0.707 0.291 ± 0.006 1.538 ± 0.034 + metadata 0.226 ± 0.007 0.353 ± 0.000 0.275 ± 0.006 31.600 ± 0.894 0.287 ± 0.008 1.519 ± 0.043 Qwen3-8B 0.500 ± 0.000 0.118 ± 0.000 0.190 ± 0.000 17.000 ± 0.000 0.155 ± 0.000 0.817 ± 0.000 + metadata 0.533 ± 0.000 0.471 ± 0.000 0.500 ± 0.000 16.000 ± 0.000 0.145 ± 0.000 0.769 ± 0.000 Qwen3-14B 0.562 ± 0.069 0.235 ± 0.000 0.331 ± 0.012 16.200 ± 0.837 0.147 ± 0.008 0.779 ± 0.040 + metadata 0.478 ± 0.030 0.235 ± 0.000 0.315 ± 0.007 17.400 ± 0.548 0.158 ± 0.005 0.837 ± 0.026 LLM-greedy 0.400 ± 0.000 0.588 ± 0.000 0.476 ± 0.000 22.000 ± 0.000 0.200 ± 0.000 1.058 ± 0.000 LLM-CD 0.405 ± 0.018 0.576 ± 0.026 0.476 ± 0.021 21.600 ± 0.894 0.196 ± 0.008 1.038 ± 0.043 LLM-CR 0.600 ± 0.000 0.882 ± 0.000 0.714 ± 0.000 12.000 ± 0.000 0.109 ± 0.000 0.577 ± 0.000 
+
+Table 12: Five-run causal discovery performance on the Sachs dataset.                                         
+
+> Graph CP Gait Agro Alz. Coma Data-driven graph 0.502 0.786 0.588 0.335 0.571 Verified LLM graph 0.783 0.457 0.870 0.750 0.769 Shared edges only 0.692 0.545 0.333 0.538 0.571 After CR 0.805 0.710 0.667 0.733 0.889 Full LLM-CR 0.805 0.683 0.871 0.881 0.978
+> Graph union 0.651 0.634 0.800 0.791 0.769 Rescore all union edges 0.621 0.786 0.400 0.643 0.750
+
+Table 13: Stage-wise and graph-combination ablations. 
+
+valid response r from the response generator, the judgment and its one-sentence causal explanation are combined into a semantic representation for the directed pair. Responses are then grouped into semantic clusters using bidirectional entailment: two responses are assigned to the same cluster only when the DeBERTa-large-MNLI (He et al., 2021) model predicts that each response entails the other. Responses that lack a judgment, an expla-nation sentence, or the required explanation log-probability are excluded from the entropy com-putation. This procedure ensures that differently worded responses expressing the same causal in-terpretation are treated as one semantic outcome, while responses expressing substantively differ-ent explanations remain in separate clusters. Fol-lowing (Farquhar et al., 2024), semantic entropy is computed over meanings rather than surface-level generations. For each candidate edge e,we sample R responses S(e) = {s(1) , . . . , s (R)}Backbone Graph CP Gait Agro Alzheimer Coma 
+
+F1 ↑ NHD ↓ F1 ↑ NHD ↓ F1 ↑ NHD ↓ F1 ↑ NHD ↓ F1 ↑ NHD ↓
+
+GES Data only 0.502 0.282 0.786 0.107 0.588 0.233 0.335 0.300 0.571 0.150 LLM-CR 0.805 0.115 0.683 0.182 0.871 0.100 0.881 0.064 0.978 0.010 PC Data only 0.183 0.318 0.224 0.346 0.400 0.300 0.089 0.333 0.571 0.150 LLM-CR 0.667 0.155 0.533 0.250 0.842 0.100 0.743 0.125 0.888 0.050 DAG-GNN Data only 0.000 0.273 0.021 0.379 0.170 0.440 0.109 0.314 0.000 0.340 LLM-CR 0.740 0.127 0.518 0.232 0.667 0.200 0.709 0.125 0.571 0.150 
+
+> Table 14: Effect of the data-driven backbone on graph recovery across five datasets.
+
+from the LLM. For a generated response s(r) =(s(r)1 , . . . , s (r) 
+
+> Tr
+
+), its sequence log-probability is com-puted as 
+
+log ˜P (s(r) | e) = 1
+
+TrTrX
+
+> t=1
+
+log P
+
+
+
+s(r) 
+
+> t
+
+| s(r) 
+
+> <t
+
+, e 
+
+
+
+(6) Following semantic entropy, we group the sam-pled responses into semantic equivalence classes using bidirectional entailment. Let C(e) =
+
+{C1, . . . , C K } denote the resulting set of seman-tic clusters for edge e. The probability mass of a semantic cluster Ck is estimated by summing the probabilities of all responses assigned to that cluster: 
+
+P (Ck | e) = 
+
+P 
+
+> s(r)∈Ck
+
+P (s(r) | e)
+
+PKj=1 
+
+P 
+
+> s(r)∈Cj
+
+P (s(r) | e) (7) The semantic entropy of edge e is then computed over the normalized distribution of semantic clus-ters: 
+
+SE( e) = −
+
+> K
+
+X
+
+> k=1
+
+P (Ck | e) log P (Ck | e) (8) We use normalized semantic entropy to calculate the weight, or confidence, of the LLM’s response. 
+
+SE norm (e) = SE( e)log |C (e)| + ϵ (9) When all responses are semantically consistent, 
+
+SE norm (e) is low; when the responses are semanti-cally diverse or contradictory, SE norm (e) is high. 
+
+B.4 Uncertainty-aware LLM Prior Component 
+
+The BIC and HSIC components evaluate whether a candidate edge is supported by the observed data, but statistical evidence alone may be insufficient when two directions are statistically difficult to dis-tinguish, or the sample size is limited. We therefore introduce an uncertainty-aware LLM prior to pro-vide semantic evidence about whether a disputed directed edge e = Xi → Xj is causally plausi-ble. This component is not intended to replace the data-driven criteria. Instead, it complements them by contributing knowledge derived from variable meanings, metadata, and the causal explanations generated by the LLM. For each directed edge, we collect multiple verified LLM responses by the re-sponse generator component in LLM-driven graph construction, and convert each valid response into a binary plausibility value, assigning 1 to plausi-ble responses and 0 to implausible and uncertain ones (Figure 2(b)). As we have generated R re-sponses for each pair, for each candidate directed edge eij : Xi → Xj , the raw LLM plausibility is computed as the proportion of valid responses that support the edge. 
+
+pij = Nplausible (e)
+
+Nresponses (e) (10) where Nplausible (e) is the number of valid re-sponses supporting (e), and Nresponses (e) is the total number of valid plausible, implausible and uncertain responses. For example, if eight of ten valid responses classify Xi → Xj as plausible, then pLLM (e) = 0 .8. Although this proportion captures agreement among repeated generations, it does not indicate whether the responses express one consistent causal explanation or several con-flicting interpretations. To measure this additional uncertainty, we calculate semantic entropy at the level of response meanings rather than individual output tokens (Farquhar et al., 2024). We define the LLM reliability weight as 
+
+wij = 1 − SE norm  
+
+> ij
+
+(11) Dataset Fixed F1 Post-hoc max. F1 Weights at max. F1 CP 0.805 0.839 (0 .35 , 0.20 , 0.45)                     
+
+> Gait 0.683 0.759 (1 .00 ,0.00 ,0.00)
+> Agro 0.871 0.947 (0 .60 ,0.30 ,0.10)
+> Alzheimer 0.881 0.881 (0 .40 ,0.25 ,0.35)
+> Coma 0.978 0.978 (0 .40 ,0.25 ,0.35)
+
+Table 15: Sensitivity to conflict-resolution weights. 
+
+When semantic entropy is high, wij is small and 
+
+padj  
+
+> ij
+
+is shrunk toward a sparse baseline π, thereby preventing highly uncertain LLM judgments from dominating the conflict resolution score. The uncertainty-adjusted LLM probability is 
+
+padj  
+
+> ij
+
+= (1 − wij )π + wij pLLM  
+
+> ij
+
+, (12) or, equivalently, 
+
+padj  
+
+> ij
+
+= π + wij 
+
+ pLLM  
+
+> ij
+
+− π . (13) This formulation satisfies two boundary conditions: 
+
+wij = 0 = ⇒ padj  
+
+> ij
+
+= π, wij = 1 = ⇒ padj  
+
+> ij
+
+= pLLM  
+
+> ij
+
+. (14) Therefore, uncertain LLM judgments are pulled toward the baseline prior, while confident LLM judgments remain close to the LLM plausibility score. Before converting the adjusted probability into a log-odds score, we clip it for numerical stability: 
+
+˜padj  
+
+> ij
+
+= clip 
+
+
+
+padj  
+
+> ij
+
+, ϵ, 1 − ϵ
+
+
+
+(15) The LLM prior score for edge Xi → Xj is then defined as the log-odds of the adjusted probability: 
+
+Prior LLM (eij ) = log ˜padj 
+
+> ij
+
+1 − ˜padj 
+
+> ij
+
+(16) A positive value indicates that the uncertainty-aware LLM evidence supports the edge more than its absence, while a negative value indicates weak LLM support. 
+
+B.5 Post-hoc Sensitivity Analysis of Hyperparameters 
+
+Figure 5 and 6 present a post-hoc sensitivity analysis of the sparse prior and recovery threshold using a single run of LLM-CR. Table 15 compares the best weight settings with the fixed weights used in LLM-CR. We therefore do not select weights 0.0 0.10 0.20 0.30 0.40 0.50 Sparse prior π
+
+> 0.6 0.7 0.8 0.9 1.0 F1
+> Alzheimer Agro Coma CP Gait
+
+Figure 5: Sensitivity of F1 to the sparse prior π across five benchmarks. 0.3 0.5 0.7 0.9  
+
+> Recovery threshold τr
+> 0.6 0.7 0.8 0.9 1.0
+> F1
+> CP Gait Coma Agro Alzheimer
+
+Figure 6: Sensitivity of F1 scores to the recovery thresh-old τr across datasets. 
+
+by maximizing performance separately on each benchmark, as doing so would tune the frame-work directly to the evaluation ground truth and could reduce its generalizability. Instead, we se-lected all hyperparameters using the Sachs dataset and apply the same fixed settings across datasets. Thus, the selected configuration represents a sta-ble and methodologically motivated compromise rather than a dataset-specific optimum. 
+
+C Details of Experimental Setting 
+
+C.1 Implementation Details 
+
+We use GES (Chickering, 2002) as the data-driven backbone and GPT-4o as the default LLM for causal discovery, unless otherwise stated. In the response generator, we generated 10 responses per DMC GDI Sex SMC Spasticity Strength Speed Age Mass Height Metabolic Power     
+
+> (a)
+> TP edges (27) FP edges (12) FN edges (3) DMC GDI Sex SMC Spasticity Strength Speed Age Mass Height Metabolic Power
+> (b)
+> TP edges (19) FP edges (20) FN edges (11)
+
+Figure 7: Comparison of the LLM-driven graph (a) and data-driven graph (b) for the CP dataset. Sex Age DMC SMC Spasticity Strength Mass Height Speed GDI Metabolic Power   
+
+> (c)
+> TP edges (26) FP edges (7) FN edges (4)
+
+Figure 8: Final graph after edge resolution for the CP dataset. 
+
+variable pair with temperature set to 0.1. The schema generator and verifier use deterministic decoding with temperature 0.0 and produce one response per pair. Moreover, the majority threshold 
+
+τm is set to 7 out of 10. The coefficients in the uncertainty-aware conflict resolution score were 0.4 for BIC, 0.35 for the LLM prior, and 0.25 for the HSIC component, whereas the sparse baseline prior π in the LLM prior was 0.1. BIC receives the largest weight because it directly evaluates whether adding a parent improves local data fit while pe-nalizing unnecessary model complexity. The LLM prior receives the second-largest weight because it provides pair-specific semantic evidence, but its contribution is reduced when semantic entropy is high. HSIC is used as complementary evidence of nonlinear dependence and therefore receives a smaller weight. For LLM-based recovery, τr is set to 0.9. For the MIMIC, we performed downstream pre-diction following (Du et al., 2025). Moreover, we used stratified five-fold cross-validation. For each fold, the entire graph-construction pipeline was fit-ted using only the outer training partition, and the final performance was evaluated for the held-out partition. The reported values are the mean and standard deviation across the five held-out folds. 
+
+C.2 Datasets 
+
+We evaluate the proposed framework against base-line methods on seven datasets spanning synthetic benchmarks, real-world biomedical data, and clin-ical prediction. Coma (Cooper, 1984) is a widely used Bayesian network, Agro (Baudrit et al., 2022) models decision support for skimmed-milk micro-filtration, and Gait (Steele and Schwartz, 2022) represents a cerebral-palsy-related causal bench-mark. For these datasets, observational samples are synthetically generated from the available ground-truth DAGs following established simulation pro-cedures (Yu et al., 2019; Nagesh et al., 2026). We additionally use the synthetic Alzheimer’s dataset introduced by Nagesh et al. (2026), which was generated from a known causal graph. Moreover, we use the Sachs dataset (Sachs et al., 2005) from 
+
+bnlearn (Scutari, 2010). Because Sachs (Sachs et al., 2005) is widely available in the literature and may be represented in LLM training data, we treat it as potentially contaminated. It was used only during preliminary method development and is excluded from the final benchmark evaluation and all principal conclusions. The final framework configuration was fixed before evaluation on the remaining datasets. We also use a real de-identified biomedical dataset containing information about the gait of patients with Cerebral Palsy (Gill et al., 2023), whose ground-truth DAG was specified by clinical experts, and a lung cancer dataset derived from MIMIC-IV (Johnson et al., 2023). Since the lung cancer dataset does not include a ground-truth DAG, we evaluate the learned graph through down-stream prediction using the parents of the target node following (Du et al., 2025). The MIMIC-IV cohort comprises 2,330 positive (50.32%) and 2,300 negative (49.68%) cases, resulting in an ap-proximately balanced outcome distribution. 
+
+C.3 Model Details 
+
+• PC (Spirtes et al., 2001): PC algorithm is a classical constraint-based method that learns graph structure from conditional independen-cies. • GES (Chickering, 2002): Greedy equiva-lence search (GES) is a score-based algo-rithm that searches over equivalence classes of DAGs and chooses the DAG with the best score. It greedily adds and removes edges to optimize the BIC score. • PC-ANM (Peters et al., 2014): PC-ANM is an extension of functional causal models that first applies PC to estimate the skeleton and then uses an additive noise model to orient the remaining undirected edges. • Direct-LiNGAM (Shimizu et al., 2011): It is a functional causal method that identifies causal ordering and edge strengths by assum-ing that variables are generated by linear func-tions of their causes with independent non-Gaussian noise. • NOTEARS (Zheng et al., 2018): NOTEARS formulates causal graph learning as a contin-uous optimization problem over a weighted adjacency matrix and enforces acyclicity through a smooth constraint. • DAG-GNN (Yu et al., 2019): It uses graph neural networks to learn non-linear causal re-lationships among variables and jointly esti-mates the graph structure and data-generation process while enforcing acyclicity. • DAGMA-L (Bello et al., 2022): It is a linear version of DAGMA and uses a log-determinant acyclicity constraint to improve optimization behavior. • FCI (Spirtes et al., 2013): A constraint-based algorithm designed for settings with potential latent confounders and selection bias. • Qwen3 (Qwen Team, 2025): An open-weight LLM family used as LLM-only causal discov-ery baselines. We evaluate Qwen3-8B and Qwen3-14B under the same prompting set-ting. • LLM-greedy (Long et al., 2023): LLM-greedy treats the language model as an im-perfect expert for causal discovery. It greedily incorporates knowledge from the LLM while enforcing constraints such as acyclicity. • LLM-CD (Du et al., 2025) : LLM-CD is a hybrid causal discovery framework that inte-grates LLM-based semantic reasoning with data-driven causal discovery. It uses LLM knowledge to support graph construction, edge refinement, and causal relation inference. • LLM-BFS (Jiralerspong et al., 2024): It uses a breadth-first search strategy with LLM queries to construct graphs more efficiently by reducing the number of causal queries and relying on LLM-based causal judgments. • ChatPC (Cohrs et al., 2023): ChatPC uses an LLM as a conditional-independence oracle within a PC-style causal discovery procedure. It prompts the LLM to answer conditional independence queries and then uses those an-swers to remove and orient edges. 
+
+C.4 Metrics SHD: Structural Hamming Distance measures the edge additions and deletions required to trans-form the learned graph into the ground-truth graph. Lower SHD indicates a graph closer to the true graph. 
+
+NHD: Normalized Hamming Distance is the nor-malized version of the SHD, usually obtained by dividing the number of possible or true graph dif-ferences by the total number of possible graph dif-ferences. We used the number of possible edges to calculate NHD. Lower NHD indicates better struc-tural recovery while accounting for graph size. 
+
+Ratio: We calculate the ratio to assess our frame-work’s behavior relative to a baseline. For each method, the reported Ratio mean is the method’s mean NHD divided by PC’s mean NHD. The re-ported Ratio standard deviation is the method’s NHD standard deviation divided by PC’s mean NHD. The ratio metrics indicate that lower values are better for higher structural accuracy. Dataset Calls Tokens LLM CR Total Cost CP 1211 4.26 6.39 3.29 9.68 10.90 Gait 617 1.84 4.69 1.08 5.77 4.82 Agro 331 0.84 2.48 0.51 2.99 2.26 Alzheimer 793 2.79 6.18 1.18 7.36 7.17 Coma 221 0.55 1.80 1.11 2.91 1.46 MIMIC-IV 3366 6.94 5.42 3.95 9.37 17.80 
+
+Table 16: Average resource use per run over five runs. 
+
+LLM is the wall time for constructing the verified LLM graph; CR is the wall time for conflict resolution and recovery; and Total is the sum of the two. Times are in minutes, tokens are in millions, and cost is estimated in USD per run. 
+
+Algorithm 1 Verified LLM-Driven Graph 
+
+Require: Dataset D, metadata M , LLM fLLM , responses per pair R, threshold τm
+
+Ensure: Verified LLM-driven graph GLLM 
+
+1: Generate schema C from D and M using fLLM .2: Construct ordered pairs P = {(Xi, X j ) : Xi, X j ∈V, X i̸ = Xj }.3: for all (Xi, X j ) ∈ P do 
+
+4: Generate R judgments for Xi → Xj .5: Map judgments: plausible , not_plausible , or 
+
+uncertain .6: Assign preliminary label by majority threshold τm.7: end for 
+
+8: for all (Xi, X j ) ∈ P do 
+
+9: Verify the preliminary label using C and M
+
+10: Obtain corrected _outcome( Xi → Xj ).11: end for 
+
+12: ELLM ← { Xi → Xj : corrected _outcome( Xi →
+
+Xj ) = plausible }
+
+13: return GLLM = ( V, ELLM )
+
+C.5 Runtime and Token Cost 
+
+Table 16 reports the average over five runs. LLM graph was constructed by accessing GPT-4o through the API. Because the LLM branch evalu-ates ordered variable pairs, its call volume grows quadratically with the number of variables. 
+
+D Case Study of CP Dataset 
+
+Figure 7 shows the single-run results of two graphs from the data-driven and LLM-driven causal dis-covery methods for the Cerebral Palsy dataset. This dataset contains variables that can directly or indi-rectly affect the metabolic power of children with atypical gait. The data-driven graph misses many true edges (in black), whereas the LLM-driven graph overconnects, for example, connecting de-mographic variables (age, sex) to all biomechan-ical variables, such as GDI (in red). In Figure 8, the graph shows fewer incorrect edges connecting to biomechanical variables and displays the vari-ables with correctly recovered true-positive edges 
+
+Algorithm 2 Uncertainty-Aware Conflict Resolu-tion 
+
+Require: LLM-driven graph GLLM = (V, ELLM ), data-driven graph GData = ( V, EData ), dataset D, LLM prior 
+
+Prior LLM (e), weights λBIC , β HSIC , γ LLM ,
+
+Ensure: Resolved acyclic graph G = ( V, E)
+
+1: Ecommon ← E LLM ∩ E Data 
+
+2: ELLM -only ← E LLM \ E Data 
+
+3: EData -only ← E Data \ E LLM 
+
+4: Edisputed ← E LLM -only ∪ E Data -only 
+
+5: E ← E common 
+
+6: for all e = ( Xi → Xj ) ∈ E disputed do 
+
+7: Pj ← Pa Ecommon (Xj )
+
+8: Compute local BIC gain: 
+
+∆BIC (e) = BIC( Xj | P j ∪ { Xi}) − BIC( Xj | P j )
+
+9: Compute residuals r−ej using Pj and r+ej using Pj ∪{Xi}.10: Residualize Xi with respect to Pj \ { Xi} to obtain 
+
+eXi.11: Compute HSIC gain: 
+
+∆HSIC (e) = HSIC( eXi, r −ej ) − HSIC( eXi, r +ej ).
+
+12: Retrieve Prior LLM (e).13: end for 
+
+14: Standardize ∆BIC( e), ∆HSIC( e), and Prior LLM (e)
+
+across all e ∈ Edisputed .15: Compute the combined score 
+
+Scombined (e) = λBIC (e) + βHSIC (e) + γLLM (e)
+
+16: Sort Edisputed by decreasing Scombined (e).17: for all e = ( Xi → Xj ) in sorted order do 
+
+18: if Xi = Xj then 
+
+19: Reject e.20: else if ∆Scombined (e) ≤ 0 then 
+
+21: Reject e.22: else if E ∪ { e} contains a directed cycle then 
+
+23: Reject e.24: else 
+
+25: E ← E ∪ { e}
+
+26: end if 
+
+27: end for 
+
+28: return G = ( V, E)
+
+in green. 
+
+E LLM Usage 
+
+During manuscript preparation, LLM-based assis-tance was used for grammar correction, writing refinement, and clarity improvement. They were not used to generate datasets, results, or final sci-entific conclusions. All research concepts, ideas, and analyses were developed and conducted by the authors. 
+
+F Prompts F.1 No Metadata 
+
+You are an expert causal-discovery assistant. Your task is to judge whether each proposed directed relationship X -> Y is causally plausible. Important rules: 1. Use only the variable names and candidate pairs provided. 2. Do not assume access to dataset values. 3. Judge only the proposed direction X -> Y. 4. Do not treat association as causation. 5. Be conservative. 6. Return STRICT JSON only. 7. Do not include markdown. 8. Do not include explanations outside JSON. For each pair, decide whether the directed causal relationship is plausible or not. 
+
+F.2 With Metadata 
+
+You are an expert causal-discovery assistant. Your task is to judge whether each proposed directed relationship X -> Y is causally plausible. You must use: 1. The provided dataset metadata. 2. The provided variable names. 3. Your prior scientific/domain knowledge. Important rules: 1. Use the metadata as the main dataset-specific context. 2. Use prior knowledge only to interpret whether X could plausibly cause Y. 3. Do not use dataset values. 4. Do not invent variables that are not provided. 5. Judge only the proposed direction X -> Y. 6. Do not treat association as causation. 7. Be conservative. 8. Return STRICT JSON only. 9. Do not include markdown. 10. Do not include explanations. 11. Do not include reasoning. 12. Do not include confidence scores. For each pair, return only one verdict: - Plausible - Not Plausible F.3 Schema Generator 
+
+Input metadata for the variable pair DMC to Metabolic Power. 
+
+{"variable_pair": { "cause": "DMC", "effect": "Metabolic Power", "direction": "DMC -> Metabolic Power" }, "metadata": { "DMC": { "alias": "dynamic motor control", "meaning": "The neuromuscular system’s ability to coordinate muscle activation patterns efficiently during walking.", "measured_as": "Dynamic Motor Control (DMC) evaluates the complexity of muscle activation during gait by analyzing how muscles are coordinated through synergies. It is calculated by determining how much variance in electromyographic signals is explained by one or more synergies relative to typical development." }, "Metabolic Power": { "alias": "net metabolic power", "meaning": "The metabolic energy consumed during walking minus the metabolic energy consumed at rest, expressed per unit time.", "measured_as": "Breath-to-breath oxygen consumption was measured during six minutes of overground barefoot walking and ten minutes of reclining rest. Steady-state oxygen consumption was converted to power, and net metabolic power was calculated by subtracting resting metabolic power from walking metabolic power." }}}
+
+Prompt: You are an expert schema/ontology generator for scientific causal discovery datasets. Your task is to generate a SIMPLE causal schema for the dataset variables based on the provided domain and metadata. You can use prior knowledge to infer the schema. This is a closed system that uses no variables other than the dataset. The main goal of this schema is to help LLMs describe the causal relationships among variables in the next step. That’s why the schema should be scientifically sound, categorize variables by their causal nature, and define the role each variable plays in the dataset. How much does its presence matter in the causal diagram? Moreover, the following are critical rules to follow when generating the schema. CRITICAL RULES: 1. Return STRICT JSON only. 2. Do not include markdown. 3. Do not include explanations outside JSON. 4. Use categories that are shared by multiple variables whenever possible, and these categories should be causal, not according to the variable’s datatype. 5. Do NOT create overly specific categories. 6. If a dataset has very few variables and one category must contain only one variable, explain why in schema-quality-warnings. 7. Categories must support causal reasoning, not just statistical typing. 8. Prefer broad, reusable categories. 9. Do not create fragmented categories. 10. Identifier variables should be marked as identifier and excluded from causal reasoning. 11. Outcome variables can be children/effects but should rarely be parents unless scientifically justified. 12. Be conservative. If uncertain, use unknown and explain briefly in notes. The schema must help later LLM components: - find pairwise causal relationships - verify whether proposed relationships obey schema rules - detect forbidden or implausible causal directions 
+
+> Example output from Schema-generator.
+
+{"variables": [ {"name": "DMC", "alias": "dynamic motor control", "description": "The neuromuscular system’s ability to coordinate muscle activation patterns efficiently during walking.", "measured_as": "Dynamic Motor Control (DMC) evaluates the complexity of muscle activation during gait by analyzing how muscles are coordinated through synergies.", "data_type": "text", "semantic_category": "neuromuscular control", "causal_role": "intermediate", "can_be_parent": true, "can_be_child": true, "exclude_from_causal_reasoning": false, "notes": "Represents a neuromuscular assessment score." }, {"name": "Metabolic Power", "alias": "net metabolic power", "description": "The physiological energy expended during walking after accounting for resting energy expenditure.", "measured_as": "Net metabolic power is calculated by subtracting resting metabolic power from walking metabolic power.", "data_type": "continuous", "semantic_category": "physiological measurement", "causal_role": "intermediate", "can_be_parent": true, "can_be_child": true, "exclude_from_causal_reasoning": false, "notes": "Measures physiological energy expenditure during gait." }], "causal_rules": [ {"rule_id": "6", "from_category": "neuromuscular control", "to_category": "physiological_measurement", "relationship": "plausible", "reason": "neuromuscular control can influence physiological measurements." }]}F.4 Response Generator 
+
+Input: Variable pair :DMC → Metabolic Power & Metadata 
+
+& Schema from Schema Generator 
+
+Prompt : You are an expert causal reasoning assistant for scientific datasets. Your task is to judge whether a proposed ordered causal relationship X -> Y is plausible. For each pair, generate a response and a one-line reason to choose that response. Use metadata, schema, and domain knowledge to generate responses. CRITICAL RULES: 1. Return STRICT JSON only. 2. Do not include markdown. 3. Do not include explanations outside JSON. 4. Judge only the proposed direction: cause-variable to effect-variable. 5. Do not assume association means causation. 6. Use the dataset metadata, variable meanings, and generated schema. 7. Use schema rules as constraints. 8. If the schema states a variable is parent-only, it should not be treated as an effect unless justified by domain knowledge 9. If a variable is an identifier, it should not participate in causal reasoning. 10. Be conservative. 11. If the direction is scientifically weak or unclear, mark it as uncertain or not plausible. 12. Always provide a one-line reason as exactly one concise sentence. 13. The one-line reason must explain why the edge is plausible, not plausible, uncertain, or reversed. 14. Do not invent unsupported domain facts. You must produce JSON matching the required schema. 
+
+Example output from the response generator. 
+
+{"response_id": 1, "cause_variable": "DMC", "effect_variable": "Metabolic Power", "plausible": true, "judgment": "plausible directed cause", "confidence": 0.8, "one_line_reason": "Dynamic motor control can influence metabolic power by affecting muscle coordination during walking.", "schema_consistency": "consistent", "schema_rule_used": "rule 6", "possible_reverse_edge": false, "reverse_edge_reason": "Metabolic power is an outcome measure and does not cause neuromuscular control." }
+
+Note: This component produces 9 additional responses through separate API calls using the same prompt configuration. F.5 Verifier 
+
+Input: Variable pair :DMC → Metabolic Power 
+
+Metadata Schema from Schema Generator 
+
+Majority Decision from 10 responses generated by response generator 
+
+Prompt : You are an expert causal-relationship verifier. Your task is to verify one directed candidate causal pair X -> Y. You will receive: 1. variable-specific schema information 2. variable-specific metadata information 3. previous majority decision 4. previous LLM response counts 5. previous rationales if available You must decide whether the previous majority decision should be kept or corrected. Core rules: 1. Use the generated schema as the main rulebook. - The schema may contain variable categories. - Category-level rules only tell whether relationships between types of variables are generally plausible or implausible. - Category compatibility supports context only. - Category compatibility alone is NOT enough to keep or add an edge. 2. Use metadata to understand the actual meaning of each variable. - Metadata may contain variable descriptions and measurement types. 3. Do NOT connect all variables from one category to all variables of another category - Even if schema says category A can affect category B, you must verify the specific variable pair X -> Y. - You may mark X -> Y plausible only if there is a variable-specific causal reason. 4. Keep or add an edge only when: - X -> Y does not violate schema - X -> Y does not violate metadata - X -> Y has a pair-specific causal mechanism or strong domain-knowledge rationale. 5. Remove or reject an edge when: - X or Y is excluded from causal reasoning - X -> Y violates a forbidden edge rule - X -> Y contradicts metadata - X -> Y is temporally impossible - X -> Y is biologically, medically, logically, or mechanistically implausible - the only support is category-level compatibility 6. If schema/metadata do not clearly support or forbid the edge: - use domain knowledge cautiously. - If evidence is weak or ambiguous, choose uncertain. - Do not force plausible. 7. Preserve directionality. - Verify exactly X -> Y. - Do not reverse the edge. - If Y to X is plausible but X to Y is not, mark X to Y as not-plausible or uncertain. 8. Previous majority decision: - You may keep it if schema, metadata, and domain knowledge support it. - You must correct it if it contradicts schema, metadata, or strong domain knowledge. - You may change uncertain/not-plausible to plausible only if there is a strong pair-specific causal reason. 9. Output must be strict JSON only. - No markdown. - No explanation outside JSON. Decision labels: - plausible - not plausible - uncertain Edge actions: - keep-edge: previous decision was plausible and corrected outcome is plausible. - remove-edge: previous decision was plausible but corrected outcome is not plausible or uncertain. - add-edge: previous decision was not-plausible, uncertain, or no-majority, but corrected outcome is plausible. - no-edge: previous decision was not-plausible, uncertain, or no-majority, and corrected outcome remains not-plausible or uncertain. A valid plausible decision must include a variable-specific reason, such as: - biological mechanism, - clinical pathway, - temporal order, - experimental design, - known functional relationship, - measurement/definition-based dependency. 
+
+> Example output from the verifier.
+
+{"pair_index": 2, "cause_variable": "DMC", "effect_variable": "Metabolic Power", "direction": "DMC -> Metabolic Power", "previous_decision": "plausible", "schema_consistency": "consistent", "metadata_consistency": "consistent", "domain_knowledge_support": "supports", "category_level_support_only": false, "pair_specific_reason_available": true, "contradiction_to_schema_or_metadata": false, "contradiction_to_domain_knowledge": false, "contradiction_type": "none", "corrected_outcome": "plausible", "edge_action": "keep-edge", "schema_rule_used": "Neuromuscular control can influence physiological measurements.", "metadata_evidence_used": "DMC evaluates muscle coordination during walking, which can affect energy expenditure.", "domain_knowledge_reason": "Dynamic motor control affects muscle coordination, which can influence energy expenditure and metabolic power during walking.", "one_line_reason": "DMC influences muscle coordination and thereby affects walking-related metabolic power.", "confidence": 0.95 }
