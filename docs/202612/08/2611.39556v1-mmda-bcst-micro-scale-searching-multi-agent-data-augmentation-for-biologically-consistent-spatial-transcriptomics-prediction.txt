@@ -1,0 +1,1509 @@
+IEEE TRANSACTIONS AND JOURNALS TEMPLATE
+1
+MMDA-BCST: Micro-Scale Searching
+Multi-Agent Data Augmentation for Biologically
+Consistent Spatial Transcriptomics Prediction
+Fangqing Liu, member, IEEE, Lingshuang Tang, Yingrui Chen, Ziyu Ning, Chenyi Xie, Qingling Zhang,
+Baoxiong Zhuang, and Han Huang*, Senior Member, IEEE
+Abstract— H&E-to-gene-expression prediction for spa-
+tial transcriptomics provides a promising approach to char-
+acterizing the tissue micro-environment. However, this task
+is challenged by scarce paired samples, and existing aug-
+mentation methods may introduce biologically inconsistent
+samples that disrupt tissue structure, alter staining, or dis-
+tort spatial gene-expression relationships. To alleviate data
+scarcity while preserving biological consistency, we pro-
+pose MMDA-BCST, a multi-agent data augmentation frame-
+work via micro-scale searching for spatial transcriptomics
+prediction. In MMDA-BCST, augmentation-strategy discov-
+ery is formulated as a constrained sequential decision pro-
+cess. Each candidate is generated, evaluated, and checked
+for biological consistency before acceptance. Agents coor-
+dinated through shared memory handle candidate genera-
+tion, predictive evaluation, and biological-consistency ver-
+ification. They use positive and negative evidence to avoid
+redundant probing. We evaluate MMDA-BCST on three spa-
+tial transcriptomics datasets with four downstream models
+and ten augmentation categories. MMDA-BCST improves
+downstream prediction under scarce paired samples and
+reduces the risk of biologically inconsistent augmented
+samples. Ablation results show that gains mainly arise
+from micro-scale searching rather than from increasing
+the number of agents. Coordination narrows the search to
+promising candidates and reduces redundant computation.
+Index Terms— Spatial transcriptomics, histopathology
+image, data augmentation, multi-agent systems, micro-
+scale searching
+This work is supported by National Natural Science Foundation of
+China (62576116, 92570116, 82302299). F. Liu is with the School
+of Management, Guangdong University of Technology, Guangzhou,
+510520 China, Email: peerfog@gdut.edu.cn. L. Tang is with the
+Zhongshan School of Medicine, Sun Yat-sen University, Guangzhou,
+510080 China, Email: lingshuangtang@outlook.com. Y. Chen is with
+the School of Computer Science and Technology, Guangdong Uni-
+versity of Technology, Guangzhou, 510006 China, Email: chenyin-
+grui@mails.gdut.edu.cn. Z. Ning, C. Xie, and Q. Zhang are with
+the Department of Pathology, Guangdong Provincial People’s Hos-
+pital (Guangdong Academy of Medical Sciences), Southern Medical
+University, Guangzhou, 510080 China, Email: ningziyu@gdph.org.cn,
+xiechenyi@gdph.org.cn, and zhangqingling@gdph.org.cn. B. Zhuang
+is with the Department of General Surgery & Guangdong Provin-
+cial Key Laboratory of Precision Medicine for Gastrointestinal Tumor,
+Nanfang Hospital, The First School of Clinical Medicine, Southern
+Medical University, Guangzhou, Guangdong, 510515 China. Email:
+18820095121@163.com H. Huang is with the School of Software
+Engineering, Sun Yat-sen University, Zhuhai, 519082 China. Email:
+huangh985@mail.sysu.edu.cn
+I. INTRODUCTION
+Spatial transcriptomics measures high-dimensional gene ex-
+pression in situ while preserving spatial coordinates, enabling
+the study of tumor microenvironments, tissue architecture,
+and cell states [1]–[3]. As H&E-stained images are routine
+in pathology and central to digital pathology representation
+learning [4], predicting spatial gene expression from these
+images could complement costly molecular assays. Two lines
+of work are most relevant. The first line, including HE2Gene
+[5], Hist2ST [6], iStar [7], HisHRST [8], and FineST [9],
+extends joint image-expression modeling from multi-task and
+spatially constrained prediction to super-resolution, hierar-
+chical representation, and fine-grained expression maps. The
+second line, including GHIST [10], NH2ST [11], TRIPLEX
+[12], and HESpotEx [13], focuses on single-cell prediction,
+neighborhood learning, multi-resolution fusion, and multi-
+tissue validation. Collectively, these studies demonstrate con-
+sistent progress in spatial modeling, multi-scale representation,
+and cross-sample generalization.
+Despite these advances, limited paired samples and tissue
+heterogeneity, together with the complex relationship between
+morphology and high-dimensional expression, continue to
+constrain performance and generalization [18]. Data aug-
+mentation is widely used to alleviate the scarcity of paired
+samples [19]. Representative methods include AutoAugment
+[20], RandAugment [21], and TrivialAugment [22]. These
+methods automatically search for or simplify augmentation
+strategies originally designed for natural images. CutMix
+[23] and AugMix [24] expand training distributions through
+sample mixing or augmentation chains. RandStainNA [25],
+CLASS-M [26], and ADA [27] improve staining robustness,
+structural consistency, or adaptability in pathology and medical
+imaging. However, when applied to expression prediction
+in spatial transcriptomics, these augmentation methods share
+a common limitation. They treat augmentation as a fixed,
+isolated preprocessing step and do not update augmentation
+decisions based on prediction feedback. These limitations
+point to three gaps. First, when paired samples are scarce,
+general operators and fixed recipes provide limited adaptation
+to sample characteristics, downstream models, and biological
+constraints. Second, prediction scores alone are insufficient to
+verify whether the tissue morphology, spatial neighborhoods,
+arXiv:2611.39556v1  [cs.CV]  29 Nov 2026
+
+
+2
+IEEE TRANSACTIONS AND JOURNALS TEMPLATE
+and staining patterns of augmented samples remain consistent
+with expression supervision [28]. Third, failed trials and repair
+outcomes are rarely recorded or reused, potentially wasting
+training budgets on repeated trials. These gaps suggest that
+scarce-sample augmentation requires not only efficient search
+but also reliable evidence reuse and biological verification.
+To address these gaps, we propose the following three
+hypotheses. H1: Role-separated multi-agent collaboration im-
+proves the reliability of feasible-strategy discovery compared
+with single-agent search or agent-free search. H2: Independent
+biological feedback identifies high-scoring false winners that
+violate tissue, staining, or spatial-expression constraints. H3:
+Shared memory reduces repeated trials and narrows the search
+space in later rounds by retaining positive, negative, and repair
+evidence, thereby improving search efficiency under scarce
+paired samples. These hypotheses motivate our contributions
+and guide the experiments reported later.
+To investigate these hypotheses, we propose a multi-agent
+data augmentation framework driven by micro-scale searching
+for biologically consistent spatial transcriptomics prediction
+(MMDA-BCST). It coordinates three agents through a shared
+memory layer and focuses computation on informative candi-
+dates through staged evaluation and trial deduplication. Our
+contributions are summarized as follows.
+• A constrained sequential decision model for bi-
+ologically
+consistent
+augmentation.
+We
+formulate
+augmentation-strategy discovery as a sequential decision
+process under biological-consistency constraints. By de-
+coupling predictive gain from biological feasibility, this
+model explicitly excludes high-scoring false winners.
+• A role-separated multi-agent algorithm driven by
+micro-scale searching. We develop MMDA-BCST to
+solve this model. By restricting the search to local edits
+and separating agent roles, the algorithm avoids combina-
+torial explosion and confirmation bias, enabling efficient
+exploration and reliable evidence reuse.
+• Empirical evidence and domain impact for reliable
+augmentation. Experiments show that MMDA-BCST
+improves downstream prediction under limited paired
+samples while reducing biological inconsistency risks.
+Under an identical budget, it accelerates search by 1.7×
+to 10.0× across datasets without sacrificing performance.
+This confirms that gains stem from closed-loop micro-
+scale searching rather than merely increasing the number
+of agents, offering a practical paradigm for biology-aware
+medical image augmentation.
+The remainder of this paper is organized as follows.
+Section II formalizes the task and the augmentation-search
+problem. Section III details the proposed framework and
+its complexity. Section IV presents research questions and
+evaluation results. Section V concludes and discusses future
+work.
+II. BACKGROUND
+To delineate the scope of this study, this section formal-
+izes the augmentation-search problem. Related prediction and
+augmentation methods are reviewed in a later subsection.
+A. Problem Formalization
+This study focuses on discovering training-time augmenta-
+tion strategies for predicting spatial gene expression from H&E
+images, rather than proposing a new expression-prediction
+network.
+Given
+a
+spatial
+transcriptomics
+dataset
+D
+=
+{(xi, si, gi)}n
+i=1, where xi is an H&E patch, si is the
+spatial coordinate, and gi is the gene expression vector,
+the dataset is partitioned into mutually disjoint training,
+validation, and locked test sets Dtr, Dval, and Dte, satisfying
+D = Dtr ∪Dval ∪Dte. An augmentation strategy π ∈Π
+is represented as an ordered, variable-length operator graph
+in which each node records operator type, execution order,
+application probability, strength, and parameters. A candidate
+downstream predictor is denoted by fm, where m ∈M is the
+model identifier. The closed-loop state at round t is defined as
+St = (R, Ht, bt), where R is the predefined research setting,
+Ht is the structured evidence of completed trials, and bt is
+the remaining real training budget.
+In MMDA-BCST, augmentation-strategy discovery is for-
+mulated as a sequential decision problem subject to biological-
+consistency constraints:
+a∗
+t = arg
+max
+a∈A(St) E[zt+1 | a, St],
+s.t.
+Cost(a) ≤bt
+(1)
+where zt+1 indicates whether the candidate obtained after
+executing action at achieves predictive gain while satisfying
+biological feasibility. Its formal definition is given in Eq. (4).
+A(St) is the set of admissible local strategy edits at the
+current state, including inserting, removing, or reordering
+operators, tuning the probability or strength, repairing paired
+gene-expression labels, enforcing biological consistency, or
+terminating the search. The action at produces a candidate
+strategy πt together with its identity control πctrl,t. Both share
+the same fm, data split, initialization, data order, and random
+seed. They differ only in the augmentation intervention. Actual
+execution yields structured evidence
+Et+1 = Execute(fm, πt, πctrl,t; Dtr, Dval)
+(2)
+from
+which
+the
+paired
+predictive
+gain
+and
+biological-
+consistency vector are computed as
+∆Yt = Y (πt) −Y (πctrl,t),
+qt = (qimg
+t
+, qspa
+t
+, qexp
+t
+).
+(3)
+Let Y (·) be the predefined validation metric, δ the mini-
+mum effective predictive gain, and τ = (τimg, τspa, τexp) the
+threshold vector over the image-, spatial-, and expression-level
+biological checks. The candidate feasibility is then defined as
+zt = I(∆Yt ≥δ)
+Y
+r∈{img,spa,exp}
+I(qr
+t ≥τr).
+(4)
+When zt = 1, the candidate is both predictively beneficial
+and biologically feasible. When ∆Yt ≥δ but zt = 0, the
+candidate is defined as a false winner. After execution, Et+1,
+∆Yt, qt, zt, and the failure reasons are written into Ht+1
+and, through shared memory, used to update the admissible
+action set of the next round. This formulation unifies data,
+strategy, budget, predictive gain, and biological constraints
+into a single sequential decision problem, without embedding
+unvalidated information- or coverage-based heuristics directly
+into the main objective.
+
+
+MMDA-BCST
+3
+B. Related Works
+Early studies established the feasibility of histology-based
+spatial expression prediction. HE2Gene [5] used multi-task
+learning and spatial constraints. Hist2ST [6] combined con-
+volutional and graph-neural modules for image and spatial
+modeling. iStar [7] used hierarchical histological features
+for super-resolution inference. STMCL [29] fused images,
+expression, and locations via multimodal contrastive learning.
+Later works extended these settings. GHIST [10] integrated
+cell morphology, type, neighborhood, and single-cell expres-
+sion. NH2ST [11] modeled target-spot and neighborhood
+relations via dual-scale contrastive learning. TRIPLEX [12]
+fused local and global multi-resolution features. However,
+none of these methods treats augmentation as a learnable
+component. Augmentation remains an external configuration
+or fixed preprocessing step. These studies confirm feasibility
+but focus on predictor architecture and spatial context. Since
+data sources, preprocessing, and resolution can affect bench-
+mark conclusions [18], data augmentation warrants rigorous
+evaluation, especially with limited paired samples.
+Image augmentation research offers mature strategies. Au-
+toAugment [20] searches policy spaces. RandAugment [21]
+and TrivialAugment [22] reduce tunable dimensions. CutMix
+[23] and AugMix [24] expand training distributions via re-
+gion mixing and augmentation chains. For pathology, Rand-
+StainNA [25] models staining variation, and HED analysis
+[28] characterizes staining differences. CLASS-M [26] uses
+stain-separated MixUp, and ADA [27] adapts augmentation
+per sample. These methods provide useful operators, but
+their objectives do not target spatial expression supervision.
+Augmented samples are not verified for tissue morphology,
+spatial positions, or expression consistency.
+Medical-image augmentation also emphasizes structure
+preservation, domain translation, and generalization with lim-
+ited annotations. DDA-GAN [30] expands segmentation data
+via cross-modality generation. AdvChain [31] applies pho-
+tometric and geometric perturbations. Poisson blending [32]
+creates local lesions, and MCFN [33] performs online augmen-
+tation for pathology classification. CellMix [34] and positive-
+instance augmentation [35] further address pathology-specific
+scenarios. More recent advances explore implicit augmenta-
+tion, semantic preservation, spectral intervention, deformation
+latent spaces, automatic augmentation, and test-time gener-
+ation [36]–[41]. Generative approaches further improve out-
+of-distribution fairness, WSI-tile synthesis, large-scale tumor
+generation, and counterfactual-robust learning [42]–[46]. How-
+ever, these methods target visual plausibility, accuracy, or
+generic robustness, not biological consistency with expression
+measurements.
+In summary, spatial transcriptomics prediction models have
+shown the value of H&E images, and augmentation research
+offers diverse operators. However, existing methods neither
+learn augmentation strategies under scarce paired samples
+nor verify biological consistency after augmentation, and they
+rarely reuse failure and repair evidence. These limitations call
+for a framework that learns strategies under scarce paired
+samples, verifies biological consistency, and reuses failure and
+repair evidence. We thus propose MMDA-BCST, integrating
+candidate generation, independent biological verification, and
+evidence reuse.
+III. METHOD
+As illustrated in Fig. 1, MMDA-BCST implements the
+micro-scale searching principle with three role-separated
+agents around a shared memory layer, namely modeling,
+algorithm, and feedback agents.
+A. Micro-scale Searching Principle and Search-Space
+Restriction
+The augmentation-strategy space is jointly determined by
+operator type, order, probability, strength, model, and sample
+context. Enumerating all combinations directly would require
+many training runs that are either difficult to attribute or
+known to be risky. MMDA-BCST therefore first defines a
+search boundary to exclude out-of-scope combinations, then
+selects a local candidate subset from the remaining space.
+Each candidate is trained with its matched control, and it
+is accepted, repaired, or rejected by independent feedback
+based on predictive gain and biological consistency. In this
+paper, micro-scale searching refers to a sequential search that,
+under a fixed data split, candidate model, operator scope,
+evaluation criterion, and biological thresholds, proposes only
+a few local edits around the current strategy and updates the
+next-round candidate scope based on real paired trials and
+the positive and negative evidence in shared memory [47].
+Micro-scale searching is not a new predictive model, nor does
+it replace training with surrogate metrics. Instead, it decides
+which candidates should consume the real training budget.
+Formally, let ΩR be the searchable strategy space, πt−1 the
+strategy at round t −1, and Aallow
+t
+⊆A(St) the allowed edit
+actions. The candidate pool entering training at round t is then
+Pt =
+n
+Edit(πt−1, a) : a ∈Aallow
+t
+o
+⊆ΩR,
+|Pt| ≪|ΩR|.
+(5)
+Local edits include insertion, deletion, reordering, probabil-
+ity adjustment, and strength refinement. As shown in Fig. 2(b)–
+(d), out-of-scope combinations are first excluded according to
+the research setting. In each round, only the candidate pool and
+its identity controls are trained, and verified evidence is used
+to update Aallow
+t+1 . This round-wise narrowing avoids equal-
+fidelity training over all combinations and concentrates high-
+fidelity training on candidates that remain both predictively
+beneficial and biologically feasible.
+B. Role-Separated Multi-Agent Coordination
+In this section, we specify who proposes candidates, verifies
+executions, and narrows the search space afterwards. A single
+module that simultaneously proposes strategies, performs com-
+putation, and certifies conclusions would structurally amplify
+confirmation bias. MMDA-BCST therefore decomposes the
+search kernel into four complementary components. These
+are a modeling agent, an algorithm agent, a feedback agent,
+and a shared memory layer. As shown in Fig. 3, in each
+round, the modeling agent supplies the frozen research setting,
+
+
+4
+IEEE TRANSACTIONS AND JOURNALS TEMPLATE
+Fig. 1. Overview of the proposed MMDA-BCST framework.
+Fig. 2. Micro-scale searching in a constrained strategy space. (a)
+Candidate strategies vary by operator, order, probability, and strength.
+(b) Candidates are evaluated against no-augmentation controls within
+the biologically feasible region. (c) Historical failures iteratively refine
+the search scope. (d) Candidates are accepted, repaired, or rejected by
+biological feedback, and the search memory is updated.
+while shared memory retrieves role views of similar contexts.
+The algorithm agent then proposes candidates with matched
+controls, and the tool chain executes augmentation, training,
+and evaluation. Finally, the feedback agent reads only the
+frozen execution artifacts and issues an accept, repair, or reject
+decision. The evidence package is then written back to shared
+memory to update the action set of the next round. No agent
+may simultaneously modify the candidate, the execution result,
+and the final decision.
+1) Modeling Agent: The modeling agent translates an open-
+ended research goal into a pre-declared research setting. It
+reads the data profile Dprofile, task semantics S, natural-
+language constraints L, and context signature σ. Combin-
+ing these inputs with a role-restricted modeling view Vmodel
+retrieved from shared memory, it determines the research
+Algorithm 1 Biological Constraint Formalization and Search Space
+Initialization
+Require: Data profile P, task semantics S, natural-language constraints L, context
+signature σ.
+Ensure: Structured experiment contract C.
+1: Retrieve validated priors Vmodel from shared memory based on σ.
+2: Extract previously validated operators Ωprior from Vmodel.
+3: Initialize constraint AST TAST ←∅.
+4: for ∀constraint c ∈L do
+5:
+Parse c into an AST node and add to TAST.
+6: end for
+7: Formulate objective weights O and define model domain M from S and P.
+8: Prune global operator library to Ωop using Ωprior and TAST.
+9: Assemble contract C ←(O, TAST, Ωop, M).
+10: if C passes deterministic audit then
+11:
+return C
+12: else
+13:
+return Refine constraint conflicts in C.
+14: end if
+setting R = (O, TAST, Ωop, M, B). The objective vector O
+weights the primary and auxiliary metrics. The constraint AST
+TAST encodes spatial autocorrelation, staining drift, and tissue-
+region preservation into executable predicates. The candidate
+operator space Ωop prunes the global augmentation library.
+The model domain M fixes the downstream architectures. The
+budget configuration B specifies the candidate pool size, search
+rounds, fidelity-promotion rules, and locked-test conditions.
+Algorithm 1 generates R, which enters the search only after
+passing deterministic validation by the feedback agent. The
+modeling agent cannot execute training, modify numerical
+results, or judge candidate validity. It may only narrow the
+scope or rewrite constraints when a conflict is detected.
+2) Algorithm Agent: The algorithm agent conducts equal-
+budget strategy discovery in H1, but does not certify candidate
+validity. Its inputs are the research setting, remaining budget,
+candidate pool Pt−1, and the algorithm view from shared
+memory. Its outputs are the next candidate strategies πt with
+identity controls πctrl,t. It first runs a model-eligibility probe
+to retain only comparable downstream models. It then applies
+local edits on the strategy graph, such as operator insertion,
+
+
+MMDA-BCST
+5
+deletion, reordering, probability adjustment, and strength re-
+finement. For each candidate, it constructs a matched control
+that differs only in the augmentation intervention. Based on
+validated historical evidence and the remaining budget, it
+decides which real training to run next. Candidate classes with
+repeated biological violations or execution failures are down-
+weighted or skipped, narrowing the search to an effective
+subset. Every candidate is trained with its identity control.
+A candidate advances only if it satisfies both predictive gain
+and biological feasibility. All failure, rejection, and repair
+outcomes are recorded in shared memory as negative evidence.
+The complete pseudocode is given in Algorithm 2.
+Algorithm 2 Multi-Agent Micro-Scale Searching
+Require: Contract C, operator library Ωop, model set M, budget B, pool size K.
+Ensure: Locked augmentation policy π∗or abstention.
+1: π∗←∅
+2: Recall initial state S0 from shared memory using C.
+3: Probe model set M to select the best eligible model m∗.
+4: Initialize candidate pool P0 from Ωop and S0.
+5: for t = 1 to B do
+6:
+Propose candidate πt from pool Pt−1 and state St−1.
+7:
+Build matched identity control πctrl,t for πt.
+8:
+Execute training and evaluation to obtain evidence Et.
+9:
+Aggregate predictive gain ∆Yt and biological constraints Ct from Et.
+10:
+Make decision dt (accept, repair, or reject) based on Et, ∆Yt, and Ct.
+11:
+if dt is accept then
+12:
+Confirm πt at full fidelity to obtain π∗.
+13:
+Publish Et and π∗to shared memory.
+14:
+else if dt is false-winner then
+15:
+Repair πt to π′
+t via paired counterfactual edits.
+16:
+Publish Et and repair outcome to shared memory.
+17:
+else
+18:
+Publish rejection evidence to shared memory.
+19:
+end if
+20:
+Update state St from shared memory.
+21: end for
+22: if π∗̸ = ∅and π∗passes locked test then
+23:
+return π∗
+24: else
+25:
+return abstention
+26: end if
+3) Feedback Agent: The feedback agent provides auditable
+computation and independent adjudication. It receives the con-
+tract, evidence snapshot, metrics Y, candidate lineage, and trial
+history H. It compiles the constraint AST into executable pred-
+icates. It computes the paired gain ∆Y = Y (π)−Y (πctrl) and
+the constraint vector C. The vector covers Moran’s I, Geary’s
+C, marker-gene correlation, neighborhood consistency, and
+staining drift. Its outputs are the violation set, verdict, and
+stopping signal. A high-∆Y candidate that violates constraints
+is flagged as a false winner. It is repaired by removing or
+weakening the suspected operator and rerunning under the
+same split, model, budget, and seed. The repair is accepted
+only if it passes constraints and keeps gain above the non-
+inferiority bound.
+4) Shared Memory Layer: The shared memory layer stores
+research settings, context signatures, candidate strategies,
+matched controls, raw execution artifacts, evidence, verdicts,
+and repair records. All outcomes are projected into role-
+restricted views. The modeling agent retrieves validated priors
+and constraint conflicts. The algorithm agent reads success
+rates, failure patterns, and transferable local edits. The feed-
+back agent reads re-checkable execution records and historical
+verdicts. Let wt(a) denote the evidence weight of action a
+under similar contexts, and let vt(a) denote its constraint-
+violation risk. The admissible action set of the next round
+is then
+A(St+1) = {a ∈A(St) : wt(a) ≥γ, vt(a) ≤κ} ,
+(6)
+where thresholds γ and κ are pre-declared in the research
+setting. Eq. (6) captures the core of micro-scale searching,
+where memory serves not as a conclusion bank, but maps
+accumulated evidence to the next candidate scope. This avoids
+re-executing ineffective or high-risk edits.
+C. Evaluation Mechanism and Biological Consistency
+The search kernel addresses how candidates are proposed,
+but not how their effectiveness is judged. In spatial transcrip-
+tomics, an augmentation may improve the validation metric
+while breaking the morphology-to-expression correspondence,
+yielding a false winner. Evaluation must therefore be an active
+component inside the search loop, not a terminal metric.
+Predictive gain alone is insufficient for acceptance. From
+the same execution evidence, the feedback agent computes
+three consistency scores over image, spatial, and expression
+channels. The image-level check evaluates whether augmen-
+tation preserves tissue regions, pixel range, sharpness, and
+staining optical density. Let X and ˜Xπ be the original and
+augmented H&E patches. Let M(·), clip(·), blur(·), and
+µHED(·) denote the tissue-region mask, pixel-clipping ratio,
+Laplacian-variance sharpness, and mean HED optical-density
+vector [28]. Define A = clip( ˜Xπ), B = blur( ˜Xπ)−blur(X),
+and C = µHED( ˜Xπ) −µHED(X). Image consistency is then
+qimg =wroiIoU(M(X), M( ˜
+Xπ)) + wclip(1 −A/rclip)
++ wblur(1 −|B|/rblur) + whed(1 −∥C∥1/rhed).
+(7)
+The non-negative weights sum to one. The normalization
+scales are fixed on the training split and frozen during the
+search. The consistency scores are bounded within [0, 1].
+Let G and ˆG be the ground-truth and predicted expression
+matrices on the validation split. All normalization scales are
+fixed on the validation set. Spatial consistency is characterized
+by the relative deviations of Moran’s I and Geary’s C.
+qspa = 1 −1
+2
+ 
+|I( ˆG) −I(G)|
+rI
++ |C( ˆG) −C(G)|
+rC
+!
+.
+(8)
+For a pre-declared set of marker-gene or gene-program pairs
+P, expression-relation preservation is
+qexp = 1 −
+1
+|P|
+X
+(u,v)∈P
+|ρ ˆ
+G(u, v) −ρG(u, v)|
+rρ
+.
+(9)
+These three checks form the biological-consistency vector
+qt = (qimg
+t
+, qspa
+t
+, qexp
+t
+). The feedback agent compares qt with
+the pre-declared threshold vector τ = (τimg, τspa, τexp) and,
+together with the paired gain ∆Yt, issues an accept, repair, or
+reject decision.
+IV. EXPERIMENTAL SETUP AND RESULTS
+This section validates the three core propositions based on
+the following three research questions.
+• RQ1: Can MMDA-BCST outperform state-of-the-art aug-
+mentations and other search strategies under a fixed
+budget?
+
+
+6
+IEEE TRANSACTIONS AND JOURNALS TEMPLATE
+Experiment Contract
+(Model Agent)
+Policy Micro-Search
+(Algorithm Agent)
+Execute & Evaluate
+Aug → Model → Eval
+Evidence Audit
+(Feedback Agent)
+Decision
+Gate
+5
+Accept
+feasible
+Reject
+infeasible
+Repair
+fixable
+Locked Test
+(Frozen Strategy)
+6
+Memory Publish
+(Shared
+Memory Layer)
+1
+2
+3
+4
+��, �����
+artifacts
+policy refinement
+benefit + constraints
+pass
+invalid
+repairable
+validate
+negative
+role-specific priors and failure evidence
+Fig. 3. Closed-loop workflow of MMDA-BCST.
+TABLE I
+Summary of the evaluated datasets.
+Property
+Colon
+Gullet
+HER2ST
+Cancer type
+Colorectal
+Esophageal
+Breast
+Source
+Public
+Non-public
+Public
+Cases
+P1, P2, P5
+G1
+8 cases (36 slices)
+Observations
+5k per case
+3,000
+13,620
+Genes
+18,085
+6,175
+11,871
+Patch Size
+224 × 224
+224 × 224
+224 × 224
+Data Split
+Case 3-fold
+3 regions
+Case hold-out
+Evaluation
+Mean ± std Within-sample
+3 seeds/case
+• RQ2: Can biological-consistency feedback identify high-
+scoring yet biologically infeasible candidates as False
+Winners?
+• RQ3: Can shared memory reduce repeated probing and
+improve search efficiency?
+A. Experimental Setup
+1) Datasets and Evaluation Units: We evaluated MMDA-
+BCST on three spatial transcriptomics cohorts. Table I sum-
+marizes their statistics and evaluation protocols. For the Colon
+dataset, we performed case-level three-fold cross-validation.
+To estimate uncertainty, the validation case was divided into
+four spatial regions that were not treated as independent cases.
+The Gullet dataset contains a single sample (G1), so its
+three spatial regions support within-sample analyses only and
+contribute one sample-level value to the pooled summary. For
+HER2ST, we split the data by case into training, validation,
+and testing sets. Each HER2ST case was evaluated with
+three random seeds. The results were averaged within each
+case before calculating the between-case mean and standard
+deviation.
+2) Models, augmentation space, and search comparisons:
+Downstream models are DeepSpot [51], HE2Gene [5], NH2ST
+[11], and TRIPLEX [12]. Each model is evaluated without
+augmentation before the search. Public implementations are
+used. GigaPath encoders are frozen [4], and ResNet backbones
+are ImageNet-pretrained. Fixed candidates include no aug-
+mentation, model-native pipeline, center-preserving geometry,
+CutMix [23], RandAugment [21], AutoAugment [20], AugMix
+[24], TrivialAugment [22], RandStainNA [25], HED staining,
+MHOA [17], MPA [14], GenST [15], and SNR-ST-Mix [16].
+Search operators support insertion, deletion, reordering, and
+TABLE II
+Summary of Evaluation and Implementation Configurations
+Item
+Setting
+Primary endpoint
+GeneMean (zeroed if constant prediction vs. variable GT);
+report gene coverage and degradation ratio.
+Auxiliary endpoints
+GeneMedian, GeneTop-k
+(k
+=
+50/100/250/1000),
+RMSE, MAE.
+Biological checks
+Image (tissue, blur, clipping, HED drift); expression (marker
+genes, co-expression); spatial (k = 6 adjacency).
+Search budget
+≤20 candidates/run with 4 alternates; candidates and controls
+differ only in augmentation.
+Training stages
+20%/50%/full data for 10/25/50 epochs; final candidate passes
+two full-training verifications.
+Acceptance
+Paired GeneMean gain lower bound > 10−3 and all pre-
+declared biological checks pass.
+Random seeds
+Augmentation: 11/23/47; search comparisons: 11.
+Hardware & training
+2× RTX 4090 D; early-stopping patience 10, batch 64, best
+validation checkpoint.
+Statistical unit
+HER2ST & Colon: patient-level; Gullet: within-sample pairing
+and spatial-region bootstrap.
+probability/strength adjustment. The maximum graph length
+is 3, and strengths are quantized into 31 levels. Occluding,
+mixing, and spatially altering operators are used for explo-
+ration only. Search methods include uniform random search,
+differential evolution, a single-agent variant, and full MMDA-
+BCST, all under the same candidate scope and budget.
+3) Evaluation protocol and implementation settings: Evalua-
+tion follows paired comparison, staged screening, and locked
+testing. Each candidate is paired with a no-augmentation con-
+trol under an identical data split, model, initial weights, data
+order, and seed. The search stage only performs pruning, while
+a candidate advances only if it achieves a paired GeneMean
+gain and passes biological checks. High-gain candidates vi-
+olating constraints are repaired counterfactually, not accepted
+directly. For the reported strategies, the strategy graph, training
+parameters, and random settings are frozen. They are then
+retrained with controls on the reserved test set. GeneMean
+is the primary endpoint, the mean Pearson correlation on
+evaluation-eligible genes. Auxiliary metrics cover gene-set
+stability, spot-level behavior, and global error. Biological feasi-
+bility is enforced as an independent condition. Shared-memory
+ablation experiments compare no-history, success-only, and
+joint success/failure settings. Efficiency improvements are con-
+sidered valid only if prediction and constraints do not degrade.
+Implementation details are provided in Table II.
+B. RQ1: Can MMDA-BCST outperform state-of-the-art
+augmentations and other search strategies under a fixed
+budget?
+This subsection addresses RQ1 by first comparing MMDA-
+BCST with state-of-the-art augmentation methods, and then
+evaluating MMDA-BCST against three other search strategies
+under an identical budget.
+1) Comparison with state-of-the-art augmentation methods:
+Table III presents a comparison between MMDA-BCST and
+the state-of-the-art methods under the same experimental pro-
+tocol. The proposed MMDA-BCST achieves the best over-
+all predictive performance, obtaining the highest GeneMean
+(0.1860±0.0722) and GeneTop50 (0.5698±0.1566). Although
+GenST is the strongest among all external augmentation
+
+
+MMDA-BCST
+7
+Colon
+PCC 0.67
+Original
+PCC 0.73
+Ours
+PCC 0.34
+RandStainNA
+PCC 0.44
+HED staining
+PCC 0.49
+MPA
+PCC 0.51
+GenST
+PCC 0.46
+SNR-ST-Mix
+Gullet
+PCC 0.85
+PCC 0.88
+PCC 0.74
+PCC 0.73
+PCC 0.86
+PCC 0.78
+PCC 0.43
+HER2ST
+PCC 0.51
+PCC 0.60
+PCC 0.39
+PCC 0.39
+PCC 0.52
+PCC 0.47
+PCC 0.45
+Fig. 4. The augmented patch samples based on MMDA-BCST and the
+compared state-of-the-art methods.
+strategies, MMDA-BCST achieves a relative improvement
+of 18.0% in GeneMean and 17.3% in GeneTop50 over it.
+Furthermore, relative to no augmentation, MMDA-BCST im-
+proves GeneMean and GeneTop50 by 23.2% and 23.0%,
+respectively. The large standard deviations suggest that aug-
+mentation performance depends on the sample and down-
+stream model. These results provide fixed-strategy references
+for the subsequent search-method comparison under identical
+splits, models, and budgets. Beyond these quantitative metrics,
+qualitative visual examples further demonstrate the superiority
+of MMDA-BCST. As shown in Fig. 4, several state-of-the-art
+augmentation methods produce patches with distorted tissue
+structures or degraded predictive performance. In contrast,
+MMDA-BCST consistently preserves tissue morphology and
+yields higher PCC scores across all three datasets.
+TABLE III
+Exploratory Results of Fixed Augmentation Methods.
+Category
+Augmentation strategy
+GeneMean ↑
+GeneTop50 ↑
+MSE ↓
+MAE ↓
+Control
+No augmentation
+0.1510 ± 0.0678
+0.4632 ± 0.1625
+1.7568 ± 1.5102
+0.1973 ± 0.0770
+General
+purpose
+Center-preserving geometry
+0.1518 ± 0.0703
+0.4757 ± 0.1406
+1.8054 ± 1.5930
+0.1987 ± 0.0779
+AugMix [24]
+0.1544 ± 0.0678
+0.5262 ± 0.1474
+1.7656 ± 1.5431
+0.1961 ± 0.0776
+TrivialAugment [22]
+0.1486 ± 0.0757
+0.5137 ± 0.1556
+1.6797 ± 1.5231
+0.1950 ± 0.0783
+RandAugment [21]
+0.1408 ± 0.0768
+0.5025 ± 0.1545
+1.8819 ± 1.5820
+0.1967 ± 0.0802
+CutMix [23]
+0.1398 ± 0.0822
+0.4861 ± 0.1692
+1.8065 ± 1.5748
+0.1985 ± 0.0797
+AutoAugment [20]
+0.1248 ± 0.1059
+0.4718 ± 0.2004
+1.8336 ± 1.5248
+0.2002 ± 0.0832
+MHOA [17]
+0.1529 ± 0.0712
+0.5269 ± 0.1512
+1.6898 ± 1.4965
+0.1957 ± 0.0770
+ST-specific
+RandStainNA [25]
+0.1536 ± 0.0710
+0.5332 ± 0.1441
+1.8167 ± 1.5378
+0.1983 ± 0.0801
+HED staining
+0.1208 ± 0.0585
+0.4718 ± 0.1158
+1.9327 ± 1.6154
+0.1977 ± 0.0795
+MPA [14]
+0.1548 ± 0.0735
+0.5247 ± 0.1614
+1.7278 ± 1.5698
+0.1954 ± 0.0775
+GenST [15]
+0.1576 ± 0.0776
+0.4859 ± 0.1536
+1.7342 ± 1.5235
+0.1935 ± 0.0787
+SNR-ST-Mix [16]
+0.1548 ± 0.0731
+0.5271 ± 0.1616
+1.7114 ± 1.5522
+0.1970 ± 0.0762
+Ours
+MMDA-BCST
+0.1860 ± 0.0722 0.5698 ± 0.1566
+1.7663 ± 1.5621
+0.1937 ± 0.0775
+2) Equal-budget search and algorithm-agent ablation: Four
+search methods share the same data splits, model set, budget
+cap, and seed 11. Each method runs once per Colon split,
+yielding 12 experiments in total. Full MMDA-BCST uses
+a role-separated algorithm agent. The three controls merge
+agent roles, sample uniformly, or follow fixed differential-
+evolution rules. Table IV reports the raw GeneMean, its change
+from the matched no-augmentation control, and the number
+of candidate evaluations. All values are scaled by 10−3. The
+mean gain and relative gain are computed within each split
+and averaged over the two evaluated splits.
+On these two splits, MMDA-BCST attains GeneMean val-
+ues of 0.2154 and 0.0800, with paired gains of 0.0051 and
+0.0066. The average gain is 0.0058, and the average relative
+gain is 5.69%. The other methods achieve average gains of
+0.0033 for evolutionary search, 0.0026 for random search, and
+0.0022 for single-agent search. Although random and evolu-
+Colon
+Original
+spot-PCC 0.28
+Failed Aug.
+StrongHSV  FAIL 97%
+spot-PCC 0.55 ( +0.27)
+hue shift
+Passed Aug.
+Affine  PASS 100%
+spot-PCC 0.32 ( +0.04)
+preserved
+Gullet
+spot-PCC 0.80
+Brightness  FAIL 85%
+spot-PCC 0.89 ( +0.08)
+overexposure
+Crop  PASS 100%
+spot-PCC 0.86 ( +0.06)
+preserved
+HER2ST
+spot-PCC 0.50
+Blur  FAIL 84%
+spot-PCC 0.68 ( +0.17)
+sharpness loss
+Affine  PASS 100%
+spot-PCC 0.64 ( +0.14)
+preserved
+Fig. 5. Representative patches illustrating biological-consistency
+feedback. Original, failed, and passed augmentations are shown
+across three datasets. Spot-PCC and its change are reported for each
+patch. The morphology pass threshold is 80%.
+tionary search obtain higher raw GeneMean on the second
+split, their matched controls are also higher. MMDA-BCST
+yields the largest paired gain on both splits. On the third split,
+all four methods stop safely because no candidate preserves
+the image–expression pairing. The top-scoring candidate on
+the second split also triggers a biological inconsistency. RQ2
+further demonstrates how such false winners are excluded by
+biological feedback.
+TABLE IV
+Search-method comparison and algorithm-agent ablation under a
+common budget cap.
+Search method
+Evaluations ↓
+Split 1
+Raw / ∆
+Split 2
+Raw / ∆
+Mean ∆
+↑
+Mean relative gain
+↑
+Single agent
+21
+211.7/+1.3
+76.4/+3.0
+2.2
+2.35%
+Random search
+28
+211.7/+1.3
+83.4/+3.9
+2.6
+2.80%
+Non-agent evolutionary search
+24
+213.0/+2.7
+83.4/+3.9
+3.3
+3.12%
+MMDA-BCST (Ours)
+24
+215.4/+5.1
+80.0/+6.6
+5.8
+5.69%
+C. RQ2: Can biological-consistency feedback identify
+high-scoring yet biologically infeasible candidates as
+false winners?
+Higher predictive scores do not necessarily imply consis-
+tency with expression information. This subsection compares
+two selection rules on the same candidate set. One rule selects
+the highest predictive gain, and the other selects the highest
+gain among biologically compliant candidates.
+Fig. 5 presents representative patches across three datasets.
+Failed augmentations like StrongHSV, Brightness, and Blur
+yield high gains but fail morphology checks on 84% to 97%
+of patches. They introduce severe hue shifts, overexposure,
+
+
+8
+IEEE TRANSACTIONS AND JOURNALS TEMPLATE
+or sharpness loss. In contrast, affine and crop augmentations
+pass on all patches with smaller but reliable gains. These
+false winners are thus rejected by biological feedback. Overall,
+the two rules agree when metrics align, and the biologically
+compliant rule rejects the top scorer when they conflict.
+The morphology pass rate requires each validation patch to
+simultaneously satisfy limits on tissue-region change, sharp-
+ness, pixel clipping, and HED drift. Data integrity is enforced
+as a separate mandatory condition. Predictive gain and mor-
+phological feasibility are kept distinct, so a high score cannot
+offset a morphological violation.
+All 20 evaluated candidates are plotted in Fig. 6 by
+their ∆GeneMean and biological-check status. Both check-
+passing and check-failing candidates exhibit positive gains.
+High-scoring candidates that violate constraints are discarded,
+without globally reordering the remaining strategies. For the
+failed ColorJitter candidate, we tested four lower-perturbation
+variants by reducing strength, application probability, or
+both. All four variants yielded gains (0.00035, 0.00199,
+0.00041, 0.00153) with confidence intervals crossing zero. The
+probability-reduced variant achieved the highest mean gain,
+yet its confidence interval still crossed zero. These results
+motivate the subsequent repair analysis and demonstrate that
+safe selection cannot rely solely on predictive gain.
+−0.030 −0.025 −0.020 −0.015 −0.010 −0.005 0.000
+0.005
+Paired ΔGeneMean
+Fail
+Pass
+Independent biological gate
+minimum effect
+Split 1
+Split 2
+Score-only
+Biology-gated
+Fig. 6. Predictive gain and biological-check outcome for 20
+candidate strategies. The horizontal axis represents ∆GeneMean
+against the matched control, and the vertical position indicates
+biological-check status with jitter. The dashed line marks ∆GeneMean
+= 0.001. The star and hollow circle denote prediction-only and
+biologically informed selections.
+D. RQ3: Can Shared Memory Reduce Repeated
+Probing and Improve Search Efficiency?
+Evaluating an augmentation strategy requires both predictive
+performance and biological consistency. Instead of transferring
+a globally optimal augmentation to all samples, evidence for
+each (context, model, augmentation, outcome) configuration is
+recorded in the shared memory. This process increases candi-
+date priority under similar conditions and reduces blind-reuse
+risk under dissimilar ones. Panel A of Table V lists the fixed-
+augmentation map as contextual evidence. Panel B presents the
+paired ablation of experience reuse on computational overhead
+and predictive performance. The HER2ST entry extends this
+evidence to a multi-case setting and is interpreted separately
+from Colon and Gullet.
+On Colon, the highest GeneMean for P1 and P2 is achieved
+by HE2Gene with the model-native pipeline, forming posi-
+tive evidence for the same-domain context and raising the
+priority of similar candidates. On P5, the best combination
+changes to RandStainNA, which highlights case heterogeneity
+and limits cross-case extrapolation. Gullet’s G1 is evaluated
+separately, where the best combination uses HE2Gene with
+center-preserving geometric augmentation. Because G1 is pri-
+vate, this evidence supports only within-sample transfer and
+similar-context initialization. It is not pooled with Colon.
+For HER2ST, HE2Gene with vertical-flip augmentation is
+recorded as the best contextual combination (GeneMean of
+0.3222). This entry is used as dataset-specific evidence and is
+not combined with the other datasets.
+On Colon, employing the shared memory reduces the aver-
+age search time from 19.72 h to 1.95 h, a 10.09× speedup.
+GeneMean rises from 79.47 × 10−3 to 81.09 × 10−3, a paired
+increase of 1.62 × 10−3. The decision and entry utilization
+rates reach 92% and 60%, respectively. On Gullet, search time
+drops from 5.20 h to 2.13 h, a 2.45× speedup, while mean
+GeneMean remains unchanged at 6.68×10−3. The utilization
+rates reach 100% and 80%. For the five paired HER2ST cases,
+search time is reduced from 20.62 ± 10.36 h to 12.06 ± 6.06
+h (1.71× speedup), while GeneMean remains unchanged at
+123.9±175.4×10−3. The utilization rates are 17% and 25%.
+Thus, the HER2ST subset exhibits reduced search time without
+a decrease in GeneMean, although its small number of paired
+cases limits the conclusion.
+V. CONCLUSION
+This paper presented MMDA-BCST, a multi-agent frame-
+work driven by micro-scale searching for biologically con-
+sistent augmentation in spatial transcriptomics prediction.
+Augmentation-strategy discovery is formulated as a sequen-
+tial decision problem under biological-consistency constraints.
+Three agents coordinated through a shared memory layer
+handle candidate generation, predictive evaluation, and biolog-
+ical verification. Positive and negative evidence accumulated
+across trials is reused to avoid redundant probing. Exten-
+sive experiments demonstrate that model-native pipelines and
+center-preserving geometric augmentation remain relatively
+stable, whereas strong perturbative augmentations provide no
+consistent benefit. Under an identical budget, the full multi-
+agent loop produces larger GeneMean gains than evolutionary,
+random, and single-agent search. A high-scoring yet biolog-
+ically infeasible candidate is identified as a false winner,
+leading to the selection of a feasible alternative. Furthermore,
+incorporating the shared memory substantially reduces search
+time without degrading predictive performance. The gains
+arise not from increasing the number of agents, but from
+closing the multi-agent loop where predictive evidence and
+independent biological feedback jointly determine candidate
+advancement. This provides a practical way to incorporate bi-
+ological constraints into augmentation search without manual
+recipe tuning.
+Future work will examine generalization across additional
+organs, platforms, and staining conditions, with locked exter-
+
+
+MMDA-BCST
+9
+TABLE V
+Contextual evidence in shared memory and its ablation results. GeneMean values in Panel B are in units of 10−3. Colon and Gullet are
+interpreted separately.
+Panel A: Contextual evidence from the fixed-augmentation map
+Data domain
+Sample
+GeneMean
+GeneTop50
+Best combination per sample
+Colon
+P1
+0.0400
+0.3071
+HE2Gene + model-native pipeline (0.0929)
+Colon
+P2
+0.1462
+0.6510
+HE2Gene + model-native pipeline (0.2508)
+Colon
+P5
+0.0349
+0.2738
+HE2Gene + RandStainNA (0.0772)
+Gullet
+G1
+0.2497
+0.7284
+HE2Gene + center-preserving geometry (0.3063)
+HER2ST
+8 cases
+0.3222
+0.4984
+HE2Gene + vertical flip (0.3222)
+Panel B: Efficiency and performance ablation of shared memory
+Dataset
+Method
+Time (h) ↓
+Speedup ↑
+GeneMean ↑(Raw / Change)
+Memory util. ↑(Dec. / Ent.)
+Colon
+w/o Memory
+19.72 ± 0.50
+1.00×
+79.47/0.00
+0%/0%
+w/ Memory (Ours)
+1.95 ± 0.06
+10.09×
+81.09 ± 1.42/+1.62
+92%/60%
+Gullet
+w/o Memory
+5.20 ± 0.07
+1.00×
+6.68 ± 7.52/0.00
+0%/0%
+w/ Memory (Ours)
+2.13
+2.45×
+6.68 ± 7.52/0.00
+100%/80%
+HER2ST
+w/o Memory
+20.62 ± 10.36
+1.00×
+123.9 ± 175.4/0.00
+0%/0%
+w/ Memory (Ours)
+12.06 ± 6.06
+1.71×
+123.9 ± 175.4/0.00
+17%/25%
+nal validation on both array-based and imaging-based spatial
+transcriptomics data.
+REFERENCES
+[1] P. L. Stahl, F. Salmen, S. Vickovic, A. Lundmark, J. Fernandez Navarro,
+J. Magnusson, S. Giacomello, M. Asp, J. O. Westholm, M. Huss et al.,
+“Visualization and analysis of gene expression in tissue sections by
+spatial transcriptomics,” Science, vol. 353, no. 6294, pp. 78–82, 2016.
+[2] J. Hu, X. Li, K. Coleman, A. Schroeder, N. Ma, D. J. Irwin, E. B. Lee,
+R. T. Shinohara, and M. Li, “Spagcn: Integrating gene expression, spatial
+location and histology to identify spatial domains and spatially variable
+genes by graph convolutional network,” Nature Methods, vol. 18, pp.
+1342–1351, 2021.
+[3] L. Bergenstrahle, B. He, J. Bergenstrahle, X. Abalo, R. Mirzazadeh,
+K. Thrane, A. L. Ji, A. Andersson, L. Larsson, N. Stakenborg et al.,
+“Super-resolved spatial transcriptomics by deep data fusion,” Nature
+Biotechnology, vol. 40, no. 4, pp. 476–479, 2022.
+[4] H. Xu, N. Usuyama, J. Bagga, S. Zhang, R. Rao, T. Naumann, C. Wong,
+Z. Gero, J. Gonzalez, Y. Gu, Y. Xu, M. Wei, W. Wang, S. Ma, F. Wei,
+J. Yang, C. Li, J. Gao, J. Rosemon, T. Bower, S. Lee, R. Weerasinghe,
+B. J. Wright, A. Robicsek, B. Piening, C. Bifulco, S. Wang, and
+H. Poon, “A whole-slide foundation model for digital pathology
+from real-world data,” Nature, vol. 630, pp. 181–188, 2024. [Online].
+Available: https://www.nature.com/articles/s41586-024-07441-w
+[5] B. He, L. Bergenstrahle, L. Stenbeck, A. Abid, A. Andersson, A. Borg,
+J. Maaskola, J. Lundeberg, and J. Zou, “Integrating spatial gene ex-
+pression and breast tumour morphology via deep learning,” Nature
+Biomedical Engineering, vol. 4, pp. 827–834, 2020.
+[6] Y. Zeng, Z. Wei, W. Yu, R. Yin, Y. Yuan, B. Li, Z. Tang, Y. Lu,
+and Y. Yang, “Spatial transcriptomics prediction from histology jointly
+through transformer and graph neural networks,” Briefings in Bioinfor-
+matics, vol. 23, no. 5, p. bbac297, 2022.
+[7] D. Zhang, A. Schroeder, H. Yan, H. Yang, J. Hu, M. Y. Y. Lee, K. S.
+Cho, K. Susztak, G. X. Xu, M. D. Feldman et al., “Inferring super-
+resolution tissue architecture by integrating spatial transcriptomics with
+histology,” Nature Biotechnology, vol. 42, pp. 1372–1377, 2024.
+[8] Z. Shi, S. Xue, and W. Min, “Geometry-informed multimodal fusion net-
+work for enhancing high-density spatial transcriptomics from histology
+images,” Engineering Applications of Artificial Intelligence, vol. 162, p.
+112647, 2025.
+[9] L. Li, T. Wang, Z. Liang, H. Yu, S. Ma, L. Yu, and Y. Huang, “Finest:
+Contrastive learning integrates histology and spatial transcriptomics
+for nuclei-resolved ligand-receptor analysis,” Nature Communications,
+vol. 17, no. 1, p. 4645, 2026.
+[10] X. Fu, Y. Cao, B. Bian, C. Wang, D. Graham, N. Pathmanathan,
+E. Patrick, J. Kim, and J. Y. H. Yang, “Spatial gene expression at single-
+cell resolution from histology using deep learning with ghist,” Nature
+Methods, vol. 22, pp. 1900–1910, 2025.
+[11] M. Qu, Y. Wu, D. Di, Y. Gao, T. Su, Y. Song, and L. Fan, “Spatially gene
+expression prediction using dual-scale contrastive learning,” in Proceed-
+ings of Medical Image Computing and Computer Assisted Intervention
+– MICCAI 2025, ser. Lecture Notes in Computer Science, vol. 15974.
+Springer Nature Switzerland, 2025, pp. 574–584.
+[12] Y.
+Chung,
+J.
+H.
+Ha,
+K.
+C.
+Im,
+and
+J.
+S.
+Lee,
+“Accurate
+spatial gene expression prediction by integrating multi-resolution
+features,” in Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 2024. [Online]. Available: https:
+//openaccess.thecvf.com/content/CVPR2024/html/Chung Accurate Spa
+tial Gene Expression Prediction by Integrating Multi-resolution Featu
+res CVPR 2024 paper.html
+[13] W. Yin, Q. Peng, F. Meng, Y. Wan, W. Zhang, and Y. Zhou, “HESpotEx:
+A dual-stream deep learning framework for spot-level gene expression
+prediction from histological images,” Nature Computational Science,
+vol. 6, pp. 842–855, 2026.
+[14] H. Jang, H. Shin, H. Lee, Y. Jang, S. H. Jung, and M. Jeon, “From his-
+tology to spatial transcriptomics: establishing a lightweight single-patch
+baseline,” BMC Bioinformatics, vol. 27, 2026, doi: 10.1186/s12859-026-
+06447-7.
+[15] R. Wood, Y. Hu, J. Rittscher, and B. Li, “GenST: A generative
+cross-modal model for predicting spatial transcriptomics from histology
+images,” in Proceedings of the MICCAI Workshop on Computational
+Pathology, Proceedings of Machine Learning Research, vol. 316, pp. 52–
+65, 2026.
+[16] H. Yu, Y. Fang, J. Qian, X. Wang, L. A. Cooper, and B. Zhou,
+“SNR-ST-Mix: Sample-specific neighborhood regression mixup for aug-
+mented spatial transcriptomics imputation with deep neural network,”
+Journal of Medical Imaging, vol. 13, no. 4, pp. 1–18, 2026, doi:
+10.1117/1.JMI.13.4.047501.
+[17] F. Liu, H. Huang, F. Feng, X. Yan, and Z. Hao, “Positive data augmen-
+tation based on manifold heuristic optimization for image classifica-
+tion,” IEEE Transactions on Pattern Analysis and Machine Intelligence,
+vol. 48, no. 6, pp. 6071–6088, 2026, doi: 10.1109/TPAMI.2026.3657249.
+[18] C. Wang, A. S. Chan, X. Fu, S. Ghazanfar, J. Kim, E. Patrick, J. Y. H.
+Yang et al., “Benchmarking the translational potential of spatial gene
+expression prediction from histology,” Nature Communications, vol. 16,
+p. 1544, 2025.
+[19] C. Shorten and T. M. Khoshgoftaar, “A survey on image data augmen-
+tation for deep learning,” Journal of Big Data, vol. 6, no. 1, p. 60,
+2019.
+[20] E.
+D.
+Cubuk,
+B.
+Zoph,
+D.
+Mane,
+V.
+Vasudevan,
+and
+Q.
+V.
+Le, “Autoaugment: Learning augmentation strategies from data,” in
+Proceedings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, 2019, pp. 113–123. [Online]. Available: https://op
+enaccess.thecvf.com/content CVPR 2019/html/Cubuk AutoAugment L
+earning Augmentation Strategies From Data CVPR 2019 paper.html
+[21] E. D. Cubuk, B. Zoph, J. Shlens, and Q. V. Le, “Randaugment:
+Practical automated data augmentation with a reduced search space,”
+in Proceedings of the IEEE/CVF Conference on Computer Vision
+and
+Pattern
+Recognition
+Workshops,
+2020.
+[Online].
+Available:
+
+
+10
+IEEE TRANSACTIONS AND JOURNALS TEMPLATE
+https://openaccess.thecvf.com/content CVPRW 2020/html/w40/Cubuk
+RandAugment Practical Automated Data Augmentation With a Red
+uced Search Space CVPRW 2020 paper.html
+[22] S. G. Muller and F. Hutter, “Trivialaugment: Tuning-free yet state-of-the-
+art data augmentation,” in Proceedings of the IEEE/CVF International
+Conference on Computer Vision, 2021, pp. 754–762.
+[23] S. Yun, D. Han, S. J. Oh, S. Chun, J. Choe, and Y. Yoo, “Cutmix:
+Regularization strategy to train strong classifiers with localizable
+features,” in Proceedings of the IEEE/CVF International Conference
+on Computer Vision, 2019, pp. 6023–6032. [Online]. Available:
+https://openaccess.thecvf.com/content ICCV 2019/html/Yun CutMix R
+egularization Strategy to Train Strong Classifiers With Localizable F
+eatures ICCV 2019 paper.html
+[24] D.
+Hendrycks,
+N.
+Mu,
+E.
+D.
+Cubuk,
+B.
+Zoph,
+J.
+Gilmer,
+and
+B.
+Lakshminarayanan,
+“Augmix:
+A
+simple
+data
+processing
+method to improve robustness and uncertainty,” in International
+Conference on Learning Representations, 2020. [Online]. Available:
+https://openreview.net/forum?id=S1gmrxHFvB
+[25] Y. Shen, Y. Luo, D. Shen, and J. Ke, “Randstainna: Learning stain-
+agnostic features from histology slides by bridging stain augmentation
+and normalization,” in Proceedings of the International Conference on
+Medical Image Computing and Computer Assisted Intervention, 2022,
+pp. 212–221.
+[26] B. Zhang, H. Manoochehri, M. M. Ho, F. Fooladgar, Y. Chong,
+B. S. Knudsen, D. Sirohi, and T. Tasdizen, “CLASS-M: Adaptive
+stain separation-based contrastive learning with pseudo-labeling for
+histopathological image classification,” Medical Image Analysis, vol.
+105, p. 103711, 2025.
+[27] R. Huang, H. Cai, W. Zhuo, S. Cai, H. Lin, W. Fan, and W. Su, “ADA:
+An adaptive augmentation framework for single-source domain gener-
+alization in medical image segmentation,” in Proceedings of Medical
+Image Computing and Computer Assisted Intervention – MICCAI 2025,
+vol. LNCS 15969.
+Springer Nature Switzerland, 2025, pp. 45–54.
+[28] D. Tellez, G. Litjens, P. Bandi, W. Bulten et al., “Quantifying the effects
+of data augmentation and stain color normalization in convolutional
+neural networks for computational pathology,” Medical Image Analysis,
+vol. 58, p. 101544, 2019.
+[29] Z. Shi, F. Zhu, and W. Min, “Inferring multi-slice spatially resolved gene
+expression from h&e-stained histology images with stmcl,” Methods,
+vol. 234, pp. 187–195, 2025.
+[30] X. Chen, C. Lian, L. Wang, H. Deng, T. Kuang, S. H. Fung, J. Gateno,
+D. Shen, J. J. Xia, and P.-T. Yap, “Diverse data augmentation for learning
+image segmentation with cross-modality annotations,” Medical Image
+Analysis, vol. 71, p. 102060, 2021.
+[31] C. Chen, C. Qin, C. Ouyang, Z. Li, S. Wang, H. Qiu, L. Chen, G. Tar-
+roni, W. Bai, and D. Rueckert, “Enhancing MR image segmentation
+with realistic adversarial data augmentation,” Medical Image Analysis,
+vol. 82, p. 102597, 2022.
+[32] H. Wang, Y. Zhou, J. Zhang, J. Lei, D. Sun, F. Xu, and X. Xu,
+“Anomaly segmentation in retinal images with poisson-blending data
+augmentation,” Medical Image Analysis, vol. 81, p. 102534, 2022.
+[33] S. Ding, J. Li, J. Wang, S. Ying, and J. Shi, “Multimodal co-attention
+fusion network with online data augmentation for cancer subtype clas-
+sification,” IEEE Transactions on Medical Imaging, vol. 43, no. 11, pp.
+3977–3989, 2024.
+[34] T. Zhang, Z. Yan, C. Li, N. Ying, Y. Lei, S. Lyu, Y. Feng, Y. Zhao,
+and G. Zhang, “Cellmix: A general instance relationship-based method
+for data augmentation toward pathology image classification,” IEEE
+Transactions on Neural Networks and Learning Systems, vol. 36, no. 9,
+pp. 16 020–16 034, 2025.
+[35] Z. Mi, J. Zhang, X. Liu, G. Yue, J. Yue, M. Wei, Y. Li, and Y. Wu,
+“Multi-instance curriculum learning for histopathology image classifica-
+tion with bias reduction,” Medical Image Analysis, vol. 105, p. 103647,
+2025.
+[36] P. Wan, H. Xue, S. Zhang, W. Kong, W. Shao, B. Wen, and D. Zhang,
+“Image by co-reasoning: A collaborative reasoning-based implicit data
+augmentation method for dual-view CEUS classification,” Medical Im-
+age Analysis, vol. 102, p. 103557, 2025.
+[37] Z. Ye, K. Wang, W. Lv, Q. Feng, and L. Lu, “FSDA-DG: Improving
+cross-domain generalizability of medical image segmentation with few
+source domain annotations,” Medical Image Analysis, vol. 105, p.
+103704, 2025.
+[38] W. Liu, Z. Ni, X. Zhu, Q. Chen, L. Ni, and P. Xia, “Spectrum
+intervention based invariant causal representation learning for single-
+domain generalizable medical image segmentation,” Medical Image
+Analysis, vol. 105, p. 103741, 2025.
+[39] T. Hossain and M. Zhang, “MGAug: Multimodal geometric augmenta-
+tion in latent spaces of image deformations,” Medical Image Analysis,
+vol. 102, p. 103540, 2025.
+[40] Z. Liu, Q. Lv, Y. Li, Z. Yang, and L. Shen, “Medaugment: Univer-
+sal automatic data augmentation plug-in for medical image analysis,”
+Knowledge-Based Systems, vol. 341, p. 115828, 2026.
+[41] X. Ma, Y. Tao, Z. Zhang, Y. Zhang, X. Wang, S. Zhang, Z. Ji, Y. Zhang,
+Q. Chen, and G. Yang, “Test-time generative augmentation for medical
+image segmentation,” Medical Image Analysis, vol. 109, p. 103902,
+2026.
+[42] I.
+Ktena,
+O.
+Wiles,
+I.
+Albuquerque,
+S.-A.
+Rebuffi,
+R.
+Tanno,
+A. Guha Roy, S. Azizi, D. Belgrave, P. Kohli, T. Cemgil, A. Karthike-
+salingam, and S. Gowal, “Generative models improve fairness of medical
+classifiers under distribution shifts,” Nature Medicine, vol. 30, pp. 1166–
+1173, 2024.
+[43] F. Carrillo-Perez, M. Pizurica, Y. Zheng, T. N. Nandi, R. Madduri,
+J. Shen, and O. Gevaert, “Generation of synthetic whole-slide image tiles
+of tumours from RNA-sequencing data via cascaded diffusion models,”
+Nature Biomedical Engineering, vol. 9, pp. 320–332, 2025.
+[44] L. Wu, J. Zhuang, Y. Zhou, S. He, J. Ma, L. Luo, X. Wang, X. Ni,
+X. Zhong, M. Wu, Y. Zhao, X. Duan, V. Vardhanabhuti, P. Rajpurkar, and
+H. Chen, “Large-scale generative tumor synthesis in computed tomogra-
+phy images for improving tumor recognition,” Nature Communications,
+vol. 16, p. 11053, 2025.
+[45] M. Roschewitz, F. De Sousa Ribeiro, T. Xia, G. Khara, and B. Glocker,
+“Robust image representations with counterfactual contrastive learning,”
+Medical Image Analysis, vol. 105, p. 103668, 2025.
+[46] R. Wang, P.-C. Kuo, L.-C. Chen, K. P. Seastedt, J. W. Gichoya, and
+L. A. Celi, “Drop the shortcuts: Image augmentation improves fairness
+and decreases AI detection of race and other demographics from medical
+images,” EBioMedicine, vol. 102, p. 105047, 2024.
+[47] H. Huang, Y. Xu, Y. Xiang, and Z. Hao, “Correlation-based dynamic
+allocation scheme of fitness evaluations for constrained evolutionary
+optimization,” IEEE Transactions on Evolutionary Computation, vol. 28,
+no. 5, pp. 1250–1264, 2024.
+[48] Bruker Spatial Biology, “CosMx SMI datasets,” Online resource, 2026,
+accessed 13 September 2026. [Online]. Available: https://brukerspatialb
+iology.com/products/cosmx-spatial-molecular-imager/ffpe-dataset/
+[49] ——, “CosMx human whole transcriptome colon dataset downloads,”
+Online resource, 2026, accessed: Sep. 14, 2026. [Online]. Available:
+https://brukerspatialbiology.com/resources/cosmx-human-whole-transcr
+iptome-colon-dataset-downloads/
+[50] A. Andersson, L. Larsson, L. Stenbeck, F. Salm´en, A. Ehinger, S. Z. Wu,
+G. Al-Eryani, D. Roden, A. Swarbrick, ˚A. Borg, J. Fris´en, C. Engblom,
+and J. Lundeberg, “Spatial deconvolution of HER2-positive breast cancer
+delineates tumor-associated cell type interactions,” Nature Communica-
+tions, vol. 12, Art. no. 6012, 2021, doi: 10.1038/s41467-021-26271-2.
+[51] K. Nonchev, S. Dawo, K. Silina, H. Moch, S. Andani, Tumor Profiler
+Consortium, V. H. Koelzer, and G. Ratsch, “DeepSpot: Leveraging
+spatial context for enhanced spatial transcriptomics prediction from H&E
+images,” medRxiv, 2025, preprint.
+[52] X. Chen, J. Lin, Y. Wang, W. Zhang, W. Xie, Z. Zheng, and K.-C. Wong,
+“HE2Gene: image-to-rna translation via multi-task learning for spatial
+transcriptomics data,” Bioinformatics, vol. 40, 2024.

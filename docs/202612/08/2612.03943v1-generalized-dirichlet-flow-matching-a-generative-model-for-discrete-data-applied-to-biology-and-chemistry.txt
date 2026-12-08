@@ -1,0 +1,1047 @@
+Title: Generalized Dirichlet Flow Matching. A Generative Model for Discrete Data Applied to Biology and Chemistry
+
+URL Source: https://arxiv.org/pdf/2612.03943v1
+
+Published Time: Thu, 03 Dec 2026 03:29:41 GMT
+
+Number of Pages: 30
+
+Markdown Content:
+# GENERALIZED DIRICHLET FLOW MATCHING 
+
+# A G ENERATIVE MODEL FOR DISCRETE DATA 
+
+# APPLIED TO BIOLOGY AND CHEMISTRY 
+
+Yoann Boget 
+
+University of Applied Sciences Western Switzerland (HES-SO) Department of Computer Science University of Geneva 
+
+yoann.boget@hes-so.ch 
+
+Alexandros Kalousis 
+
+University of Applied Sciences Western Switzerland (HES-SO) 
+
+# ABSTRACT 
+
+Dirichlet Flow Matching generates discrete data through integrating a vector field on the probability simplex. At finite step size, this incurs two approximations: an Euler discretization of the conditional flow and averaging conditional vector fields over the posterior. We show that neither is necessary. The exact conditional flow reduces to a Beta quantile map, which is faster to evaluate than the vector field and remains stable where the vector field collapses. Sampling an endpoint from the posterior and transporting toward it yields a sampler that preserves the per-position path marginals for any step size under the true posterior. This sam-pler belongs to a two-parameter design space of training-free samplers that also contains the deterministic transport map and the independent resampling. It also includes a corrector sampler on the simplex that contracts per-position errors. On DNA sequence design and molecular graph generation, a light corrector improves or matches on DFM on all benchmarks, with large gains on molecular graphs. 
+
+# 1 INTRODUCTION 
+
+Generative modeling of discrete data is an active area of machine learning research. Denoising-based models, such as diffusion and flow matching, generate all positions in parallel and refine them iteratively, which makes them attractive for data without a natural generation order, such as bio-logical sequences, molecules, and graphs (Avdeyev et al., 2023; Stark et al., 2024; Jo et al., 2022; Boget & Kalousis, 2026). Among the strategies developed to apply denoising methods to categor-ical data, operating directly on the probability simplex is particularly appealing. The simplex is the natural domain of categorical distributions, and processes defined on it avoid both the abrupt jumps of discrete-state processes and the redundant parameterizations or projection steps of Eu-clidean relaxations. Dirichlet Flow Matching (DFM) (Stark et al., 2024) follows this approach with Dirichlet-distributed conditional probability paths. DFM samples by integrating a vector field on the simplex. At any finite step size, this incurs two approximations: an Euler step, which is a first-order approximation of the conditional flow, and averaging the conditional vector fields over the posterior, which replaces a random displacement toward an endpoint drawn from the posterior, with its mean. We show that neither approximation is necessary. Since the coordinate of the target category is Beta-distributed along the Dirichlet conditional path, and independent of the relative proportions of the other categories, the exact flow of DFM’s conditional vector field reduces to a Beta quantile map. Committing to an endpoint drawn from the posterior and transporting toward it with this map yields a sampler, which we call commit-and-map (C&M), that preserves the per-position path marginals for any step size under the true posterior. Although these approximations have little direct effect on sample quality, removing them has two benefits. First, the quantile map only requires a Beta CDF and its inverse, instead of the derivative of the regularized incomplete Beta function, which is costly to evaluate and numerically unstable as 1arXiv:2612.03943v1 [cs.AI] 2 Dec 2026 the path concentrates. Sampling is thus faster and remains stable where the vector field collapses. Second, committing to an endpoint opens a design space of samplers that share a single trained denoiser. A first axis, λ, interpolates between committing to a target (C&M) and averaging as DFM, which we call average-and-map (A&M), which averages over the posterior as DFM does, but with the quantile map. A second axis, η, interpolates, given a sampled target category, between the deterministic map (C&M) and the independent re-noising, which we call commit-and-renoise 
+
+(C&R). C&R renoises the sampled endpoint independently of the current state, as UNSID does (Boget & Kalousis, 2026). This axis relies on a Beta–Gamma thinning identity and preserves the conditional path for every η.Each thinning step acts as a corrector that contracts the per-position discrepancy between the sam-pler’s law and the conditional path, but also erases part of the dependencies between positions, so that η trades error correction against coherence across positions. Empirically, we show that a light corrector improves on DFM on all five benchmarks without retraining. We summarize our main contributions as follows: • We show that the exact flow of DFM’s conditional vector field is a Beta quantile map, which removes the Euler approximation, is faster to evaluate, and remains stable where the vector field collapses. By also committing to a sampled endpoint, C&M preserves the per-position path marginals for any step size under the true posterior (Section 3). • We introduce Generalized Dirichlet Flow Matching (GDFM), a two-parameter design space of training-free samplers that contains A&M ( λ = ∞, η = 0 ), C&M ( λ = 0 , η = 0 ), and C&R ( λ = 0 , η = 1 ). Along the η axis, a Beta-thinning corrector preserves the conditional path exactly, and we prove that it contracts per-position errors (Section 4). • On DNA sequence design and molecular graph generation, we show that the quantile map is faster and more stable than the vector field, and that a light corrector matches or improves on DFM on all benchmarks, with the largest gains on molecular graphs (Section 5). 
+
+# 2 BACKGROUND 
+
+2.1 NOTATION 
+
+We consider discrete data given as sequences of L categorical variables, each taking one of K
+
+categories. Category k ∈ { 1, . . . , K } is represented by the standard basis vector ek ∈ { 0, 1}K , a vertex of the probability simplex SK = {x ∈ RK : xi ≥ 0, PKi=1 xi = 1 }. Each point x ∈ SK
+
+represents a categorical distribution, whose i-th coordinate xi is the probability of category i. We denote sequences by x = ( xℓ)Lℓ=1 ∈ SLK , with superscripts indexing positions, and clean data lie at the vertices, x1 ∈ { e1, . . . , eK }L. For a single position, we write xt,i for the i-th coordinate of xt.As in flow matching (Lipman et al., 2022) (Appendix B), time runs from noise at t = 0 to data at t =1, and sampling proceeds through transitions from xt to xt+h with step size h > 0. We write Dir( a)
+
+for the Dirichlet distribution with concentration a ∈ RK>0, Beta( a, b ) for the Beta distribution, Γ( a)
+
+for the Gamma distribution with shape a and unit rate, and Ix(a, b ) for the regularized incomplete Beta function, i.e., the CDF of Beta( a, b ) evaluated at x. Finally, 1K denotes the all-ones vector of 
+
+RK .2.2 RELATED WORK 
+
+Denoising models for discrete data fall into three main families: discrete-state processes, continuous relaxations, and simplex-based processes. 
+
+Discrete-state processes , such as D3PM (Austin et al., 2021), its continuous-time extension (Camp-bell et al., 2022), and discrete flow matching (Campbell et al., 2024; Gat et al., 2024), inject discrete noise and model transitions directly between states. Denoising thus proceeds through abrupt jumps, each of which may drastically alter the structure of the generated instance. 
+
+Continuous relaxations embed discrete variables into Euclidean space, using, e.g., logistic-normal mappings (Floto et al., 2023; Han et al., 2023; Williams et al., 2026), binary-bit encodings (Chen et al., 2023), or vector fields constrained to terminate on the simplex (Eijkelboom et al., 2024), and 2recover valid categorical distributions through projection or renormalization. They either introduce a redundant dimension, since the simplex has only K − 1 degrees of freedom, or rely on projection steps whose effect on the resulting distribution is hard to characterize, precluding explicit, inter-pretable probability paths over categorical distributions. 
+
+Simplex-based processes define the noising process directly on the simplex, the natural relaxation for categorical distributions. Existing constructions use, for example, the Gamma–Dirichlet correspon-dence (Richemond et al., 2022), a stick-breaking scheme (Avdeyev et al., 2023), or the Fisher–Rao geometry of the simplex (Davis et al., 2024; Cheng et al., 2024). Although some of these processes converge to a Dirichlet distribution, their intermediate states are not Dirichlet-distributed, which sacrifices the analytical tractability of a fully Dirichlet path. To the best of our knowledge, Dirich-let Flow Matching (DFM) (Stark et al., 2024), Unrestrained Simplex Denoising (UNSID) (Boget & Kalousis, 2026), and Simplex Diffusion Models (SDM) (Deschenaux et al., 2026) are the only methods that define an explicitly Dirichlet probability path, with closed-form marginals throughout the trajectory. Our contribution also relates to corrector samplers (Song et al., 2021b) developed for continuous and discrete denoising models. DDIM (Song et al., 2021a) tunes stochasticity without changing the marginals, and Karras et al. (2022) show that moderate churn corrects accumulated errors, whereas too much degrades samples. Corrector and remasking steps play a similar role in discrete-state models (Campbell et al., 2022; Wang et al., 2025; Boget, 2025). 2.3 DIRICHLET DENOISING MODELS 
+
+We call Dirichlet Denoising Models the methods that define a Dirichlet probability path on the simplex and generate data by following it from noise to data. They are characterized by two compo-nents: a conditional probability path, and a conditional transition, which a learned denoiser combines across candidate endpoints. 
+
+Probability paths. Given a clean sequence x1 ∼ pdata , a conditional probability path qt(xt | x1),for t ∈ [0 , 1] , interpolates between a noise distribution q0 at t = 0 and a distribution concentrated on x1 at t = 1 . All methods considered here factorize the path across positions, 
+
+qt(xt | x1) = 
+
+> L
+
+Y
+
+> ℓ=1
+
+qt
+
+ xℓt | xℓ
+
+> 1
+
+, (1) so that it suffices to specify the path for a single position. We then omit the superscript ℓ and write 
+
+xt ∈ SK and x1 = ei.Stark et al. (2024) showed that the linear interpolant of standard flow matching, xt = t ei +(1 −t) x0
+
+with x0 uniform on SK , is ill-suited to the simplex: for t > 0, qt(· | ei) is supported only on the sub-simplex {x ∈ SK : xi ≥ t}, at whose boundary its density is discontinuous (Appendix C.1). DFM instead defines the path directly as a Dirichlet distribution that concentrates on the target vertex, 
+
+qt(xt | ei) = Dir  xt; 1K + αtei
+
+, (2) where the schedule αt increases from α0 = 0 , at which the path is uniform, to αt → ∞ as t → 1, at which it collapses onto ei. In practice, sampling stops at a finite concentration. Following the DFM implementation, we write αmax for the final value of the Beta parameter 1 + αt. UNSID can in principle accommodate arbitrary paths, but relies in practice on the same Dirichlet paths or mixtures thereof. SDM generalizes Equation 2 to 
+
+qt(xt | ei) = Dir 
+
+
+
+xt; ct
+
+ γt ei + (1 − γt) π
+
+, (3) where ct > 0 is the total concentration, γt ∈ [0 , 1) the weight of the target vertex, and π ∈ SK a base distribution with positive entries. DFM’s path is recovered with π = 1K /K and ct = K/ (1 − γt),i.e., αt = Kγ t/(1 − γt).
+
+Conditional transitions. Sampling starts from x0 ∼ q0 and proceeds step by step toward t = 1 .If the endpoint were known, it would suffice to follow a conditional transition pt+h(xt+h | xt, x1)
+
+that maps qt(· | x1) onto qt+h(· | x1). Since the endpoint is unknown, a denoiser P θt is trained to 3approximate, for each position ℓ, the posterior Pt(xℓ 
+
+> 1
+
+= ei | xt) of the K categories given the entire sequence xt, abbreviated Pt(ei | xt). Positions are then updated independently given xt, each by mixing the conditional transitions according to its posterior: 
+
+pt+h(xℓt+h | xt) = 
+
+> K
+
+X
+
+> i=1
+
+Pt(xℓ 
+
+> 1
+
+= ei | xt) pt+h(xℓt+h | xℓt , ei). (4) In practice, Pt is replaced by P θt . UNSID and SDM sample from Equation 4 by drawing an endpoint, whereas DFM averages the conditional vector fields, so that its update is not of this form. 
+
+DFM follows the deterministic flow of a conditional vector field (Appendix C.1), which is costly to evaluate and numerically unstable in single precision when the path is concentrated and xi is small (Appendix F.1.1). DFM averages these fields under the posterior to obtain the marginal vector field 
+
+vt(x), which it integrates with an Euler scheme, xt+h = xt +h v t(xt). UNSID assumes that xt+h is conditionally independent of xt given the endpoint, so that pt+h(xt+h | xt, x1) = qt+h(xt+h | x1).Each step thus draws an endpoint from the denoiser and renoises it, and xt+h depends on xt only through the posterior. In our terminology, UNSID is commit-and-renoise (C&R). SDM retains part of xt through a churn parameter κ ∈ [0 , 1] . For κ = 1 , nothing is retained, and SDM reduces to C&R. For κ = 0 and a constant concentration ct(1 − γt) on the base distribution, as in DFM’s path, 
+
+xt+h is drawn at random on the segment between xt and ei. The transition becomes deterministic only as this concentration grows to infinity, where it reduces to the conditional flow of the linear interpolant. The SDM family therefore does not contain DFM’s deterministic flow (Appendix C.4). These methods differ along two axes: whether the endpoint is sampled or averaged over, and how strongly xt+h is coupled to xt once the endpoint is fixed. Section 4 introduces samplers along both axes. It implements the second axis as a corrector applied after the exact transport, which preserves the Dirichlet path and, unlike SDM, reduces to the exact conditional transport map when no correction is applied. 
+
+# 3 EXACT CONDITIONAL TRANSPORT 
+
+At any finite step size, DFM’s update incurs two approximations: an Euler discretization of the conditional flow, and an averaging of the conditional vector fields over the posterior. We first isolate these two approximations (Section 3.1). We then show that the Dirichlet conditional path reduces to a single Beta-distributed coordinate (Section 3.2), which yields its exact conditional transport in closed form (Section 3.3), and we remove the averaging by committing to an endpoint drawn from the posterior (Section 3.4). 3.1 TWO APPROXIMATIONS IN DFM S AMPLING 
+
+For a fixed endpoint ei, let ψtt+h(· | ei) denote the conditional transport map from time t to t + h
+
+corresponding to DFM’s conditional vector field ut(· | ei). Given xt and an endpoint x1 ∼ Pt(· | 
+
+xt) drawn from the posterior, the transport toward x1 decomposes as 
+
+ψtt+h(xt | x1) = xt + h v t(xt)
+
+| {z }
+
+> DFM step
+
++ h ut(xt | x1) − vt(xt)| {z }
+
+> aggregation error
+
++ O(h2)
+
+| {z } 
+
+> Euler error
+
+, (5) where vt is the marginal vector field. The DFM update thus makes two approximations. For a fixed endpoint, the Euler step only retains the first-order term of the Taylor expansion of the flow map, 
+
+ψtt+h(xt | ei) = xt + h u t(xt | ei) + O(h2). (6) The induced error is deterministic, of order h2 per step, and defined per endpoint. Moreover, eval-uating ut requires the derivative of the regularized incomplete Beta function with respect to its first parameter, which is costly and numerically unstable (Appendix F.1.1). Independently of the discretization, DFM averages the conditional updates over endpoints. Let 
+
+xt+h := ψtt+h(xt | x1), with x1 ∼ Pt(· | xt), be the committed update, and ¯xt+h := PKi=1 Pt(ei |
+
+xt) ψtt+h(xt | ei) the averaged one. Their difference, the aggregation error εt,h := xt+h − ¯xt+h,4is the first-order term of Equation 5. Since it has zero mean, E[εt,h | xt] = 0, averaging keeps the mean of the committed update but discards its spread. Both approximations vanish as h → 0 and have little direct effect on sample quality, as Section 5 confirms. Instead, we introduce an exact transport map that speeds up sampling and improves nu-merical stability, and we propose a new sampler that opens the sampling design space of Section 4. 3.2 A U NIVARIATE REDUCTION OF THE CONDITIONAL PATH 
+
+We adopt the generalized Dirichlet path of SDM (Deschenaux et al., 2026) with ct = c/ (1 − γt) for a fixed concentration c > 0, which yields 
+
+qt(xt | ei) = Dir  xt; αtei + c π, αt = c γ t
+
+1 − γt
+
+. (7) It reduces to DFM’s path for c = K and π = 1K /K . By the aggregation and neutrality properties of the Dirichlet distribution, the target coordinate is Beta-distributed and independent of the position of xt on the face opposite to ei:
+
+xt,i ∼ Beta  αt + cπ i, c (1 − πi), xt, −i
+
+1 − xt,i 
+
+∼ Dir( c π−i). (8) The whole time dependence of the path is thus carried by the single coordinate xt,i . The other coordinates are obtained by rescaling a time-independent point on the opposite face. 3.3 EXACT CONDITIONAL TRANSPORT 
+
+Let Ft denote the CDF of xt,i , i.e., Ft(y) = Iy
+
+ αt + cπ i, c (1 − πi). Instead of integrating the vector field, we use the reduction of Equation 8 and transport xt,i alone, with the Beta quantile map: 
+
+Gtt+h := F −1 
+
+> t+h
+
+◦ Ft. (9) We then rescale the other coordinates proportionally (Figure 1). 
+
+Proposition 1. The conditional transport map ψtt+h defined by 
+
+ψtt+h(x | ei) 
+
+> i
+
+= Gtt+h(xi), ψtt+h(x | ei) 
+
+> j
+
+= 1 − Gtt+h(xi)1 − xi
+
+xj , j̸ = i, (10) 
+
+pushes qt(· | ei) onto qt+h(· | ei) for any step size h, and thus generates the conditional path of Equation 7. Moreover, it is the transport map of DFM’s conditional vector field ut(· | ei), extended to the generalized path. 
+
+Section 5 shows that it is faster than the vector field and remains stable where the vector field collapses. 3.4 COMMIT -AND -M AP 
+
+We circumvent the averaging approximation by committing to an endpoint drawn from the posterior and transporting toward it. At each position, commit-and-map (C&M) applies the transition kernel 
+
+pt+h(xt+h | xt) = 
+
+> K
+
+X
+
+> i=1
+
+Pt(ei | xt) δ xt+h − ψtt+h(xt | ei). (11) Under the true posterior, Equation 11 preserves the per-position path marginals for any step size: each sample commits to a single conditional path and follows it exactly. The only remaining ap-proximation comes from the posterior model, including its factorization across positions. C&M is a new sampler, which does not belong to the sampler classes defined by DFM, UNSID, or SDM (Appendix C). By contrast, average-and-map (A&M) applies the same transport map but keeps the averaging, and commit-and-renoise (C&R) also commits to an endpoint drawn from the posterior like C&M, but renoises it independently of xt.5(a) CDFs of xt,i (b) Densities of xt,i (c) Transport on the simplex 
+
+Figure 1: Beta quantile map for K = 3 . (a) CDFs and (b) densities of the target coordinate xt,i ∼
+
+Beta(1 + αt, K − 1) for increasing αt; the red arrows transport the 0.25 -quantile from one value of αt to the next. (c) Corresponding trajectories on the simplex, which move along straight lines toward ei, from several initial points. 
+
+# 4 GENERALIZED DIRICHLET FLOW MATCHING 
+
+Commit-and-map is one point of a two-parameter family of samplers, all of which share the same trained denoiser. The two parameters correspond to the two axes identified in Section 2.3: whether the endpoint is sampled or averaged over (Section 4.1), and how strongly xt+h is coupled to xt once the endpoint is fixed (Section 4.2). Along the second axis, samplers keep the form of Equation 4, and we write K(· | xt, ei) for their conditional transition. Such a sampler is marginal-preserving whenever K maps the conditional path at time t onto the one at time t + h:
+
+Z
+
+qt(xt | ei) K(x | xt, ei) d xt = qt+h(x | ei), i = 1 , . . . , K. (12) 4.1 SAMPLING VERSUS AVERAGING 
+
+The first axis interpolates between committing to a single endpoint and averaging over the posterior via 
+
+xt+h =
+
+> K
+
+X
+
+> i=1
+
+wi ψtt+h(xt | ei), w ∼ Dir( λ p), p = Pt(· | xt), (13) with λ ∈ [0 , ∞]. Since E[w] = p, λ only sets how concentrated the weights are around their mean. As λ → 0, w becomes one-hot, which recovers C&M; as λ → ∞ , w → p, which recovers A&M. 4.2 CORRECTOR SAMPLING VIA BETA THINNING 
+
+The second axis keeps the committed endpoint ( λ = 0 ) and relaxes the deterministic transport. A churn parameter η ∈ [0 , 1] interpolates between C&M ( η = 0 ), whose conditional transition is the transport map, and C&R ( η = 1 ), whose conditional transition is K = qt+h(· | ei). To do so, we compose the transport map with a corrector : a Markov kernel that leaves the conditional path invariant and, on average, refreshes a fraction η of the state. 
+
+Beta-thinning corrector. Let at denote the concentration of qt(· | ei), and Γ( a) the Gamma distribution with shape a and unit rate. Given x ∈ SK , the corrector T tη at time t lifts x to Gamma variables, keeps a Beta-thinned fraction 1 − η of each, and resamples the remainder: 
+
+g ∼ Γ
+
+P 
+
+> j
+
+atj 
+
+
+
+, yj = g x j , bj ∼ Beta  (1 − η)atj , ηa tj 
+
+, zj ∼ Γ( ηa tj ), (14) with all variables drawn independently, and 
+
+T tη (x)j = bj yj + zj
+
+PKk=1 (bkyk + zk) . (15) 6If x ∼ Dir( at), then yj ∼ Γ( atj ) independently across j. By the Beta–Gamma thinning identity, 
+
+bj yj ∼ Γ (1 − η)atj 
+
+, so that bj yj + zj ∼ Γ( atj ) independently across j, and normalizing returns a Dir( at) variate. The corrector therefore leaves qt(· | ei) invariant for every η. At η = 0 , bj = 1 
+
+and zj = 0 , so T t 
+
+> 0
+
+is the identity; at η = 1 , bj = 0 , so T t 
+
+> 1
+
+(x) ∼ Dir( at) independently of x.
+
+Predictor–corrector kernel. Each step applies the transport map as a predictor and the thinning as a corrector , in the spirit of predictor–corrector sampling (Song et al., 2021b): 
+
+xt+h = T t+hη
+
+ ψtt+h(xt | ei), i.e., Kη = T t+hη ◦ ψtt+h. (16) Since ψtt+h pushes qt(· | ei) onto qt+h(· | ei) (Proposition 1), and T t+hη leaves the latter invariant, 
+
+Kη satisfies Equation 12 for every η ∈ [0 , 1] and every step size. Like the η of DDIM (Song et al., 2021a), the churn parameter thus tunes stochasticity without altering the marginals. Note that η is the fraction refreshed at each step, so that its overall effect grows with the number of steps. 
+
+Error contraction. The two stages play distinct roles with respect to errors. The predictor is a bijection of the interior of SK : it carries any discrepancy between the sampler’s law and the path law forward, without changing its total-variation norm. The corrector instead pulls any law toward its invariant one, so that each step with η > 0 contracts this discrepancy. Errors accumulated from an imperfect posterior are thus re-absorbed into the model’s own path rather than carried forward. 
+
+Proposition 2 (Error contraction) . Fix the endpoint ei of a position. Whatever the law μt of xt,one step of Equation 16 returns a law μt+h that is no farther from the conditional path, in total variation: 
+
+∥μt+h − qt+h(· | ei)∥TV ≤ (1 − εη ) ∥μt − qt(· | ei)∥TV ,
+
+where εη ∈ [0 , 1] depends only on η and on the path at time t +h, with εη > 0 for η > 0 and ε1 = 1 .For η = 0 , the inequality is an equality. 
+
+This contraction, however, only holds per position. The corrector renoises each position indepen-dently, toward the conditional path of an endpoint that is itself drawn independently across positions. It thus also erases part of the dependencies between positions that xt has accumulated along the tra-jectory, and more so as η grows. The parameter η therefore trades error correction against the preservation of these dependencies. 
+
+Design space. We call the resulting family of samplers Generalized Dirichlet Flow Matching 
+
+(GDFM). Several existing and new samplers are points in this space. DFM’s update, with the quan-tile transport map (which we call DFM-QM, as opposed to DFM-VF, which denotes vector-field integration), lies at (λ = ∞, η = 0) . The exact-flow sampler of Equation 11 lies at (λ = 0 , η = 0) ,and UNSID at (λ = 0 , η = 1) . Outside the axes ( λ, η > 0), the sampler is not exact even in contin-uous time, and its performance degrades quickly (Appendix F.4). Since all these samplers rely on the same posterior, a single trained denoiser gives access to the whole design space. 
+
+Design space. We call the resulting family of samplers Generalized Dirichlet Flow Matching 
+
+(GDFM). It contains A&M at (λ = ∞, η = 0) , C&M at (λ = 0 , η = 0) , and C&R, i.e., the sampler of UNSID, at (λ = 0 , η = 1) . DFM’s original sampler coincides with A&M to first order (Section 3.1). Away from the axes ( λ, η > 0), the sampler is not marginal-preserving, even in con-tinuous time, and its performance degrades quickly (Appendix F.4). Since all these samplers rely on the same posterior, a single trained denoiser gives access to the whole design space. 
+
+# 5 EXPERIMENTS 
+
+We evaluate the samplers of Section 4 in three steps. We first compare the quantile map with DFM’s vector field on sample quality, numerical stability, and sampling time (Section 5.1). We then explore the design space by varying η and λ (Section 5.2). Finally, we compare the best configuration with the other Dirichlet samplers (Section 5.4). On DNA, we use the pretrained models of Stark et al. (2024) for promoter design, evaluated by the MSE between the S EI -predicted (Chen et al., 2022) regulatory activities of generated and refer-ence sequences, and for unconditional enhancer generation on fly brain (Janssens et al., 2022) and 7melanoma (Atak et al., 2021) cells, evaluated by the Fr´ echet Biological Distance (FBD). On molec-ular graphs, we train one denoiser on each of QM9 (Ramakrishnan et al., 2014) and ZINC250K (Irwin et al., 2012), based on the architecture of Boget & Kalousis (2026); on QM9, the denoiser takes sufficient statistics as input, so that it can be used with any schedule (Appendix E). We report the Fr´ echet ChemNet Distance (FCD) (Preuer et al., 2018), the NSPDK MMD (Costa & Grave, 2010), the PolyGraph Discrepancy (PGD) (Krimmel et al., 2026), and the percentage of invalid molecules. All metrics are lower-is-better. We use 100 function evaluations (NFE) on DNA, with a uniform grid in the concentration up to αmax (32 for promoter design, 8 for enhancers), and 128 on molecules, with the logarithmic schedule αt = −a log(1 − t) of Boget & Kalousis (2026) ( a = 3 on QM9, a = 6 on ZINC250K). On each dataset, all samplers share the same denoiser, so performance differences reflect sampling alone. Details are given in Appendix E. 5.1 VECTOR FIELD VS . T RANSPORT MAP 
+
+We compare A&M, which uses the quantile map, with DFM-VF, which integrates the vector field, at fixed NFE, for increasing values of αmax on DNA and of the scale a on QM9 (Figure 2 and Appendix F.1). For small values, the two samplers perform equally: the Euler error of the vector field remains negligible, so that the quantile map is not intrinsically more accurate. As the schedule reaches higher concentrations, the vector field degrades and eventually collapses whereas the quan-tile map remains stable. This matters when the best schedule is concentrated: on promoter design, the quantile map performs best at αmax = 32 , well beyond the point where the vector field degrades (αmax ≥ 12 ), and on QM9, the vector field already degrades at the schedule we use ( a = 3 ). Finally, the quantile map is 1.4 to 1.7 times faster (Table 8). 
+
+Figure 2: Promoter design: MSE of A&M (quantile map) and DFM-VF (vector field) for increasing 
+
+αmax , at NFE = 100 (lower is better). 5.2 EFFECT OF η AND λ
+
+Starting from C&M ( λ = 0 , η = 0 ), we vary one parameter at a time, with the same trained denoiser (Appendix F.2). 
+
+Parameter η. With η = 0 .05 , every distribution metric improves over C&M ( η = 0 ) on every dataset, and over C&R ( η = 1 ). The best results are obtained for η ∈ { 0.05 , 0.25 } (Figure 3; Tables 9, 11, and 13). Larger values of η keep the invalid rate low but degrade the distribution metrics. This is consistent with the trade-off of Section 4.2: the corrector repairs off-path errors (Proposition 2), but erases dependencies between positions. 
+
+Parameter λ. Its effect is small, and the best value varies across datasets and metrics (Figure 4; Tables 10, 12, and 14), as expected from Section 3.1. 5.3 SAMPLER COMPARISON 
+
+Finally, we compare our GDFM with other Dirichlet-based samplers on all five benchmarks (Ta-bles 1, 3 and 4). GDFM achieves the best distributional metrics (MSE, FBD, FCD, NSPDK) in all five settings, sometimes on par with other configurations. UNSID attains the lowest invalid rate, but only by a small margin ( 0.02% vs. 0.05% on QM9 and 0.12% vs. 0.13% on ZINC250k), and at the cost of much worse distributional metrics (e.g., an FCD of 0.569 vs. 0.146 on QM9). Compared 8(a) Promoter design (MSE) (b) Melanoma (FBD) (c) Fly Brain (FBD) 
+
+Figure 3: Effect of η on DNA, from C&M ( η = 0 ) to C&R ( η = 1 ), with λ = 0 (lower is better). Standard deviations and results on molecular graphs are given in Appendix F.2.   
+
+> (a) Promoter design (MSE) (b) Melanoma (FBD) (c) Fly Brain (FBD)
+
+Figure 4: Effect of λ on DNA, from C&M ( λ = 0 ) to A&M ( λ = ∞), with η = 0 (lower is better). Standard deviations and results on molecular graphs are given in Appendix F.2. with DFM-QM, GDFM also significantly reduces the invalid rate. Appendix F.2 reports compar-isons with additional baselines. 5.4 SAMPLER COMPARISON 
+
+Finally, we compare GDFM, i.e., C&M with a light corrector, with the other Dirichlet samplers (Tables 1, 3, and 4). GDFM achieves the best distribution metrics across all five settings, matching A&M on promoter design and fly brain enhancers. C&R attains the lowest invalid rate, but only by a small margin ( 0.02% vs. 0.05% on QM9 and 0.12% vs. 0.13% on ZINC250K), and at the cost of much worse distribution metrics (e.g., an FCD of 0.569 vs. 0.146 on QM9). Compared with A&M, GDFM also reduces the invalid rate substantially, from 0.32% to 0.05% on QM9 and from 3.79% to 
+
+0.13% on ZINC250K. Appendix F.3 reports comparisons with additional baselines. Table 1: DNA sequence generation (NFE = 100 , mean ± std, lower is better). (a) Promoter design: MSE between the predicted regulatory activities of generated and reference sequences. (b) Uncon-ditional enhancer generation: FBD on Melanoma (MEL.) and Fly Brain (F.B.). DFM-VF* uses 
+
+αmax = 8 , its best value, since it collapses at larger values; the other samplers use αmax = 32 . On enhancers, all samplers use αmax = 8 . GDFM uses λ = 0 , with η = 0 .25 on promoter design and 
+
+η = 0 .05 on enhancers.                                         
+
+> METHOD MSE ( ×10 −3)MEL. FBD F.B. FBD C&R (UNSID) 29 .8±0.345 .7±0.528 .4±0.6
+> DFM-VF 26 .9±0.55.3±0.315 .7±0.4
+> A&M ( OURS )25 .9±0.75.3±0.215 .7±0.4
+> GDFM ( OURS )26 .1±0.34.4±0.515 .3±0.8
+
+Table 2: Unconditional enhancer generation 9Table 3: Molecular graph generation on QM9 ( a = 3 , NFE = 128 , lower is better). GDFM uses 
+
+λ = 0 and η = 0 .05 .                      
+
+> METHOD FCD NSPDK ( ×10 −3)PGD INVALID (%) C&R (UNSID) 0.569 1.251 0.148 0.02
+> DFM-VF 0.170 0.354 –5.22 A&M ( OURS )0.170 0.321 0.114 0.32 GDFM ( OURS )0.146 0.279 0.080 0.05
+
+Table 4: Molecular graph generation on ZINC250K ( a = 6 , NFE = 128 , lower is better). GDFM uses λ = 0 and η = 0 .25 . DFM-VF collapses at this schedule (Appendix F.1.1).                       
+
+> METHOD FCD NSPDK ( ×10 −3)PGD INVALID (%) C&R (UNSID) 3.325 2.830 0.857 0.12
+> DFM-VF 38.221 291.810 –3.33 A&M ( OURS )4.268 3.802 0.878 3.79 GDFM ( OURS )2.414 1.497 0.836 0.13
+
+# 6 CONCLUSION 
+
+We revisited the Dirichlet Flow Matching sampler in two ways. First, we removed the vector-field integration and replaced it by the exact conditional transport: the Beta quantile map. Replacing the averaging under the posterior by sampling yields an exact sampler per position for any step size. This sampler is at the corner of a two-parameter family of samplers which generalize flow matching. A first axis interpolates between sampling and averaging. A second axis interpolates between the deterministic conditional transport map and independent resampling, acting as a corrector sampler. We show that a small amount of noise ( η = 0 .05 ) yields consistently improved results over both standard DFM and UNSID. 10 REFERENCES 
+
+Zeynep Kalender Atak, Ibrahim Ihsan Taskiran, Jonas Demeulemeester, Christopher Flerin, David Mauduit, Liesbeth Minnoye, Gert Hulselmans, Valerie Christiaens, Ghanem-Elias Ghanem, Jasper Wouters, and Stein Aerts. Interpretation of allele-specific chromatin accessibility using cell state-aware deep learning. Genome Res. , 2021. Jacob Austin, Daniel D. Johnson, Jonathan Ho, Daniel Tarlow, and Rianne van den Berg. Structured denoising diffusion models in discrete state-spaces. In M. Ranzato, A. Beygelz-imer, Y. Dauphin, P.S. Liang, and J. Wortman Vaughan (eds.), Advances in Neural In-formation Processing Systems , volume 34, pp. 17981–17993. Curran Associates, Inc., 2021. URL https://proceedings.neurips.cc/paper_files/paper/2021/ file/958c530554f78bcd8e97125b70e6973d-Paper.pdf .Pavel Avdeyev, Chenlai Shi, Yuhao Tan, Kseniia Dudnyk, and Jian Zhou. Dirichlet diffusion score model for biological sequence generation. In Andreas Krause, Emma Brunskill, Kyunghyun Cho, Barbara Engelhardt, Sivan Sabato, and Jonathan Scarlett (eds.), Proceedings of the 40th International Conference on Machine Learning , volume 202 of Proceedings of Machine Learning Research , pp. 1276–1301. PMLR, 23–29 Jul 2023. URL https://proceedings.mlr. press/v202/avdeyev23a.html .Yoann Boget. Simple and critical iterative denoising: A recasting of discrete diffusion in graph gen-eration. In Proceedings of the 42th International Conference on Machine Learning , Proceedings of Machine Learning Research. PMLR, July 2025. Yoann Boget and Alexandros Kalousis. Unrestrained simplex denoising for discrete data. a non-markovian approach applied to graph generation, 2026. URL https://openreview.net/ forum?id=AKXeom7KH5 .Jason D. Buenrostro, Paul G. Giresi, Lisa C. Zaba, Howard Y. Chang, and William J. Greenleaf. Transposition of native chromatin for fast and sensitive epigenomic profiling of open chromatin, dna-binding proteins and nucleosome position. Nature Methods , 2013. Andrew Campbell, Joe Benton, Valentin De Bortoli, Thomas Rainforth, George Deligiannidis, and Arnaud Doucet. A continuous time framework for discrete denoising models. In S. Koyejo, S. Mohamed, A. Agarwal, D. Belgrave, K. Cho, and A. Oh (eds.), Advances in Neural Information Processing Systems , volume 35, pp. 28266–28279. Curran Associates, Inc., 2022. Andrew Campbell, Jason Yim, Regina Barzilay, Tom Rainforth, and Tommi Jaakkola. Generative flows on discrete state-spaces: enabling multimodal flows with applications to protein co-design. In Proceedings of the 41st International Conference on Machine Learning , pp. 5453–5512, 2024. Nuria Alina Chandra, Yucen Lily Li, Alan Nawzad Amin, Alex Ali, Joshua Rollins, Sebastian W. Ober, Aniruddh Raghu, and Andrew Gordon Wilson. A unification of discrete, gaussian, and simplicial diffusion. In The Fourteenth International Conference on Learning Representations ,2026. URL https://openreview.net/forum?id=1taAXRcm21 .Kathleen M. Chen, Aaron K. Wong, Olga G. Troyanskaya, and Jian Zhou. A sequence-based global map of regulatory activity for deciphering human genetics. Nature Genetics , 2022. Ricky TQ Chen and Yaron Lipman. Riemannian flow matching on general geometries. arXiv preprint arXiv:2302.03660 , 2023. Ting Chen, Ruixiang ZHANG, and Geoffrey Hinton. Analog bits: Generating discrete data using diffusion models with self-conditioning. In The Eleventh International Conference on Learning Representations , 2023. Chaoran Cheng, Jiahan Li, Jian Peng, and Ge Liu. Categorical flow matching on statistical mani-folds. In The Thirty-eighth Annual Conference on Neural Information Processing Systems , 2024. URL https://openreview.net/forum?id=5fybcQZ0g4 .11 Fabrizio Costa and Kurt De Grave. Fast neighborhood subgraph pairwise distance kernel. In Jo-hannes F¨ urnkranz and Thorsten Joachims (eds.), Proceedings of the 27th International Confer-ence on Machine Learning (ICML-10), June 21-24, 2010, Haifa, Israel , pp. 255–262. Omnipress, 2010. URL https://icml.cc/Conferences/2010/papers/347.pdf .Oscar Davis, Samuel Kessler, Mircea Petrache, Ismail Ilkan Ceylan, Michael M. Bronstein, and Joey Bose. Fisher flow matching for generative modeling over discrete data. In The Thirty-eighth Annual Conference on Neural Information Processing Systems , 2024. URL https:// openreview.net/forum?id=6jOScqwdHU .Justin Deschenaux, Alexandre Galashov, Andrew Campbell, Li Kevin Wenliang, James Thornton, Arnaud Doucet, and Valentin De Bortoli. Simplex diffusion models, 2026. URL https:// arxiv.org/abs/2609.35553 .Floor Eijkelboom, Grigory Bartosh, Christian A. Naesseth, Max Welling, and Jan-Willem van de Meent. Variational flow matching for graph generation. In The Thirty-eighth Annual Confer-ence on Neural Information Processing Systems , 2024. URL https://openreview.net/ forum?id=UahrHR5HQh .Griffin Floto, Thorsteinn Jonsson, Mihai Nica, Scott Sanner, and Eric Zhengyu Zhu. Diffusion on the probability simplex, 2023. URL https://arxiv.org/abs/2309.02530 .Alistair R. R. Forrest, Hideya Kawaji, Michael Rehli, J. Kenneth Baillie, Michiel J. L. de Hoon, Vanja Haberle, Timo Lassmann, Ivan V. Kulakovskiy, Marina Lizio, Masayoshi Itoh, Robin An-dersson, Christopher J. Mungall, Terrence F. Meehan, Sebastian Schmeier, Nicolas Bertin, Mette Jørgensen, Emmanuel Dimont, Erik Arner, Christian Schmidl, Ulf Schaefer, Yulia A. Medvedeva, Charles Plessy, Morana Vitezic, Jessica Severin, Colin A. Semple, Yuri Ishizu, Robert S. Young, Margherita Francescatto, Intikhab Alam, Davide Albanese, Gabriel M. Altschuler, Takahiro Arakawa, John A. C. Archer, Peter Arner, Magda Babina, Sarah Rennie, Piotr J. Balwierz, Anthony G. Beckhouse, Swati Pradhan-Bhatt, Judith A. Blake, Antje Blumenthal, Beatrice Bodega, Alessandro Bonetti, James Briggs, Frank Brombacher, A. Maxwell Burroughs, An-drea Califano, Carlo V. Cannistraci, Daniel Carbajo, Yun Chen, Marco Chierici, Yari Ciani, Hans C. Clevers, Emiliano Dalla, Carrie A. Davis, Michael Detmar, Alexander D. Diehl, Taeko Dohi, Finn Drabløs, Albert S. B. Edge, Matthias Edinger, Karl Ekwall, Mitsuhiro Endoh, Hideki Enomoto, Michela Fagiolini, Lynsey Fairbairn, Hai Fang, Mary C. Farach-Carson, Ge-offrey J. Faulkner, Alexander V. Favorov, Malcolm E. Fisher, Martin C. Frith, Rie Fujita, Shiro Fukuda, Cesare Furlanello, Masaaki Furuno, Jun-ichi Furusawa, Teunis B. Geijtenbeek, An-drew P. Gibson, Thomas Gingeras, Daniel Goldowitz, Julian Gough, Sven Guhl, Reto Guler, Stefano Gustincich, Thomas J. Ha, Masahide Hamaguchi, Mitsuko Hara, Matthias Harbers, Jayson Harshbarger, Akira Hasegawa, Yuki Hasegawa, Takehiro Hashimoto, Meenhard Her-lyn, Kelly J. Hitchens, Shannan J. Ho Sui, Oliver M. Hofmann, Ilka Hoof, Fumi Hori, Lukasz Huminiecki, Kei Iida, Tomokatsu Ikawa, Boris R. Jankovic, Hui Jia, Anagha Joshi, Giuseppe Jurman, Bogumil Kaczkowski, Chieko Kai, Kaoru Kaida, Ai Kaiho, Kazuhiro Kajiyama, Mut-sumi Kanamori-Katayama, Artem S. Kasianov, Takeya Kasukawa, Shintaro Katayama, Sachi Kato, Shuji Kawaguchi, Hiroshi Kawamoto, Yuki I. Kawamura, Tsugumi Kawashima, Judith S. Kempfle, Tony J. Kenna, Juha Kere, Levon M. Khachigian, Toshio Kitamura, S. Peter Klinken, Alan J. Knox, Miki Kojima, Soichi Kojima, Naoto Kondo, Haruhiko Koseki, Shigeo Koyasu, Sarah Krampitz, Atsutaka Kubosaki, Andrew T. Kwon, Jeroen F. J. Laros, Weonju Lee, Andreas Lennartsson, Kang Li, Berit Lilje, Leonard Lipovich, Alan Mackay-sim, Ri-ichiroh Manabe, Jes-sica C. Mar, Benoit Marchand, Anthony Mathelier, Niklas Mejhert, Alison Meynert, Yosuke Mizuno, David A. de Lima Morais, Hiromasa Morikawa, Mitsuru Morimoto, Kazuyo Moro, Efthymios Motakis, Hozumi Motohashi, Christine L. Mummery, Mitsuyoshi Murata, Sayaka Nagao-Sato, Yutaka Nakachi, Fumio Nakahara, Toshiyuki Nakamura, Yukio Nakamura, Kenichi Nakazato, Erik van Nimwegen, Noriko Ninomiya, Hiromi Nishiyori, Shohei Noma, Tadasuke Nozaki, Soichi Ogishima, Naganari Ohkura, Hiroko Ohmiya, Hiroshi Ohno, Mitsuhiro Ohshima, Mariko Okada-Hatakeyama, Yasushi Okazaki, Valerio Orlando, Dmitry A. Ovchinnikov, Arnab Pain, Robert Passier, Margaret Patrikakis, Helena Persson, Silvano Piazza, James G. D. Prender-gast, Owen J. L. Rackham, Jordan A. Ramilowski, Mamoon Rashid, Timothy Ravasi, Patrizia Rizzu, Marco Roncador, Sugata Roy, Morten B. Rye, Eri Saijyo, Antti Sajantila, Akiko Saka, Shimon Sakaguchi, Mizuho Sakai, Hiroki Sato, Hironori Satoh, Suzana Savvi, Alka Saxena, 12 Claudio Schneider, Erik A. Schultes, Gundula G. Schulze-Tanzil, Anita Schwegmann, Thierry Sengstag, Guojun Sheng, Hisashi Shimoji, Yishai Shimoni, Jay W. Shin, Christophe Simon, Daisuke Sugiyama, Takaaki Sugiyama, Masanori Suzuki, Naoko Suzuki, Rolf K. Swoboda, Pe-ter A. C. ’t Hoen, Michihira Tagami, Naoko Takahashi, Jun Takai, Hiroshi Tanaka, Hideki Tat-sukawa, Zuotian Tatum, Mark Thompson, Hiroo Toyoda, Tetsuro Toyoda, Eivind Valen, Marc van de Wetering, Linda M. van den Berg, Roberto Verardo, Dipti Vijayan, Ilya E. Vorontsov, Wyeth W. Wasserman, Shoko Watanabe, Christine A. Wells, Louise N. Winteringham, Ernst Wolvetang, Emily J. Wood, Yoko Yamaguchi, Masayuki Yamamoto, Misako Yoneda, Yohei Yonekura, Shigehiro Yoshida, Susan E. Zabierowski, Peter G. Zhang, Xiaobei Zhao, Silvia Zuc-chelli, Kim M. Summers, Harukazu Suzuki, Carsten O. Daub, Jun Kawai, Peter Heutink, Winston Hide, Tom C. Freeman, Boris Lenhard, Vladimir B. Bajic, Martin S. Taylor, Vsevolod J. Makeev, Albin Sandelin, David A. Hume, Piero Carninci, Yoshihide Hayashizaki, The FANTOM Consor-tium, the RIKEN PMI, and CLST (DGT). A promoter-level mammalian expression atlas. Nature ,2014. Itai Gat, Tal Remez, Neta Shaul, Felix Kreuk, Ricky T. Q. Chen, Gabriel Synnaeve, Yossi Adi, and Yaron Lipman. Discrete flow matching. In The Thirty-eighth Annual Conference on Neu-ral Information Processing Systems , 2024. URL https://openreview.net/forum?id= GTDKo3Sv9p .Xiaochuang Han, Sachin Kumar, and Yulia Tsvetkov. SSD-LM: Semi-autoregressive simplex-based diffusion language model for text generation and modular control. In Anna Rogers, Jordan Boyd-Graber, and Naoaki Okazaki (eds.), Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 11575–11596, Toronto, Canada, July 2023. Association for Computational Linguistics. doi: 10.18653/v1/2023.acl-long.647. URL 
+
+https://aclanthology.org/2023.acl-long.647/ .Chung-Chau Hon, Jordan A. Ramilowski, Jayson Harshbarger, Nicolas Bertin, Owen J. L. Rack-ham, Julian Gough, Elena Denisenko, Sebastian Schmeier, Thomas M. Poulsen, Jessica Severin, Marina Lizio, Hideya Kawaji, Takeya Kasukawa, Masayoshi Itoh, A. Maxwell Burroughs, Shohei Noma, Sarah Djebali, Tanvir Alam, Yulia A. Medvedeva, Alison C. Testa, Leonard Lipovich, Chi-Wai Yip, Imad Abugessaisa, Micka¨ el Mendez, Akira Hasegawa, Dave Tang, Timo Lassmann, Peter Heutink, Magda Babina, Christine A. Wells, Soichi Kojima, Yukio Nakamura, Harukazu Suzuki, Carsten O. Daub, Michiel J. L. de Hoon, Erik Arner, Yoshihide Hayashizaki, Piero Carn-inci, and Alistair R. R. Forrest. An atlas of human long non-coding rnas with accurate 5 ends. 
+
+Nature , 2017. John J. Irwin, Teague Sterling, Michael M. Mysinger, Erin S. Bolstad, and Ryan G. Coleman. Zinc: A free tool to discover chemistry for biology. Journal of Chemical Information and Model-ing , 52(7):1757–1768, 2012. doi: 10.1021/ci3001277. URL https://doi.org/10.1021/ ci3001277 . PMID: 22587354. Jasper Janssens, Sara Aibar, Ibrahim Ihsan Taskiran, Joy N. Ismail, Alicia Estacio Gomez, Gabriel Aughey, Katina I. Spanier, Florian V. De Rop, Carmen Bravo Gonz´ alez-Blas, Marc Dionne, Krista Grimes, Xiao Jiang Quan, Dafni Papasokrati, Gert Hulselmans, Samira Makhzami, Maxime De Waegeneer, Valerie Christiaens, Tony Southall, and Stein Aerts. Decoding gene regulation in the fly brain. Nature , 2022. Jaehyeong Jo, Seul Lee, and Sung Ju Hwang. Score-based Generative Modeling of Graphs via the System of Stochastic Differential Equations. Proceedings of the 39th International Conference on Machine Learning , 162:10362–10383, 2022. URL https://github.com/harryjo97/ GDSS.http://arxiv.org/abs/2202.02514 .Tero Karras, Miika Aittala, Timo Aila, and Samuli Laine. Elucidating the design space of diffusion-based generative models. In Alice H. Oh, Alekh Agarwal, Danielle Belgrave, and Kyunghyun Cho (eds.), Advances in Neural Information Processing Systems , 2022. URL 
+
+https://openreview.net/forum?id=k7FuTOWMOc7 .Markus Krimmel, Philip Hartout, Karsten Borgwardt, and Dexiong Chen. Poly-graph discrepancy: a classifier-based metric for graph generation. In C. Von-drick, B. Hariharan, C. Raffel, L. Pinto, D. Yang, and A. Faust (eds.), Inter-national Conference on Learning Representations , volume 2026, pp. 28123–28167, 13 2026. URL https://proceedings.iclr.cc/paper_files/paper/2026/file/ 2f891d026c7ba978168621842bc6fe73-Paper-Conference.pdf .Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le. Flow match-ing for generative modeling. In The Eleventh International Conference on Learning Representa-tions , 2022. Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate and transfer data with rectified flow. arXiv preprint arXiv:2209.03003 , 2022. Kristina Preuer, Philipp Renz, Thomas Unterthiner, Sepp Hochreiter, and G¨ unter Klambauer. Fr´ echet chemnet distance: A metric for generative models for molecules in drug discovery. Jour-nal of Chemical Information and Modeling , 58(9):1736–1741, 2018. doi: 10.1021/acs.jcim. 8b00234. PMID: 30118593. Raghunathan Ramakrishnan, Pavlo O. Dral, Matthias Rupp, and O. Anatole von Lilienfeld. Quantum chemistry structures and properties of 134 kilo molecules. Scientific Data , 1(1): 140022, August 2014. ISSN 2052-4463. URL https://www.nature.com/articles/ sdata201422 . Number: 1 Publisher: Nature Publishing Group. Ladislav Rampasek, Mikhail Galkin, Vijay Prakash Dwivedi, Anh Tuan Luu, Guy Wolf, and Do-minique Beaini. Recipe for a general, powerful, scalable graph transformer. In Alice H. Oh, Alekh Agarwal, Danielle Belgrave, and Kyunghyun Cho (eds.), Advances in Neural Information Pro-cessing Systems , 2022. URL https://openreview.net/forum?id=lMMaNf6oxKM .Pierre H. Richemond, Sander Dieleman, and Arnaud Doucet. Categorical sdes with simplex diffu-sion, 2022. URL https://arxiv.org/abs/2210.14784 .Toshiyuki Shiraki, Shinji Kondo, Shintaro Katayama, Kazunori Waki, Takeya Kasukawa, Hideya Kawaji, Rimantas Kodzius, Akira Watahiki, Mari Nakamura, Takahiro Arakawa, Shiro Fukuda, Daisuke Sasaki, Anna Podhajska, Matthias Harbers, Jun Kawai, Piero Carninci, and Yoshihide Hayashizaki. Cap analysis gene expression for high-throughput analysis of transcriptional starting point and identification of promoter usage. Proc. Natl. Acad. Sci. U. S. A. , 2003. Jiaming Song, Chenlin Meng, and Stefano Ermon. Denoising diffusion implicit models. In Interna-tional Conference on Learning Representations , 2021a. URL https://openreview.net/ forum?id=St1giarCHLP .Yang Song, Jascha Sohl-Dickstein, Diederik P Kingma, Abhishek Kumar, Stefano Ermon, and Ben Poole. Score-based generative modeling through stochastic differential equations. In Interna-tional Conference on Learning Representations , 2021b. URL https://openreview.net/ forum?id=PxTIG12RRHS .Hannes Stark, Bowen Jing, Chenyu Wang, Gabriele Corso, Bonnie Berger, Regina Barzilay, and Tommi Jaakkola. Dirichlet flow matching with applications to dna sequence design. In Proceed-ings of the 41st International Conference on Machine Learning , ICML’24. JMLR.org, 2024. Ibrahim I. Taskiran, Katina I. Spanier, Hannah Dickm¨ anken, Niklas Kempynck, Alexandra Panˇ c´ ıkov´ a, Eren Can Eks ¸i, Gert Hulselmans, Joy N. Ismail, Koen Theunis, Roel Vandepoel, Valerie Christiaens, David Mauduit, and Stein Aerts. Cell-type-directed design of synthetic en-hancers. Nature , 2023. Guanghan Wang, Yair Schiff, Subham Sekhar Sahoo, and Volodymyr Kuleshov. Remasking dis-crete diffusion models with inference-time scaling. In The Thirty-ninth Annual Conference on Neural Information Processing Systems , 2025. URL https://openreview.net/forum? id=IJryQAOy0p .Bernardo Williams, Victor M. Yeom-Song, Marcelo Hartmann, and Arto Klami. Simplex-to-euclidean bijections for categorical flow matching. In The 29th International Conference on Artificial Intelligence and Statistics , 2026. URL https://openreview.net/forum?id= ea6ZfguXof .14 Zhenqin Wu, Bharath Ramsundar, Joseph Gomes Evan N Feinberg and, Caleb Geniesse, Aneesh S Pappu, Karl Leswing, and Vijay Pande. Moleculenet: a benchmark for molecular machine learn-ing. Chemical science , 2017. URL https://pmc.ncbi.nlm.nih.gov/articles/ PMC5868307/ .15 A APPENDIX 
+
+# B BACKGROUND ON FLOW MATCHING 
+
+Flow matching (Lipman et al., 2022; Liu et al., 2022) learns a velocity field that transports samples from a tractable noise distribution x0 ∼ q0 onto the data distribution x1 ∼ pdata . A time-dependent vector field ut generates a probability path (qt)t∈[0 ,1] if the flow of the ODE dxt/dt = ut(xt)
+
+transports q0 onto qt for every t. Under mild conditions, this is equivalent to the continuity equation 
+
+∂tqt(x) + ∇ ·  qt(x) ut(x) = 0 . (17) The construction proceeds by first defining a conditional probability path qt(x | x1), with boundary conditions q0(x | x1) = q0(x) and q1(x | x1) ≈ δ(x − x1), together with a conditional vector field ut(x | x1) that generates it. Marginalizing over the data yields the marginal probability path 
+
+qt(x) = 
+
+Z
+
+qt(x | x1) pdata (x1) d x1, (18) which bridges noise and data, and which is generated by the marginal vector field 
+
+vt(x) = 
+
+Z
+
+ut(x | x1) qt(x | x1) pdata (x1)
+
+qt(x) dx1 = Eut(x | x1) xt = x, (19) the expectation being over the posterior of the endpoint given xt = x. That vt generates qt follows from the linearity of Equation 17 in (qt, q tut): averaging the equations satisfied by the conditional pairs over pdata yields the equation for (qt, v t), since R qt(x | x1) ut(x | x1) pdata (x1) d x1 =
+
+qt(x) vt(x).
+
+Flow maps and transport maps. The conditional path is often specified through a conditional flow map ϕt(· | x1), which pushes x0 ∼ q0 onto xt = ϕt(x0 | x1) ∼ qt(· | x1). The vector field that generates the path then follows by differentiation along trajectories, 
+
+ut
+
+ ϕt(x0 | x1) x1
+
+ = ddt ϕt(x0 | x1), (20) and the map ψts := ϕs ◦ ϕ−1 
+
+> t
+
+transports qt(· | x1) onto qs(· | x1) in a single step. The flow map is generally taken to be the shortest path joining the two endpoints: a straight line in Euclidean space (Liu et al., 2022; Lipman et al., 2022), ϕt(x0 | x1) = t x1 + (1 − t) x0, for which ut(x |
+
+x1) = ( x1 − x)/(1 − t), or a geodesic on Riemannian manifolds (Chen & Lipman, 2023). On the simplex, however, the straight line yields pathological conditional paths (Appendix C.1). DFM therefore specifies the conditional path directly, as a Dirichlet distribution, and derives a conditional vector field that generates it. Section 3.3 instead constructs the transport map ψts of this path in closed form. 
+
+# C RELATED DIRICHLET SAMPLERS 
+
+This section details the three methods that define a Dirichlet probability path, namely DFM, UNSID, and SDM, and relates them to our framework. Apart from these comparisons, we claim no contri-bution here. All three methods factorize the path across positions (Equation 1), so that we describe them for a single position, with endpoint x1 = ei.C.1 DIRICHLET FLOW MATCHING 
+
+Pathologies of the linear interpolant. The most direct way to apply flow matching on the simplex is to use the straight-line flow map of Appendix B, xt = t ei + (1 − t) x0, with uniform noise x0 ∼
+
+Dir( 1K ). Stark et al. (2024) showed that this linear flow matching yields pathological conditional paths. Since xt is an affine contraction of x0 toward ei, the conditional path qt(· | ei) is the uniform distribution on the sub-simplex {x ∈ SK : xi ≥ t}, with density (K − 1)! (1 − t)−(K−1) on it and zero outside. Its support therefore shrinks over time, and its density is discontinuous at the boundary 16 xi = t. Because all conditional densities take the same value on their supports, the posterior has the simple form 
+
+Pt(ei | x) = pdata (ei) I[xi ≥ t]
+
+PKj=1 pdata (ej ) I[xj ≥ t] , (21) that is, the data prior restricted to the vertices whose coordinate is at least t. Three consequences follow. • Early commitment. Since the coordinates of x sum to one, at most ⌊1/t ⌋ of them are at least t. Hence, for t > 1/k , the posterior is supported on at most k − 1 vertices (Stark et al., 2024, Proposition 1): the model must rule out a candidate vertex at each of the times 1/K, 1/(K − 1) , . . . , 1/2 at the latest, and for t > 1/2 the posterior is one-hot on 
+
+arg max j xj . All decisions are thus taken during the first half of the trajectory, in a window that becomes more crowded as K grows. • Discontinuous training target. The posterior of Equation 21 is piecewise constant and jumps across the hyperplanes xj = t, and so does the marginal vector field vt(x) = P 
+
+> i
+
+Pt(ei | x) ( ei − x)/(1 − t) that the network must approximate. • Sensitivity to the step size. Since the marginal field changes direction abruptly, large inte-gration steps cross these discontinuities, which makes sampling sensitive to the step size, especially for large K (Stark et al., 2024). These pathologies stem from the straight-line flow map, which does not control the conditional path and makes its support contract. DFM therefore defines the conditional path directly, with full support at all times, and derives a vector field that generates it. 
+
+Dirichlet probability paths. DFM defines the conditional path as a Dirichlet distribution that concentrates on the target vertex, 
+
+qt(x | ei) = Dir  x; 1K + αt ei
+
+, (22) with a schedule αt increasing from α0 = 0 . At αt = 0 , the path is the uniform distribution on SK ;as αt → ∞ , it concentrates on ei, thus meeting the boundary conditions of Appendix B; and it keeps full support on SK at all times. Stark et al. (2024) parametrize time directly by the concentration, 
+
+αt = t ∈ [0 , ∞), and stop at a finite concentration, αmax = 8 in our notation (Section 2.3). 
+
+Conditional vector field. Assuming that the conditional flow moves each point toward the tar-get vertex, Stark et al. (2024) use the ansatz u(x | ei) = C(xi, α ) ( ei − x) and derive, in the parametrization αt = t,
+
+C(xi, α ) = − ˜Ixi (α + 1 , K − 1) B(α + 1 , K − 1) (1 − xi)K−1 xαi
+
+, (23) where ˜Ix(a, b ) = ∂aIx(a, b ) is the derivative of the regularized incomplete Beta function with re-spect to its first parameter, and B is the Beta function. For a general schedule, the chain rule gives 
+
+ut(x | ei) = ˙ αt C(xi, α t) ( ei − x), i.e., Ct(y) = ˙ αt C(y, α t) in the notation of Section 2.3. Equiv-alently, writing Fα and fα for the CDF and the density of Beta(1 + α, K − 1) , the law of the target coordinate, 
+
+C(y, α ) = − ∂αFα(y)(1 − y) fα(y) , (24) which is the form used in Appendix D. 
+
+Marginal vector field and sampling. Since the endpoint is a vertex, the marginal vector field of Equation 19 is a finite mixture of conditional fields, weighted by the posterior over the clean category, 
+
+vt(x) = 
+
+> K
+
+X
+
+> i=1
+
+Pt(ei | x) ut(x | ei) = Ex1∼Pt(·| x)
+
+ut(x | x1). (25) The true posterior is unavailable. DFM replaces it by a denoiser P θt (xℓ 
+
+> 1
+
+= ei | xt) that outputs, for each position, logits over the K categories conditioned on the whole noisy sequence, and that is 17 trained with a cross-entropy objective, which shares its minimizer with the flow matching loss. At inference, DFM draws x0 ∼ q0, i.e., uniform noise on each simplex, and integrates the marginal field position-wise with an Euler scheme, 
+
+xt+h = xt + h v t(xt). (26) C.2 NUMERICAL ISSUES OF THE VECTOR FIELD 
+
+Sampling with the vector field of Equation 23 raises three numerical issues, which we evaluate empirically in Appendix F.1.1. 
+
+Leaving the simplex. An Euler step of size ∆α along u(· | ei) maps x to (1 − ∆α C ) x + ∆ α C ei,which stays on the simplex if and only if ∆α C (xi, α ) ≤ 1. Since C(·, α ) ≤  ψ0(α + K) − ψ0(α +1) /(K − 1) ≤ 1/(α + 1) , where ψ0 is the digamma function, this holds whenever ∆α ≤ α + 1 .The first bound is tight, attained as xi → 1, so that the step can only leave the simplex on very coarse grids, e.g., for K = 4 , with a first step ∆α > 1.6.
+
+Underflow. When α is large and xi is small, both ˜Ixi in the numerator and xαi in the denominator of Equation 23 underflow in single precision. Their ratio is moderate, but it cannot be computed: once 
+
+xαi becomes subnormal, C overflows to infinity and the vector field becomes NaN, which propagates through the network to all subsequent steps. A log-space implementation would mitigate this issue; the quantile map avoids it altogether, since it never forms this ratio. 
+
+Finite differences. The reference implementation of DFM approximates ∂αIx(α+1 , K −1) by finite differences in α on a precomputed grid in x, with linear interpolation. Since Ix(a, b ) = xa G(x, a )
+
+with G smooth, ∂aIx(a, b ) = xa G(x, a ) ln x + ∂aG(x, a ), which linear interpolation cannot resolve below the first grid node: for xi < δ , with δ the grid spacing, the relative error is of order 
+
+(δ/x i)α.C.3 UNRESTRAINED SIMPLEX DENOISING 
+
+Boget & Kalousis (2026) introduced two ideas that we use in this paper: the UNSID sampler, which we call C&R, and the Voronoi probability. The core idea of UNSID is a non-Markovian noising process, in which noisy states at different times are conditionally independent given the clean data point. Instead of following an ODE trajectory, the sampler then repeatedly draws a clean data point from the posterior and renoises it. C.3.1 SAMPLER 
+
+Probability path. In principle, UNSID accommodates any probability path (qt)t∈[0 ,1) on the sim-plex. In practice, it uses the Dirichlet path of DFM, 
+
+qt(xt | ei) = Dir  xt; 1K + αtei
+
+, αt = −a log(1 − t), (27) with a > 0, so that α0 = 0 and αt → ∞ as t → 1. It also proposes to replace the uniform prior by a mixture of Dirichlet distributions weighted by the empirical category marginals. 
+
+Conditional independence. The denoiser is trained by cross-entropy on pairs (x1, xt) with xt ∼
+
+qt(· | x1). Training thus only involves the marginals of the noising process at each time, and the coupling between noisy states at different times is a free design choice. UNSID makes them conditionally independent given the clean data point: 
+
+qt(xt | xs, x1) = qt(xt | x1), s̸ = t. (28) This freedom in the coupling is what our design space exploits: any conditional transition that preserves the conditional path can be used with the same trained denoiser. 
+
+Sampling. Under Equation 28, the conditional transition is pt+h(xt+h | xt, x1) = qt+h(xt+h |
+
+x1). Mixing it under the posterior, as in Equation 4, gives 
+
+pt+h(xℓt+h | xt) = 
+
+> K
+
+X
+
+> i=1
+
+Pt(xℓ 
+
+> 1
+
+= ei | xt) qt+h(xℓt+h | ei)= Exℓ
+
+> 1∼Pt(·| xt)
+
+qt+h(xℓt+h | xℓ
+
+> 1
+
+).
+
+(29) 18 Each step thus draws an endpoint from the posterior and renoises it independently of xt; in practice, the true posterior is replaced by the denoiser. Since qt+h(· | x1) is the conditional path itself, the kernel trivially satisfies Equation 12: like C&M, C&R is marginal-preserving for any step size, and subject to the same factorization error across positions. 
+
+Relation to our framework. C&R is the corner (λ = 0 , η = 1) of the design space of Section 4. With λ = 0 , an endpoint ei is drawn from the posterior rather than averaged over. With η = 1 , the corrector T t+h 
+
+> 1
+
+discards its input and returns a fresh sample of qt+h(· | ei), so that K1(· | xt, ei) = 
+
+qt+h(· | ei) whatever the predictor, which is exactly the kernel of Equation 29. Decreasing η
+
+from 1 to 0 keeps the committed endpoint but retains a growing fraction of the transported state 
+
+ψtt+h(xt | ei), down to C&M at η = 0 .C.3.2 VORONOI PROBABILITY 
+
+Let Vk = {x ∈ SK : ∥x − ek∥ ≤ ∥ x − ej ∥ ∀ j̸ = k} denote the Voronoi region of vertex k, i.e., the set of points whose nearest vertex is ek. We have x ∈ Vk ⇐⇒ xk = max j xj . The Voronoi probability at time t is the probability that the noisy state lies in the Voronoi region of its endpoint, 
+
+Vt = P xt ∈ Vi x1 = ei
+
+ =
+
+Z
+
+> Vi
+
+qt(x | ei) d x, (30) which, for the symmetric paths considered here, does not depend on i. It is the probability of recovering the clean category by taking arg max j xt,j , and it increases from 1/K at t = 0 to 1 as 
+
+t → 1. For the Dirichlet path of Equation 27, it has the closed form 
+
+Vt =
+
+> K−1
+
+X
+
+> k=0
+
+(−1) k
+
+K − 1
+
+k
+
+
+
+(k + 1) −(1+ αt). (31) Indeed, writing xt = g/ P 
+
+> j
+
+gj with independent gi ∼ Γ(1 + αt) and gj ∼ Γ(1) for j̸ = i, we have Vt = P(gj ≤ gi ∀j̸ = i) = E(1 − e−gi )K−1, and expanding the power with E[e−kg i ] = (1 + k)−(1+ αt) gives Equation 31. The Voronoi probability is a convenient tool to calibrate the probability path: it measures how much the noisy state reveals about its endpoint over time, and Boget & Kalousis (2026) use it to choose the schedule parameter a.C.4 SIMPLEX DIFFUSION MODELS 
+
+Deschenaux et al. (2026) consider the generalized Dirichlet path of Equation 3, with concentration 
+
+at = ct
+
+ γt ei + (1 − γt) π, where ct = P 
+
+> j
+
+at,j is the total concentration, γt the weight of the target vertex, and π a base distribution with positive entries. Like UNSID, SDM commits to an endpoint drawn from the posterior at each step. It differs in the conditional transition, which avoids numerical integration while retaining part of xt through a churn parameter κ ∈ [0 , 1] .
+
+Conditional transition. Given xt and the committed endpoint ei, an SDM step from t to t + h
+
+draws 
+
+˜xj = Bj xt,j 
+
+PKk=1 Bk xt,k 
+
+, Bj ∼ Beta  (1 − κ) at,j , κ a t,j 
+
+, (32) 
+
+xt+h = W ˜x + (1 − W ) v, W ∼ Beta  (1 − κ) ct, c t+h − (1 − κ) ct
+
+, (33) 
+
+v ∼ Dir  at+h − (1 − κ) at
+
+,
+
+with all variables independent, which requires at+h ≥ (1 − κ) at componentwise. This holds for every κ when both parts of at are non-decreasing in t, e.g., when the concentration ct(1 − γt)
+
+placed on π is constant, as in Equation 7. In the Gamma representation of the Dirichlet distribution, the thinning step of Equation 32 keeps a Beta-thinned fraction 1 − κ of the Gamma mass of each coordinate, so that ˜x ∼ Dir  (1 −κ) at
+
+ when xt ∼ Dir( at). The innovation v carries the increment 
+
+at+h−at of the path together with the fraction κ of at that thinning removed, and the two parameters of W are the total masses of the kept part and of the innovation. By Gamma additivity, xt+h ∼
+
+Dir( at+h): the transition preserves the conditional path for every κ and every step size. 19 Special cases. For κ = 1 , the thinned state carries no mass, W = 0 , and xt+h = v ∼ Dir( at+h)
+
+is drawn independently of xt: SDM reduces to C&R. For κ = 0 , thinning is the identity, ˜x = xt,and xt+h = W xt + (1 − W ) v with W ∼ Beta( ct, c t+h − ct) and v ∼ Dir( at+h − at). When the concentration on π is constant, ct(1 − γt) = c, as for DFM’s path ( c = K), the increment 
+
+at+h − at = ( ct+h − ct) ei is carried by the target vertex alone, so that v = ei and 
+
+xt+h = W xt +(1 −W ) ei, W ∼ Beta( ct, c t+h −ct), E[W ] = ct
+
+ct+h
+
+= 1 − γt+h
+
+1 − γt
+
+. (34) The state thus moves to a random point on the segment between xt and ei. On average, this move follows the conditional flow map of the linear interpolant, xt 7 → 1−γt+h 
+
+> 1−γt
+
+xt+ γt+h−γt 
+
+> 1−γt
+
+ei, whatever the concentration. This randomness does not vanish as h → 0: in the Gamma representation, the mass of the target coordinate grows by independent Gamma increments, i.e., follows a Gamma process, so that the continuous-time limit is a pure-jump process rather than an ODE. The transition becomes deterministic only as c → ∞ , where W → ct/c t+h and the step reduces to the linear interpolant flow map. In that limit, however, the path itself collapses onto the deterministic curve γtei + (1 − γt)π,and the transition is the linear interpolant that DFM was designed to avoid (Appendix C.1). 
+
+Differences with our framework. SDM and the corrector axis of Section 4.2 share their ingre-dients: the same Dirichlet path, the same Beta–Gamma thinning identity, marginal preservation for every value of the churn parameter and every step size, and the same endpoint, C&R, at κ = η = 1 .They combine these ingredients differently, which leads to different families of samplers. • Decomposition of the step. Our kernel Kη = T t+hη ◦ ψtt+h separates a deterministic predic-tor , the transport map that moves qt(· | ei) onto qt+h(· | ei), from a corrector that leaves 
+
+qt+h(· | ei) invariant. SDM has no deterministic predictor: it applies the thinning at time t,directly to xt, and adds the increment of the path to the refreshed mass in a single random innovation. Its churn parameter κ plays the role of our η, the refreshed fraction, but the two kernels define different couplings between xt and xt+h.• Deterministic end of the family. At η = 0 , our kernel is C&M’s Beta quantile map, i.e., the exact flow of DFM’s conditional ODE for any step size (Proposition 1). At κ = 0 , SDM moves to a random point on the segment toward ei, whose mean follows the linear inter-polant, and its continuous-time limit is a jump process. The SDM family therefore contains neither DFM’s ODE nor its exact flow map, and it reaches a deterministic transition only in a degenerate limit, where it coincides with the linear interpolant. • Role of the stochasticity. In our decomposition, the predictor carries any discrepancy be-tween the sampler’s law and the path law forward unchanged, and the corrector contracts it (Proposition 2). The churn parameter thus has a single, interpretable role: it sets how strongly each step corrects errors, without affecting the deterministic transport. In SDM, transport and refresh are entangled in a single random move whose law depends on κ.
+
+# D PROOFS 
+
+D.1 PROOF OF PROPOSITION 1 (E XACT CONDITIONAL TRANSPORT )
+
+Proposition 1. The conditional transport map ψtt+h defined by Equation 10 pushes qt(· | ei) onto 
+
+qt+h(· | ei) for any step size h, and thus generates the conditional path of Equation 7. Moreover, it is the flow map of DFM’s conditional vector field ut(· | ei), extended to the generalized path. Proof. Fix a target vertex ei and write qt = qt(· | ei) = Dir( at), with at = αtei + c π. As in Section 3.3, Ft and ft denote the CDF and the density of Beta  αt +cπ i, c (1 −πi); they are smooth in (t, y ), and Ft is a strictly increasing bijection of (0 , 1) . For x in the interior of SK , we write 
+
+x =  xi, (1 − xi) w, w := x−i
+
+1 − xi
+
+∈ SK−1, (35) where w is the position of x on the face opposite to ei. This decomposition is a bijection, and Equa-tion 10 reads ψts(xi, w) =  Gts(xi), w: the map applies the quantile map to the target coordinate and leaves w unchanged. 20 Push-forward. In the Gamma representation, x ∼ Dir( at) is obtained by normalizing independent variables yj ∼ Γ( at,j ). Then xi = yi/(yi + S), with S = P  
+
+> j̸=i
+
+yj , and w = y−i/S . Since yi,
+
+S, and w are mutually independent, xi ∼ Beta  αt + cπ i, c (1 − πi) and w ∼ Dir( c π−i) are independent. Conversely, since Equation 35 is a bijection, any x whose coordinates (xi, w) have these independent laws is Dir( at)-distributed. Let now x ∼ qt. Since Ft is continuous, Ft(xi) is uniform on (0 , 1) , so that Gts(xi) = F −1
+
+> s
+
+ Ft(xi) ∼ Beta  αs + cπ i, c (1 − πi), which remains independent of w, whose law does not depend on time. Hence ψts(x | ei) ∼ Dir( as) = qs for any 
+
+s ≥ t. In particular, ψ0 
+
+> t
+
+pushes q0 onto qt for every t, i.e., the transport map generates the conditional path. 
+
+Flow of the vector field. For the path of Equation 7, we extend DFM’s conditional vector field as 
+
+ut(x | ei) = Ct(xi) ( ei − x), Ct(y) = − ∂tFt(y)(1 − y) ft(y) . (36) For DFM’s path ( c = K, π = 1K /K ), ∂tFt = ˙αt ∂αFα, so that Ct(y) = ˙αt C(y, α t), with C
+
+given by Equation 24, i.e., by Equation 23: Equation 36 is then exactly DFM’s conditional vector field. Fix t and x in the interior of SK , and let x(s) := ψts(x | ei) for s ≥ t. By construction, 
+
+Fs
+
+ xi(s) = Ft(xi) does not depend on s, and differentiating gives 
+
+∂sFs
+
+ xi(s) + fs
+
+ xi(s) ˙xi(s) = 0 , i.e., ˙xi(s) = Cs
+
+ xi(s)   1 − xi(s).
+
+For j̸ = i, xj (s) =  1 − xi(s) wj with w fixed, so that ˙xj (s) = − ˙xi(s) wj = −Cs
+
+ xi(s) xj (s).These are the coordinates of ˙x(s) = us
+
+ x(s) | ei
+
+, with x(t) = x. Since us is locally Lipschitz in the interior of SK , this ODE has a unique solution, so that ψts(· | ei) is its flow map from time t to 
+
+s. In particular, ψtt+h(x | ei) = x + h u t(x | ei) + O(h2), which is Equation 6. D.2 PROOF OF PROPOSITION 2 (E RROR CONTRACTION )
+
+Proposition 2 (Error contraction). Fix the endpoint ei of a position. Whatever the law μt of xt,one step of Equation 16 returns a law μt+h that is no farther from the conditional path, in total variation: 
+
+∥μt+h − qt+h(· | ei)∥TV ≤ (1 − εη ) ∥μt − qt(· | ei)∥TV ,
+
+where εη ∈ [0 , 1] depends only on η and on the path at time t +h, with εη > 0 for η > 0 and ε1 = 1 .For η = 0 , the inequality is an equality. Proof. Given the endpoints, one step acts on each position independently, so that it suffices to con-sider a single position with endpoint ei. In the sampler, μt is the law of the state of this position given its committed endpoint; under the true posterior, μt = qt(· | ei). The statement concerns this per-position law only, and does not control the dependencies between positions (Section 4.2). We write qt = qt(· | ei), qt+h = qt+h(· | ei), and a = at+h. For η ∈ (0 , 1] , let kη (· | x) be the density of the corrector output T t+hη (x) for an input x ∈ SK , and let 
+
+εη := 
+
+Z
+
+> SK
+
+inf 
+
+> x∈SK
+
+kη (s | x) d s, (37) with ε0 := 0 . Since εη only involves the corrector at time t + h, it depends only on η and at+h.Moreover, one step from xt returns a variable with density kη
+
+ · | ψtt+h(xt | ei) ≥ inf x kη (· | x),whatever xt.
+
+Positivity of εη . For η = 1 , the corrector discards its input, so that k1(· | x) = qt+h for every 
+
+x, and ε1 = 1 . For η ∈ (0 , 1) , the corrector normalizes u = r + z, where the retained mass 
+
+rj = bj g x j depends on the input x, but the fresh mass zj ∼ Γ( η a j ) does not. Since rj ≤ g
+
+whatever the input, all retained masses are below some δ > 0 with probability P(g ≤ δ) > 0. As the density of z is bounded below by some m > 0 on the box [δ, M ]K , the density of u is then bounded below by P(g ≤ δ) m on [2 δ, M ]K , whatever the input. After normalization, kη (· | x) is thus bounded below by a positive constant on a set of positive measure of SK , uniformly in x, so that εη > 0. This bound is qualitative: since P 
+
+> j
+
+at+h,j = αt+h + c grows along the path, P(g ≤ δ)
+
+can be small. 21 Contraction. Both stages preserve the path: ψtt+h pushes qt onto qt+h (Proposition 1), and the corrector leaves qt+h invariant (Section 4.2). Hence, if xt ∼ qt, then xt+h ∼ qt+h.
+
+Case η = 0 . One step reduces to the bijection ψtt+h, and the total-variation distance is invariant under bijections: 
+
+∥μt+h − qt+h∥TV = ∥(ψtt+h)#μt − (ψtt+h)#qt∥TV = ∥μt − qt∥TV .
+
+Case η = 1 . One step returns qt+h whatever its input, so that μt+h = qt+h, and the inequality holds with ε1 = 1 .
+
+Case η ∈ (0 , 1) . If εη = 1 , the step returns the same law whatever its input, and μt+h = qt+h.Otherwise, let ρ := ε−1 
+
+> η
+
+inf x kη (· | x), a probability density. Since the one-step density from any 
+
+xt is at least εη ρ, the step can be written as a mixture: with probability εη , xt+h is drawn from ρ,independently of xt; with probability 1 − εη , it is drawn from a Markov kernel R(· | xt). The first component is the same whether xt ∼ μt or xt ∼ qt, so that it cancels in the difference: 
+
+μt+h − qt+h = (1 − εη ) ( μt − qt) R. 
+
+Since a Markov kernel cannot increase the total-variation distance, ∥μt+h − qt+h∥TV ≤ (1 −
+
+εη ) ∥μt − qt∥TV .The predictor alone thus preserves the discrepancy, and the contraction comes entirely from the fresh mass injected by the corrector. 
+
+# E EVALUATION PROTOCOLS 
+
+We evaluate our samplers on two types of data: DNA sequence design and molecular graph gener-ation. For DNA design, we follow the evaluation protocol of Dirichlet Flow Matching (Stark et al., 2024), which includes three tasks: promoter design and unconditional enhancer generation on two datasets from fly brain cells (Janssens et al., 2022) and human melanoma cells (Atak et al., 2021). We use their pretrained models, with default parameters unless stated otherwise. For molecular graph generation, we mainly follow the evaluation protocol of Jo et al. (2022), adding the metric from Krimmel et al. (2026). We use two datasets, QM9 (with implicit hydrogens) and ZINC250K, and train one model for each. E.1 PROMOTER DESIGN 
+
+Data. The promoter dataset contains 100 ,000 sequences of 1,024 base pairs extracted from a hu-man promoter database (Hon et al., 2017). Each sequence is annotated with Cap Analysis of Gene Expression (CAGE) signals (Shiraki et al., 2003) from the FANTOM5 promoter atlas (Forrest et al., 2014), which quantify the probability of transcription initiation at each base pair. Sequences from chromosomes 8 and 9 form the test set, and we use all other chromosomes for training. See Appen-dices C.4 and F.1 of Avdeyev et al. (2023) for further details. 
+
+Evaluation. Following Avdeyev et al. (2023) and Stark et al. (2024), we generate one sequence per test profile and report the mean squared error (MSE) between the predicted regulatory activity of the generated sequence and that of the reference sequence for the same profile. Regulatory activity is given by the promoter-related predictions of S EI (Chen et al., 2022), a model trained on a wide range of regulatory signals. 
+
+Baselines. DFM is our primary baseline, since our samplers generalize its sampling procedure. We also report linear flow matching (Linear FM), which replaces the Dirichlet path with a linear interpolant, diffusion baselines (Bit Diffusion, D3PM, and DDSM), and an autoregressive language model. All baselines share the architecture and training protocol designed for DDSM by Avdeyev et al. (2023), and we report results from Stark et al. (2024). E.2 UNCONDITIONAL ENHANCER GENERATION 
+
+Data. The enhancer datasets contain 104 ,665 sequences from fly brain cells (Janssens et al., 2022) and 88 ,870 sequences from human melanoma cells (Atak et al., 2021), all of length 500 . Each 22 sequence carries a cell-type label determined from ATAC-seq data (Buenrostro et al., 2013), among 
+
+81 and 47 cell types, respectively; these labels are not used for unconditional generation. We use the splits of Stark et al. (2024), taken from Taskiran et al. (2023) and Atak et al. (2021), with 
+
+83 ,726 /10 ,505 /10 ,434 and 70 ,892 /8,966 /9,012 sequences for training, validation, and test. 
+
+Evaluation. Each sampler generates 10 ,000 sequences, whose distribution is compared with the data distribution using the Fr´ echet Biological Distance (FBD) of Stark et al. (2024), the analog for DNA sequences of the Fr´ echet Inception Distance used for images. 
+
+Baselines. The R ANDOM SEQUENCE baseline reports the FBD of sequences with uniformly random nucleotides. We also report Linear FM and an autoregressive language model. Baseline results are taken from Stark et al. (2024). E.3 MOLECULAR GRAPHS 
+
+Data. We use two standard molecular graph benchmarks: QM9 (Ramakrishnan et al., 2014; Wu et al., 2017), with 133 ,885 small molecules of up to 9 heavy atoms of 4 types, and ZINC250K (Irwin et al., 2012), with 249 ,455 drug-like molecules of up to 38 heavy atoms of 9 types. Following standard practice, molecules are kekulized, and hydrogen atoms are removed, so that bonds take one of three types (single, double, triple). Each atom and each pair of atoms is a categorical variable, with the absence of a bond as an additional edge category; each lives on its own simplex, and the probability path factorizes over all of them. We use the test splits of GDSS (Jo et al., 2022). 
+
+Evaluation. Each sampler generates 10 ,000 molecules, which are compared with the test set us-ing four metrics, all of which are lower-is-better: the invalid rate , i.e., the percentage of generated molecules that are not chemically valid, without any post hoc correction; the Fr´ echet ChemNet Dis-tance (FCD) (Preuer et al., 2018), which compares molecules in the feature space of a pretrained chemical network; the maximum mean discrepancy with the Neighborhood Subgraph Pairwise Dis-tance Kernel (NSPDK) (Costa & Grave, 2010), which compares graph structures; and the PolyGraph Discrepancy (PGD) (Krimmel et al., 2026), which approximates the Jensen–Shannon distance be-tween the generated and reference distributions by training classifiers to distinguish them, and lies in [0 , 1] .
+
+Baselines. On molecular graphs, we compare samplers rather than models: all configurations use the same trained denoiser, so that differences in performance are due to sampling alone. We compare DFM-VF with A&M, and explore the design space of Section 4. This design space contains the sam-pler of UNSID (Boget & Kalousis, 2026), C&R, as the corner (λ = 0 , η = 1) : at each step, it draws a clean graph from the denoiser and renoises it independently of the current state (Appendix C.3). E.4 ARCHITECTURES AND TRAINING 
+
+DNA. For all DNA experiments, we use the pretrained models of Stark et al. (2024), so that our results differ from DFM only by the sampler. For promoter design, the model follows the architec-ture of DDSM (Avdeyev et al., 2023). For the enhancer datasets, Stark et al. (2024) replace group normalization with layer normalization; the model consists of 20 layers of 1D convolutions inter-leaved with time-embedding layers, cell-type embedding layers used for classifier-free guidance, and normalization layers. We refer to their source code for details. 
+
+Molecular graphs. We use the denoiser of Boget & Kalousis (2026), a graph neural network in-spired by the GPS graph Transformer (Rampasek et al., 2022). On ZINC250K, we train a model with the architecture and hyperparameters of Boget & Kalousis (2026), which takes the noisy state and the time as input. On QM9, where larger models saturate the metrics, we use a small model with 5 layers, hidden node and edge representations of sizes 128 and 64 , and about 1M parameters. To sample with different schedules without retraining, this model uses the sufficient-statistic param-eterization of Chandra et al. (2026, Section 6): instead of (xt, t ), it takes as input, for each variable, the normalized evidence vector ϕt, with ϕt,i ∝ qt(xt | ei), which is the softmax of αt log xt for the DFM path. Since the posterior depends on the noisy state and on t only through these vectors, the same model serves all schedules. We train the models with AdamW, a batch size of 256 , and a learning rate of 5 × 10 −4.23 E.5 SAMPLING PARAMETERS 
+
+Our method only modifies sampling: the samplers differ by the conditional transport (vector field or quantile map), the parameters λ and η, the schedule αt, and the number of function evaluations (NFE). On DNA, we keep the schedule from the reference implementation of DFM: a uniform grid in concentration up to αmax , as defined in Section 2.3. On molecular graphs, we use the logarithmic schedule of Boget & Kalousis (2026), αt = −a log(1 − t), whose scale a sets how fast the path concentrates. Table 5 lists the values used for the results of Section 5. Table 5: Sampling parameters used for the results of Section 5.                        
+
+> DATASET NFE SCHEDULE
+> PROMOTER 100 UNIFORM ,αmax = 32
+> MELANOMA 100 UNIFORM ,αmax = 8
+> FLY BRAIN 100 UNIFORM ,αmax = 8
+> QM9 128 LOGARITHMIC ,a= 3
+> ZINC250K 128 LOGARITHMIC ,a= 6
+
+# F ADDITIONAL EXPERIMENTS AND DETAILED RESULTS 
+
+F.1 QUANTILE MAP VS . V ECTOR FIELD 
+
+We compare A&M ( λ = ∞, η = 0 ), which uses the quantile map, with DFM-VF, which integrates the vector field, with the same denoiser and the same schedule, as the schedule reaches larger con-centrations: αmax on DNA, and the scale a of the logarithmic schedule on QM9. The two samplers perform equally as long as the vector field is stable, but the quantile map is faster and remains stable in the regimes where the vector field breaks down. 
+
+Choice of αmax . The Dirichlet probability path reaches the target vertex only as αt → ∞ . In practice, sampling stops at a finite αmax , and the final state is decoded by taking arg max i xt,i .Under the true probability path, this decoding recovers the target vertex with the Voronoi probability 
+
+Vt (Appendix C.3.2), so that the decoding error 1 − Vt decreases with αmax and increases with 
+
+K. For K = 4 , it is about 1.1% for αmax = 8 , as for the enhancer datasets, and below 10 −9 for 
+
+αmax = 32 , as for promoter design; along the approximate reverse trajectory, we can expect it to be larger. Increasing αmax reduces the decoding error but, at a fixed number of function evaluations, it also enlarges each sampling step, over which the posterior is held fixed. The best αmax therefore results from a trade-off, which depends on the task and the model rather than on the number of categories, since all three DNA tasks have K = 4 : it is large for promoter design and small for the enhancer datasets (Figure 5). 
+
+Results. For small values of αmax and a, the two samplers perform equally (Tables 6 and 7, Fig-ures 6 and 7): the Euler error of the vector field is of second order and remains negligible, so that the quantile map is not intrinsically more accurate. As the schedule reaches larger concentrations, the vector field degrades and eventually collapses, on DNA and on QM9 alike, whereas the quantile map remains stable. This matters when the best schedule is concentrated: on promoter design, the quantile map performs best at αmax = 32 , well beyond the point where the vector field degrades (αmax ≥ 12 ), and on QM9, the vector field already degrades at the schedule we use ( a = 3 ). 24 (a) Promoter design (MSE) (b) Melanoma (FBD) 
+
+Figure 5: Effect of αmax on A&M, which uses the quantile map (lower is better). 
+
+(a) Promoter design (MSE) (b) Melanoma (FBD) (c) Fly Brain (FBD) 
+
+Figure 6: Effect of αmax on A&M (quantile map, ours) and DFM-VF (vector field) (lower is better). Table 6: Effect of αmax on A&M (quantile map) and DFM-VF (vector field), at NFE = 100 (lower is better). Identical values for DFM-VF indicate collapsed runs. 
+
+αmax A&M DFM-VF 8 26 .6 ± 0.5 26 .8 ± 0.5
+
+12 26 .4 ± 0.7 35 .7 ± 0.6
+
+16 26 .4 ± 0.6 49 .7 ± 0.3
+
+24 26 .1 ± 0.5 67 .4 ± 0.4
+
+32 25 .9 ± 0.7 66 .3 ± 0.4
+
+64 26 .2 ± 0.0 66 .6 ± 0.4
+
+(a) Promoter design, MSE ( ×10 −3)
+
+αmax A&M DFM-VF 2 29 .1 ± 0.4 29 .1 ± 0.4
+
+3 8.9 ± 0.1 8.9 ± 0.1
+
+4 5.7 ± 0.2 5.7 ± 0.2
+
+5 5.2 ± 0.2 5.1 ± 0.3
+
+6 5.1 ± 0.2 5.1 ± 0.2
+
+7 5.2 ± 0.3 5.2 ± 0.2
+
+8 5.3 ± 0.2 5.2 ± 0.3
+
+16 5.7 ± 0.3 181 .2 ± 0.5
+
+32 6.6 ± 0.3 181 .2 ± 0.5
+
+64 8.9 ± 0.4 181 .2 ± 0.5
+
+(b) Melanoma, FBD 
+
+αmax A&M DFM-VF 8 15 .7 ± 0.4 15 .7 ± 0.4
+
+16 16 .2 ± 0.6 489 .9 ± 3.9
+
+32 17 .2 ± 0.5 489 .9 ± 3.9
+
+64 20 .7 ± 0.0 489 .9 ± 3.9
+
+(c) Fly Brain, FBD 
+
+(a) FCD (b) NSPDK (c) Invalid rate 
+
+Figure 7: A&M (quantile map, ours) vs. DFM-VF (vector field) on QM9, for increasing scale a of the logarithmic schedule (NFE = 128 , lower is better). 25 Table 7: A&M (quantile map) vs. DFM-VF (vector field) on QM9, for increasing scale a of the logarithmic schedule (NFE = 128 , lower is better).                                               
+
+> FCD NSPDK ( ×10 −3)INVALID (%)
+> aA&M DFM-VF A&M DFM-VF A&M DFM-VF 10.212 0.213 0.355 0.355 1.06 1.02
+> 20.173 0.174 0.314 0.317 0.36 0.35
+> 30.170 0.170 0.321 0.354 0.32 5.22
+> 40.172 0.383 0.329 1.687 0.29 2.15
+> 50.174 5.690 0.341 54 .200 0.24 1.72
+> 60.177 17 .871 0.353 296 .484 0.28 0.69
+
+F.1.1 NUMERICAL INSTABILITY OF THE VECTOR FIELD 
+
+The collapse of DFM-VF for large αmax in Table 6 and for large a in Table 7 is due to the underflow described in Appendix C.2: when αt is large and xt,i is small, the factor xαt 
+
+> t,i
+
+in the denominator of Equation 23 becomes subnormal in single precision, so that C overflows to infinity. The vector field then becomes NaN, which propagates through the network to all subsequent steps and makes the whole sampling collapse. The quantile map never forms this ratio: it only evaluates a Beta CDF and its inverse, and rescales the other coordinates. F.1.2 SAMPLING TIME 
+
+We report the wall-clock time, in seconds, to generate 10 ,000 samples (Table 8). We ran the DNA experiments on a single NVIDIA GeForce RTX 3090 with a single CPU, and the QM9 experiments on an NVIDIA TITAN RTX. The quantile map is 1.4 to 1.7 times faster on all datasets because it replaces the derivative of the incomplete Beta function, estimated by finite differences, with one evaluation of a Beta CDF and its inverse. The gain is largest on QM9, presumably because the small denoiser makes the conditional transport a larger share of the total sampling cost. Table 8: Wall-clock time (seconds) to generate 10 ,000 samples with DFM-VF (vector field) and A&M (quantile map, ours).                            
+
+> DATASET DFM-VF A&M PROMOTER 1150 .8±4.7834 .2±5.8
+> MELANOMA 624 .5±0.1441 .9±1.6
+> FLY BRAIN 724 .1±1.1511 .1±1.7
+> QM9 87 .7±1.951 .8±0.5
+
+F.2 DESIGN SPACE EVALUATION 
+
+Starting from C&M ( λ = 0 , η = 0 ), we vary one parameter at a time: η along the corrector axis, with λ = 0 , from C&M to C&R; and λ along the sampling–averaging axis, with η = 0 , from C&M to A&M. All configurations use the same trained denoiser. 
+
+A small corrector helps. The best distribution metrics are obtained with a small corrector, η ∈{0.05 , 0.25 }, on all datasets (Tables 9, 11, and 13). In particular, η = 0 .05 improves on C&M (η = 0 ) for every dataset and every metric, and on C&R ( η = 1 ) for every metric except the invalid rate. Larger values of η keep the invalid rate low on molecular graphs, but degrade the distribution metrics toward those of C&R. This is consistent with the role of the corrector: each thinning step pulls the iterate back toward the conditional path (Proposition 2), which plausibly repairs local errors such as invalid valences, but it also discards a fraction η of the information carried by xt, which the denoiser must recover at the next step. The best configuration, a deterministic transport followed by a small corrector, lies outside the SDM family, which contains no deterministic transport but the linear interpolant (Appendix C.4). Since all samplers share the same denoiser, this improvement requires no retraining. 26 λ has no consistent effect. The effect of λ is small, often within one standard deviation on DNA, and the best value changes across datasets and metrics (Tables 10, 12, and 14). Table 9: Effect of η on DNA, from C&M ( η = 0 ) to C&R ( η = 1 ), with λ = 0 (lower is better). 
+
+η MSE ( ×10 −3 )0 27 .0 ± 0.2
+
+0.05 26 .3 ± 0.3
+
+0.25 26 .1 ± 0.3
+
+0.5 27 .3 ± 0.2
+
+0.75 28 .7 ± 0.5
+
+0.95 29 .5 ± 0.2
+
+1 29 .8 ± 0.3
+
+(a) Promoter design 
+
+η FBD 0 5.4 ± 0.0
+
+0.05 4.4 ± 0.5
+
+0.25 11 .0 ± 0.4
+
+0.5 24 .2 ± 0.4
+
+0.75 36 .6 ± 0.6
+
+0.95 43 .8 ± 1.0
+
+1 45 .7 ± 0.5
+
+(b) Melanoma 
+
+η FBD 0 15 .9 ± 0.5
+
+0.05 15 .3 ± 0.8
+
+0.25 17 .3 ± 1.2
+
+0.5 21 .3 ± 0.2
+
+0.75 24 .6 ± 1.2
+
+0.95 26 .4 ± 0.7
+
+1 28 .4 ± 0.6
+
+(c) Fly Brain 
+
+Table 10: Effect of λ on DNA, from C&M ( λ = 0 ) to A&M ( λ = ∞), with η = 0 (lower is better). 
+
+λ MSE ( ×10 −3 )0 27 .0 ± 0.2
+
+0.1 27 .2 ± 0.1
+
+1 26 .8 ± 0.3
+
+10 26 .7 ± 0.1
+
+100 26 .9 ± 0.2
+
+∞ 26 .2 ± 0.5
+
+(a) Promoter design 
+
+λ FBD 0 5.4 ± 0.0
+
+0.1 5.1 ± 0.1
+
+1 5.1 ± 0.3
+
+10 5.1 ± 0.3
+
+100 5.1 ± 0.3
+
+∞ 5.3 ± 0.2
+
+(b) Melanoma 
+
+λ FBD 0 15 .9 ± 0.5
+
+0.1 15 .5 ± 0.9
+
+1 15 .2 ± 0.6
+
+10 14 .8 ± 0.4
+
+100 14 .9 ± 0.4
+
+∞ 15 .7 ± 0.4
+
+(c) Fly Brain 
+
+(a) FCD (b) NSPDK (c) PGD (d) Invalid rate 
+
+Figure 8: Effect of η on QM9, from C&M ( η = 0 ) to C&R ( η = 1 ), with λ = 0 (a = 3 , NFE = 128 ,lower is better). Table 11: Effect of η on QM9, from C&M ( η = 0 ) to C&R ( η = 1 ), with λ = 0 (a = 3 , NFE = 128 ,lower is better). 
+
+η FCD NSPDK ( ×10 −3 ) PGD INVALID (%) 0 0.171 0.285 0.114 0.42 0.05 0.146 0.279 0.080 0.05 0.25 0.220 0.489 0.094 0.01 0.5 0.377 0.777 0.130 0.01 0.75 0.534 1.047 0.135 0.00 
+
+1 0.569 1.251 0.148 0.02 
+
+27 (a) FCD (b) NSPDK (c) PGD (d) Invalid rate 
+
+Figure 9: Effect of λ on QM9, from C&M ( λ = 0 ) to A&M ( λ = ∞), with η = 0 (a = 3 , NFE 
+
+= 128 , lower is better). Table 12: Effect of λ on QM9, from C&M ( λ = 0 ) to A&M ( λ = ∞), with η = 0 (a = 3 , NFE 
+
+= 128 , lower is better). 
+
+λ FCD NSPDK ( ×10 −3 ) PGD INVALID (%) 0 0.171 0.285 0.114 0.42 0.1 0.174 0.286 0.130 0.29 
+
+1 0.170 0.309 0.126 0.32 10 0.179 0.313 0.117 0.34 100 0.172 0.310 0.122 0.31 
+
+∞ 0.170 0.321 0.114 0.32 
+
+(a) FCD (b) NSPDK (c) PGD (d) Invalid rate 
+
+Figure 10: Effect of η on ZINC250K, from C&M ( η = 0 ) to C&R ( η = 1 ), with λ = 0 (a = 6 , NFE 
+
+= 128 , lower is better). Table 13: Effect of η on ZINC250K, from C&M ( η = 0 ) to C&R ( η = 1 ), with λ = 0 (a = 6 , NFE 
+
+= 128 , lower is better). 
+
+η FCD NSPDK ( ×10 −3 ) PGD INVALID (%) 0 4.383 3.782 0.883 3.87 0.05 2.540 1.368 0.838 0.71 0.25 2.414 1.497 0.836 0.13 0.5 2.590 1.809 0.845 0.21 0.75 2.949 2.333 0.851 0.08 
+
+1 3.325 2.830 0.857 0.12 
+
+28 (a) FCD (b) NSPDK (c) PGD (d) Invalid rate 
+
+Figure 11: Effect of λ on ZINC250K, from C&M ( λ = 0 ) to A&M ( λ = ∞), with η = 0 (a = 6 ,NFE = 128 , lower is better). Table 14: Effect of λ on ZINC250K, from C&M ( λ = 0 ) to A&M ( λ = ∞), with η = 0 (a = 6 ,NFE = 128 , lower is better). 
+
+λ FCD NSPDK ( ×10 −3 ) PGD INVALID (%) 0 4.383 3.782 0.883 3.87 0.1 4.417 3.861 0.883 3.93 1 4.375 3.782 0.881 4.03 10 4.284 3.538 0.877 3.29 
+
+100 4.353 3.602 0.878 3.54 
+
+∞ 4.268 3.802 0.878 3.79 
+
+F.3 COMPARISON WITH ADDITIONAL BASELINES 
+
+Table 15 complements Table 1 with the baselines reported by Stark et al. (2024), which use the same architecture but different training procedures. Table 15: DNA sequence generation, with additional baselines from Stark et al. (2024) (lower is better). (a) Promoter design: MSE between the predicted regulatory activities of generated and reference sequences. (b) Unconditional enhancer generation: FBD on Melanoma (MEL.) and Fly Brain (F.B.). The samplers below the line share the same pretrained model and the settings of Table 1. 
+
+METHOD MSE ( ×10 −3 ) NFE BIT DIFF . ( BIT ) 41.4 100 BIT DIFF . ( ONE -HOT ) 39.5 100 D3PM-UNIFORM 37.5 100 DDSM 33.4 100 LANGUAGE MODEL 33.3 1024 LINEAR FM 28.1 100 C&R (UNSID) 29.8 100 DFM-VF ( αmax = 8 ) 26.9 100 A&M ( OURS ) 25.9 100 GDFM ( OURS ) 26.1 100 (a) Promoter design METHOD MEL. FBD F.B. FBD NFE RANDOM SEQ . 622.8 876.0 –LANGUAGE MODEL 36.0 25.2 500 LINEAR FM 19.6 15.0 100 C&R (UNSID) 45.7 28.4 100 DFM-VF 5.3 15.7 100 A&M ( OURS ) 5.3 15.7 100 GDFM ( OURS ) 4.4 15.3 100 (b) Unconditional enhancer generation 
+
+F.4 OFF -A XIS SAMPLING 
+
+We run two small experiments away from the axes of the design space, with η = λ > 0, and compare them with the η axis ( λ = 0 ) at the same η (Tables 16 and 17). For η = λ = 0 .05 , performance is close to the best on-axis configurations, but it degrades quickly as η = λ grows, much faster than along the η axis. 29 Table 16: Promoter design away from the axes ( η = λ), compared with the η axis ( λ = 0 ), at NFE 
+
+= 100 (MSE ×10 −3, lower is better). 
+
+η λ = η λ = 0 
+
+0.05 26 .2 ± 0.4 26 .3 ± 0.3
+
+0.25 33 .7 ± 0.2 26 .1 ± 0.3
+
+0.5 40 .4 ± 0.1 27 .3 ± 0.2
+
+0.75 43 .6 ± 0.4 28 .7 ± 0.5
+
+1 44 .9 ± 0.4 29 .8 ± 0.3
+
+Table 17: QM9 away from the axes ( η = λ), compared with the η axis ( λ = 0 ), at a = 3 and NFE 
+
+= 128 (lower is better). 
+
+FCD NSPDK ( ×10 −3 ) INVALID (%) 
+
+η λ = η λ = 0 λ = η λ = 0 λ = η λ = 0 
+
+0.05 0.157 0.146 0.4 0.279 0.10 0.05 0.25 0.344 0.220 0.7 0.489 0.00 0.01 0.5 0.654 0.377 1.3 0.777 0.00 0.01 0.75 0.918 0.534 1.8 1.047 0.00 0.00 1 1.154 0.569 2.3 1.251 0.00 0.02 
+
+30

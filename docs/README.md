@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-27 ~ 2026-12-06</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-08</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 24 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 19 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>12</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-06 19:30:05 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-08 03:27:55 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本期深入解析了因果推断与多变量时间序列模型的最新研究进展。重点推荐《Causal Inference for Long-Term Effects from Separate Treatment and Outcome Data》和《Multivariate Time Series Causal Foundation Model with In-Context Learning》。建议关注因果推断方法在实际数据分析中的应用，提升理解复杂系统变化的能力。</p>
+<p>今日成功精读19篇论文，聚焦因果推断与生物空间转录组预测。</p>
+<p>重点推荐因果效应识别和基于扩散先验的因果发现方法。</p>
+<p>建议关注因果推断新技术，提升数据分析与生物信息学理解。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">12 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Causal Inference for Long-Term Effects from Separate Treatment and Outcome Data">Causal Inference for Long-Term Effects from Separate Treatment and Outcome Data</span></li><li><span class="dpr-home-dashboard-paper-title" title="Multivariate Time Series Causal Foundation Model with In-Context Learning">Multivariate Time Series Causal Foundation Model with In-Context Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="LEvITAS: An Operator-Theoretic Variational model for Generative Modeling and Structured Synthesis">LEvITAS: An Operator-Theoretic Variational model for Generative Modeling and Structured Synthesis</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Identification of Causal Effects under Treatment-Assigned-At-Visit Interventions in Continuous Time">Identification of Causal Effects under Treatment-Assigned-At-Visit Interventions in Continuous Time</span></li><li><span class="dpr-home-dashboard-paper-title" title="DAG-PnP: Plug-and-Play Causal Discovery with Diffusion Priors">DAG-PnP: Plug-and-Play Causal Discovery with Diffusion Priors</span></li><li><span class="dpr-home-dashboard-paper-title" title="CrispyDrug: A Causal Framework for Learning Shared Representations of Genetic and Chemical Perturbations">CrispyDrug: A Causal Framework for Learning Shared Representations of Genetic and Chemical Perturbations</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>8</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>6</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,9 +96,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Learning Sufficient Extensions of Linear Causal Abstractions">Learning Sufficient Extensions of Linear Causal Abstractions</span></li><li><span class="dpr-home-dashboard-paper-title" title="Design-Based Inference with AI Predictions">Design-Based Inference with AI Predictions</span></li><li><span class="dpr-home-dashboard-paper-title" title="Right Look, Wrong Destination: What Velocity-Field Models of Perturbation Cannot See Yet">Right Look, Wrong Destination: What Velocity-Field Models of Perturbation Cannot See Yet</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="MMDA-BCST: Micro-Scale Searching Multi-Agent Data Augmentation for Biologically Consistent Spatial Transcriptomics Prediction">MMDA-BCST: Micro-Scale Searching Multi-Agent Data Augmentation for Biologically Consistent Spatial Transcriptomics Prediction</span></li><li><span class="dpr-home-dashboard-paper-title" title="MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping">MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping</span></li><li><span class="dpr-home-dashboard-paper-title" title="Efficient learning using U-statistics with a valid instrumental variable">Efficient learning using U-statistics with a valid instrumental variable</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>8</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>7</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>4</strong></span></div>
 </section>
 </div>
 

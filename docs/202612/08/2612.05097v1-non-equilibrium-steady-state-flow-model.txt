@@ -1,0 +1,3638 @@
+Non-Equilibrium Steady State Flow Model
+Zhihao Qian
+Huan Wang
+https://qzh.im/NessFlow
+Westlake University
+{qianzhihao,wanghuan}@westlake.edu.cn
+NessFlow (Ours)
+Diffusion × Autoregressive
+history context
+Non-conservative field
+Fluctuation
+Conservative field
+Gaussian noise
+Multi-step denoise
+0
+2K
+4K
+6K
+8K
+10K
+Distance Rank
+3
+6
+9
+12
+15
+C-FID
+NessFlow (Ours)
+WorldPlay
+Yume1.5
+Astra
+C-FID ↓
+LPIPS ↓
+Time (hours)
+NessFlow WorldPlay Yume1.5 Astra
+0.36 (1×) 0.59 (1.6×) 0.76 (2.1×)
+25 (69×)
+0.03
+0.06
+0.09
+0.12
+0.15
+LPIPS
+Figure 1. Left: We propose the Non-Equilibrium Steady State Flow Model (NessFlow), a novel generative paradigm grounded in non-
+equilibrium steady-state thermodynamics. The key principle of NessFlow is preserving the stationary distribution with nonzero probability
+flow inside. Right: Efficiency and distributional similarity comparison with various generative world models based on Diffusion ×
+Autoregressive. We evaluate the first generated frames across 11K diverse videos, ranking samples by the pixel distance from the initial
+frame to the ground-truth target frame within a 1K sliding window. Results show that our method surpasses the SOTA methods [31, 39, 59],
+achieving ∼1.5× speedup over the distillation baseline WorldPlay, and > 10× speedup over the standard baseline Astra.
+Abstract
+We propose the Non-Equilibrium Steady State Flow
+Model (NessFlow), a novel generative paradigm motivated
+by non-equilibrium steady-state thermodynamics.
+Un-
+like diffusion-based models, which learn a time-dependent
+transport between distributions, NessFlow learns a field
+that preserves a stationary distribution while sustaining a
+nonzero probability flow. Our method enables generative
+world modeling without nesting multi-step diffusion sam-
+pling within long-horizon autoregressive rollouts. To en-
+able tractable training, we introduce NessFlow Matching,
+an asymptotic matching criterion for learning NessFlow dy-
+namics from discrete data trajectories. Extensive experi-
+ments show that our method achieves state-of-the-art effi-
+ciency with competitive trajectory fidelity and visual quality
+in generative world modeling.
+1. Introduction
+A major class of modern generative models has its foun-
+dation in continuous dynamical systems. Non-equilibrium
+thermodynamics underlies these dynamics. Energy-Based
+Models (EBMs) [1], Denoising Diffusion Probabilistic
+Models (DDPMs) [19], and Flow Matching [27, 28] have
+the same core idea: first drawing a sample from noise
+and then gradually denoising it, which has been well dis-
+cussed in [23] and categorized as diffusion-based mod-
+els. An obvious feature of diffusion-based models is us-
+ing this denoising process to realize transportation between
+distributions. Another major class is autoregressive mod-
+els, which are based on chain-rule probability factorization
+and demonstrate remarkable capabilities across multiple do-
+mains [5, 44, 45]. Based on these developments, recent in-
+teractive video world models [16, 26, 31, 39, 50, 51, 58, 59]
+predominantly follow a nested Diffusion × Autoregres-
+sive(AR) paradigm, which couples two dynamical axes: an
+outer autoregressive loop that rolls out states across physical
+time, and an inner diffusion loop that iteratively transports
+samples from a Gaussian prior pnoise to the data distribu-
+tion pdata at each rollout step. Although effective, diffusion
+needs multi-step denoising to transport between the input
+and output distributions, and AR introduces long-horizon
+context for conditioning, which inherently entails severe
+1
+arXiv:2612.05097v1  [cs.CV]  3 Dec 2026
+
+
+−250
+0
+250
+PC 1
+−250
+0
+250
+PC 2
+−200
+0
+200
+PC 3
+150
+300
+450
+Transport Distance
+0.00%
+0.25%
+0.50%
+0.75%
+1.00%
+Percentage
+(a)
+(b)
+Data
+Noise
+Smoothed
+Figure 2. Latent distribution alignment and transport distance
+comparison. Evaluated on 100K randomly sampled latent frames:
+(a) Low-dimensional PCA visualization shows a large gap be-
+tween noise and data distributions, while the smoothed data distri-
+bution from the ψ model closely aligns with the data distribution.
+(b) Comparison of data-to-data, smoothed-to-data, and noise-to-
+data transport distances. The transport distance within the data
+distribution is significantly smaller than the noise-to-data transport
+distances, and the ψ model effectively reduces it further.
+computational consumption. Meanwhile, diffusion stochas-
+ticity and the inertia of accumulated history can lead to tra-
+jectory distortion. Here, trajectory fidelity is mainly evalu-
+ated by camera poses, such as extrinsics and intrinsics.
+We make a notable observation: image sequence gen-
+eration in world models differs significantly from text-to-
+image (T2V). While T2V typically generates from scratch,
+a generative world model already possesses a modality-
+aligned current state; therefore, we ask: why must there be
+an initial noise or a gap between the input distribution and
+output distribution? If the input data is not the condition to
+induce the denoising velocity but itself is already in the dis-
+tribution we want, how can we model the continuous flow
+dynamics? We consider the following analysis:
+• Each static frame belongs to the same stationary distribu-
+tion pdata, so the flow should transport within pdata.
+• An ideal world model does not eventually stagnate at a
+state, so this flow should sustain continuous transport.
+• The dynamics connecting frames involve rotation, so this
+flow should possess a rotational component.
+This indicates that there exists a nonzero and non-
+conservative flow inside the stationary distribution. Taking
+it a step further, starting from the Hodge decomposition [4]
+of a probability flux, we propose a novel generative model
+paradigm: Non-Equilibrium Steady State Flow Model
+(NessFlow). NessFlow dynamics comprises conservative,
+non-conservative, and stochastic components. Intuitively,
+the conservative and stochastic components cancel each
+other out to keep the distribution unchanged, while the non-
+conservative component drives deterministic dynamics. We
+provide the formalization of the NESS model in Section A
+of the supplementary materials.
+An intractable problem emerges in practical data-driven
+learning: while the ideal video modality forms a continuous
+trajectory, actual pixel frames are discrete. To enable the
+model to learn continuous dynamics from discrete data sam-
+ples, we propose an asymptotic matching criterion, Ness-
+Flow Matching, aiming to unlock a data-scalable frame-
+work: higher frame rates enable the model to achieve con-
+tinuous NessFlow dynamics in the limit.
+NessFlow Matching is divided into two stages. As shown
+in Figure 2, the transport distance within the data distribu-
+tion is significantly smaller than the noise-to-data transport
+distances. In the first stage, we utilize this and train the
+ψ model to transport the current frame to the next frame
+via a one-step feed-forward pass as the non-conservative
+component. We incorporate the residual error from the first
+stage as the stochastic term required by NessFlow dynam-
+ics, whereby the ψ model produces a distribution smoothed
+by small noise. As shown in Figure 2, the smoothed dis-
+tribution already captures a large portion of the principal
+components while further reducing the distance to the tar-
+get. Thus, in the second stage, the ϕ model learns the con-
+servative component by freezing the ψ model and predicting
+velocity to remove the small noise. During inference, ψ and
+ϕ are applied alternately to generate frames sequentially.
+Our contributions are summarized as follows:
+• We propose and formalize the Non-Equilibrium Steady
+State Flow Model (NessFlow), a novel generative model
+paradigm that preserves a stationary distribution while
+sustaining a nonzero probability flow.
+• We propose NessFlow Matching, an asymptotic match-
+ing criterion for learning continuous NessFlow dynamics
+from discrete data trajectories.
+• Extensive experiments show that our method achieves
+SOTA efficiency with competitive trajectory fidelity and
+visual quality, especially in the co-visible regions.
+2. Related Work
+2.1. Generative World Models
+As the Diffusion × Autoregressive paradigm requires ex-
+pensive computation and leads to trajectory distortion, a se-
+ries of recent works has been devoted to alleviating it.
+To reduce computational consumption, there are mainly
+two approaches: context compression and diffusion distilla-
+tion. Yume1.5 [31] compresses history across time, space,
+and channels (TSCM) to reduce the long-horizon context
+overhead for denoising conditioning, while using distribu-
+tion matching distillation (DMD) [52, 53] to distill inner-
+loop multi-step sampling into few-step sampling. Infinite-
+World [51] performs local-to-global temporal compression
+on the growing history to keep a fixed budget for histori-
+cal context. WorldPlay [39] performs step distillation based
+on aligning the context between a bidirectional-attention
+teacher and a causal-attention student (context forcing).
+To alleviate trajectory distortion, there are mainly three
+2
+
+
+pathways:
+weakening historical inertia, enhancing con-
+trol information, and post-training.
+Astra [59] perturbs
+historical observations with noise during training and uti-
+lizes action-free guidance (AFG) during inference.
+Ver-
+seCrafter [58] leverages static background point clouds and
+dynamical object Gaussian trajectories to render frame-by-
+frame control maps, using them to enforce depth-aware
+4D geometric control over the diffusion process. World-
+Play [39] reindexes the temporal dimension of frame RoPE
+so that relevant frames from long ago remain close to the
+current frame in positional encoding. WorldCompass [50]
+performs RL post-training on WorldPlay, leveraging the di-
+versity of diffusion generation for multi-sample rollouts and
+rewarding the model to generate video clips that better fol-
+low the camera pose. PPMem [16] predicts planar geometry
+after generating each segment and merges new planes into
+a global pool; history is retained as persistent 3D planes,
+utilizing 3D information to improve control precision.
+Despite these advances, all the aforementioned methods
+remain bound to bridge a distributional gap in the inner loop
+at every outer rollout time. In contrast, NessFlow unifies the
+orthogonal inner loop and outer temporal rollout.
+2.2. Generative Model with Continuous Dynamics
+The theoretical foundation of our approach stems from con-
+tinuous generative dynamics.
+Diffusion and flow-based
+variants, from DDPM [19], RectifiedFlow [28], Consis-
+tency Models [38] to MeanFlow [10, 11], have gradually re-
+duced the number of function evaluations from 1000 to 100,
+and down to 1. Pushing this research line to the boundary
+yields an important inspiration: we can model a flow field
+that starts directly within the data distribution and maintains
+a stationary distribution throughout subsequent motion.
+From the perspective of energy-based models (EBMs),
+there is similar corroboration.
+DAT-EBM [54] achieves
+high-resolution image generation. One point in this method,
+following RATIO [3], is that it first samples from the OOD
+dataset pood and then uses projected gradient descent (PGD)
+to reach the data distribution pdata, which yields better re-
+sults than initialization from Gaussian pnoise. It indicates
+that the gap reduction from pnoise to pood is beneficial.
+More recently, additional works have provided cor-
+roboration.
+Flux Matching [32] has discussed the non-
+conservative field beyond classic diffusion models. It un-
+locks diverse fields that transport the source distribution to
+the same target distribution, learning the entire field equal to
+the log-probability gradient (a conservative field) in a pro-
+jection sense. Similarly, we have a non-conservative com-
+ponent; however, we decouple the non-conservative and
+conservative fields, and instead of focusing on tasks that
+start from a noisy distribution, we focus on the task with dy-
+namics inside the distribution. Conservative Flow [9] also
+noted that directly initializing from the target distribution
+can yield feasible dynamics. However, it tries to eliminate
+the non-conservative term, which neglects the underlying
+non-equilibrium steady-state dynamics. Similarly, we also
+start from the existing data distribution; in contrast, we take
+the non-conservative term as the primary driving force.
+In summary, probability-gradient-based methods are su-
+perior for transport between distributions, whereas Ness-
+Flow is devoted to the transport within a distribution.
+3. Method
+In this section, we first formalize NessFlow. Then we pro-
+pose NessFlow Matching, aiming to learn continuous Ness-
+Flow dynamics from discrete data trajectories. Finally, we
+provide the practical neural network design.
+3.1. NessFlow Dynamics
+Definition 1 (NessFlow). Let Ωbe a state space. A Ness-
+Flow on Ωis a pair (p, J), where p > 0 is a smooth proba-
+bility density and J is its probability flux field, satisfying
+NessFlow
+Z
+Ω
+p(x) dx = 1,
+∇· J = 0,
+J̸ ≡0.
+(1)
+The density and flux obey the continuity equation:
+∂tp + ∇· J = 0.
+(2)
+Thus pt = p is the stationary distribution, and the nonzero
+stationary flux characterizes the non-equilibrium dynamics.
+Definition 2 (NessFlow Dynamics). A stochastic differen-
+tial equation (SDE) on a smooth manifold M underlies the
+NessFlow Dynamics. Given x ∈M ⊆Rd, the dynamics
+are defined by
+p(x) = 1
+Z exp
+
+−G(x)
+T
+
+, Z =
+Z
+M
+exp(−G(x)
+T
+),
+(3)
+vcon(x) = −∇xG(x),
+(4)
+dxt = [vcon(xt) + vnon(xt)] dt +
+√
+2TdWt,
+(5)
+where the scalar G(x) denote the conservative field energy,
+Z is the normalization constant, Wt is standard Brownian
+motion, T > 0 is the dynamical temperature, vcon is the
+conservative field and vnon is the non-conservative field.
+Notably, the equivalent probability flow ODE is
+dxt = vnon(xt)dt.
+(6)
+Compared with Eq. (5), the PF-ODE format obviously
+provides a different field velocity in a single-sample obser-
+vation. However, what we care about is the statistical be-
+havior. The Eqs. (5) and (6) generate an exactly equivalent
+3
+
+
+current
+frame
+next
+frame
+action
+local
+condition
+initial
+frame
+text
+global
+condition
+Figure 3. Pipeline of NessFlow Matching. ψ performs a one-step
+forward pass to capture the non-conservative component, while
+its residual error (small noise) is the stochastic component. The
+ϕ model, as the conservative component, then removes the small
+noise. The typical value of N is from 1 to 4.
+probability flux J = pvnon. Intuitively, the conservative
+term vcondt and the stochastic term
+√
+2TdWt cancel each
+other out to keep the distribution unchanged, while the non-
+conservative term vnon drives deterministic dynamics.
+In Section A of the supplementary materials, starting
+from Hodge decomposition [4] to probability flux, we for-
+malize the foundation of NessFlow in detail.
+3.2. NessFlow Matching
+Modern machine learning is predominantly data-driven.
+NessFlow models all points along each trajectory within
+the same stationary distribution; as trajectories connect data
+points and provide directionality, inherent data transport in-
+duces the non-conservative field for model learning.
+3.2.1. Asymptotic Matching Criterion
+We fit a vector field fθ : RD →RD to the target transport
+dx (∆x as ∆t →0, provided by a higher frame rate video).
+We seek to satisfy the asymptotic matching criterion:
+NessFlow Matching
+lim
+∆t→0
+fθ −(vnon + vcon)∆t −
+√
+2T∆tϵ
+∆t
+= 0,
+(7)
+where vnon and vcon are components in Eq. (5), T is the
+dynamical temperature and ϵ ∼N(0, I). To satisfy this
+criterion, we train the non-conservative and conservative
+branches sequentially in what follows.
+3.2.2. Training Pipeline
+As shown in Figure 3, we decompose the vector field fθ:
+fθ = ψθ1 + ϕθ2,
+(8)
+where ψθ1 is the stochastic non-conservative transport and
+ϕθ2 is the conservative transport. There exist two types of
+conditions: (1) Global Condition cI conditions the steady
+state. (2) Local Condition cII represents the instantaneous
+stimuli from the environment. It is not compulsory for a
+specific condition to be cI or cII. In practice, if we view the
+different frames in one interactive scene as a distribution in
+steady state, then cI needs to be same between frames. In
+the supplementary materials, we demonstrate that the data
+distribution could be stationary while cII varies.
+Intuitively, receiving global and local conditions, the ψ
+model is first trained to transport between two continuous
+frames, and then the error introduced by ψ is utilized as the
+stochastic term needed by NessFlow dynamics. Finally, the
+ϕ model learns to denoise the small noise term, drawing the
+generated frame back to the global distribution.
+3.2.3. Non-conservative Branch Training
+Since the video data (e.g., two continuous frames) gives the
+∆xnon which is only driven by vnon, we set
+ψθ1 = ∆xnon +
+√
+2T∆tϵ,
+(9)
+ψθ1 ∼N(∆xnon, 2T∆tI).
+(10)
+Then the log-likelihood gradient with respect to θ is:
+∇θ1 ln p(ψθ1 | ∆xnon, T∆t) = −∇θ1
+1
+4T∆t∥ψθ1−∆xnon∥2.
+(11)
+Maximum likelihood estimation (MLE) thus minimizes:
+Jnon(θ1) = Ex∼pdata
+
+∥ψθ1(x, cI, cII) −∆xnon∥2
+.
+(12)
+After converging to ψˆθ1 , it is worth noting that ˆθ1 is the
+optimal parameter θ∗
+1 of ψ in an unknown temperature T.
+3.2.4. Conservative Branch Training
+Since ∆xnon = vnon∆t + o(∆t), with frozen ˆθ1, we have:
+lim
+∆t→0
+fθ −∆x
+∆t
+= lim
+∆t→0
+ϕθ2 −vcon∆t
+∆t
+.
+(13)
+For asymptotic matching in Eq. (7), we demonstrate ϕθ2 −
+vcon∆t is o(∆t) after optimal training:
+Jcon(θ2) = Ex,ζ,τ
+h
+∥uθ2(x + (1 −τ)ζ, τ, cI) + ζ∥2],
+(14)
+where the linear interpolation xτ = x + (1 −τ)ζ, τ ∼
+U[0, 1], and ζ ∼N(0, 2T∆tI). Then ϕθ2 is defined as
+ϕθ2(x, cI) :=
+Z 1
+0
+uθ2(xτ, τ, cI)dτ.
+(15)
+Although the real temperature T is unknown, ψˆθ1 is an ideal
+noise generator (we observe that the central 95% residuals
+have relatively strong normality, as shown in Figure 6(a)):
+ψˆθ1 −∆xnon ∼N(0, 2T∆tI).
+(16)
+4
+
+
+Self-Attn
+Cross-Attn
+Gated FFN
+FFN
+current state
+initial frame
+action
+next state
+text
+Figure 4. Architecture of ψ and ϕ networks. A standard Gated
+FFN is included as a general-purpose module to increase param-
+eter capacity, while the remaining components are inherited from
+Wan2.1-T2V-1.3B [41]. We only inject actions into the ψ model;
+meanwhile, we only inject the time condition τ into the ϕ model.
+Additionally, one-step midpoint integration satisfies the
+asymptotic matching target:
+ϕmid
+θ∗
+2 (x, cI) = uθ∗
+2(ex0.5, 0.5, cI) = −∇xG(x, cI)∆t+o(∆t).
+(17)
+In practice, the classifier-free guidance (CFG) [18], scal-
+ing integration steps, and advanced solvers like UniPC [57]
+might all be beneficial. We provide more details in Sec-
+tion B of the supplementary material.
+3.3. Network Architecture
+As shown in Figure 4, we use Wan2.1-T2V-1.3B [41] as the
+base model and inherit the DiT layer structure from it. To
+increase model capacity, we add a standard Gated FFN:
+GatedFFN(x) = x + gffn ⊙SwiGLU (RMSNorm(x)) .
+(18)
+We align signals across modalities into tokens with the same
+model dimension of 1536D. For text tokens describing the
+scene, we use umt-XXL [7] and truncate each sentence to a
+maximum of 512 tokens with 4096D, then project them to
+1536D via the MLP frozen from the base model:
+tokentext = Linear(GELU(Linear(·))).
+(19)
+For action tokens guiding camera poses, unlike some other
+baselines (Table 5) that rely on rich signals, we only use
+camera extrinsics. First, we convert camera extrinsics from
+various formats into equivalent 12D vectors in the OpenCV
+camera-to-world (c2w) convention, where R and p denote
+the rotation matrix and position, respectively.
+Then, we
+utilize the 4× temporal compression in Wan2.1-T2V-1.3B,
+where every 4-pixel frame corresponds to 1 latent frame. Fi-
+nally, we compute the difference between camera extrinsics
+for every 4-pixel frame i to obtain the 12D action:
+ai =
+
+RiR⊤
+i−1 | pi −pi−1
+
+,
+(20)
+A shared trainable linear layer first lifts it to 32D, and a
+layer-specific trainable linear layer then projects it to 1536D
+to obtain the action token for each transformer layer:
+tokenaction,layer = Linearlayer(Linear(·)).
+(21)
+As shown in Figures 3 and 4, we tokenize the current frame
+as the current state for ψ, then use one-step feed-forward of
+ψ to produce the current state required by ϕ. After aligning
+all modalities to 1536D tokens, we apply 3D RoPE to the
+initial frame (time index 0) and current state (time index 1)
+tokens, and directly add the action to the current state in ψ.
+Details on the trainable parameters are provided in Table 7.
+4. Experiments
+4.1. Datasets
+We resize and center-crop videos to 480 × 832. To match
+VAE’s 4× temporal compression, for Sekai [24], we com-
+pute actions from camera poses four frames apart. For Spa-
+tialVID [48], we discard frames after the last frame with
+a pose annotation, retaining the annotated endpoint. We
+then uniformly resample the retained sequence and com-
+pute actions from contiguous poses.
+Finally, we obtain
+402,413 videos from Sekai and SpatialVID. After reserv-
+ing 100 videos for evaluation, 402,313 videos remain for
+training: 42,069 from Sekai and 360,244 from SpatialVID.
+Retaining up to 32 latent frames per video yields approxi-
+mately 11.56M camera-conditioned latent transitions.
+4.2. Configurations
+Training takes ∼4 days on 8 × 80 GB H100 GPUs. The
+stage-1 ψ and stage-2 ϕ models are sequentially trained for
+1 epoch (360K steps each) on the full dataset using AdamW
+Optimizer [21, 29] (lr = 10−4, β = (0.9, 0.95), weight
+decay 0.01). Cosine annealing is applied for the last 25K
+steps, where EMA (decay 0.9995) is also enabled for ψ.
+Inference and evaluation are conducted on 8 × 32 GB 5090
+GPUs, adapting all methods to FlashAttention-4 [55].
+4.3. Metrics
+To fairly and robustly evaluate generative world models, we
+propose the Ness-Bench evaluation protocol. We evaluate
+efficiency from both theoretical and experimental perspec-
+tives. Trillion Floating-Point Operations (TFLOPs) mea-
+sure the theoretical computational cost of generating a pixel
+frame. Generated Frames per Second (GenFPS) measures
+5
+
+
+GT
+PPMem
+Ours
+GT
+Infinite-World
+Ours
+GT
+Astra
+Ours
+GT
+VerseCrafter
+Ours
+GT
+WorldCompass
+Ours
+GT
+Yume1.5
+Ours
+Indoor Scene
+Outdoor Scene
+Figure 5. Qualitative comparison across indoor and outdoor scenes on Sekai and SpatialVID. Compared with multiple state-of-the-art
+baselines in diverse scenes, our NessFlow achieves competitive trajectory fidelity, which is mainly reflected in two aspects: (1) Our method
+does not exhibit sudden visual hallucinations, which are hard to avoid in diffusion-based method. (2) Our method follows camera control
+more faithfully, whether keeping the frame stationary or performing fine-grained camera control.
+how many pixel frames could be generated per second
+on consumer-grade GPUs. To comprehensively and rigor-
+ously assess trajectory fidelity, evaluating the capability
+to generate videos with accurate camera poses, we tailor
+a set of well-defined metrics. Firstly, we use RAFT [42],
+VGGT [47], and MegaSaM [25] with UniDepth [34, 35] to
+label generated videos. Then apply four metrics: Flow Di-
+rection Alignment (FDA), Absolute Trajectory Error (ATE),
+Rotation Error (RotErr), and Translation Error (TransErr).
+Since generative world modeling is inherently distributional
+rather than a one-to-one reconstruction task, we measure vi-
+sual and perceptual quality at three levels: (1) For pixel-
+level metrics, we use Peak Signal-to-Noise Ratio (PSNR)
+and Structural Similarity Index Measure (SSIM) [49] to
+assess video fidelity.
+(2) For representation-level met-
+rics, we use Learned Perceptual Image Patch Similarity
+(LPIPS) [56] and Clean Fr´echet Inception Distance (Clean-
+FID) [17, 33] to assess perceptual and distributional sim-
+ilarity. (3) For model-level metrics, we use VBench [20]
+to assess the Subject Consistency (SC), Background Con-
+sistency (BC), Motion Smoothness (MS), Aesthetic Quality
+(AQ), and Imaging Quality (IQ). We illustrate the defini-
+tions in detail in Section C of the supplementary materials.
+4.4. Real-world Interactive Scene
+We conduct experimental evaluations in challenging real-
+world interactive scenes, where the model takes an initial
+frame and a scene description text, receiving varying actions
+to generate camera-controlled videos. All methods generate
+videos at a resolution of 480×832 at 20 FPS, with a maxi-
+mum of 96 frames per video. For a comprehensive and fair
+comparison, we first compare our method with seven state-
+of-the-art methods [16, 31, 39, 50, 51, 58, 59]. Additionally,
+for WorldPlay [39], we compare all of its open-source vari-
+ants, including the distilled version. While other methods
+natively support 480×832 resolution, for PPMem [16], we
+generate videos at both the adapted 480×832 resolution and
+its native resolution (denoted as PPMem*).
+6
+
+
+Table 1. Quantitative comparison of efficiency and trajectory fidelity across different methods on Sekai and SpatialVID. All methods
+generate videos at a resolution of 480×832. GenFPS measures the experimentally generated frames per second on a single RTX 5090 with
+FlashAttention-4 [55]. TFLOPS measures the theoretical computational cost to generate a frame. GT Recon represents the ground-truth
+reconstruction with 4× temporal compression factor using VAE from Wan2.1-T2V-1.3B [41]. As videos get longer, our FLOPs advantage
+grows. Best results are shown in bold, and second-best results are underlined.
+Method
+TFLOPs ↓
+GenFPS ↑
+FDA ↑
+ATE ↓
+RotErr ↓
+TransErr ↓
+GT Recon
+5.5
+9.034
+0.893
+0.009
+0.264
+0.142
+Astra [59]
+292.3
+0.438
+0.394
+0.036
+2.478
+1.505
+Yume1.5 [31]
+18.7
+3.440
+0.546
+0.039
+4.272
+0.530
+VerseCrafter [58]
+2746.9
+0.063
+0.704
+0.039
+0.853
+0.440
+Infinite-World [51]
+453.8
+0.335
+0.500
+0.042
+2.438
+1.959
+WorldPlay-5B-D [39]
+18.6
+5.316
+0.512
+0.045
+2.048
+0.582
+WorldPlay-8B-D [39]
+106.1
+1.283
+0.353
+0.044
+2.072
+0.780
+WorldPlay-8B [39]
+1463.7
+0.106
+0.372
+0.054
+2.486
+2.071
+WorldCompass [50]
+1189.1
+0.130
+0.328
+0.051
+1.811
+0.970
+PPMem [16]
+777.4
+0.196
+0.705
+0.048
+0.372
+0.425
+PPMem * [16]
+1330.6
+0.124
+0.745
+0.044
+0.334
+0.467
+NessFlow (Ours)
+11.9
+7.097
+0.853
+0.020
+0.484
+0.090
+Table 2. Quantitative comparison of visual and perceptual quality across different methods on Sekai and SpatialVID. The pixel-
+level metrics PSNR and SSIM, as well as the representation-level metrics LPIPS and Clean-FID (C-FID), require ground-truth videos. In
+contrast, the model-level metrics Subject Consistency (SC), Background Consistency (BC), Motion Smoothness (MS), Aesthetic Quality
+(AQ), and Imaging Quality (IQ), computed using VBench [20], do not require ground-truth videos. All methods generate videos at
+a resolution of 480×832. Best results are shown in bold, and second-best results are underlined. GT Recon represents the ground-truth
+reconstruction with 4× temporal compression factor using VAE from Wan2.1-T2V-1.3B [41]. Constrained by the latent-space compression
+base model, even the metrics directly from ground-truth reconstruction fail to achieve the highest score on any VBench metric; therefore,
+not achieving the highest scores on VBench metrics should not be regarded as a limitation.
+Method
+PSNR↑
+SSIM↑
+LPIPS↓
+C-FID↓
+SC↑
+BC↑
+MS↑
+AQ↑
+IQ↑
+GT Recon
+30.978
+0.916
+0.034
+1.111
+0.947
+0.928
+0.988
+0.554
+0.705
+Astra [59]
+13.930
+0.413
+0.488
+36.411
+0.940
+0.911
+0.986
+0.535
+0.677
+Yume1.5 [31]
+13.713
+0.415
+0.502
+41.518
+0.909
+0.904
+0.983
+0.521
+0.686
+VerseCrafter [58]
+15.026
+0.448
+0.385
+33.845
+0.953
+0.928
+0.990
+0.554
+0.716
+Infinite-World [51]
+14.442
+0.419
+0.434
+34.639
+0.955
+0.923
+0.990
+0.549
+0.717
+WorldPlay-5B-D [39]
+13.989
+0.398
+0.465
+37.989
+0.941
+0.913
+0.976
+0.541
+0.721
+WorldPlay-8B-D [39]
+15.082
+0.450
+0.412
+37.486
+0.977
+0.953
+0.994
+0.571
+0.704
+WorldPlay-8B [39]
+14.756
+0.445
+0.446
+34.531
+0.950
+0.932
+0.991
+0.560
+0.687
+WorldCompass [50]
+14.380
+0.418
+0.440
+33.045
+0.960
+0.931
+0.989
+0.567
+0.720
+PPMem [16]
+15.235
+0.460
+0.413
+36.954
+0.938
+0.917
+0.985
+0.518
+0.650
+PPMem * [16]
+15.559
+0.469
+0.396
+35.934
+0.951
+0.921
+0.988
+0.527
+0.670
+NessFlow (Ours)
+17.557
+0.527
+0.319
+31.174
+0.935
+0.921
+0.987
+0.541
+0.697
+Quantitatively, as shown in Table 1, our method shows a
+significant advantage in efficiency. Even for methods with
+post-training distillation (e.g., WorldPlay-5B-D), their the-
+oretical computational cost is 56% higher than ours, and in
+terms of empirical generation speed, our method achieves
+a 15–70 × speedup over most methods. In terms of trajec-
+tory fidelity, our method achieves first place on all metrics
+except RotErr. As shown in Table 2, we achieve first place
+on all metrics requiring ground truth, which again confirms
+that our method more faithfully follows the real world.
+7
+
+
+Table 3. Ablation study. All variants generate videos at a resolution of 480×832. All variants are trained for 360K optimization steps. 1st
+Frame denotes initial frame conditioning in the ϕ model. Int Mode denotes the different integration method used by the ϕ model. Clean-FID
+(C-FID) evaluates the distribution gap between generated frames and ground truth frames. Best results are shown in bold, and second-best
+results are underlined. We observe: (1) ψ alone achieves good trajectory fidelity, confirming that the non-conservative term provides the
+main direction in NessFlow. (2) The one-step midpoint integration outperforms the corresponding two-step Euler integration. (3) The
+significant drop in C-FID shows that the ϕ model and the one-step midpoint integration effectively maintain the stationary distribution.
+ϕ model
+1st Frame
+Int Mode
+RotErr ↓
+TransErr ↓
+LPIPS↓
+C-FID↓
+SC↑
+BC↑
+MS↑
+AQ↑
+IQ↑
+✗
+-
+-
+0.444
+0.180
+0.369
+63.356
+0.909
+0.903
+0.989
+0.510
+0.586
+✓
+✗
+euler×2
+0.439
+0.173
+0.328
+41.266
+0.928
+0.915
+0.988
+0.528
+0.651
+✓
+✗
+mid×1
+0.468
+0.327
+0.309
+32.270
+0.937
+0.923
+0.988
+0.539
+0.686
+✓
+✓
+euler×2
+0.525
+0.225
+0.327
+35.287
+0.933
+0.918
+0.987
+0.537
+0.682
+✓
+✓
+mid×1
+0.484
+0.090
+0.319
+31.174
+0.935
+0.921
+0.987
+0.541
+0.697
+−3
+0
+3
+Gaussian quantile
+−2
+0
+2
+Residual quantile
+(a)
+Sekai
+SpatialVID
+Gaussian
+4
+6
+8
+12
+16
+24
+Frame rate (fps)
+0.00
+0.25
+0.50
+0.75
+1.00
+Δt (s)
+(b)
+Residual estimate
+Latent frame
+Figure 6. Gaussian Q–Q plots of residual coordinates and ∆t
+versus fps. (a) Q–Q plots of the central 95% ψ residual coordi-
+nates, showing relatively strong normality. (b) Estimated ∆t us-
+ing global MLE T. The dashed curve shows the physical interval;
+shading denotes the 95% confidence interval. The aligned trend
+echoes the philosophy: data scaling for asymptotic matching.
+Qualitatively, as shown in Figure 5, we present groups
+containing indoor and outdoor scenes. Our method achieves
+competitive visual quality, especially in co-visible regions.
+We summarize as follows: (1) Our method does not exhibit
+sudden visual hallucination. It is observed that previous
+SOTA methods exhibit sudden hallucination in some sam-
+ples, such as switching to another scene, which is difficult
+to avoid completely. (2) Our method follows camera con-
+trol more faithfully, whether keeping the frame stationary or
+performing fine-grained camera control. In non-co-visible
+regions, our method currently has limitations. Further dis-
+cussion is in Section D of the supplementary materials.
+Additionally, as shown in Figure 1, across 11K distinct
+videos, we reveal a general pattern: the closer the current
+frame is to the next frame, the higher the distributional sim-
+ilarity of the model’s generations. The results show that our
+model trained with NessFlow Matching achieves superior
+generated distributional similarity. Moreover, the distance
+between frames can be further reduced through data scaling,
+demonstrating in Figure 6(b) that we first evaluate a global
+T and then estimate the ∆t in our dynamics. More details
+are provided in Section E of the supplementary materials.
+4.5. Ablation Study
+In Section 3, we explain that the data trajectories induce
+the non-conservative field, learned by the ψ model. Mean-
+while, the conservative field serves to maintain the station-
+ary distribution, where one-step midpoint integration satis-
+fies our asymptotic matching criterion in Eq. (7), learned by
+the ϕ model. For a more robust ablation study, we trained
+the ϕ model on the full dataset both with and without ini-
+tial frame conditioning. As shown in Table 3, RotErr and
+TransErr show that the non-conservative branch ψ alone
+already achieves good trajectory fidelity, while adding the
+ϕ model and changing the integration method maintain
+strong results and show no significant correlation with tra-
+jectory fidelity. This confirms that the ψ model provides
+the main direction for generated data.
+Notably, includ-
+ing the ϕ model, with or without the initial frame, signifi-
+cantly lowers C-FID and optimizes VBench-related metrics,
+with one-step midpoint integration consistently outperform-
+ing the corresponding two-step standard Euler integration
+on both, demonstrating their effectiveness in preserving the
+stationary distribution and improving visual quality.
+5. Conclusion
+In this paper, we propose and formalize a novel generative
+paradigm: Non-Equilibrium Steady State Flow Model
+(NessFlow). It reveals a long-overlooked dynamic that pre-
+serves the stationary distribution while sustaining a nonzero
+probability flow. Tailored for data-driven machine learn-
+ing, we introduce an asymptotic matching criterion: Ness-
+Flow Matching. It enables the model to learn continuous
+dynamics from discrete real-world trajectory data, laying a
+solid foundation for scaling. Extensive experiments demon-
+strate that our method achieves SOTA efficiency with com-
+petitive trajectory fidelity and visual quality. Beyond this,
+since the essence of many modern tasks, such as Chain-of-
+Thought reasoning, lies in traversing data trajectories, we
+believe NessFlow holds great promise for future work.
+8
+
+
+6. LLM Usage Statement
+ChatGPT (OpenAI) and Gemini (Google) were used
+as assistive tools for manuscript polishing, code imple-
+mentation,
+figure plotting,
+and mathematical formula
+checking, with all generated outputs verified by the authors.
+References
+[1] David H Ackley, Geoffrey E Hinton, and Terrence J Se-
+jnowski. A learning algorithm for boltzmann machines. Cog-
+nitive science, 9(1):147–169, 1985. 1
+[2] Guillaume Alain and Yoshua Bengio. What regularized auto-
+encoders learn from the data-generating distribution.
+The
+Journal of Machine Learning Research, 15(110):3743–3773,
+2014. 5
+[3] Maximilian Augustin, Alexander Meinke, and Matthias
+Hein. Adversarial robustness on in-and out-distribution im-
+proves explainability. In European Conference on Computer
+Vision, 2020. 3
+[4] Harsh Bhatia, Gregory Norgard, Valerio Pascucci, and Peer-
+Timo Bremer. The helmholtz-hodge decomposition—a sur-
+vey.
+IEEE Transactions on Visualization and Computer
+Graphics, 19:1386–1404, 2013. 2, 4
+[5] Tom Brown, Benjamin Mann, Nick Ryder, Melanie Sub-
+biah, Jared D Kaplan, Prafulla Dhariwal, Arvind Neelakan-
+tan, Pranav Shyam, Girish Sastry, Amanda Askell, et al. Lan-
+guage models are few-shot learners. In Advances in Neural
+Information Processing Systems, 2020. 1
+[6] Chaofeng Chen and Jiadi Mo.
+IQA-PyTorch:
+Pytorch
+toolbox for image quality assessment.
+[Online]. Avail-
+able:
+https://github.com/chaofengc/IQA-
+PyTorch, 2022. 7
+[7] Hyung Won Chung, Noah Constant, Xavier Garcia, Adam
+Roberts, Yi Tay, Sharan Narang, and Orhan Firat.
+Uni-
+max: Fairer and more effective language sampling for large-
+scale multilingual pretraining. In International Conference
+on Learning Representations, 2023. 5
+[8] Bradley Efron. Tweedie’s formula and selection bias. Jour-
+nal of the American Statistical Association, 106(496):1602–
+1614, 2011. 5
+[9] Eshed Gal, Md Shahriar Rahim Siddiqui, Moshe Eliasof, and
+Eldad Haber. Conservative flows: A new paradigm of gener-
+ative models. arXiv preprint arXiv:2605.06905, 2026. 3
+[10] Zhengyang Geng, Mingyang Deng, Xingjian Bai, Zico
+Kolter, and Kaiming He. Mean flows for one-step generative
+modeling. In Advances in Neural Information Processing
+Systems, 2026. 3
+[11] Zhengyang Geng, Yiyang Lu, Zongze Wu, Eli Shechtman,
+J Zico Kolter, and Kaiming He.
+Improved mean flows:
+On the challenges of fastforward generative models.
+In
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2026. 3
+[12] Nicola Gigli.
+Second Order Analysis on (P2(M), W2).
+American Mathematical Soc., 2012. 3
+[13] Michael Grupp.
+evo:
+Python package for the evalua-
+tion of odometry and slam.
+https://github.com/
+MichaelGrupp/evo, 2017. 6
+[14] Richard Hartley, Jochen Trumpf, Yuchao Dai, and Hongdong
+Li. Rotation averaging. International journal of computer
+vision, 103(3):267–305, 2013. 6
+[15] Hao He, Yinghao Xu, Yuwei Guo, Gordon Wetzstein, Bo
+Dai, Hongsheng Li, and Ceyuan Yang. Cameractrl: Enabling
+camera control for video diffusion models. In International
+Conference on Learning Representations, 2025. 7
+[16] Yuze He, Bin Tan, Zelin Gao, Yujun Shen, Yong-Jin Liu,
+Nan Xue, and Yinghao Xu. Persistent planar memory for
+video world models. In Advances in Neural Information Pro-
+cessing Systems, 2026. 1, 3, 6, 7, 10, 11
+[17] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner,
+Bernhard Nessler, and Sepp Hochreiter. Gans trained by a
+two time-scale update rule converge to a local nash equilib-
+rium. In Advances in Neural Information Processing Sys-
+tems, 2017. 6, 7
+[18] Jonathan Ho and Tim Salimans.
+Classifier-free diffusion
+guidance. arXiv preprint arXiv:2207.12598, 2022. 5, 9
+[19] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising dif-
+fusion probabilistic models. In Advances in Neural Informa-
+tion Processing Systems, 2020. 1, 3
+[20] Ziqi Huang, Yinan He, Jiashuo Yu, Fan Zhang, Chenyang Si,
+Yuming Jiang, Yuanhan Zhang, Tianxing Wu, Qingyang Jin,
+Nattapol Chanpaisit, et al. Vbench: Comprehensive bench-
+mark suite for video generative models. In IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, 2024.
+6, 7, 8, 10
+[21] Diederik P Kingma and Jimmy Ba.
+Adam: A method
+for stochastic optimization. In International Conference on
+Learning Representations, 2015. 5
+[22] Alex Krizhevsky, Ilya Sutskever, and Geoffrey E Hinton.
+Imagenet classification with deep convolutional neural net-
+works. In Advances in Neural Information Processing Sys-
+tems, 2012. 7
+[23] Chieh-Hsin Lai, Yang Song, Dongjun Kim, Yuki Mitsufuji,
+and Stefano Ermon.
+The principles of diffusion models.
+arXiv preprint arXiv:2510.21890, 2025. 1
+[24] Zhen Li, Chuanhao Li, Xiaofeng Mao, Shaoheng Lin, Ming
+Li, Shitian Zhao, Zhaopan Xu, Xinyue Li, Yukang Feng,
+Jianwen Sun, et al. Sekai: A video dataset towards world
+exploration. In Advances in Neural Information Processing
+Systems, 2025. 5
+[25] Zhengqi Li, Richard Tucker, Forrester Cole, Qianqian Wang,
+Linyi Jin, Vickie Ye, Angjoo Kanazawa, Aleksander Holyn-
+ski, and Noah Snavely.
+Megasam: Accurate, fast, and
+robust structure and motion from casual dynamic videos.
+In IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2025. 6, 7
+[26] Hansen Jin Lillemark, Alex Rojas, Zachary Novack, Run-
+qian Wang, Yilun Du, Yian Ma, Taylor Berg-Kirkpatrick,
+and Rose Yu. Equilibrium forcing: Adaptive video gener-
+ation without noise conditioning. In Advances in Neural In-
+formation Processing Systems, 2026. 1
+[27] Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximil-
+ian Nickel, and Matt Le. Flow matching for generative mod-
+eling. In International Conference on Learning Representa-
+tions, 2023. 1, 4
+9
+
+
+[28] Xingchao Liu, Chengyue Gong, and Qiang Liu.
+Flow
+straight and fast: Learning to generate and transfer data with
+rectified flow. In International Conference on Learning Rep-
+resentations, 2023. 1, 3
+[29] Ilya Loshchilov and Frank Hutter.
+Decoupled weight de-
+cay regularization. In International Conference on Learning
+Representations, 2019. 5
+[30] Yi-An Ma, Tianqi Chen, and Emily B. Fox.
+A complete
+recipe for stochastic gradient mcmc. In Advances in Neu-
+ral Information Processing Systems, 2015. 3
+[31] Xiaofeng Mao, Zhen Li, Chuanhao Li, Xiaojie Xu, Kaining
+Ying, and Kaipeng Zhang. Yume1. 5: A text-controlled in-
+teractive world generation model. In IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, 2026. 1, 2, 6,
+7, 10, 11
+[32] Peter Pao-Huang, Xiaojie Qiu, and Stefano Ermon. Gen-
+erative modeling with flux matching.
+arXiv preprint
+arXiv:2605.07319, 2026. 3, 4
+[33] Gaurav Parmar, Richard Zhang, and Jun-Yan Zhu.
+On
+aliased resizing and surprising subtleties in gan evaluation.
+In IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2022. 6, 7
+[34] Luigi Piccinelli, Yung-Hsu Yang, Christos Sakaridis, Mattia
+Segu, Si-Yuan Li, Luc Van Gool, and Fisher Yu. Unidepth:
+Universal monocular metric depth estimation. In IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+2024. 6, 7
+[35] Luigi Piccinelli, Christos Sakaridis, Yung-Hsu Yang, Mat-
+tia Segu, Si-Yuan Li, Wim Abbeloos, and Luc Van Gool.
+Unidepthv2: Universal monocular metric depth estimation
+made simpler. IEEE Transactions on Pattern Analysis and
+Machine Intelligence, 48(3):2354–2367, 2025. 6, 7
+[36] Udo Seifert.
+Stochastic thermodynamics, fluctuation the-
+orems and molecular machines.
+Reports on Progress in
+Physics, 75(12):126001, 2012. 2, 3
+[37] Yang Song, Jascha Sohl-Dickstein, Diederik P. Kingma, Ab-
+hishek Kumar, Stefano Ermon, and Ben Poole. Score-based
+generative modeling through stochastic differential equa-
+tions. In International Conference on Learning Represen-
+tations, 2021. 4
+[38] Yang Song, Prafulla Dhariwal, Mark Chen, and Ilya
+Sutskever. Consistency models. In International Conference
+on Learning Representations, 2023. 3
+[39] Wenqiang Sun, Haiyu Zhang, Haoyuan Wang, Junta Wu,
+Zehan Wang, Zhenwei Wang, Yunhong Wang, Jun Zhang,
+Tengfei Wang, and Chunchao Guo.
+Worldplay: Towards
+long-term geometric consistency for real-time interactive
+world modeling. In International Conference on Machine
+Learning, 2026. 1, 2, 3, 6, 7, 10, 11
+[40] Christian Szegedy,
+Vincent Vanhoucke,
+Sergey Ioffe,
+Jonathon Shlens, and Zbigniew Wojna. Rethinking the in-
+ception architecture for computer vision. In IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, 2016.
+7
+[41] Wan Team. Wan: Open and advanced large-scale video gen-
+erative models. 2025. 5, 7, 10, 15
+[42] Zachary Teed and Jia Deng. RAFT: recurrent all-pairs field
+transforms for optical flow.
+In European Conference on
+Computer Vision, 2020. 6
+[43] Shinji Umeyama. Least-squares estimation of transformation
+parameters between two point patterns. IEEE Trans. Pattern
+Anal. Mach. Intell., 13(4):376–380, 1991. 6
+[44] Aaron Van Den Oord, Sander Dieleman, Heiga Zen, Karen
+Simonyan, Oriol Vinyals, Alex Graves, Nal Kalchbren-
+ner, Andrew Senior, Koray Kavukcuoglu, et al. Wavenet:
+A generative model for raw audio.
+arXiv preprint
+arXiv:1609.03499, 12(1), 2016. 1
+[45] A¨aron Van Den Oord,
+Nal Kalchbrenner,
+and Koray
+Kavukcuoglu. Pixel recurrent neural networks. In Interna-
+tional Conference on Machine Learning, 2016. 1
+[46] Pauli Virtanen, Ralf Gommers, Travis E. Oliphant, Matt
+Haberland,
+Tyler
+Reddy,
+David
+Cournapeau,
+Evgeni
+Burovski, Pearu Peterson, Warren Weckesser, Jonathan
+Bright, St´efan J. van der Walt, Matthew Brett, Joshua Wil-
+son, K. Jarrod Millman, Nikolay Mayorov, Andrew R. J.
+Nelson, Eric Jones, Robert Kern, Eric Larson, C J Carey,
+˙Ilhan Polat, Yu Feng, Eric W. Moore, Jake VanderPlas, De-
+nis Laxalde, Josef Perktold, Robert Cimrman, Ian Henrik-
+sen, E. A. Quintero, Charles R. Harris, Anne M. Archibald,
+Antˆonio H. Ribeiro, Fabian Pedregosa, Paul van Mulbregt,
+and SciPy 1.0 Contributors. SciPy 1.0: Fundamental Algo-
+rithms for Scientific Computing in Python. Nature Methods,
+17(3):261–272, 2020. 6
+[47] Jianyuan Wang, Minghao Chen, Nikita Karaev, Andrea
+Vedaldi, Christian Rupprecht, and David Novotny.
+Vggt:
+Visual geometry grounded transformer. In IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, 2025.
+6
+[48] Jiahao Wang, Yufeng Yuan, Rujie Zheng, Youtian Lin, Jian
+Gao, Lin-Zhuo Chen, Yajie Bao, Yi Zhang, Chang Zeng,
+Yanxi Zhou, Xiao-Xiao Long, et al. Spatialvid: A large-scale
+video dataset with spatial annotations. In IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition, 2026. 5
+[49] Zhou Wang, Alan Conrad Bovik, Hamid R. Sheikh, and
+Eero P. Simoncelli. Image quality assessment: from error
+visibility to structural similarity. IEEE Transactions on Im-
+age Processing, 13(4):600–612, 2004. 6, 7
+[50] Zehan Wang, Tengfei Wang, Haiyu Zhang, Xuhui Zuo, Junta
+Wu, Haoyuan Wang, Wenqiang Sun, Zhenwei Wang, Chen-
+jie Cao, Hengshuang Zhao, et al. Worldcompass: Reinforce-
+ment learning for long-horizon world models. In Interna-
+tional Conference on Machine Learning, 2026. 1, 3, 6, 7, 10,
+11
+[51] Ruiqi Wu, Xuanhua He, Meng Cheng, Tianyu Yang, Yong
+Zhang, Zhuoliang Kang, Xunliang Cai, Xiaoming Wei,
+Chunle Guo, Chongyi Li, and Cheng Ming-Ming. Infinite-
+world: Scaling interactive world models to 1000-frame hori-
+zons via pose-free hierarchical memory.
+In International
+Conference on Machine Learning, 2026. 1, 2, 6, 7, 10, 11
+[52] Tianwei Yin, Micha¨el Gharbi, Taesung Park, Richard Zhang,
+Eli Shechtman, Fredo Durand, and William T Freeman. Im-
+proved distribution matching distillation for fast image syn-
+thesis. In Advances in Neural Information Processing Sys-
+tems, 2024. 2
+10
+
+
+[53] Tianwei Yin, Micha¨el Gharbi, Richard Zhang, Eli Shecht-
+man, Fredo Durand, William T Freeman, and Taesung Park.
+One-step diffusion with distribution matching distillation.
+In IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2024. 2
+[54] Xuwang Yin, Claire Zhang, Julie Steele, Nir Shavit, and
+Tony Wang. Scalable energy-based models via adversarial
+training: Unifying discrimination and generation. In Inter-
+national Conference on Learning Representations, 2026. 3
+[55] Ted Zadouri,
+Markus Hoehnerbach,
+Jay Shah,
+Vijay
+Thakkar, and Tri Dao. FlashAttention-4: Algorithm and ker-
+nel pipelining co-design for asymmetric hardware scaling. In
+Proceedings of Machine Learning and Systems, 2026. 5, 7,
+6, 10
+[56] Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shecht-
+man, and Oliver Wang. The unreasonable effectiveness of
+deep features as a perceptual metric. In IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition, 2018. 6,
+7
+[57] Wenliang Zhao, Lujia Bai, Yongming Rao, Jie Zhou, and
+Jiwen Lu. Unipc: A unified predictor-corrector framework
+for fast sampling of diffusion models. In Advances in Neural
+Information Processing Systems, 2023. 5, 9
+[58] Sixiao Zheng, Minghao Yin, Wenbo Hu, Xiaoyu Li, Ying
+Shan, and Yanwei Fu. Versecrafter: Dynamic realistic video
+world model with 4d geometric control. In IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, 2026.
+1, 3, 6, 7, 10, 11
+[59] Yixuan Zhu, Jiaqi Feng, Wenzhao Zheng, Yuan Gao, Xin
+Tao, Pengfei Wan, Jiwen Lu, and Jie Zhou. Astra: General
+interactive world model with autoregressive denoising. In In-
+ternational Conference on Learning Representations, 2026.
+1, 3, 6, 7, 5, 10, 11
+11
+
+
+Non-Equilibrium Steady State Flow Model
+Supplementary Material
+Overview. We further investigate and elaborate on NessFlow. In Section A, we propose NessFlow as a novel generative
+paradigm: (1) the formalization of NessFlow; (2) the development of the NESS Models foundations; (3) the relevant proofs.
+In Section B, we introduce NessFlow Matching as an asymptotic matching criterion: (1) its motivation and differences
+from other training strategies; (2) a detailed formulation of the two-stage sequential training; (3) the relevant proofs.
+In Section C, we propose Ness-Bench as a well-defined evaluation protocol: (1) the mathematical definitions of the met-
+rics; (2) the tools required for metric computation. In Section D, we discuss several remaining details: (1) the richness of
+action control signals that affects trajectory fidelity; (2) the ablation study of matching objectives; (3) the preservation of dis-
+tribution along trajectories; (4) the implementation details; (5) the necessity and effectiveness of the outlier removal demon-
+strated through experiments; (6) the granularity of streaming output that affects efficiency; (7) the limitations and core code.
+In Section E, we conduct an in-depth exploration of our study: (1) the feasibility and effectiveness of the normality applica-
+tion as well as two-stage sequential training demonstrated through experiments; (2) the impact of varying video frame rates
+on NessFlow dynamics demonstrated through experiments; (3) the proposal of stationary trajectory conditions (STC), an
+analysis of data trajectory structure from both theoretical and experimental perspectives, and a discussion of future work.
+Contents
+A Foundations of NESS Models
+2
+A.1
+Intuition Behind NESS . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+2
+A.2
+Formalization of NessFlow . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+2
+A.3
+NessFlow Dynamics . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+2
+B
+NessFlow Matching
+4
+B.1
+Asymptotic Matching Criterion . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+4
+B.2
+Non-conservative Branch Training . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5
+B.3
+Conservative Branch Training . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5
+B.4
+One-step Integration . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5
+C Ness-Bench
+6
+C.1
+Efficiency . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+6
+C.2
+Trajectory Fidelity . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+6
+C.3
+Visual and Perceptual Quality . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+7
+D Further Discussion
+7
+D.1
+Action Control Signals . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+7
+D.2
+Matching Objective Ablation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+8
+D.3
+Distribution Preservation along Trajectories . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+9
+D.4
+Implementation Details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+9
+D.5
+Outlier Removal . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+11
+D.6
+Fine-grained Streaming Output . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+11
+D.7
+Limitation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12
+D.8
+Core Code . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12
+E
+Further Exploration
+13
+E.1
+Normality of Residuals . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13
+E.2
+∆t and Physical Frame Rate . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14
+E.3
+Effective Energy . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14
+E.4
+Stationary Trajectory Conditions . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14
+1
+
+
+A. Foundations of NESS Models
+A.1. Intuition Behind NESS
+Consider a river flowing steadily, observed from a fixed
+point on the riverbank.
+• The mean water depth is 2 m and the mean downstream
+velocity is 5 m/s, with both remaining constant over time.
+• Water molecules continuously move downstream through
+this statistically unchanged state.
+Local fluctuations, including turbulence, can persist while
+the statistics remain constant.
+This illustrates a non-
+equilibrium steady state (NESS): time-independent statis-
+tics together with a persistent probability flow [36].
+A.2. Formalization of NessFlow
+A NESS Model describes dynamics whose probability
+measure remains invariant while probability mass moves
+through a nonzero flux. We study one realization of this
+viewpoint, called NessFlow.
+Definition 1 (NessFlow). Let Ωbe a state space. A Ness-
+Flow on Ωis a pair (p, J), where p > 0 is a smooth proba-
+bility density and J is its probability flux field, satisfying
+NessFlow
+Z
+Ω
+p(x) dx = 1,
+∇· J = 0,
+J̸ ≡0.
+(1)
+The density and flux obey the continuity equation:
+∂tp + ∇· J = 0.
+(2)
+Thus pt = p is the stationary distribution, and the nonzero
+stationary flux characterizes the non-equilibrium dynamics.
+Diffusion models typically learn to reverse a time-
+dependent corruption process. NessFlow models probabil-
+ity transport within an invariant measure.
+A.3. NessFlow Dynamics
+In a Euclidean state space, vector fields are identified with
+differential one-forms using the Euclidean metric. Under
+regularity and decay conditions, the Hodge decomposition
+of a probability flux J takes the form [4]:
+J = Je + Jc + Jh,
+Je = dχ = ∇χ,
+Jc = δω.
+(22)
+where χ is a scalar potential, ω is a two-form, d is the exte-
+rior derivative, and δ is the Euclidean codifferential. The
+components Je, Jc and Jh are respectively exact, coex-
+act, and harmonic probability fluxes. Jh is harmonic means
+dJh = 0 and δJh = 0.
+Assumption 1 (Ambient state space and decay). Let Ω=
+RD, with smooth, square-integrable fluxes and Hodge com-
+ponents. In this class, the space of harmonic one-forms sat-
+isfies
+H1(Ω) = {0}
+(23)
+Consequently,
+Jh = 0,
+J = Je + Jc.
+(24)
+The coexact flux Jc decays sufficiently rapidly:
+Z
+Ω
+∥Jc∥2
+p
+dx < ∞.
+(25)
+Definition 3 (Underlying stochastic dynamics). Let xt be
+the particle state, Wt a standard Brownian motion in RD,
+and T > 0 a constant noise intensity. Consider the Itˆo SDE:
+dxt = b(xt) dt +
+√
+2T dWt,
+(26)
+where b is a smooth drift field.
+Definition 1 already specifies the condition imposed on the
+dynamical system: a NessFlow (p, J) is a normalized sta-
+tionary density p together with a nonzero flux J satisfying
+∇· J = 0,
+∂tp + ∇· J = 0.
+(27)
+The SDE in Definition 3 is required to realize (p, J).
+Lemma 1 (Coexact fluxes are divergence-free). Let ω be
+a smooth two-form, represented by the skew-symmetric ma-
+trix ωij = −ωji. With the convention
+(δω)i =
+X
+j
+∂jωij,
+(28)
+every coexact flux Jc = δω satisfies
+∇· Jc = 0.
+(29)
+Proof. Applying the codifferential to Jc = δω gives
+δJc = δ(δω) = δ2ω = 0.
+(30)
+For a Euclidean one-form J, the codifferential is the nega-
+tive divergence:
+δJc = −
+X
+i
+∂i(Jc)i = −∇· Jc.
+(31)
+Hence ∇· Jc = 0. Equivalently, the same conclusion fol-
+lows directly in coordinates:
+∇· Jc =
+X
+i,j
+∂i∂jωij
+= 1
+2
+X
+i,j
+∂i∂j(ωij + ωji)
+= 0.
+(32)
+2
+
+
+Proposition 1 (Vanishing exact probability flux). Under
+Assumption 1, a NessFlow flux satisfies
+Je = 0,
+J = Jc.
+(33)
+Proof. By the linearity of the divergence,
+∇· J = ∇· (Je + Jc) = ∇· Je + ∇· Jc,
+(34)
+Together with ∇· J = 0 and ∇· Jc = 0 given by Eqs. (1)
+and (29), this yields ∇· Je = 0, or equivalently, δJe = 0.
+Since Je = dχ is a one-form, dJe = d2χ = 0. Conse-
+quently,
+dJe = 0,
+δJe = 0 =⇒Je ∈H1(Ω).
+(35)
+By Eqs. (23) and (24), Je = 0 and J = Jc.
+Lemma 2 (Fokker–Planck equation). Consider the Itˆo SDE
+dxt = b(xt) dt + σ dWt,
+(36)
+where σ is a constant diffusion matrix. Its smooth density
+pt satisfies [30]
+∂tpt = −∇· (bpt) + 1
+2∇· (σσT ∇pt).
+(37)
+Proposition 2 (Probability flux of the SDE). At density p,
+the standard probability flux of Eq. (26) is [36]
+J = bp −T∇p.
+(38)
+Proof. Substituting σ =
+√
+2T I, with I the identity matrix,
+into Eq. (37) gives
+∂tpt = −∇· (bpt −T∇pt).
+(39)
+Comparing Eq. (39) with Eq. (27) identifies the flux as
+J = bpt −T∇pt.
+(40)
+At stationarity, pt = p, yielding Eq. (38).
+Lemma 3 (Boltzmann parameterization of a positive den-
+sity). Let p be a smooth, strictly positive, normalized den-
+sity. For constants T > 0 and Z > 0, define
+C = −T log Z,
+G(x) = −T log p(x) + C.
+(41)
+Then every density p admits this parameterization:
+p(x) = 1
+Z exp
+
+−G(x)
+T
+
+,
+(42)
+where Z is the normalization constant.
+Proof. Eq. (41) gives
+e−G(x)/T = elog p(x)−C/T = Zp(x).
+(43)
+Dividing by Z gives Eq. (42). Moreover, integration yields
+Z
+Ω
+e−G(x)/T dx = Z
+Z
+Ω
+p(x) dx = Z.
+(44)
+So Z is the corresponding normalization constant.
+Definition 4 (Conservative field). The potential G defines
+the conservative field
+vcon(x) = −∇G(x).
+(45)
+Differentiating Eq. (42) gives
+∇p = −p
+T ∇G,
+T∇p = pvcon.
+(46)
+The conservative drift can remain nonzero even when Je =
+0: its advective flux is exactly canceled by diffusion,
+pvcon −T∇p = 0.
+(47)
+Lemma 4 (Flux–velocity correspondence). Let pt > 0, and
+let Jt be a prescribed probability flux. Defining
+vt = Jt
+pt
+.
+(48)
+Under this correspondence, the flux-form and velocity-form
+continuity equations are equivalent:
+∂tpt + ∇· Jt = 0 ⇐⇒∂tpt + ∇· (ptvt) = 0.
+(49)
+Proof. Multiply Eq. (48) by pt and substitute Jt = ptvt
+into the continuity equation.
+Definition 5 (Non-conservative field). Applying Eq. (48)
+to the parameterized coexact flux defines the correspond-
+ing velocity field. This velocity field is necessarily a non-
+conservative field [12]:
+vnon = Jc
+p .
+(50)
+Proposition 3 (Conservative–non-conservative drift de-
+composition). The drift realizing (p, J) decomposes as [30]
+b = vcon + vnon.
+(51)
+Consequently,
+dxt = [vcon(xt) + vnon(xt)] dt +
+√
+2T dWt.
+(52)
+3
+
+
+Proof. Eqs. (33) and (38) give
+Jc = bp −T∇p.
+(53)
+By Eq. (46),
+Jc = bp −pvcon.
+(54)
+Since Eq. (50) gives Jc = pvnon, it follows that
+pvnon = bp −pvcon.
+(55)
+Division by p gives Eq. (51), and Eq. (26) gives Eq. (52).
+Proposition 4 (Equivalent ODE). With the same initial den-
+sity p0, the deterministic dynamics equivalent to Eq. (52) is
+dxt = vnon(xt)dt.
+(56)
+Here, equivalence refers to both dynamics having the same
+probability flux J and preserving the stationary pt = p0.
+Proof. The flux generated by Eq. (56) at density p is
+Jode = pvnon = Jc = J,
+(57)
+which is the same as the SDE flux. By Eq. (29),
+∇· Jode = ∇· Jc = 0.
+(58)
+By the continuity equation,
+∂tp = −∇· Jode = 0.
+(59)
+Hence, with the initial density p0 = p, pt = p0.
+This agrees with the probability-flow ODE in [37].
+Proposition 5 (Invariance under varying cII). Fix cI and
+initialize dynamics with p0
+= p = p(x | cI).
+For
+a prescribed varying cII, let the conditional velocity
+vnon(x, cI, cII(t)). Then varying cII can change the flow
+while preserving the distribution specified by cI:
+pt(x) = p0(x) = p(x | cI).
+(60)
+Proof. By Eqs. (22), (33) and (50), the flux at density p is
+J = Jc = pvnon(x, cI, cII) = δω,
+(61)
+where ω = ω(x, cI, cII(t)). Since δ acts only on x,
+∂tp = −∇x · J = −∇x · δω = 0.
+(62)
+Hence, with p0 = p,
+pt(x) = p0(x) = p(x | cI).
+(63)
+Table 4.
+Comparison across different generative training
+dynamics.
+Fcon and Fnon indicate the conservative and non-
+conservative field components.
+p0 = pt indicates generation
+within a stationary distribution. Jnon indicates direct supervision
+of non-conservative dynamics from temporal increments.
+Method
+Fcon
+Fnon
+p0 = pt
+Jnon
+Flow Matching [27]
+✓
+✗
+✗
+✗
+Flux Matching [32]
+✓
+✓
+✗
+✗
+NessFlow Matching
+✓
+✓
+✓
+✓
+B. NessFlow Matching
+Modern machine learning is predominantly data-driven.
+However, the gap between discrete i.i.d.
+samples poses
+an inherent challenge for continuous-dynamics generative
+modeling. One effective approach is interpolation, espe-
+cially when models only care about the trajectory endpoints.
+For example, although data and noise points are discrete,
+Flow Matching learns continuous velocity via linear inter-
+polation between them. Another approach uses specific ar-
+chitectures and operators to constrain the learned field, es-
+pecially when field structure matters. For example, Energy-
+Based Models compute gradients with respect to a scalar to
+directly generate a gradient field.
+B.1. Asymptotic Matching Criterion
+NessFlow Matching utilizes a different yet predictable
+route: data scaling. For video data, higher frame rates en-
+able the model to achieve continuous NessFlow dynamics
+in the limit. The reason is straightforward: NessFlow mod-
+els all points along each trajectory within the same station-
+ary distribution; as trajectories connect data points and pro-
+vide directionality, inherent data transport induces the non-
+conservative field for model learning. Table 4 summarizes
+our differences from Flow Matching and Flux Matching.
+We fit a vector field fθ : RD →RD to the target trans-
+port dx (∆x as ∆t →0, typically provided by a higher
+frame rate video). The overall training dataset consists of
+videos with constant time ttotal, thus the amount M of data
+points for 1-epoch training is M = ttotal
+∆t . We seek to satisfy
+the following asymptotic matching criterion:
+NessFlow Matching
+lim
+∆t→0
+fθ −(vnon + vcon)∆t −
+√
+2T∆tϵ
+∆t
+= 0,
+(7)
+To satisfy this criterion, we train the non-conservative and
+conservative branches sequentially using the objectives de-
+fined in what follows. We decompose the vector field fθ:
+fθ = ψθ1 + ϕθ2.
+(64)
+4
+
+
+B.2. Non-conservative Branch Training
+Since the video data (e.g., two continuous frames) gives
+the ∆xnon which is only driven by vnon, we set a non-
+conservative transport
+ψθ1 = ∆xnon +
+√
+2T∆tϵ,
+(65)
+ϵ ∼N(0, I), ψθ1 ∼N(∆xnon, 2T∆tI).
+(66)
+Then the log-likelihood gradient with respect to θ is:
+∇θ1 ln p(ψθ1 | ∆xnon, T∆t) = −∇θ1
+1
+4T∆t∥ψθ1−∆xnon∥2.
+(67)
+Maximum likelihood estimation (MLE) thus minimizes:
+Jnon(θ1) = Ex∼pdata
+
+∥ψθ1(x, cI, cII) −∆xnon∥2
+.
+(68)
+After converging to ψˆθ1 , it is worth noting that ˆθ1 is the
+optimal parameter θ∗
+1 of ψ in an unknown temperature T.
+B.3. Conservative Branch Training
+Since ∆xnon = vnon∆t + o(∆t), with frozen ˆθ1, we have:
+lim
+∆t→0
+fθ −∆x
+∆t
+= lim
+∆t→0
+ϕθ2 −vcon∆t
+∆t
+,
+(69)
+where ϕθ2 is the conservative transport with sufficient
+model capacity.
+For asymptotic matching in Eq. (7), we demonstrate
+ϕθ2 −vcon∆t is o(∆t) after optimal training:
+Jcon(θ2) = Ex,ζ,τ
+h
+∥uθ2(x + (1 −τ)ζ, τ, cI) + ζ∥2],
+(70)
+where the linear interpolation xτ = x + (1 −τ)ζ, τ ∼
+U[0, 1], and ζ ∼N(0, 2T∆tI). Then ϕθ2 is defined as
+ϕθ2(x, cI) :=
+Z 1
+0
+uθ2(xτ, τ, cI)dτ.
+(71)
+Although the real dynamical temperature T is unknown,
+ψˆθ1 is an ideal noise generator:
+ψˆθ1 −∆xnon ∼N(0, 2T∆tI).
+(72)
+Let qτ(· | cI) denote the density along the interpolation:
+qτ(xτ | cI) = Eζ
+
+pdata
+ xτ −(1 −τ)ζ | cI
+
+.
+(73)
+Minimizing Eq. (70) gives the conditional mean, which
+Tweedie’s formula [8] expresses as:
+uθ∗
+2(xτ, τ, cI) = E [−ζ | xτ, τ, cI]
+= 2T∆t(1 −τ)∇xτ ln qτ(xτ | cI).
+(74)
+Taylor expansion and expectation over ζ give [2]
+qτ(xτ | cI) = pdata(x | cI) + o(1),
+∇xτ qτ(xτ | cI) = ∇xpdata(x | cI) + o(1),
+∇xτ ln qτ(xτ | cI) = ∇xτ qτ(xτ | cI)
+qτ(xτ | cI)
+= ∇x ln pdata(x | cI) + o(1).
+(75)
+Using T∇x ln pdata(x | cI) = −∇xG(x, cI), we obtain
+ϕθ∗
+2(x, cI) =
+Z 1
+0
+2T∆t(1 −τ)∇xτ ln qτ(xτ | cI)dτ
+=
+Z 1
+0
+2T∆t(1 −τ)
+ ∇x ln pdata(x | cI) + o(1)
+
+dτ
+= 2T∆t
+Z 1
+0
+(1 −τ)dτ
+|
+{z
+}
+1/2
+∇x ln pdata(x | cI) + o(∆t)
+= −∇xG(x, cI)∆t + o(∆t).
+(76)
+B.4. One-step Integration
+One-step midpoint integration satisfies the asymptotic
+matching target. Firstly, the predicted midpoint:
+ex0.5 = x0 + 1
+2uθ∗
+2(x0, 0, cI)
+= x0 + T∆t∇x0 ln q0(x0 | cI)
+= x + ζ +
+ −∇xG(x, cI) + o(1)
+
+∆t
+= x + o(1).
+(77)
+Then the Taylor expansion of the gradient around x gives
+∇ex0.5G(ex0.5, cI) = ∇xG(x, cI) + ∇2
+xG(x, cI)(ex0.5 −x)
++ O(∥ex0.5 −x∥2)
+= ∇xG(x, cI) + o(1).
+(78)
+Substituting this expansion into the midpoint update gives
+ϕmid
+θ∗
+2 (x, cI) = uθ∗
+2(ex0.5, 0.5, cI)
+= T∆t∇ex0.5 ln q0.5(ex0.5 | cI)
+=
+ −∇ex0.5G(ex0.5, cI) + o(1)
+
+∆t
+=
+ −∇xG(x, cI) + o(1)
+
+∆t
+= −∇xG(x, cI)∆t + o(∆t).
+(79)
+In conclusion, the efficiency of NessFlow Matching mainly
+comes from the data-to-data transport distance being
+smaller than the noise-to-data transport distance. In prac-
+tice, the classifier-free guidance (CFG) [18], action-free
+guidance (AFG) [59], scaling integration steps, and ad-
+vanced solvers like UniPC [57] might all be beneficial.
+5
+
+
+C. Ness-Bench
+To fairly and robustly evaluate generative world models, we
+propose the Ness-Bench evaluation protocol. To account
+for diverse model architectures and generative paradigms,
+we evaluate efficiency from both theoretical and experimen-
+tal perspectives. Due to the limited reproducibility of user
+studies, we tailor a set of 2D and 3D metrics to rigorously
+assess trajectory fidelity. Since generative world modeling
+is inherently distributional rather than a one-to-one recon-
+struction task, we measure visual and perceptual quality
+at the pixel, representation, and model levels.
+C.1. Efficiency
+C.1.1. FLOPs: Floating-Point Operations
+This metric measures the theoretical computational cost of
+generating a pixel frame. We count matrix multiplications
+and convolutions in the text encoder, VAE encoder, gener-
+ator, and VAE decoder, with each multiply-add counted as
+two FLOPs. We also include additional computation used
+by each method, such as depth estimation, geometry pro-
+cessing, and memory retrieval. The calculation includes all
+generation steps and guidance passes, as well as compu-
+tation on conditioning frames and generated frames. We
+sum the FLOPs across the test set and divide the total by
+the number of generated pixel frames retained in the output
+videos. We report the result in TFLOPs per pixel frame,
+where one TFLOPs equals 1012 floating-point operations.
+C.1.2. GenFPS: Generated Frames per Second
+This experimental metric intuitively measures how many
+pixel frames could be generated per second on consumer-
+grade GPUs. We follow four principles:
+• Adapt all methods to FlashAttention-4 [55].
+• Measure only components counted in FLOPs.
+• Exclude CPU-GPU transfer time.
+• Measure time continuously if possible.
+For runtime measurement, each tensor operation inter-
+cepted by PyTorch’s dispatcher is checked in Python before
+execution to exclude CPU-GPU transfer time.
+C.2. Trajectory Fidelity
+Let i = 1, ..., N index the frames used for evaluation, and
+let Ri, ti denote the ground-truth camera rotation and po-
+sition under the camera-to-world (c2w) convention. D de-
+notes the depth. A hat denotes an estimated quantity.
+C.2.1. ATE: Absolute Trajectory Error
+The ATE metric (lying in [0, +∞)) is defined as
+ATE =
+v
+u
+u
+t 1
+N
+min
+s>0, Q∈SO(3), b∈R3
+N
+X
+i=1
+∥sQˆti + b −ti∥2.
+(80)
+We first use VGGT [47] to estimate the position ˆti. We then
+use Umeyama alignment [43], as implemented in evo [13]:
+(sevo, Qevo, bevo) ∈
+arg min
+s>0, Q∈SO(3), b∈R3
+N
+X
+i=1
+∥sQˆti+b−ti∥2.
+(81)
+For each video, sevo, Qevo, bevo denote the global scale, ro-
+tation, and translation that align the generated trajectory to
+the ground-truth trajectory, respectively. Then we calculate:
+ATE =
+v
+u
+u
+t 1
+N
+N
+X
+i=1
+∥sevoQevoˆti + bevo −ti∥2.
+(82)
+C.2.2. FDA: Flow Direction Alignment
+Let ˆfi(p) denote the optical flow from frame i to frame i+1
+estimated by RAFT [42], and let fi(p) denote the expected
+optical flow obtained by reprojection using ground-truth
+camera motions and VGGT-estimated depth and intrinsics.
+Reprojection means, for a certain pixel in the current im-
+age, calculating the position where that pixel point appears
+in another image frame. Accordingly, the FDA score (lying
+in (−1, 1)) is computed as
+FDA = meani valid
+"
+meanp valid
+ˆfi(p)⊤fi(p)
+∥ˆfi(p)∥∥fi(p)∥+ ϵ
+#
+,
+(83)
+where ϵ = 10−8 is a small constant to avoid division by
+zero. A valid frame means it can construct the optical flow
+and have valid pixels. Valid pixels p must have reprojected
+points inside the image and in front of the camera. The
+depth used for reprojection is aligned as
+DFDA =
+(
+sevoDVGGT,
+for frame pairs with translation,
+1,
+for pure rotation.
+(84)
+Valid pixels’ flow magnitudes must exceed the threshold:
+∥ˆfi(p)∥> 0.1 and ∥fi(p)∥> 0.1.
+(85)
+Each video is averaged only over valid frame pairs and
+skipped if all are invalid. Pure rotation can still be scored as
+long as it produces valid optical flow.
+C.2.3. RotErr: Rotation Error
+We first use VGGT [47] to estimate the rotation ˆRi. We
+then use chordal L2 rotation average [14], as implemented
+in SciPy [46]:
+QSP = arg min
+Q∈SO(3)
+N
+X
+i=1
+∥Ri −Q ˆRi∥2
+F .
+(86)
+The error (lying in [0◦, 180◦]) is then computed as
+RotErr = 180
+πN
+N
+X
+i=1
+arccos
+ 
+tr(R⊤
+i QSP ˆRi) −1
+2
+!
+. (87)
+6
+
+
+Table 5. Action control signals across methods used in Ness-Bench. Although modalities can be converted using deterministic algorithms
+or pretrained models, we report the core model’s native requirements for the signals listed in this table. ✗: unused; ✓: used. For WorldPlay
+and WorldCompass, we evaluate all open-source 5B, 8B, and distilled variants. For PPMem, we evaluate the adaptive and native resolution:
+(1) resize 480×832 input to 576×998; (2)pad 13 pixels on the left and right; (3) crop out the borders in the output and resize it to 480×832.
+Method
+Action Control Signals
+Initial Frame
+Scene Text
+Extrinsics
+Intrinsics
+Depth
+Discrete Pose
+Motion Text
+Astra [59]
+✓
+✓
+✓
+✗
+✗
+✗
+✗
+Yume-1.5 [31]
+✓
+✓
+✗
+✗
+✗
+✗
+✓
+VerseCrafter [58]
+✓
+✓
+✓
+✓
+✓
+✗
+✗
+Infinite-World [51]
+✓
+✓
+✗
+✗
+✗
+✓
+✗
+WorldPlay [39]
+✓
+✓
+✓
+✓
+✗
+✓
+✗
+WorldCompass [50]
+✓
+✓
+✓
+✓
+✗
+✓
+✗
+PPMem [16]
+✓
+✓
+✓
+✓
+✓
+✗
+✗
+NessFlow (Ours)
+✓
+✓
+✓
+✗
+✗
+✗
+✗
+C.2.4. TransErr: Translation Error
+The standard TransErr [15] aligns generated and ground
+truth trajectories using their displacements between the first
+two frames, making it overly sensitive to initial motion.
+Specifically, when both ground truth and generated videos
+have no displacement between the first two frames, the scal-
+ing factor will be computed from an indeterminate form of
+type 0
+0. We use MegaSaM [25] with UniDepth [34, 35] to
+estimate position ˆti and rotation ˆRi, then adopt the effective
+frame displacement median ratio as the scaling factor:
+sMSM = median1≤i<N
+i valid
+∥ti+1 −ti∥
+∥ˆti+1 −ˆti∥,
+(88)
+where i is valid if
+∥ti+1 −ti∥> 10−8 and ∥ˆti+1 −ˆti∥> 10−8.
+(89)
+If there is no step where both the ground-truth and predicted
+translations exceed the threshold, the video is skipped. The
+error (lying in [0, +∞)) is then computed as:
+TransErr =
+N
+X
+i=1
+∥sMSM ˆR⊤
+1 (ˆti−ˆt1)−R⊤
+1 (ti−t1)∥2. (90)
+C.3. Visual and Perceptual Quality
+We evaluate at three levels of metrics. For pixel-level met-
+rics, we use Peak Signal-to-Noise Ratio (PSNR) and Struc-
+tural Similarity Index Measure (SSIM) [49] to assess video
+fidelity. For representation-level metrics, we use Learned
+Perceptual Image Patch Similarity (LPIPS) [56] and Clean
+Fr´echet Inception Distance (Clean-FID) [17, 33] to assess
+perceptual and distributional similarity. These metrics are
+computed using IQA-PyTorch [6] with AlexNet [22] and
+Inception-v3 [40]. PSNR, SSIM, and LPIPS are averaged
+over all generated frames of the retained videos with equal
+weight per frame, whereas Clean-FID pools the generated-
+frame features from all videos into a set and is computed
+only once across the entire evaluation set.
+For model-
+level metrics, we use VBench [20] to assess the Subject
+Consistency (SC), Background Consistency (BC), Motion
+Smoothness (MS), Aesthetic Quality (AQ), and Imaging
+Quality (IQ). All nine metrics above exclude the condition-
+ing initial frame and evaluate only the generated frames.
+Outlier Removal.
+For each metric except Clean-FID,
+TFLOPs, and GenFPS, we generate one video per ground
+truth across the test set and discard the single highest- and
+lowest-scoring videos before computing the final average.
+D. Further Discussion
+D.1. Action Control Signals
+The action modality is another element in trajectory fidelity.
+This point has been less considered in the comparison of
+fairness in previous works, or adding new modalities it-
+self is the content of the contribution. Intuitively, as we
+discussed in Section 2, the richness of the action modal-
+ity should be positively correlated with the control accu-
+racy of camera poses.
+However, as shown in Table 5,
+SOTA baselines generally adopt different native signal in-
+puts, and rashly modifying them would only render them
+completely unusable. Therefore, what we can do is use the
+complete modalities of each respective method and restrict
+our modality input. Apart from the necessary initial frame
+and scene text, we only use camera extrinsics. Through this
+setting, at least in our evaluation set and in the perspective
+of action control signals, we neither overestimate our own
+method nor underestimate the baselines.
+7
+
+
+Table 6. Matching Objective Ablation. To further validate the effectiveness of NessFlow Matching, we use the same backbone as in
+Table 1 and replace the training objective. All variants are trained for 50K steps. We use VBench [20] to compute Subject Consistency
+(SC), Background Consistency (BC), Motion Smoothness (MS), Aesthetic Quality (AQ), and Imaging Quality (IQ). Better results within
+each group are in bold. We observe: (1) In NessFlow, using NessFlow Matching outperforms standard flow matching and trivial direct
+residual matching overall. (2) For Clean-FID (C-FID), which evaluates the distribution gap between generated frames and ground truth
+frames, ψ and ϕ all achieve significant improvements. These further demonstrate the effectiveness of our method.
+Method
+RotErr ↓
+TransErr ↓
+LPIPS↓
+C-FID↓
+SC↑
+BC↑
+MS↑
+AQ↑
+IQ↑
+Flow Matching ψ
+4.530
+12.305
+0.712
+182.097
+0.713
+0.811
+0.976
+0.340
+0.505
+NessFlow ψ (Ours)
+1.661
+2.858
+0.530
+94.247
+0.875
+0.886
+0.986
+0.468
+0.478
+Direct Matching ϕ
+0.429
+0.296
+0.364
+61.789
+0.912
+0.905
+0.989
+0.517
+0.593
+NessFlow ϕ (Ours)
+0.438
+0.144
+0.304
+32.917
+0.933
+0.920
+0.989
+0.540
+0.696
+1
+15
+30
+45
+60
+66
+Trajectory step
+20
+40
+60
+80
+C-FID
+(a)
+1
+15
+30
+45
+60
+66
+Trajectory step
+0.000
+0.004
+0.008
+0.012
+Unbiased MMD²
+(b)
+Astra
+Yume1.5
+VerseCrafter
+Infinite-World
+WorldPlay
+WorldCompass
+PPMem
+NessFlow (Ours)
+Figure 7. Distribution preservation along trajectories. We evaluate (a) Clean-FID (C-FID) and (b) Unbiased MMD2 between generated
+and ground-truth frames using a 15-frame sliding window (1,500 frames per window across 100 videos). While C-FID rises across all
+methods, NessFlow achieves the lowest C-FID over nearly the entire trajectory, converging only near the final windows with compute-heavy
+baselines (WorldCompass and VerseCrafter, requiring 100×–230× more FLOPs). Meanwhile, NessFlow maintains near-zero Unbiased
+MMD2 throughout the trajectory, confirming stable macroscopic distribution preservation without severe drift.
+D.2. Matching Objective Ablation
+As shown in Table 7, for further validation of NessFlow
+Matching, we use the same backbone as in Table 1 and re-
+place the training objective. Specifically, for ψ, besides our
+one-step transport, an alternative is standard flow match-
+ing, which constructs a linear interpolation (x ∼pdata, τ ∼
+U[0, 1]) between two consecutive latents and trains the
+model to predict the velocity at the corresponding position:
+JFM(θ1) = Ex,τ
+
+∥ψθ1(x + τ∆xnon, τ, cI, cII) −∆xnon∥2
+.
+(91)
+For ϕ, besides our conservative field learning, a trivial alter-
+native is to directly predict the target with frozen ˆθ1:
+JDirect(θ2) = Ex
+h
+∥ϕθ2(x + ψˆθ1) + ψˆθ1(x, cI, cII) −∆xnon∥2i
+.
+(92)
+The results show that (1) in NessFlow, using NessFlow
+Matching outperforms standard flow matching and trivial
+direct residual matching overall. (2) For C-FID, which eval-
+uates the distribution gap between generated frames and
+ground truth frames, ψ and ϕ both achieve significant im-
+provements. From the perspective of the number of function
+evaluations (NFEs) during inference, we can also observe
+the efficiency of NessFlow Matching: flow matching typi-
+cally requires > 10 NFEs; 50 is a common value among the
+baselines shown in Table 1. In ψ, we use 10 NFEs for flow
+matching, yet it underperforms NessFlow Matching with 1
+NFE. In ϕ, one-step midpoint integration needs 2 NFEs, in-
+troducing a minor overhead while significantly outperform-
+ing direct matching with 1 NFE. These observations fur-
+ther demonstrate that our method effectively improves effi-
+ciency, visual quality, and distribution stationarity.
+8
+
+
+D.3. Distribution Preservation along Trajectories
+Conceptually, NessFlow maintains the stationarity of the
+entire marginal distribution pdata. More specifically, each
+frame x is a particle from the entire marginal distribution
+pdata, which can be written as x ∼pdata. As shown in
+Tables 2 and 9, the best C-FID scores as well as the ground-
+truth-related metrics in the tables demonstrate the supe-
+rior distribution preservation of NessFlow.
+Furthermore,
+Figure 1 shows that NessFlow exhibits superior robustness
+across transports of varying difficulty inside pdata.
+Notably, the distributions pi formed by the particles
+at the i-th position on the trajectories (or the rollouts for
+the autoregressive methods) are all subdistributions of the
+marginal distribution pdata. Here, we further conduct exper-
+iments to illustrate the distribution preservation along the
+trajectories. As shown in Figure 7, we evaluate (a) C-FID
+and (b) Unbiased MMD2 between generated and ground-
+truth frames using a 15-frame sliding window (1,500 frames
+per window across 100 videos). We provide the details of
+Unbiased MMD2 computation as follows:
+• We sample one frame Ii from each of the 100 ground-
+truth trajectories and flatten its normalized RGB values
+as ui = vec(Ii/127.5 −1). The squared bandwidth is the
+median of the 4950 pairwise squared Euclidean distances:
+σ2 = median
+1≤i<j≤100∥ui −uj∥2
+2.
+(93)
+• With σ = 766.1, the Gaussian kernel is
+k(a, b) = exp
+
+−∥a −b∥2
+2
+2σ2
+
+.
+(94)
+• For each 15-frame window [t, t + 14], t = 1, . . . , 66, we
+compute the Unbiased MMD2 as
+\
+MMD2(t) =
+1
+|Pt|
+X
+(i,j)∈Pt
+h
+k(xi, xj) + k(yi, yj)
+−k(xi, yj) −k(yi, xj)
+i
+,
+(95)
+where xi and yi denote the normalized pixel vectors of
+corresponding generated and ground-truth frames, and Pt
+is the set of all cross-video pairs (i, j) within the window.
+While C-FID rises across all methods,
+NessFlow
+achieves the lowest C-FID over nearly the entire trajec-
+tory, converging only near the final windows with compute-
+heavy baselines (WorldCompass and VerseCrafter, requir-
+ing 100×–230× more FLOPs).
+Meanwhile, NessFlow
+maintains near-zero Unbiased MMD2 throughout the tra-
+jectory, confirming stable macroscopic distribution preser-
+vation without severe drift. See Section E.4 for further ex-
+ploration of future improvement through data scaling.
+0
+6
+12
+18
+24
+30
+36
+Training steps (×10
+4)
+0.00
+0.01
+0.02
+0.03
+Loss
+ψ loss: ψθ1(x, cI, cII)
+φ loss: uθ2(xτ, τ, cI)
+Figure 8. Sequential training losses. (1K-step mean, top 2%
+omitted) Overall, training remains stable, with fast cosine anneal-
+ing in late training (final 25K steps) effectively lowering the loss.
+D.4. Implementation Details
+As shown in Table 7, we adopt different trainable parameter
+strategies for the models in the two stages. Due to the dif-
+ferences between NessFlow and diffusion models, utilizing
+the pre-trained weights presents challenges. To maximize
+utilization, we freeze the cross-attention, the text encoder,
+and the backbone FFN, while making the self-attention fully
+trainable. We consider that the first-stage ψ differs more
+from diffusion than the second-stage ϕ; therefore, in addi-
+tion to removing the time-input MLP network, we incorpo-
+rate LoRA fine-tuning. To make the model’s initial output
+as close as possible to that of the base model, we set the
+FFN residual gates (gffn, as shown in Eq. (18)) and LoRA
+output matrix to zero. The sequential training losses with a
+global batch size of 32 are shown in Figure 8.
+Implementation Remarks:
+• Shifted logit-normal time training. We adopt a shifted
+logit-normal time sampling (σ = 1, µ = 0, shift = 2)
+during training. Its strictly positive support on (0, 1) pre-
+serves the same pointwise MSE minimizer for u∗
+θ2 as uni-
+form sampling U[0, 1], while allocating finite network ca-
+pacity more effectively to intermediate noise levels. This
+is also a standard trick in flow-matching models.
+• Mild damping.
+In practice, because ψ-residuals at fi-
+nite ∆t exhibit heavy tails (Figure 10), the learned con-
+servative force is slightly aggressive. Empirically, infer-
+ence from the endpoint time s = 1 achieves strong per-
+formance (e.g., TransErr 0.12, PSNR 17.35, Clean-FID
+34.59, down from 63.36 w/o ϕ). Starting at s = 0.9 acts
+as mild damping. Some modern solvers (e.g., UniPC [57]
+in Wan2.1) also do not start from the exact endpoint.
+• Without CFG. Many previous works use classifier-free
+guidance (CFG) [18] and tune its strength to gain im-
+provement. Preliminary experiments show that CFG is
+also effective for our method, but we do not introduce this
+trick for now to improve the generality of the comparison.
+9
+
+
+Table 7. Details of trainable parameters. The hidden dimension of Gated FFN is 1536 in ψ and 3072 in ϕ. We use a standard LoRA
+configuration (rank=8 and alpha=16) in the ψ FFN. In ψ, we remove the Time MLP and leave the time embeddings trainable. Additionally,
+in both ψ and ϕ initialization, we use Kaiming uniform initialization for the Gated FFN projections and LoRA input matrix, and set the
+FFN residual gates (gffn, as shown in Eq. (18)) and LoRA output matrix to zero.
+Module
+Self-Attn
+Gated FFN
+Cross-Attn
+FFN
+Time MLP
+Time Embs.
+Text Encoder
+ψ
+Trainable
+Trainable
+Frozen
+LoRA
+Removed
+Trainable
+Frozen
+ϕ
+Trainable
+Trainable
+Frozen
+Frozen
+Trainable
+Trainable
+Frozen
+Table 8. Quantitative comparison of efficiency and trajectory fidelity across different methods without outlier removal. All methods
+generate videos at a resolution of 480×832. GenFPS measures the experimentally generated frames per second on a single RTX 5090 with
+FlashAttention-4 [55]. TFLOPS measures the theoretical computational cost to generate a frame. GT Recon represents the ground-truth
+reconstruction using VAE from Wan2.1-T2V-1.3B [41]. Best results are shown in bold, and second-best results are underlined.
+Method
+TFLOPs ↓
+GenFPS ↑
+FDA ↑
+ATE ↓
+RotErr ↓
+TransErr ↓
+GT Recon
+5.5
+9.034
+0.883
+0.011
+0.558
+0.173
+Astra [59]
+292.3
+0.438
+0.387
+0.041
+2.582
+7.547
+Yume1.5 [31]
+18.7
+3.440
+0.536
+0.047
+4.444
+0.994
+VerseCrafter [58]
+2746.9
+0.063
+0.695
+0.043
+0.959
+0.485
+Infinite-World [51]
+453.8
+0.335
+0.494
+0.056
+2.541
+4.920
+WorldPlay-5B-D [39]
+18.6
+5.316
+0.511
+0.070
+2.130
+1.268
+WorldPlay-8B-D [39]
+106.1
+1.283
+0.347
+0.054
+2.173
+0.915
+WorldPlay-8B [39]
+1463.7
+0.106
+0.365
+0.060
+2.596
+4.221
+WorldCompass [50]
+1189.1
+0.130
+0.322
+0.070
+1.931
+1.161
+PPMem [16]
+777.4
+0.196
+0.696
+0.050
+0.653
+0.449
+PPMem * [16]
+1330.6
+0.124
+0.734
+0.049
+0.359
+1.015
+NessFlow (Ours)
+11.9
+7.097
+0.839
+0.024
+0.598
+0.154
+Table 9. Quantitative comparison of visual and perceptual quality across different methods without outlier removal. PSNR, SSIM,
+LPIPS and C-FID, require ground-truth videos. In contrast, the model-level metrics SC, BC, MS, AQ, and IQ, computed using VBench [20],
+do not require ground-truth videos. All methods generate videos at a resolution of 480×832. Best results are shown in bold, and second-
+best results are underlined. GT Recon represents the ground-truth reconstruction using VAE from Wan2.1-T2V-1.3B [41]. Constrained by
+the latent-space compression base model, even the metrics directly from ground-truth reconstruction fail to achieve the highest score on
+any VBench metric; therefore, not achieving the highest scores on VBench metrics should not be regarded as a limitation.
+Method
+PSNR↑
+SSIM↑
+LPIPS↓
+C-FID↓
+SC↑
+BC↑
+MS↑
+AQ↑
+IQ↑
+GT Recon
+31.042
+0.915
+0.034
+1.111
+0.945
+0.928
+0.988
+0.554
+0.700
+Astra [59]
+14.006
+0.414
+0.487
+36.411
+0.939
+0.911
+0.986
+0.536
+0.674
+Yume1.5 [31]
+13.751
+0.416
+0.502
+41.518
+0.908
+0.903
+0.982
+0.521
+0.684
+VerseCrafter [58]
+15.055
+0.449
+0.385
+33.845
+0.952
+0.927
+0.990
+0.554
+0.714
+Infinite-World [51]
+14.470
+0.420
+0.433
+34.639
+0.953
+0.923
+0.990
+0.549
+0.714
+WorldPlay-5B-D [39]
+14.017
+0.399
+0.464
+37.989
+0.939
+0.912
+0.976
+0.541
+0.719
+WorldPlay-8B-D [39]
+15.150
+0.451
+0.412
+37.486
+0.976
+0.952
+0.994
+0.571
+0.699
+WorldPlay-8B [39]
+14.789
+0.446
+0.445
+34.531
+0.949
+0.932
+0.991
+0.560
+0.684
+WorldCompass [50]
+14.404
+0.420
+0.439
+33.045
+0.959
+0.930
+0.989
+0.567
+0.719
+PPMem [16]
+15.270
+0.461
+0.413
+36.954
+0.937
+0.917
+0.985
+0.519
+0.648
+PPMem * [16]
+15.624
+0.470
+0.396
+35.934
+0.950
+0.921
+0.987
+0.527
+0.666
+NessFlow (Ours)
+17.586
+0.526
+0.322
+31.174
+0.934
+0.921
+0.986
+0.541
+0.692
+10
+
+
+Table 10. Outlier Removal. MOD and AOD denote the maxi-
+mum and average outlier dominance. MVS and AVS denote the
+maximum and average variance shrinkage. Except for Clean-FID,
+TFLOPs, and GenFPS, we first compute each metric OD from all
+samples before outlier removal and VS after outlier removal; we
+then take the maximum and average across metrics. Our handling
+effectively alleviates the overwhelming of the overall signal by
+some extreme samples. All values are shown in percentage (%).
+Method
+MOD
+AOD
+MVS
+AVS
+GT Recon
+52.9
+7.9
+97.6
+27.7
+Astra [59]
+80.5
+8.9
+99.4
+21.4
+Yume1.5 [31]
+47.7
+6.4
+89.1
+19.5
+VerseCrafter [58]
+12.5
+3.5
+32.8
+14.6
+Infinite-World [51]
+61.0
+7.6
+81.7
+22.0
+WorldPlay-5B-D [39]
+55.0
+7.5
+96.9
+23.0
+WorldPlay-8B-D [39]
+16.4
+3.7
+48.5
+19.4
+WorldPlay-8B [39]
+51.9
+6.5
+89.8
+20.1
+WorldCompass [50]
+18.1
+4.2
+64.1
+22.1
+PPMem [16]
+43.2
+5.6
+98.6
+17.6
+PPMem * [16]
+54.9
+6.9
+95.4
+24.4
+NessFlow (Ours)
+42.8
+7.1
+77.7
+26.4
+D.5. Outlier Removal
+In Ness-Bench, we perform outlier removal for each met-
+ric except Clean-FID, TFLOPs, and GenFPS: generate one
+video per ground truth and discard the single highest- and
+lowest-scoring videos before computing the final average.
+The strategy is mainly designed for two reasons: (1) the
+extremely expensive computational consumption of the pre-
+vious state-of-the-art baselines. RTX 5090 GPU is already
+a top-tier consumer-grade GPU. However, measured on a
+single RTX 5090 GPU, excluding CPU-GPU transfer time,
+one run of generating 100 videos requires more than 5.5
+days, whereas in practice, because many methods have very
+high peak VRAM, even the RTX 5090 GPU with as much as
+32GB cannot simultaneously load all the weights it requires
+and must perform CPU-GPU transfer, making the actual
+cost more than 14 GPU-days. (2) Signal overwhelming. In
+fact, within the same metric, each video sample is one i.i.d.
+evaluation; therefore, outlier dominance (OD) and variance
+shrinkage (VS) can first be computed (in percentage) at the
+sample level within each metric. Unlike synthetic visuals,
+the ground truth of real interactive scenes is, in the first
+place, only video, and labels rely on model-based annota-
+tions provided by the dataset authors, which also introduces
+greater volatility. As shown in Table 10, we find that some
+extreme values in the evaluation have excessively high sig-
+nal strength (in terms of the absolute value of their metric),
+severely overwhelming the remaining samples; meanwhile,
+Table 11. Fine-grained Streaming Output. Lat. Unit and Pix.
+Unit denote the minimum granularity of each method in the latent
+space and pixel space during streaming output, respectively.
+Method
+Streaming
+Lat. Unit
+Pix. Unit
+GT Recon
+✓
+1
+4
+Astra [59]
+✓
+8
+32
+Yume1.5 [31]
+✓
+8
+29
+VerseCrafter [58]
+✗
+-
+-
+Infinite-World [51]
+✓
+20
+80
+WorldPlay [39]
+✓
+4
+12/16
+WorldCompass [50]
+✓
+4
+12/16
+PPMem [16]
+✓
+24
+24
+NessFlow (Ours)
+✓
+1
+4
+outlier removal can effectively reduce the variance. Besides
+these observations, as shown in Tables 8 and 9, we also pro-
+vide the raw data comparison for reference. In fact, in terms
+of rankings, we achieve even better performance than in the
+main text; therefore, outlier removal neither underestimates
+the SOTA baselines nor overestimates our method. Essen-
+tially, we do this for a more robust comparison.
+D.6. Fine-grained Streaming Output
+Streaming output is another element of efficiency. From the
+user’s perspective, if three models a, b and c have the same
+overall efficiency and quality, where a must generate the en-
+tire video at once, b generates every 32 frames, and c allows
+generation every 4 frames, the evaluation of models should
+be c > b > a. This is because model c not only provides
+fine-grained control, but also avoids wasteful generation.
+As shown in Table 11, we summarize the minimum granu-
+larity of each method in the latent space and pixel space dur-
+ing streaming output. Previous baselines typically operate
+at the chunk level, where multiple latent frames within each
+chunk are jointly generated, consistently across both train-
+ing and inference:(1) As shown in Figure 1, when we only
+require generating one frame, the impact of streaming out-
+put granularity is relatively large. We measure the 8× RTX
+5090 GPUs parallel time, excluding the redundant VAE de-
+coding time for non-first latents. Our method achieves a
+significant speedup. (2) As shown in Table 1, due to the
+large total number of frames, the impact is relatively small.
+Generation proceeds as follows: Yume1.5, Infinite-World,
+WorldPlay, and WorldCompass all first generate complete
+chunks and then retain the first 96 frames. Among them,
+the algorithms of WorldPlay and WorldCompass determine
+that the first chunk adds only 12-pixel frames. Astra and
+PPMem divide evenly. Our method consistently achieves
+optimal efficiency. In general, we validate the state-of-the-
+art efficiency of our method from multiple perspectives.
+11
+
+
+* The code, checkpoints, and logs will be made publicly available upon publication.
+Figure 9. Failure case discussion. Our method maintains good
+trajectory fidelity and avoids sudden hallucinations (e.g., sudden
+darkening or object replacement), while synthesizing unseen ob-
+jects in non-co-visible regions remains a challenging task.
+D.7. Limitation
+While our method achieves high fidelity in co-visible re-
+gions, synthesizing unseen objects in non-co-visible regions
+remains a challenging task. As shown in Figure 9, we dis-
+cuss the failure case: our method maintains good trajectory
+fidelity and avoids sudden hallucinations, such as sudden
+darkening of the scene or replacement of scene objects, but
+it exhibits blurriness in edge prediction. This is also under-
+standable from dynamics: it leverages the smaller transport
+distance within the data manifold and is therefore also sen-
+sitive to it. For visual prediction from scratch, local curva-
+ture and transport distance (e.g., the curve tail in Figure 1)
+are relatively larger, which can pose challenges. On the one
+hand, NessFlow Matching provides an approach to alleviate
+this limitation through brute-force data scaling, i.e., increas-
+ing the frame rate. On the other hand, how to resolve it from
+a mechanistic perspective is a direction for future work.
+D.8. Core Code
+We present our core code as follows:*
+01 Non-conservative transport
+ψ
+The first latent ref stays fixed. For each pair of consecutive la-
+tents (state, target), cond supplies the action, its modal-
+ity label, and the scene text.
+import torch
+from torch.nn.functional import mse_loss
+def propose(psi, ref, state, cond):
+dx = psi.direct_velocity(ref, state, *cond)
+return state.float() + dx
+def psi_loss(psi, ref, state, target, cond):
+pred = propose(psi, ref, state, cond)
+return mse_loss(pred, target.float())
+02 NessFlow Matching
+s = 1 −τ
+Freeze ψ. Its residual r = ˆy −y measures the error between
+the proposal ˆy and the observed next latent y:
+zs = (1 −s)y + sˆy,
+∂szs = r.
+The target is r in noise time s, or −r in denoising time τ.
+Training uses a shifted logit-normal draw for s.
+def sample_level(target):
+logits = torch.randn(
+len(target), device=target.device,
+dtype=torch.float64)
+prob = logits.sigmoid()
+return 2 * prob / (1 + prob)
+def phi_loss(psi, phi, ref, state, target,
+cond, phi_text):
+with torch.no_grad():
+pred = propose(psi, ref, state, cond)
+resid = pred - target
+level = sample_level(target)
+mix = level.to(resid).view(-1, 1, 1, 1)
+noisy = target + mix * resid
+vel = phi(ref, noisy, None, None,
+phi_text, timestep=1000 * level)
+return mse_loss(vel.float(), resid.float())
+phi text is the scene embedding after text dropout. This
+branch receives no action.
+03 One-step midpoint rollout
+ψ →ϕ
+Start from the proposal and step from s = 0.9 to 0. The net-
+work uses 1000s, so the two calls are at 900 and 450. Use the
+midpoint slope to update the original proposal, then feed the
+corrected latent back to ψ.
+def midpoint(phi, ref, pred, text):
+def field(latent, tick):
+ticks = latent.new_full(
+(len(latent),), tick,
+dtype=torch.float32)
+return phi(ref, latent, None, None,
+text, timestep=ticks)
+mid = pred - 0.45 * field(pred, 900)
+return pred - 0.90 * field(mid, 450)
+@torch.no_grad()
+def rollout(psi, phi, ref, actions,
+modality, text):
+state, frames = ref, [ref]
+for action in actions:
+cond = action[None], [modality], text
+pred = propose(psi, ref, state, cond)
+state = midpoint(phi, ref, pred, text)
+frames.append(state)
+return torch.stack(frames, dim=2)
+12
+
+
+−6
+−3
+0
+3
+6
+Standardized residual
+0.0
+0.2
+0.4
+0.6
+Density
+(a)
+−3
+0
+3
+Gaussian quantile
+−4
+0
+4
+Residual quantile
+(b)
+−6
+−3
+0
+3
+6
+Standardized residual
+0.0
+0.2
+0.4
+0.6
+Density
+(c)
+−3
+0
+3
+Gaussian quantile
+−2
+0
+2
+Residual quantile
+(d)
+Sekai
+SpatialVID
+Gaussian
+Figure 10. The empirical density plot and Q–Q plot of residual.
+Element-wise analysis: (a, b) All residuals. We observe a heavy-
+tailed distribution across all residuals. (c, d) Central 95% residu-
+als. Focusing on the center, we find relatively strong normality. In
+terms of the overlapping area between the central residual and the
+standard normal curve in (c), the density overlap rate is 92%; in
+terms of the average Q–Q quantile deviation in (d), the difference
+is only 6.2% of one standard deviation. These indicate the feasi-
+bility of applying normality from an engineering perspective.
+−0.008
+0
+0.008
+Required covariance change
+−0.008
+0
+0.008
+Applied covariance change
++φ
+Exact recovery
+Independent noise
+0.2
+0.3
+0.4
+0.5
+True transport RMS
+−30
+−20
+−10
+0
+Projected residual (%)
+ψ
+ψ + φ
+Independent noise
+(a)
+(b)
+Figure 11. Implicit correction of ψ residuals by the ϕ model.
+(a) Channel-wise analysis:
+cross-channel covariance of non-
+conservative transport. The non-conservative transport of the ψ
+model exhibits errors in cross-channel covariance, and the ϕ model
+reduces the covariance error by 60.3%. Using the noise calibrated
+by a global MLE T cannot reduce this error. (b)Vector-wise analy-
+sis: projection onto the true transport direction. The ψ model tends
+to underestimate the transport distance, whereas the ϕ model com-
+pensates for 17.4% of the under-transport. Using the noise cali-
+brated by a global MLE T cannot compensate for the transport.
+E. Further Exploration
+E.1. Normality of Residuals
+As we discussed in Section 3, the strategy for introducing
+the stochastic term required in the NessFlow dynamics into
+the ϕ training is to utilize the ψ residual. Therefore, in this
+section, we discuss the normality of this residual.
+First, from a theoretical perspective, prior to the first-
+stage training, when formulating the ψ model, we have al-
+ready modeled the residual of ψ as small Gaussian noise.
+During training, as shown in Eqs. (64)–(66), we optimize
+the model using maximum likelihood estimation with this
+as the objective.
+Then, across the ϕ training and infer-
+ence stages, this assumption remains consistent.
+Mean-
+while, when using the MSE loss function, it is also a widely
+and implicitly accepted assumption that the error follows a
+Gaussian distribution. Of course, we understand that using
+MSE does not mean this assumption must be made; there-
+fore, we conducted further experimental exploration.
+Secondly, we conduct experiments and observe at three
+different levels. In the element-wise case, as shown in Fig-
+ure 6(a) and Figure 10, we take the value of each dimension
+from 2,305 latent-space ψ residuals as an element, obtain-
+ing 230,131,200 elements in total. To analyze normality, we
+first perform a standardization: standardizing all elements
+using the same µ and σ for each dataset. This standardiza-
+tion does not affect whether the distribution is normal, and
+only affects its scale and spatial location. As shown in (a,b),
+overall, on the one hand, we can observe a relatively obvi-
+ous heavy-tailed distribution. At the same time, subfigure
+(b) also shows consistency with the standard normal distri-
+bution near the center. Therefore, we further focus on the
+central 95.45% of the residual elements and find relatively
+strong normality: (c) In terms of the overlapping area be-
+tween the central residual and the standard normal curve,
+the density overlap rate is 92 %. (d)In terms of the average
+Q–Q quantile deviation in (d), the difference is only 6.2%
+of one standard deviation. These indicate the feasibility of
+applying normality from an engineering perspective.
+Furthermore, normality involves not only the factors
+such as density and proportion shown in Figure 10, but also
+factors such as covariance, which connects to another engi-
+neering question: why not first calibrate the noise scale by
+the estimated dynamical temperature T and then learn by
+denoising it, rather than through the sequential training of
+ψ–ϕ? Here, we elevate the scale of observation from ele-
+ment to channel and the entire vector to empirically demon-
+strate the implicit correction of ϕ on the ψ residual.
+In the channel-wise case, as shown in Figure 11(a), ϕ
+corrects the covariance error. We analyze 2,305 ground-
+truth non-conservative transport and the corresponding
+transport predicted by ψ, where the horizontal axis is
+(ground-truth transport covariance −ψ-predicted transport
+covariance), and the vertical axis is (ϕ-corrected transport
+covariance −ψ-predicted transport covariance). ϕ reduces
+the covariance error by 60.3%. Using the noise calibrated
+by a global MLE T cannot reduce this error.
+In vector-wise, as shown in Figure 11(b), ψ tends to un-
+derestimate the transport distance and ϕ compensates. We
+13
+
+
+sort the 2,305 ground-truth non-conservative transports by
+magnitude and divide them into 5 groups, where the points
+in the figure represent the median and the shading denotes
+the 95% confidence interval. The confidence interval is es-
+timated as follows:
+1. The 2,305 latent transports come from 95 source videos.
+2. In each round, we sample 95 videos with replacement.
+Each time we select a video, we include all its transports
+and keep each one in its original group.
+3. For each of the five groups, we use the selected trans-
+ports to compute the projected residual for ψ and ψ + ϕ.
+4. We repeat this procedure 10,000 times, sort the results,
+and take the 2.5th percentile as the lower bound and the
+97.5th percentile as the upper bound.
+The ϕ model compensates for 17.4% of the under-transport
+(on average across all points). Using the noise calibrated by
+a global MLE T cannot compensate for the transport.
+In general, we empirically demonstrate the engineering
+feasibility and effectiveness of normality use in ψ–ϕ se-
+quential training via 3 levels: element, channel, and vector.
+E.2. ∆t and Physical Frame Rate
+As shown in Figure 6(b), we show how the dynamical ∆t
+varies with the frame rate. The specific procedure is
+1. Randomly sample 4,096 current-to-next latent frame
+transport samples.
+2. Perform generation using the ψ model.
+3. Compute the global dynamical temperature ˆT using the
+physical time interval of latent frame δ:
+bT =
+1
+4096
+4096
+X
+i=1
+MSEi
+2δ
+≈0.0570.
+(96)
+Then we follow the procedure below:
+1. Randomly select 128 videos, each fixed to 4 seconds.
+2. For all poses, first convert them to the c2w OpenCV con-
+vention, then apply linear interpolation to the transla-
+tions and spherical linear interpolation (SLERP) to the
+rotations, so that each frame has a c2w camera pose.
+3. Sample frames from each 4-second video according to
+the target frame rate f, and compute the actions using
+the coordinates obtained in the last step:
+c
+∆t(f) = MSEi
+2 bT
+.
+(97)
+The confidence interval is estimated as follows:
+1. 4,096 latent transports belong to 3,731 source videos.
+2. In each round, we sample 3731 times with replacement
+and compute the temperature using the obtained latents.
+3. Using the same 128 test videos, we sample 128 times
+with replacement and compute their ∆t.
+4. We repeat this procedure 4,000 times, sort the results,
+and take the 2.5th percentile as the lower bound and the
+97.5th percentile as the upper bound.
+4
+8
+12
+16
+20
+24
+28
+32
+36
+40
+44
+48
+52
+56
+60
+Frame rate (fps)
+0.00
+0.25
+0.50
+0.75
+1.00
+Δt (s)
+training free
+Residual estimate
+Latent frame
+Figure 12. ∆t versus fps. Estimated ∆t using global MLE T. The
+dashed curve shows the physical interval; shading denotes the 95%
+confidence interval. The dynamics ∆t steadily decreases in the
+training-included scope, maintaining the overall decreasing trend
+but fluctuating in the training-free scope. The aligned trend echoes
+the philosophy: data scaling for asymptotic matching.
+As shown in Figure 12, we present different cases across
+a wider range of frame rates in the SpatialVID dataset. We
+further observe that below 24 fps, the dynamics ∆t steadily
+decreases, whereas above 24 fps, the dynamics ∆t maintain
+the overall decreasing trend but exhibit fluctuations. From
+the perspective of the training data, after our preprocessing,
+SpatialVID’s frame rates are uniformly below 24 fps; there-
+fore, this actually demonstrates a training-free extrapolation
+effect. This also corroborates the idea of NessFlow Match-
+ing as a training method: ∆t is the scale of the single-step
+error upper bound, and to scale down the error upper bound,
+a better approach is to scale up data during actual training,
+introducing video data with higher frame rates.
+E.3. Effective Energy
+As shown in Eq. (3), the G(x) is the effective energy. When
+we consider a real distribution, there actually exists an un-
+known original energy Gorig(x) and an unknown original
+temperature Torig. To develop a tractable data dynamics,
+we model the dynamical temperature T:
+Gorig(x)
+Torig
+= Gorig(x) · T
+Torig · T
+,
+(98)
+G(x) := Gorig(x) · T
+Torig
+=⇒Gorig(x)
+Torig
+≡G(x)
+T
+.
+(99)
+E.4. Stationary Trajectory Conditions
+In Section 3, we utilize a prior that video modality data
+induce a distribution-preserving and non-conservative flow.
+Our exploration suggests that it can be realized theoretically
+through data scaling. More specifically, by improving video
+trajectory structure. In this section, we propose Station-
+ary Trajectory Conditions (STC), briefly bridging micro-
+scopic discrete video frames and the macroscopic continu-
+14
+
+
+ity equation from the perspective of empirical distribution:
+p(x) = 1
+N
+N
+X
+i
+δ(x −xi),
+(100)
+where δ(·) denotes the Dirac delta distribution. STC shows
+that under three progressively relaxed conditions (strong,
+weak, and asymptotic), the video trajectories constitute a
+distribution-preserving and non-conservative flow. It should
+be noted that the NessFlow model can be trained under all
+three STCs. As demonstrated by the results in Section D.3,
+NessFlow has achieved superior performance in distribution
+preservation. STC is a proposal for further improving Ness-
+Flow through data scaling. Here, our analysis focuses on
+the ground-truth data used for training. We begin by clari-
+fying three basic facts about video trajectories:
+1. With a single video, consecutive frames are sampled at a
+uniform time interval: ti −ti−1 = ∆t (a constant).
+2. Each video forms a trajectory whose states all reside on
+the data distribution: x0, x1, . . . , xN ∼pdata.
+3. Video dynamics exhibit rotational components and can
+form closed loops.
+From Fact 3, it follows directly that this flow cannot be in-
+duced by a conservative field. Specifically, along any non-
+stationary closed trajectory loop C = {xt : t ∈[0, L]}
+(x0 = xL) of duration L governed by the velocity field v
+(dxt = v(xt)dt), the closed line integral satisfies
+I
+C
+v(x) · dx =
+Z L
+0
+∥v(xt)∥2dt > 0,
+(101)
+whereas any conservative field vcon = −∇G(x) strictly
+yields
+H
+C vcon(x)dx = 0.
+Therefore, the video-induced
+flow is necessarily non-conservative.
+Next, we consider Facts 1 and 2 to analyze distribution
+preservation. Along a single x0, x1, . . . , xN, each frame
+xi acts as a physical particle of equal mass. Let pcurr and
+pnext denote the marginal distribution of the current and next
+states across the N consecutive transports. At any spatial
+location x, advancing all unit particles uniformly forward
+by one frame (exactly what NessFlow Matching does in
+the non-conservative branch) causes all intermediate frames
+x1, x2, . . . , xN−1 to cancel out pairwise, leaving only the
+boundary endpoints:
+pnext(x) −pcurr(x) = 1
+N
+ δ(x −xN) −δ(x −x0)
+
+. (102)
+Averaging uniformly over transports across all K videos
+in the dataset (with average transport count ¯N and aver-
+age duration ¯L =
+¯N∆t) yields the discrete distribution-
+preservation error:
+pnext(x) −pcurr(x)
+∆t
+|
+{z
+}
+one-step density change≈∂tp
+= 1
+¯L
+ pend(x) −pstart(x)
+
+,
+(103)
+where pend and pstart denote the distributions of the final and
+initial frames across the dataset, respectively. Comparing
+this rate with the continuity equation ∂tp = −∇· J for the
+data probability flux Jdata in the continuous limit ∆t →0:
+∇· Jdata = 1
+¯L
+ pstart(x) −pend(x)
+
+.
+(104)
+Intuitively, consider a small spatial region around x. The
+net mass change within it is determined by the total number
+of particles entering and leaving it across all trajectories:
+whenever a trajectory passes through the region, there is no
+net change; a change occurs when a trajectory originates
+inside and exits, or enters and terminates inside it.
+This identity naturally yields three data-scaling condi-
+tions under which ∇· Jdata = 0 holds:
+Stationary Trajectory Conditions
+• Strong condition: Loop videos. The initial and final
+frames of every video coincide: x0 = xN.
+• Weak condition: Boundary balance. Individual trajec-
+tories need not be closed as long as the start and end
+distributions match pend = pstart.
+• Asymptotic condition: Long-horizon videos.
+Even
+when pend̸ = pstart, scaling up the video duration such
+that 1
+¯L →0 suppresses the divergence error.
+To explore what conditions our current data trajectories
+are in, we analyze the latent-space trajectories compressed
+by Wan2.1-T2V-1.3B [41] and corresponding pixel trajec-
+tories from two perspectives: training-based classifiers and
+training-free Maximum Mean Discrepancy (MMD). Clas-
+sifiers can qualitatively capture distributional feature differ-
+ences well, whereas MMD can effectively quantify distribu-
+tional distance. For the training-based classifier approach,
+the objective is to perform binary classification on xi and
+xN, where xi is labeled as 0 and xN is labeled as 1. We
+randomly select 20K videos and split them into training,
+validation and test sets of 14K / 3K / 3K. Ten classifiers
+respectively compare the distributional differences between
+the 1st, 2nd, 4th, 8th and 16th latents and final latent, as well
+as between the corresponding 1, 2, 10, 26 and 58 and the fi-
+nal pixel frame, with each trained from scratch for 5 epochs.
+Each classifier consists of 2 Transformer layers; the output
+tokens are averaged and passed through a linear combined
+sigmoid layer to output the predicted binary classification
+logit. The network layer architecture is similar to our Gated
+FFN as shown in Section 3, specifically as follows:
+h = xin + Attn2D RoPE(RMSNorm(xin)),
+xout = h + gffn ⊙SwiGLU (RMSNorm(h)) .
+(105)
+For the training-free MMD method, we first compute one
+bandwidth σ each for the pixel-space and latent-space.
+15
+
+
+0.0
+0.5
+1.0
+False positive rate
+0.0
+0.5
+1.0
+True positive rate
+(a)
+1 2
+4
+8
+16
+Position
+0.00
+0.02
+0.04
+Unbiased MMD²
+(b)
+Position 1
+Position 2
+Position 4
+Position 8
+Position 16
+Latent
+Pixel
+Distribution matching
+Figure 13. Ground-truth distribution analysis of pi versus pend
+in trajectories via classifiers and MMD. From the 1st to the 16th
+latent, (a) AUC decreases from 1.00 to 0.59 and (b) MMD drops
+from 0.052 to 1.9e-5. In contrast, 1st pixel frames already yield an
+AUC of 0.54 and an MMD of 1.6e-5, indicating closely matched
+raw data distributions with pstart ≈pend. Notably, the distributions
+pi formed by the particles at the i-th position on the trajectories
+are all subdistributions of the marginal distribution pdata.
+Specifically, we sample 1,024 trajectories without replace-
+ment in the training set. For each trajectory, we randomly
+select one position from 1 final and 5 comparison positions.
+Let u(s)
+i
+denote the flattened vector, where the pixel and la-
+tent values I are normalized by I/127.5 −1 and Wan2.1,
+respectively. The squared bandwidth is taken as the median
+of the 523,776 squared Euclidean distances:
+σ2
+s =
+median
+1≤i<j≤1024
+u(s)
+i
+−u(s)
+j
+
+2
+2 , s ∈{pixel, latent},
+(106)
+where σpixel = 769.6 and σlatent = 331.4. Then we have
+the Gaussian kernel as
+ks(a, b) = exp
+
+−∥a −b∥2
+2
+2σ2s
+
+.
+(107)
+We compute the Unbiased MMD2 on the test set:
+\
+MMD2(s, t) =
+1
+n(n −1)
+X
+1≤i,j≤n
+i̸=j
+h
+ks(xi, xj) + ks(yi, yj)
+−ks(xi, yj) −ks(yi, xj)
+i
+,
+n = 3000,
+(108)
+where t is the comparison position, xi is the vector of the
+i-th trajectory at this position, and yi is the end vector.
+As shown in Figure 13, the dashed line represents the
+theoretical case where the distributions of the compared po-
+sition and the trajectory endpoint are identical (pposition =
+pend).
+The 10 different receiver operating characteristic
+(ROC) curves determined by the classifiers are shown in
+the subfigure (a); a larger area under the curve (AUC) in-
+dicates that the classifier can more clearly separate the two
+distributions. The 10 different MMDs are shown in subfig-
+ure (b); the farther an MMD point is from the dashed line,
+the greater the distance between the two distributions.
+Table 12. Temporal compression ablation study. All variants
+are trained for 260K optimization steps. x× denotes the temporal
+compression factor. No causality in 1×. AVS denotes the average
+of the VBench scores (SC, BC, MS, AQ, and IQ) shown in Table 2.
+Better results within each group are in bold. The results show that
+causal temporal compression has no significant degradation on the
+ground truth, whereas it considerably benefits NessFlow.
+Method
+RotErr↓
+TransErr↓
+C-FID↓
+AVS↑
+GT Recon 1×
+0.275
+0.125
+0.783
+0.825
+GT Recon 4×
+0.264
+0.142
+1.111
+0.824
+NessFlow ψ 1×
+1.087
+1.007
+101.007
+0.727
+NessFlow ψ 4×
+0.678
+0.232
+69.288
+0.776
+We observe: under current conditions in the latent space,
+the distribution of the first latent differs substantially from
+that of the final latent. As the position advances, the latent
+discrepancy improves; MMD behaves similarly. In contrast,
+the distributional discrepancy in pixel space is better at the
+very beginning. This is because the compression in Wan2.1-
+T2V-1.3B is causal temporal: the encoder directly uses the
+cache of the preceding 2 pixel frames, while the decoder di-
+rectly uses the cache of the preceding 2 latent frames. How-
+ever, the first frame’s encoding operates under a cold start,
+where no latents are available when encoding its latent vec-
+tor. This imbalance caused by the cold start is then propa-
+gated to subsequent latents via the cache and gradually di-
+luted over long chains. Meanwhile, pixel frames are in a
+state of relatively matched subdistributions (pstart ≈pend).
+Therefore, the raw video data approximately satisfies
+weak STC, inducing a distribution-preserving and non-
+conservative flow. However, Wan2.1 VAE degrades the sta-
+tionarity to asymptotic STC, limiting further gains with the
+same data and VAE to raising the upper bound of the used
+latents (each video truncated to 32; see Section 4.1).
+STC indicates future directions for improvement: using
+data with stronger STC or optimizing data within the cur-
+rent STC. Reviewing our extensive experiments, we demon-
+strate that NessFlow achieves the SOTA efficiency with
+competitive trajectory fidelity and visual quality, as well
+as superior distribution preservation from multiple perspec-
+tives. For future work, we note that the cold-start approach
+degrades subdistribution matching in NessFlow, yet causal
+temporal compression still offers numerous benefits, such
+as severalfold efficiency gains and improved trajectory com-
+pleteness as Markov chains. As shown in Table 12, causal
+temporal compression causes no significant degradation in
+ground truth, whereas it considerably benefits NessFlow.
+That is why we choose 4× compression in engineering.
+These point to a direction for future work: maintaining the
+causal temporal compression while scaling the data trajec-
+tory toward the weak and even strong STC.
+16

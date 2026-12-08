@@ -1,0 +1,466 @@
+Title: DAG-PnP: Plug-and-Play Causal Discovery with Diffusion Priors
+
+URL Source: https://arxiv.org/pdf/2612.00302v1
+
+Published Time: Wed, 02 Dec 2026 01:34:40 GMT
+
+Number of Pages: 7
+
+Markdown Content:
+# DAG-PnP: Plug-and-Play Causal Discovery with Diffusion Priors 
+
+Nicolas Zilberstein †, Ali Azizpour †, Gonzalo Mateos ∗, and Santiago Segarra †
+
+> †
+
+Rice University, USA ∗University of Rochester, USA 
+
+Abstract —Causal discovery from observational data is chal-lenging: outside specific identifiable regimes the joint distribution does not uniquely determine a directed acyclic graph (DAG), and even when uniqueness holds the combinatorial search over DAGs is notoriously hard at finite sample sizes. These difficulties motivate structural priors beyond data fit. Continuous optimization methods such as NOTEARS and DAGMA enforce acyclicity via differentiable penalties but do not incorporate learned priors over graph structure. We propose DAG-PnP, a plug-and-play algorithm that combines gradient steps on a linear structural equation model (SEM) data-fidelity objective with a DAGMA acyclicity penalty. It then applies denoising steps from a diffusion model trained on weighted DAGs. A barrier-aware step-size rule handles the singular geometry near the DAGMA feasible boundary. We establish a local fixed-point convergence result for the deterministic iteration under denoiser regularity assumptions. On synthetic SEMs and real-world cell signaling data, DAG-PnP recovers more plausible DAG structures than DAGMA or NOTEARS alone. 
+
+Index Terms —Causal discovery, plug-and-play, diffusion models, directed acyclic graphs, structural equation models. 
+
+I. I NTRODUCTION 
+
+Recovering a directed acyclic graph (DAG) from obser-vational data is fundamentally difficult: depending on the data-generating process, the joint distribution either uniquely determines a DAG or only its Markov equivalence class [1], [2], and in either case finite-sample search over DAGs is combinatorially hard. These difficulties motivate structural priors that encode preferences over graph topologies beyond what the data alone can determine. Continuous optimization approaches to causal discovery replace the combinatorial DAG constraint with differentiable surrogates: judicious nonconvex functions of the adjacency matrix whose zeroth level set corresponds to the set of DAGs. NOTEARS [3] formulates DAG learning as a smooth constrained optimization problem using a matrix-exponential acyclicity penalty, while DAGMA [4] introduces a log-determinant characterization that improves optimization sta-bility and the ability to detect longer cycles. These methods are computationally efficient but rely solely on data fidelity and the acyclicity constraint, without incorporating learned structural priors. On the other hand, Bayesian approaches [5] and sampling-based methods [6], [7] provide distributional priors over graph structures but are computationally heavy or not naturally coupled with explicit structural equation model (SEM) objectives. Plug-and-play (PnP) methods [8], [9] offer a modular alternative: they separate the data-fidelity objective from an implicit prior accessed through a denoiser, avoiding the need for full Bayesian inference while retaining the benefits of a learned prior. We propose DAG-PnP, a plug-and-play (PnP) algorithm for causal discovery that alternates between (i) a gradient step on the linear SEM data-fidelity loss combined with a DAGMA acyclicity penalty; and (ii) a denoising step from a diffusion model trained on weighted DAGs. The explicit objective enforces agreement with observed data and the acyclicity constraint, while the denoiser injects a learned structural prior that biases solutions toward plausible graph topologies. To handle the singular geometry of the DAGMA feasible region, we introduce a barrier-aware step-size rule that shrinks the step size near the boundary, preserving feasibility throughout the iteration. 
+
+Contributions and paper outline. Our main contributions are as follows: (i) We propose DAG-PnP, a plug-and-play algorithm that combines linear SEM data fidelity, a DAGMA acyclicity penalty, and a diffusion prior over weighted DAGs for causal discovery (Section III). (ii) We introduce a barrier-aware step-size rule that preserves feasibility of the gradient substep near the boundary of the DAGMA domain (Section III-C). (iii) We establish a local fixed-point convergence result for the deterministic DAG-PnP map under denoiser regularity assump-tions (Section IV). (iv) We demonstrate on synthetic SEM benchmarks and the real-world Sachs protein-signaling dataset that coupling explicit optimization with a learned diffusion prior improves DAG recovery over baselines (Section V). Concluding remarks including a discussion of limitations and future work are given in Section VI. II. P ROBLEM FORMULATION AND BACKGROUND 
+
+A. Linear SEMs and data fidelity 
+
+Consider a data matrix X ∈ Rn×d comprising n i.i.d. observations generated by a linear SEM X = XW + E, where 
+
+W ∈ Rd×d is a weighted adjacency matrix encoding causal relationships and E ∈ Rn×d is a noise matrix whose columns are mutually independent random vectors. The entry Wij ̸ = 0 
+
+indicates a direct causal effect from variable i to variable j,and the matrix W must correspond to a DAG (i.e., Wii = 0 
+
+for all i and the directed graph induced by W is acyclic). Adopting the ordinary least-squares (OLS) loss 
+
+Ldata (W) = 12n ∥X − XW ∥2 
+
+> F
+
+, (1) as a data-fidelity term, our goal is to estimate a DAG-compatible 
+
+W that minimizes (1) subject to an acyclicity constraint. arXiv:2612.00302v1 [cs.LG] 30 Nov 2026 B. DAGMA acyclicity penalty 
+
+DAGMA [4] characterizes acyclicity through the smooth, nonconvex log-determinant function 
+
+h(W) = − log det( sI − W ◦ W) + d log s, (2) where s > 0 is a fixed parameter and ◦ denotes the Hadamard product. The function h is defined on the open set Ws = {W ∈
+
+Rd×d : det( sI − W ◦ W) > 0} and satisfies h(W) = 0 if and only if the graph induced by W is a DAG. The gradient is given by 
+
+∇h(W) = 2 W ◦ (sI − W ◦ W)−⊤ , (3) which is smooth on Ws but grows unbounded as W approaches the boundary ∂Ws where det( sI−W◦W) → 0. This singular behavior near the boundary motivates the barrier-aware step-size rule introduced in Section III-C. 
+
+C. Plug-and-play (PnP) priors and diffusion denoisers 
+
+Plug-and-play (PnP) methods [8] alternate between an explicit optimization step on a data-fidelity objective and a denoising step that acts as implicit regularization. Originally developed for image restoration with non-learned denoisers, PnP has since been extended to neural-network-based denoisers and, in particular, to diffusion model denoisers as implicit priors [9], [10]. In a nutshell, diffusion models consist of two processes modeled using stochastic differential equations: a forward process that gradually corrupts a clean signal with noise, and a reverse process that learns to generate data by iteratively denoising [11]–[13]. In our setting, a diffusion model is trained on samples of weighted DAG adjacency matrices drawn from a target distribution p(W), using the score-based graph diffusion framework of GDSS [14]. By Tweedie’s formula [15], which relates the score function of the reverse diffusion process to a corresponding denoiser, the trained model yields a multi-scale family of denoisers 
+
+{Dσt : Rd×d × R → Rd×d}Tt=1 . Each denoiser maps a noisy adjacency matrix Wt = αtW + σtϵ, with [ϵ]ij ∼ N (0 , 1) 
+
+independently, back toward the clean DAG W, where αt
+
+and σt are determined by the noise schedule of the diffusion process [13]. 
+
+Distinct innovations in context. Although previous works have developed sampling and optimization methods for graph inverse problems [16]–[19], DAG-PnP differs in two key ways: (i) it is specifically designed for DAGs, whereas existing methods focus almost exclusively on undirected graphs; and (ii ) we adopt a formal optimization perspective rather than relying on guided sampling. The method closest to ours is PRODIGY [16]. Unlike PRODIGY, which inserts an optimization step into the sampling process to handle nonsmooth constraints, our approach utilizes the diffusion-based denoiser as an implicit prior within a unified optimization objective. III. T HE DAG-P NP A LGORITHM 
+
+A. Optimization formulation 
+
+We frame causal discovery as the optimization problem 
+
+min 
+
+> W∈W s
+
+Lexp (W) + Rprior (W), (4) where the explicit objective combines data fidelity (1) and the acyclicity penalty (2) as 
+
+Lexp (W) = λdata Ldata (W) + λdag h(W), (5) with hyperparameters λdata , λ dag > 0, and Rprior is an implicit regularizer accessed only through the denoiser Dσ . Rather than specifying Rprior in closed form, we replace its proximal step with a denoising operation, following the PnP paradigm. An 
+
+ℓ1 sparsity penalty can be readily incorporated into Lexp , but we opt against it here: the diffusion prior, trained on weighted DAGs that are themselves sparse, induces structural sparsity implicitly through the denoising step. 
+
+B. The PnP iteration 
+
+The proposed DAG-PnP algorithm alternates two steps at each iteration k = 0 , 1, 2, . . . . First, a gradient step on the explicit objective 
+
+Z(k+1) = W(k) − γk∇L exp (W(k)), (6) where γk > 0 is a step size we carefully design in Section III-C. Second, a denoising step that imposes the learned prior. Because the denoiser Dσk expects an input at noise level σk, we first construct ˜Z(k+1) , which is a corrupted version of the estimate Z(k+1) via the forward diffusion model as described in Section II-C. The denoised output is then blended with the gradient iterate: 
+
+fW(k+1) = (1 − λk)Z(k+1) + λkDσk (˜Z(k+1) ), (7) where λk ∈ [0 , 1] controls how strongly the prior acts at iteration k. The schedules for λk and σk are outlined in Section III-D. Because the denoiser is not guaranteed to preserve membership in Ws, we append a projection step that enforces the uniform bound and interior constraint required by the feasibility analysis in Section IV: 
+
+W(k+1) = Π K( fW(k+1) ), (8) where K is a compact feasible set defined as 
+
+K = W ∈ W s : smin (sI−W◦W) ≥ δmin , ∥W∥F ≤ Wmax ,
+
+(9) with δmin > 0 a small singular-value buffer and Wmax > 0
+
+a norm bound. The set K is compact: the norm constraint makes it bounded, and closedness follows because smin (a continuous function of the matrix entries) and the Frobenius norm define closed sublevel/superlevel sets. Membership in K
+
+in turn induces a determinant lower bound det( sI−W◦W) ≥
+
+δd
+
+> min
+
+, since | det A| = Q 
+
+> i
+
+si(A) ≥ smin (A)d and the sign is fixed by W ∈ W s. Together these guarantees keep iterates strictly interior to Ws and ensure the DAGMA penalty (2) and its gradient (3) remain finite throughout. In practice, Wmax 
+
+is chosen conservatively based on the scale of the data and 
+
+δmin is set to a small positive value (e.g., 10 −6); well-trained denoisers on DAG distributions rarely trigger the projection as we have observed in our experiments. C. Barrier-aware step size 
+
+The gradient ∇h(W) in (3) grows unbounded as W
+
+approaches ∂Ws, so a fixed step size can push the iterate outside the feasible set. Consider a distance-to-boundary proxy 
+
+δ(W) = smin (sI − W ◦ W), (10) where smin (·) denotes the smallest singular value. Since W ∈K ensures that δ(W) ≥ δmin > 0, the proxy is strictly positive throughout and δ(W) → 0 only as W → ∂Ws.Because the magnitude of the gradient grows as O(1 /δ )
+
+near the boundary, a step size that only shrinks linearly with 
+
+δ is (in theory) insufficient and will eventually overshoot the domain. Furthermore, normalizing purely by the gradient hinders convergence, since the step size would blow up as the gradient vanishes near a local minimum. To address both issues, we introduce the following bounded, gradient-normalized barrier rule for the step-size updates 
+
+γk = min 
+
+
+
+η, c δ(W(k))
+
+∥∇L exp (W(k))∥F + ϵ
+
+
+
+, (11) where η > 0 is a base step size, c ∈ (0 , 1) is a safety factor, and ϵ > 0 is a small smoothing constant that prevents division by zero near stationary points. When the gradient is small, the ratio cδ/ (∥∇L exp ∥F + ϵ) is large, and the min operator selects the base step size η. Near the boundary ∂Ws, the gradient is massive, the barrier term dominates, and the step magnitude is safely bounded to physically prevent the iterate from escaping the feasible region. 
+
+Remark 1: The smoothing constant ϵ ensures the step-size rule is well-defined everywhere, including at stationary points where ∇L exp (W) = 0. In this regime, δ(W)/ϵ dominates and the min operator selects η. Any ϵ satisfying 0 < ϵ ≪ η−1δmin ,where δmin is the singular-value buffer in (9), preserves the step-size rule in the non-stationary regime up to negligible perturbations. 
+
+D. Noise scheduling 
+
+The noise levels σk and signal coefficients αk are inher-ited from the variance-preserving (VP) scheduling of the diffusion model, which defines a discrete sequence of noise scales β0, . . . , β K spaced linearly between βmin and βmax ,from which the signal and noise coefficients are obtained as 
+
+αk = √¯αk and σk = √1 − ¯αk, where ¯αk = Qki=0 (1 − βi). At 
+
+k = 0 the signal is approximately preserved ( α0 ≈ 1, σ0 ≈ 0), while at k = K the signal is nearly destroyed. The DAG-PnP iterations traverse this schedule in reverse, evaluating the denoiser from {αK , σ K } to {α0, σ 0}. Inspired by [20], the blending weight in (7) is set proportional to the inverse signal-to-noise ratio, 
+
+λk = σk
+
+αk
+
+. (12) In early iterations, when the noise level is high, λk is large and the denoiser acts strongly; as the iterate approaches clean data, λk decreases and the data-fidelity term dominates. The complete DAG-PnP scheme is tabulated in Algorithm 1. 
+
+Algorithm 1 DAG-PnP                                                          
+
+> Require: Data X,denoiser Dσ,model hyperparameters
+> λdata , λ dag , η, c, ϵ, s, {αk, σ k}K−1
+> k=0 , W max , δ min
+> 1: Initialize W(0) ∈ K ,{λk}K−1
+> k=0
+> 2: for k= 0 ,1, . . . , K −1do
+> 3: Compute ∇L exp (W(k))via (1), (3), (5)
+> 4: Set γkas in (11)
+> 5: Z(k+1) =W(k)−γk∇L exp (W(k))▷Gradient 6: ˜Z(k+1) =αkZ(k+1) +σkϵ,ϵ∼ N (0 ,I)▷Renoising 7: fW(k+1) = (1 −λk)Z(k+1) +λkDσk(˜Z(k+1) )▷Denoising 8: W(k+1) = Π K(fW(k+1) )▷Projection 9: end for
+> 10: return W(K)
+
+IV. T HEORETICAL ANALYSIS 
+
+Our analysis considers a deterministic simplification of Algorithm 1 in which the noise schedule is held fixed at σk ≡ σ,the blending weight is set to λk = 1 , and the renoising step is omitted (so the denoiser acts directly on Z(k+1) ). Under these simplifications each iteration applies the composed map 
+
+Tσ (W) = Π K
+
+ Dσ (W − γ(W) ∇L exp (W)) , (13) with γ(W) given by (11). The full stochastic algorithm with 
+
+λk-blending and renoising is the one used in our experiments; extending the analysis to that setting is left for future work. This setting is the analytical framework in which standard PnP convergence guarantees rest [21]; the new technical content here is the feasibility analysis under the DAGMA log-determinant geometry. Within this simplified iteration we establish that: (i) the gradient substep preserves membership in the DAGMA domain 
+
+Ws; and (ii) the iteration W(k+1) = Tσ (W(k)) converges to a local fixed point under regularity assumptions. By utilizing the 
+
+min operator in the step-size rule (11) together with the norm projection (8), our framework unifies boundary avoidance with Banach fixed-point convergence near a stationary minimum. By construction of Algorithm 1, every iterate satisfies W(k) ∈ K 
+
+for all k ≥ 0, so the analysis below takes feasibility as given and focuses on regularity of the denoiser and local contraction. 
+
+Assumption. We require the following mild condition: 
+
+A1. (Local contraction and invariance.) There exists a closed neighborhood U ⊂ K sufficiently far from the boundary such that the base step size is strictly active, mean-ing γ(W) = η for all W ∈ U. Furthermore, the map Tσ (W) = Π K(Dσ (W − η∇L exp (W))) satisfies 
+
+Tσ (U) ⊆ U , and ∥Tσ (W1) − Tσ (W2)∥F ≤ ρ∥W1 −
+
+W2∥F for all W1, W2 ∈ U , with contraction factor 
+
+ρ < 1.Assumption A1 formally defines a region around a local minimum where the gradient is sufficiently small, allowing the gradient step and the denoiser to act jointly as a strict contrac-tion. We discuss sufficient conditions for A1 in Remark 2. 
+
+Feasibility of the gradient substep. We first show that the barrier-aware step-size rule in (11) preserves feasibility of the gradient substep for any iterate in K.Lemma 1: Let W ∈ K . For the step-size rule defined in (11) with c > 0 satisfying 2cW max + c2(s + W 2max ) < 1,the gradient substep Z = W − γ∇L exp (W) satisfies Z ∈ W s.We deferred the proof to Appendix A. We note that the projection step (8) ensures all iterates remain in K, so the bound ∥W(k)∥F ≤ Wmax required by Lemma 1 holds by construction at every iteration. Without this projection, the safety condition on c could be violated if the denoiser produces iterates with growing norm. 
+
+Local fixed-point convergence. Convergence of the adaptive-σ
+
+variant in Algorithm 1 remains open. Near a local minimum the gradient vanishes, so the barrier term in (11) grows large and the base step size η becomes active, letting us combine the feasibility guarantee of Lemma 1 with a standard fixed-point analysis in the interior. 
+
+Theorem 1: Under Assumption A1, consider the iteration 
+
+W(k+1) = Tσ (W(k)) defined by (13) with σ ∈ [σmin , σ max ].If the iteration enters the neighborhood U, it converges to a unique fixed point W⋆ ∈ U . Moreover, ∥W(k) − W⋆∥F ≤
+
+ρk∥W(0) − W⋆∥F .The proof is in Appendix B. Theorem 1 establishes that the fixed point W⋆ represents a stable equilibrium between SEM data fidelity, the DAGMA acyclicity constraint, and the learned diffusion prior. We emphasize that this relies on the denoiser being sufficiently regularizing in the neighborhood of a stationary point. 
+
+Remark 2: Assumption A1 postulates the existence of a contractive neighborhood rather than deriving contraction from primitive quantities. A sufficient condition is the following. If 
+
+Dσ is LD-Lipschitz on K (a standard PnP assumption [21] satisfied by well-trained diffusion denoisers) and Lexp is L-smooth and μ-strongly convex in a neighborhood of a local minimizer, then for η ≤ 1/L the gradient step is (1 − ημ )-Lipschitz, and the composed map satisfies ρ ≤ LD (1 − ημ ),which is strictly less than 1 whenever LD < 1/(1 − ημ ).Implicit in this bound is that ΠK is non-expansive on the relevant domain; since K is non-convex, this is not automatic in general but holds when the denoiser output already lies in K, so that ΠK reduces to the identity. A well-trained denoiser on DAG distributions typically satisfies this in practice, as we observe empirically in Section V. In practice, the DAGMA penalty is neither globally strongly convex nor globally L-smooth, so the contraction region is local and problem-dependent. Deriving verifiable conditions on the SEM parameters and denoiser architecture that guarantee Assumption A1 holds is an interesting direction for future work. V. E XPERIMENTS 
+
+We evaluate DAG-PnP against three baselines across four experiments. Experiment 1 benchmarks overall DAG recovery quality on synthetic linear SEMs; Experiment 2 isolates the contributions of the barrier-aware step size and Frobenius-norm projection; Experiment 3 studies sample size effects; and Experiment 4 evaluates DAG-PnP on real-world data. 
+
+A. Experimental setup 
+
+Data generation. We generate linear SEM data following 
+
+X = XW + E, where E has i.i.d. N (0 , 1.0) entries. Ground-truth adjacency matrices W are drawn from two families parameterized by the expected number of edges per node k.In Erd˝ os-R´ enyi (ER k) graphs, a random topological ordering is sampled uniformly and each candidate parent edge is included independently with probability p = 2 k/ (d−1) , giving 
+
+E[# edges ] = kd . In scale-free (SF k) graphs, a random topo-logical ordering is sampled and each new node selects m = k
+
+parents from preceding nodes via Barab´ asi-Albert preferential attachment (probability proportional to in-degree + 1), giving 
+
+E[# edges ] = k(d − 1) ≈ kd . We use k = 4 (ER4/SF4) as the default following [4]. Non-zero edge weights are drawn uniformly from [−0.5, −0.2] ∪ [0 .2, 0.5] . In Experiment 1 we set n = d, so n = 20 for d = 20 and n = 50 for d = 50 ;Experiment 2 uses d = n = 20 ; and Experiment 3 varies n/d 
+
+explicitly. 
+
+Baselines. We compare against: (i) NOTEARS [3], which minimises Ldata subject to the matrix-exponential acyclicity constraint tr( eW◦W) − d = 0 via augmented Lagrangian optimization; (ii) DAGMA [4], which uses the log-determinant penalty h(W) from (2) without a denoiser (i.e., DAG-PnP with identity denoiser Dσ (W) ≡ W); and (iii) Greedy-BIC [5], a greedy forward search that scores each candidate edge 
+
+(i → j) by the local BIC improvement score( j | Pa( j)) = 
+
+−(n/ 2) log(RSS j /n ) − | Pa( j)| log( n)/2 where RSS j is the residual sum of squares of regressing Xj on its current parent set Pa( j), and the second term penalizes model complexity. 
+
+DAG-PnP denoiser. We employ a diffusion model trained on samples from the same ER4 and SF4 generative processes with 
+
+d = 20 . Following [14], the model is trained using a denoising score matching loss [22] applied to weighted adjacency matrices 
+
+W ∈ Rd×d. To effectively handle weighted, asymmetric matrices, we replace the standard GNN architecture with the one proposed in [23]. The key feature of this architecture is a novel dual attention mechanism, rendering the network directionally aware. This modification is fundamental, as it enables the model to process the full adjacency matrix while preserving the inherent orientation of the DAG. 
+
+Hyperparameters. All methods share λdata = 1 .0, λdag =0.01 , barrier constant c = 0 .3, ϵ = 10 −6, βmin = 0 .1, βmax =1.0, η = 0 .1, δmin = 10 −6 and K = 1000 gradient iterations. The feasibility parameter is set to s = 1 .5(2 k w 2max )+1 , follow-ing from the Gershgorin bound ρ(W ◦ W) ≤ 2k w 2max (which is independent of d under the ER k/SF k parameterization). The projection radius is set adaptively to Wmax (d) = 3 
+
+p
+
+kd w 2 + 1 
+
+to prevent the Frobenius-norm projection from clipping Wtrue ,where E[∥Wtrue ∥2 
+
+> F
+
+] = kd w 2 and w2 is the second moment of the edge-weight distribution. All results are averaged over 10 independent random seeds. 
+
+Metrics. Each method returns a weighted estimate ˆW ∈ Rd×d.The acyclicity violation h( ˆW)↓ and normalized fit error 
+
+Ldata ( ˆW)↓ are evaluated on this continuous, weighted estimate. For structure-recovery metrics, we first convert ˆW into a binary adjacency matrix via thresholding: an edge (i, j ) is declared present if | ˆWij | > τ . For every method, we set τ to the average magnitude of the off-diagonal entries of that method’s estimate 
+
+ˆW. We then report structural Hamming distance ( SHD ↓) (fn + fp) and F1 score on directed edges ( F1 ↑) against the binarized ground-truth in the same way. 
+
+B. Experiment 1: Comparison with baselines 
+
+Table I reports performance across d ∈ { 20 , 50 } for ER4 and SF4 graphs. DAG-PnP consistently achieves better F1 and lower SHD than both NOTEARS and DAGMA across all settings, with the advantage most pronounced at d = 20 .The higher fit error of DAG-PnP relative to NOTEARS and DAGMA reflects the regularizing effect of the diffusion prior, which steers iterates toward structurally plausible graphs rather than minimizing Ldata alone. Importantly, DAG-PnP achieves substantially lower h(W) than both NOTEARS and DAGMA, confirming that the denoiser promotes DAG-consistent solutions without over-fitting to the data. Greedy-BIC attains h(W) = 0 by construction and com-petitive SHD, but scales poorly with graph size: its runtime grows from 1.4s at d = 20 to 101 s at d = 50 (∼72 × increase), making it impractical for larger graphs. By contrast, DAG-PnP remains around 6s at both d = 20 and d = 50 , far below Greedy-BIC’s 101 s at d = 50 , while incurring a moderate constant-factor overhead relative to DAGMA ( 1.8s at d = 50 ). 
+
+C. Experiment 2: Barrier-aware step size and projection 
+
+We isolate the contributions of the two feasibility mecha-nisms in DAG-PnP: the barrier-aware step size (11) and the Frobenius-norm projection (8) onto the compact set K. We evaluate four configurations: Fixed + No Proj , Fixed + Proj ,
+
+Barrier + No Proj , and Barrier + Proj at d = 20 (SF4) and report SHD, F1, Ldata , and h(W) in Table II. Without projection, both step-size rules produce nearly identical results with large acyclicity violations, since the unconstrained iterate drifts away from the feasible set regardless of how the step size is chosen. Projection alone substantially improves structural recovery by keeping W within K. Com-bining projection with the barrier-aware step size improves performance further, with lower SHD, higher F1, and reduced 
+
+h(W). The slightly higher Ldata for Barrier + Proj reflects the barrier rule trading data fit for acyclicity, confirming that both mechanisms are necessary for well-structured recovery. 
+
+D. Experiment 3: Sensitivity to sample size 
+
+We fix d = 20 (SF4) and vary the sample size over n ∈{1×d, 5×d, 10 ×d} to assess how the benefit of the diffusion prior changes with data availability. Table III reports SHD and F1 for DAG-PnP (PnP), DAGMA (DG), and NOTEARS (NT) at each ratio n/d . In the low-data regime ( n/d = 1 ), DAG-PnP achieves a higher F1 with a lower SHD than both baselines, confirming that the diffusion prior compensates for data scarcity by steering the optimizer toward plausible graph structures. As 
+
+n grows, the data likelihood becomes increasingly informative and all three methods converge to comparable performance, with differences in SHD and F1 becoming negligible by n/d =10 .
+
+E. Experiment 4: Real-world data 
+
+We evaluate DAG-PnP on the Sachs [24] protein signalling dataset ( d = 11 , n = 853 ), a standard benchmark for causal discovery with a partially known ground-truth DAG of 17 edges. Following standard preprocessing [3], we use the continuous observational subset. Results are reported in Table IV. DAG-PnP achieves the highest F1 and the lowest SHD among continuous optimization methods, demonstrating that the diffusion prior improves structural recovery on real data. The higher fit error of DAG-PnP reflects the prior’s regularizing effect: rather than overfitting to the data likelihood, the denoiser biases the solution toward structurally plausible graphs at the cost of a larger residual. VI. C ONCLUSION 
+
+We introduced DAG-PnP, a novel plug-and-play framework for causal discovery from observational data that combines SEM data fidelity, a DAGMA acyclicity penalty, and a diffusion prior over weighted DAGs. The barrier-aware step-size rule handles the singular geometry of the DAGMA feasible region, and we established a local fixed-point convergence result for the resulting deterministic PnP map. Experiments corroborate that implicit regularization via learned diffusion priors leads to improved DAG recovery over explicit-only continuous optimization methods. Several limitations merit discussion. The convergence guar-antee is local, applies to the fixed-σ variant of DAG-PnP, and requires the denoiser to be sufficiently contractive; extending the theory to the adaptive noise schedule and deriving verifiable contraction conditions from the SEM and denoiser properties are open problems. The diffusion model must be trained on a graph family relevant to the target problem, and our formulation addresses linear SEMs only. Future directions in our research agenda include extending DAG-PnP to nonlinear SEMs, designing feasibility-preserving denoisers that map into Ws by construction, and developing a stronger global convergence theory. REFERENCES [1] J. Peters, D. Janzing, and B. Sch¨ olkopf, Elements of Causal Inference: Foundations and Learning Algorithms . MIT Press, 2017. [2] P. Spirtes, C. Glymour, and R. Scheines, Causation, Prediction, and Search , 2nd ed. Cambridge, MA: MIT Press, 2000. [3] X. Zheng, B. Aragam, P. K. Ravikumar, and E. P. Xing, “DAGs with NO TEARS: Continuous optimization for structure learning,” in Advances in Neural Information Processing Systems , vol. 31, 2018. [4] K. Bello, B. Aragam, and P. Ravikumar, “DAGMA: Learning DAGs via M-matrices and a log-determinant acyclicity characterization,” in     
+
+> Advances in Neural Information Processing Systems , vol. 35, 2022, pp. 8226–8239. [5] D. Heckerman, D. Geiger, and D. M. Chickering, “Learning Bayesian networks: The combination of knowledge and statistical data,” Machine Learning , vol. 20, no. 3, pp. 197–243, 1995. [6] T. Deleu, A. G´ ois, C. Emezue, M. Rankawat, S. Lacoste-Julien, S. Bauer, and Y. Bengio, “Bayesian structure learning with generative flow networks,” in Uncertainty in Artificial Intelligence (UAI) , 2022.
+
+TABLE I MAIN RESULTS ON SYNTHETIC LINEAR SEM S AVERAGED OVER 10 SEEDS (MEAN ± STD ). BOLD : BEST , UNDERLINE : SECOND BEST . T IME IS WALL -CLOCK SECONDS PER RUN (SINGLE SEED ). 
+
+ER4 SF4 
+
+d Method SHD ↓ h(W) ↓ Fit ↓ F1 ↑ SHD ↓ h(W) ↓ Fit ↓ F1 ↑ Time(s) ↓
+
+20 Greedy-BIC 89 .3±6.4 0.000 ±0.000 8.567 ±0.994 0.244 ±0.054 88 .5±7.0 0.000 ±0.000 8.408 ±0.653 0.206 ±0.054 1.4±0.1
+
+NOTEARS 142 .8±10 .3 0.239 ±0.043 1.091 ±0.187 0.359 ±0.036 145 .1±10 .3 0.216 ±0.043 1.194 ±0.244 0.326 ±0.038 0.6±0.01 
+
+DAGMA 146 .5±10 .5 0.585 ±0.156 0.770 ±0.162 0.291 ±0.030 147 .1±9.3 0.535 ±0.135 0.873 ±0.214 0.269 ±0.044 4.1±0.1
+
+DAG-PnP 130 .2±8.7 0.176 ±0.035 1.434 ±0.236 0.391 ±0.047 135 .2±8.2 0.150 ±0.039 1.569 ±0.302 0.345 ±0.036 6.1±0.1
+
+50 Greedy-BIC 255 .5±18 .0 0.000 ±0.000 23 .959 ±0.889 0.268 ±0.047 256 .1±12 .1 0.000 ±0.000 23 .031 ±0.696 0.242 ±0.040 101 .0±3.8
+
+NOTEARS 888 .6±21 .1 0.215 ±0.023 3.412 ±0.215 0.230 ±0.019 895 .1±13 .0 0.209 ±0.018 3.663 ±0.209 0.207 ±0.006 1.6±0.02 
+
+DAGMA 931 .6±23 .9 0.487 ±0.054 2.251 ±0.172 0.213 ±0.017 921 .5±19 .6 0.499 ±0.066 2.432 ±0.196 0.199 ±0.009 1.8±0.03 
+
+DAG-PnP 820 .2±18 .9 0.213 ±0.023 3.605 ±0.182 0.246 ±0.021 806 .4±17 .4 0.195 ±0.017 3.933 ±0.208 0.229 ±0.007 6.0±0.2
+
+TABLE II EXPERIMENT 2: EFFECT OF BARRIER STEP AND PROJECTION (d = 20 , SF4). 
+
+Config. SHD ↓ h(W) ↓ Fit ↓ F1 ↑
+
+Fixed, No Proj 162 .9 ± 9.6 5.30 ± 0.07 0.002 ± 0.00 0.300 ± 0.03 
+
+Barrier, No Proj 161 .7 ± 8.2 5.39 ± 0.06 0.002 ± 0.00 0.298 ± 0.03 
+
+Fixed, Proj 139 .0 ± 5.7 0.23 ± 0.04 1.330 ± 0.26 0.326 ± 0.04 
+
+Barrier, Proj 135 .2 ± 8.2 0.15 ± 0.04 1.569 ± 0.30 0.345 ± 0.04 
+
+TABLE III EXPERIMENT 3: EFFECT OF SAMPLE SIZE (d = 20 , SF4).                           
+
+> 1510
+> Method SHD F1 SHD F1 SHD F1 NT 145 .1±10 .30.326 ±0.04 98 .5±9.10.530 ±0.03 79 .5±7.80.604 ±0.03
+> DG 147 .1±9.30.269 ±0.04 97 .7±8.80.530 ±0.03 79 .0±7.80.606 ±0.03
+> PnP 135 .2±8.20.345 ±0.04 96 .5±8.40.533 ±0.03 77 .1±7.90.610 ±0.03
+
+[7] B. Charpentier, S. Kibler, and S. G¨ unnemann, “Differentiable DAG sampling,” in International Conference on Learning Representations (ICLR) , 2022. [8] S. V. Venkatakrishnan, C. A. Bouman, and B. Wohlberg, “Plug-and-play priors for model based reconstruction,” in Proc. IEEE Global Conf. Signal Inf. Process. (GlobalSIP) , 2013, pp. 945–948. [9] A. Graikos, N. Malkin, N. Jojic, and D. Samaras, “Diffusion models as plug-and-play priors,” in Advances in Neural Inf. Process. Syst. (NIPS) ,vol. 35, 2022. [10] M. Renaud, J. Prost, A. Leclaire, and N. Papadakis, “Plug-and-play image restoration with stochastic denoising regularization,” in Intl. Conf. on Mach. Learn. (ICML) , 2024. [11] J. Sohl-Dickstein, E. Weiss, N. Maheswaranathan, and S. Ganguli, “Deep unsupervised learning using nonequilibrium thermodynamics,” in Intl. Conf. on Mach. Learn. (ICML) . PMLR, 2015, pp. 2256–2265. [12] J. Ho, A. Jain, and P. Abbeel, “Denoising diffusion probabilistic models,” 
+
+Advances in Neural Inf. Process. Syst. (NIPS) , vol. 33, pp. 6840–6851, 2020. [13] Y. Song, J. Sohl-Dickstein, D. P. Kingma, A. Kumar, S. Ermon, and B. Poole, “Score-based generative modeling through stochastic differential equations,” in Intl. Conf. Learn. Repr. (ICLR) , 2021. [14] J. Jo, S. Lee, and S. J. Hwang, “Score-based generative modeling of graphs via the system of stochastic differential equations,” in Intl. Conf. on Mach. Learn. (ICML) . PMLR, 2022, pp. 10 362–10 383. [15] B. Efron, “Tweedie’s formula and selection bias,” Journal of the American Statistical Association , vol. 106, no. 496, pp. 1602–1614, 2011. [16] K. Sharma, S. Kumar, and R. Trivedi, “Diffuse, sample, project: plug-and-play controllable graph generation,” in Intl. Conf. on Mach. Learn. (ICML) , 2024. [17] M. Madeira, C. Vignac, D. Thanou, and P. Frossard, “Generative modelling of structurally constrained graphs,” Advances in Neural Inf. Process. Syst. (NIPS) , vol. 37, pp. 137 218–137 262, 2024. [18] V. M. Tenorio, N. Zilberstein, S. Segarra, and A. G. Marques, “Graph guided diffusion: Unified guidance for conditional graph generation,” 
+
+arXiv preprint arXiv:2505.19685 , 2025. TABLE IV EXPERIMENT 4: S ACHS PROTEIN NETWORK .
+
+Method SHD ↓ h(W) ↓ Fit ↓ F1 ↑
+
+Greedy-BIC 23 .0 ± 0.0 0.00 ± 0.00 1.91 ± 0.00 0.26 ± 0.00 
+
+NOTEARS 44 .9 ± 4.7 0.002 ± 0.000 0.98 ± 0.02 0.31 ± 0.05 
+
+DAGMA 29 .4 ± 1.5 0.015 ± 0.000 2.19 ± 0.30 0.30 ± 0.02 
+
+DAG-PnP 26 .7 ± 3.0 0.019 ± 0.003 5.44 ± 1.62 0.45 ± 0.03 
+
+[19] H. Chen, N. Zilberstein, and S. Segarra, “Prior-informed flow matching for graph reconstruction,” arXiv preprint arXiv:2601.22107 , 2026. [20] M. Mardani, J. Song, J. Kautz, and A. Vahdat, “A variational perspective on solving inverse problems with diffusion models,” Intl. Conf. Learn. Repr. (ICLR) , 2024. [21] E. Ryu, J. Liu, S. Wang, X. Chen, Z. Wang, and W. Yin, “Plug-and-play methods provably converge with properly trained denoisers,” in Intl. Conf. on Mach. Learn. (ICML) , vol. 97, 2019, pp. 5546–5557. [22] P. Vincent, “A connection between score matching and denoising autoencoders,” Neural computation , vol. 23, no. 7, pp. 1661–1674, 2011. [23] A. Carballo-Castro, M. Madeira, Y. Qin, D. Thanou, and P. Frossard, “Generating directed graphs with dual attention and asymmetric encoding,” 
+
+Intl. Conf. Learn. Repr. (ICLR) , 2026. [24] K. Sachs, O. Perez, D. Pe’er, D. A. Lauffenburger, and G. P. Nolan, “Causal protein-signaling networks derived from multiparameter single-cell data,” Science , vol. 308, no. 5721, pp. 523–529, 2005. 
+
+APPENDIX APROOF OF LEMMA 1
+
+Proof: Let G = ∇L exp (W) and consider the affine perturbation Z = W − γG. We must show that the matrix 
+
+A(Z) = sI − Z ◦ Z has strictly positive determinant, ensuring 
+
+Z remains in Ws.By the Eckart-Young-Mirsky theorem (which holds for any matrix under the spectral norm, including the asymmetric matri-ces arising here since W is the adjacency matrix of a directed graph), the distance in the spectral norm from A(W) to the nearest singular matrix is exactly its smallest singular value, 
+
+smin (A(W)) = δ(W). Therefore, Z ∈ W s is guaranteed if the perturbation satisfies ∥A(Z) − A(W)∥2 < δ (W).Expanding the difference yields 
+
+A(Z) − A(W) = γ(W ◦ G + G ◦ W) − γ2G ◦ G. (14) For the linear term, we bound ∥W ◦ G∥F ≤ ∥ W∥F ∥G∥F .To see this, note that ∥W ◦ G∥2
+
+F = P
+
+ij W 2
+
+ij G2
+
+ij ≤
+
+(max ij W 2
+
+ij ) P
+
+ij G2
+
+ij ≤ (P
+
+ij W 2
+
+ij )( P
+
+ij G2
+
+ij ) =
+
+∥W∥2
+
+F ∥G∥2
+
+F , where the final inequality uses 
+
+max ij W 2
+
+ij ≤ P
+
+ij W 2
+
+ij . For the quadratic term, the spectral norm of the Hadamard product satisfies 
+
+∥G ◦ G∥2 ≤ ∥G ◦ G∥F ≤ ∥G∥2 
+
+> F
+
+, where the first inequality is the standard spectral-to-Frobenius norm bound and the second follows from the same Hadamard product inequality applied with both arguments equal to G. Applying the triangle inequality, we have 
+
+∥A(Z) − A(W)∥2 ≤ 2γ∥W∥F ∥G∥F + γ2∥G∥2 
+
+> F
+
+. (15) If ∥G∥F = 0 , then Z = W and the claim is immediate; hence assume ∥G∥F > 0. Because the min operator in (11) enforces the strict upper bound γ ≤ c δ(W)  
+
+> ∥G∥F+ϵ
+
+≤ c δ(W) 
+
+> ∥G∥F
+
+(since 
+
+ϵ > 0, regardless of which branch attains the minimum), we can substitute this bound alongside ∥W∥F ≤ Wmax to yield 
+
+∥A(Z) − A(W)∥2 ≤ 2
+
+
+
+c δ(W)
+
+∥G∥F
+
+
+
+Wmax ∥G∥F
+
++
+
+
+
+c δ(W)
+
+∥G∥F
+
+2
+
+∥G∥2
+
+> F
+
+= 2 cδ (W)Wmax + c2δ(W)2. (16) Since δ(W) = smin (sI − W ◦ W) ≤ ∥ sI − W ◦ W∥2 ≤
+
+s + ∥W ◦ W∥F ≤ s + ∥W∥2 
+
+> F
+
+≤ s + W 2max , we obtain 
+
+∥A(Z) − A(W)∥2 ≤ δ(W)  2cW max + c2(s + W 2max ) .
+
+(17) By our parameterization of c, 2cW max + c2(s + W 2max ) <
+
+1. Thus, ∥A(Z) − A(W)∥2 < δ (W) = smin (A(W)) . By the Eckart–Young–Mirsky theorem, this implies A(Z) is non-singular. To conclude that Z ∈ W s, we additionally need 
+
+det( A(Z)) > 0 (not merely ̸ = 0 ). Since W ∈ K ⊂ W s, we have det( A(W)) > 0. The linear path t 7 → A(W)+ t(A(Z)−
+
+A(W)) for t ∈ [0 , 1] satisfies ∥t(A(Z) − A(W)) ∥2 < δ (W)
+
+for all t, so every matrix along this path is non-singular by the same Eckart–Young–Mirsky argument. Because the determinant is continuous and non-vanishing along this path, it cannot change sign, yielding det( A(Z)) > 0 and hence Z ∈ W s.APPENDIX BPROOF OF THEOREM 1
+
+Proof: By Assumption A1, the algorithm operates suffi-ciently far away from the boundary within U such that the step size evaluates strictly to γk = η. Therefore, within this local neighborhood, the iteration map is exactly Tσ (W) = ΠK(Dσ (W − η∇L exp (W))) . Assumption A1 further estab-lishes that Tσ maps the closed neighborhood U into itself, 
+
+Tσ (U) ⊆ U. Thus, for an iterate entering U, the entire subsequent sequence generated by Tσ remains within U.The space of real matrices Rd×d equipped with the Frobenius norm is a complete metric space. Because U is a closed subset of a complete metric space, it is also complete. By Assumption A1, Tσ is a strict contraction on U. By the Banach Fixed-Point Theorem, any strict contraction on a non-empty complete metric space admits a unique fixed point. Therefore, there exists a unique W⋆ ∈ U such that Tσ (W⋆) = W⋆.Applying the contraction property recursively yields 
+
+∥W(k) − W⋆∥F = ∥Tσ (W(k−1) ) − Tσ (W⋆)∥F
+
+≤ ρ∥W(k−1) − W⋆∥F .
+
+Repeating this inequality for k iterations yields ∥W(k) −
+
+W⋆∥F ≤ ρk∥W(0) − W⋆∥F . Since ρ < 1, the sequence geometrically converges as lim k→∞ ρk = 0 , guaranteeing local convergence to the fixed point W⋆.

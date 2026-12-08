@@ -1,0 +1,1383 @@
+Title: Echo learning enables biologically plausible temporal credit assignment
+
+URL Source: https://arxiv.org/pdf/2612.01652v1
+
+Published Time: Wed, 02 Dec 2026 03:45:12 GMT
+
+Number of Pages: 27
+
+Markdown Content:
+# Echo learning enables biologically plausible temporal credit assignment 
+
+Alice S. Dauphin 1,2,∗ Guillaume Pourcel 3,∗
+
+> 1
+
+Institute of Machine Learning and Neural Computation, Graz University of Technology, Austria 
+
+> 2
+
+Institute of Computer Science, University of Göttingen, Germany 
+
+> 3
+
+Bernoulli Institute & CogniGron, University of Groningen, The Netherlands 
+
+> ∗
+
+Equal contribution. 
+
+alice.dauphin@student.tugraz.at g.a.pourcel@rug.nl 
+
+# Abstract 
+
+Biologically plausible learning requires temporal credit assignment without backpropagation through time (BPTT). Hamiltonian Echo Learning (HEL) achieves this by running a neural system twice: first, an inference phase then an input-reversed echo phase, and recovers exact BPTT gradients. We identify spatio-temporal sum-separability of the Hamiltonian as the struc-tural condition making HEL’s learning rule both spatially and temporally local. We showed its efficiency in practice by training end-to-end a Hopfield-inspired oscillatory RNN with dense, nonlinear recurrent connectivity in which HEL yields a contrastive Hebbian rule with constant memory. This rule matches full BPTT and outperforms e-prop and truncated BPTT on time-series classification and regression. We then relax HEL’s Hamiltonian-reversibility constraint which forces unbiological connectivity and activation patterns to derive Echo Learning (EL). EL can be applied to arbitrary smooth dynamics and recovers exact gradients whenever the network satis-fies two properties, reversibility and self-adjointness . Both conditions can be enforced by a temporally local homeostatic loss, recovering near-BPTT gradient quality. 
+
+# 1 Introduction 
+
+Learning from temporal sequences requires neural circuits to attribute credit to synaptic contributions that may have occurred many timesteps in the past, this is the temporal credit assignment problem. In the brain, this must be solved under the constraint of spatio-temporal locality : each synapse can only use information immediately available at its location at a given time, with limited global error broadcast and no stored activation history. How biological circuits achieve temporally precise, spatially local learning remains a central open question in computational neuroscience. Two algorithms compute the exact temporal gradient, both at prohibitive cost. Backpropa-gation through time (BPTT [1]) replays the network backward through its stored activation trajectory at O(T N ) memory — long taken to disqualify it as a candidate biological learning rule. Real-time recurrent learning (RTRL [2]) avoids this by computing the gradient online, but pays O(N 3) memory per timestep, equally untenable in the brain. Biologically plausible approximations of both have been proposed, e-prop [3] for RTRL, GLE [4] for BPTT, but each relies on strong simplifying assumptions and cannot recover the correct loss gradient. 
+
+> 40th Conference on Neural Information Processing Systems (NeurIPS 2026). arXiv:2612.01652v1 [cs.LG] 1 Dec 2026
+
+Hamiltonian Echo Learning (HEL) returns to the two-pass strategy of BPTT, but runs both passes on the same neural substrate: an inference phase followed by an input-reversed echo phase, with no stored trajectory and no separate backward computational graph. Originally proposed as a learning rule for analog hardware, HEL was introduced in two stages: Hamiltonian Echo Backpropagation (HEB [5]) for systems with static inputs and outputs, and Recurrent Hamiltonian Echo Learning (RHEL [6]) for time-varying input/output streams. Both HEB and RHEL exploits the time-reversal symmetry of Hamiltonian dynamics to recover exact BPTT gradients (Section 2). HEL’s central premise, however, is that the network is a Hamiltonian, time-reversible dynamical system. Biological circuits are not. The mismatch has two parts. First , even within the Hamiltonian regime, HEL has so far been applied only to diagonal recurrent blocks inside hybrid architectures [6] (App. A.1), excluding the dense recurrent connectivity ubiquitous in biological circuits. Second , biological dynamics violate this structure outright: dissipation, asymmetric synaptic weights, and standard activation functions all break Hamiltonian structure and time-reversal symmetry, voiding HEL’s exact-gradient guarantee. 
+
+Contributions. This paper addresses both limitations in turn. First, we ask which Hamiltonian architectures yield spatio-temporally local HEL learning rules. Second, we ask whether exact gradient recovery requires Hamiltonian structure at all. • We prove that a spatio-temporally sum-separable Hamiltonian implies spatio-temporally local HEL gradients (Theorem 1). We instantiate this result with a Hopfield-like oscillatory recurrent neural network (RNN), the first HEL-compatible architecture with dense off-diagonal recurrent connectivity, and derive a cumulative contrastive Hebbian learning rule that recovers exact BPTT gradients. • We empirically demonstrated that this new architecture matches BPTT performance and outperforms its competitors (e-prop and truncated BPTT) on Heidelberg Digits and Copy-Paste task. Cosine-similarity analysis confirms that HEL computes the exact BPTT gradient direction throughout training but not e-prop and truncated BPTT. • We extend HEL from Hamiltonian to arbitrary smooth dynamics ˙ x = F (x, θ, u), obtaining Echo Learning (EL). We prove that reversibility and self-adjointness of F are necessary and sufficient for EL to recover exact gradients, and introduce a homeostatic loss that penalises violations of both conditions, enabling a network to self-organise into the exact-gradient regime without Hamiltonian constraints being imposed by architecture. • We train a non-symmetric oscillatory RNN with EL and homeostasis on Heidelberg Digits across a range of structural asymmetries, demonstrating that homeostasis recovers near-BPTT gradient alignment and task accuracy at every tested deviation. 
+
+# 2 Background 
+
+This work builds upon HEL [6], a learning framework for Hamiltonian dynamical systems. HEL consists of a two-phase protocol for computing the exact parameter gradients of the system. In this section, we introduce HEL formally using abstract notations; instantiated for Hamiltonian systems, this recovers the original HEL formulation; and Section 3 reuses the same notations to extend HEL beyond the Hamiltonian case. 
+
+Inference phase. We consider a continuous dynamical system parametrized by θ and receiving time-dependent external inputs u ∈ Rd. The state x ∈ Rn evolves under the vector field F : Rn → Rn such that: 
+
+∀t ∈ [−T, 0] , ˙x(t) = F [x(t), θ, u(t)] , (1) 
+
+Training objective. The training objective is to minimize a loss accumulated over the inference trajectory: 
+
+L =
+
+∫ 0
+
+> −T
+
+ℓ [x(t), t ] dt. (2) 
+
+Echo phase. For training, HEL leverages a second forward run, the echo phase . This phase directly mirrors the inference phase: under reversibility conditions (see below) the 2unperturbed system revisits (in reverse order) the same states. The echo state xe ∈ Rn is initialized from the K-flipped terminal state of the inference phase, where K is an involution (K2 = I). It then evolves under the same vector field F as the inference phase, but with both the input u(−t) and the target entering ℓ[·, −t] presented in reverse temporal order. An additional perturbation of amplitude ϵ ∈ R injects the loss gradient into the dynamics via an invertible reading matrix Λ:
+
+∀t ∈ [0 , T ], ˙xe(t, ϵ ) = F [xe(t, ϵ ), θ, u(−t)] + ϵ Λ−1∇xe ℓ[xe(t, ϵ ), −t] , xe(0 , ϵ ) = K x (0) ,
+
+(3) where superscript e denotes echo-phase quantities. We call the echo at zero nudging, xe(t, 0), the free echo .
+
+Conditions for HEL. For HEL theoretical guarantees (Theorem 3.1 in [6]) to hold, two conditions are necessary: 
+
+(i) Hamiltonian structure. F derives from a scalar Hamiltonian function H : R2n → R,so that the state x ∈ R2n evolves under Hamilton’s equation, ˙x = J ∇xH [x, θ, u], i.e., 
+
+F = J ∇xH, where J := [ 0 I 
+
+> −I0
+
+] is the symplectic matrix. 
+
+(ii) K-reversible Hamiltonian. H is invariant under the involution K, H(Kx ) = H(x). Condition (ii) generalizes the reversibility condition in Pourcel and Ernoult [6] to arbitrary 
+
+K. The original formulation uses K = [ I 00 −I
+
+], which leaves position-like coordinates unchanged while flipping momentum-like coordinates. Conditions (i) and (ii) together ensure the reversibility of the dynamics: the free echo exactly retraces the inference trajectory, 
+
+∀t ∈ [0 , T ], xe(t, 0) = K x (−t). 
+
+HEL gradient estimator. Under conditions (i) and (ii), training starts with an inference phase governed by Eq. (1), followed by a single echo phase governed by Eq. (3) that nudges the dynamics with the error signal. During each phase, ∇θ H is accumulated along the trajectory and the difference between the two accumulators yields the parameter update. Throughout this paper, we use the following two-phase rewriting of the original HEL estimator (derived from [6] in Appendix B.1): 
+
+∇θ L =
+
+∫ T
+
+> 0
+
+lim  
+
+> ϵ→0
+
+∆HEL  
+
+> θ
+
+(t, ϵ ) dt, (4) where: ∆HEL  
+
+> θ
+
+(t, ϵ ) := − 1
+
+ϵ [∇θ H [xe(t, ϵ ), θ, u(−t)] − ∇ θ H [x(−t), θ, u(−t)]] , (5) While this estimator is exact in theory, its practical and biological applicability rests on several non-trivial requirements. 
+
+Problem Statement. This paper addresses three open questions that determine whether echo learning is a viable theory of temporal credit assignment in biological neural networks: 1. Under which conditions is the HEL learning rule Eq. (5) local in space and time? 2. Can these conditions be met while retaining empirical performance? 3. Can HEL be extended beyond the idealized setting of Hamiltonian reversible systems to arbitrary neural dynamics? 
+
+# 3 Methods 
+
+3.1 A dense Hopfield-Hamiltonian oscillatory network 
+
+Recurrent connectivity in the brain is dense: every cortical neuron receives input from thousands of others. Yet HEL has so far been applied only to diagonal recurrent blocks, combined with feedforward blocks trained by backpropagation [6] (see App. A.1 for a detailed comparison). Below we introduce and trained end-to-end a model that satisfies HEL conditions while remaining dense and nonlinear. 
+
+Hamiltonian function. We instantiate the HEL framework with a dense, Hopfield-inspired oscillatory neural network that extends the architecture of [7, 8] from equilibrium to oscillatory 3dynamics. The network is described by the Hamiltonian function: 
+
+H [x, θ, u] := 12
+
+∑
+
+> i
+
+v2 
+
+> i
+
++ 12
+
+∑
+
+> i,j
+
+Wij ρ(xi)ρ(xj ) + ∑
+
+> i
+
+bi ρ(xi) + ∑
+
+> i,k
+
+Bik ρ(xi)uk, (6) where uk is the input at channel k, xi the activity of neuron i, vi its conjugate momentum, 
+
+Bik the input weight from channel k to neuron i, ρ = tanh a saturating nonlinearity, and 
+
+θ = {W, b} the trainable parameters with symmetric recurrent connectivity ( W = W ⊤). Following the Hamiltonian brain hypothesis [9], each pair ( xi, v i) constitutes a 2D oscillatory unit. 
+
+Neural dynamics. Hamilton’s equations applied to Eq. (6) give: ˙xi = vi, ˙vi = −ρ′(xi)
+
+∑
+
+> j
+
+Wij ρ(xj ) + bi + ∑
+
+> k
+
+Bik uk
+
+ (7) The factor ρ′(xi) modulates neuronal sensitivity, causing neurons that saturate at extreme activations to become less responsive to inputs. 
+
+Learning rule. Applying Eq.(5) to the Hamiltonian in Eq.(6) with a squared-error loss 
+
+ℓ := 12 |x(t) − y(t)|2 yields a contrastive Hebbian update rule: ∆Wij ∝
+
+∫ T
+
+> 0
+
+[ρ(xei (t, ϵ )) ρ(xej (t, ϵ )) − ρ(xi(−t)) ρ(xj (−t)) ] dt. (8) Crucially, the update for synapse ( i, j ) depends only on the activities of neurons i and j
+
+during both phases ( xi, x j and xei , x ej ). 
+
+Single-accumulator implementation. Each synapse ( i, j ) maintains a scalar eligibility trace: ˙aij (t) = s(t) ρ(xi(t)) ρ(xj (t)) , aij (−T ) = 0 , s(t) = 
+
+{−1, t ∈ [−T, 0] (inference) ,
+
++1 , t ∈ [0 , T ] (echo) , (9) where xi(t) denotes the activity physically present at neuron i at time t: the inference state for t < 0, the echo state xei (t, ϵ ) for t > 0. The weight is then updated once at T ,∆Wij ∝ aij (T ), and aij (T ) equals the integral of Eq. (8). The integrand is instantaneous in time and no cross-time pairing of quantities ever occurs. The signal s(t) is the only non-local quantity. It is a single global scalar shared by all synapses, it carries no task, error, or target information, and it is the same phase variable that any contrastive learning algorithm requires. This locality in space and time is not incidental: it follows directly from the spatio-temporal sum-separable structure of H in Eq. (6), which we now formalize. 
+
+3.2 Extending sum-separability to the spatio-temporal domain 
+
+In energy-based models sum-separability is a statement about spatial locality: the global energy decomposes as E = ∑ 
+
+> k
+
+Ek, where each Ek depends only on θk and its adjacent state variables, so ∂E/∂θ k is purely local [8, Eq. 2.5]. For learning rules derived along a trajectory, we extend sum-separability to the temporal domain. 
+
+Definition 1 (Spatio-temporal sum-separability) . Let Ik(t) denote the state and input variables available at the site of parameter θk at time t. A Hamiltonian function H is 
+
+spatio-temporally sum-separable if it is instantaneous in time, H = H[x(t), θ, u(t)], and admits a decomposition of the form: 
+
+H[x(t), θ, u(t)] = H0[x(t), u(t)] + ∑
+
+> k
+
+Hk[Ik(t), θ k], (10) where H0 is independent of the trainable parameters. Unlike spatial sum-separability, which does not constrain cross-time dependence, spatio-temporal sum-separability additionally requires the Hamiltonian to be instantaneous (de-pending only on x(t), not the full trajectory), so that the only remaining cross-time coupling for computing HEL gradients is additive accumulation in the trace. 4Local variable: an example. In Definition 1, Ik(t) is the set of the variables physically co-located with the parameter θk, i.e. those a neuron or synapse can read at its own endpoints without any additional communication channel (no transposed weights, no global broadcast, no access to third-party neurons). In a point-neuron model, parameters are of two types. (1) Neuron-local parameters, k = i (e.g. a bias): Ii(t) is the state of neuron i alone (( xi, v i) in the network of §3.1). (2) Synaptic parameters, k = ( i, j ). For a recurrent synapse between neurons i and j, Iij (t) consists of the states of neurons i and j, i.e. the states at the synapse’s two endpoints (( xi, v i, x j , v j ) in the network of §3.1). The learning rule of Eq. (8) is an instance of case (2): the update of Wij reads only the states of neurons i and j. We write 
+
+Iek (t, ϵ ) for the same variables along the nudged echo. 
+
+Theorem 1 (Spatio-temporal locality of HEL) . If H is spatio-temporally sum-separable, then 
+
+dL
+
+dθk
+
+= lim 
+
+> ϵ→0
+
+1
+
+ϵ
+
+[∫ 0
+
+> −T
+
+∂H k
+
+∂θ k
+
+[Ik(t), θ k] d t −
+
+∫ T
+
+> 0
+
+∂H k
+
+∂θ k
+
+[Iek (t, ϵ ), θ k] d t
+
+]
+
+. (11) The two integrals run over the inference and echo phases in physical wall-clock time. Each integrand depends only on variables at site k (spatial locality) and on the trajectory at a single instant (temporal locality), so each synapse maintains a single scalar accumulator that integrates the local integrand in real time across both phases — with one sign during inference and the opposite sign during the echo. This recovers the contrastive Hebbian two-phase structure of HEL without ever requiring simultaneous access to inference and echo variables. Proof in Appendix B.2. 
+
+3.3 Echo Learning 
+
+In this section, we introduce the Echo Learning (EL) framework that extends the HEL learning protocol to non-Hamiltonian systems for which Eq. (5) cannot be specified. We first introduce EL as a heuristic applicable to any dynamics F (§3.3.1) and then identify two conditions on the involution K and reading matrix Λ under which our gradient estimator is exact (§3.3.2). 
+
+3.3.1 Echo Learning heuristic for arbitrary dynamics Contrastive displacement. The nudged echo phase produces a displacement relative to the free echo: 
+
+δ(t, ϵ ) := xe(t, ϵ ) − xe(t, 0) 
+
+ϵ (12) The EL gradient estimator introduced below is exact when the read displacement Λ δ acts as a faithful proxy for the adjoint state λ, which we now introduce. 
+
+Adjoint-state method. Computing ∇θ L via the adjoint-state method relies on the adjoint state λ ∈ Rn, which satisfies the backward ODE: 
+
+∀t ∈ [0 , T ], ˙λ(t) = (∂xF [x(−t), θ, u(−t)] )⊤λ(t) + ∇xℓ[x(−t), −t], λ(0) = 0 , (13) with λ(t) = ∇x(−t)L along the trajectory. The parameter gradient is then: 
+
+∇θ L =
+
+∫ T
+
+> 0
+
+(∂θ F [x(−t), θ, u(−t)] )⊤λ(t) d t. (14) The adjoint-state method is the continuous-time form of backpropagation through time: discretizing Eqs. (13)–(14) with the same scheme used to integrate the forward dynamics recovers the BPTT update we report as the empirical reference in §4. We use “adjoint” when working with the continuous-time formulation below, and “BPTT” when comparing against the autograd baseline in figures and tables. 
+
+EL heuristic update. EL replaces the adjoint state λ(t) in Eq. (14) by the read displacement 
+
+Λ δ(t, ϵ ), which gives the EL update: ∆EL  
+
+> θ
+
+(t, ϵ ) := 
+
+(
+
+∂θ F [x(−t), θ, u(−t)])⊤
+
+Λ δ(t, ϵ ). (15) 5Integrated over the echo phase, it gives the EL gradient estimate: 
+
+∫ T
+
+> 0
+
+lim  
+
+> ϵ→0
+
+∆EL  
+
+> θ
+
+(t, ϵ ) d t. (16) Computing ∆ EL  
+
+> θ
+
+only requires the vector field F , the pair ( K, Λ), the inference trajectory, and the nudged and free echoes of Eq. (12), so the EL update can be applied to any dynamics 
+
+F .
+
+3.3.2 When does EL recover the true gradient? Conditions for EL. EL recovers the true gradient as ϵ → 0, 
+
+∇θ L =
+
+∫ T
+
+> 0
+
+lim  
+
+> ϵ→0
+
+∆EL  
+
+> θ
+
+(t, ϵ ) d t, (17) if the following two conditions hold along the inference trajectory (Theorem 2): 
+
+(i) Λ-self-adjointness. The linearized transport at the involuted state, after reading by Λ,matches the adjoint transport: 
+
+∀t ∈ [−T, 0] , Λ ∂xF [K x (t), θ, u(t)] = ∂xF [x(t), θ, u(t)] ⊤Λ. (18) 
+
+(ii) K-reversibility. F is reversible with respect to the involution K:
+
+∀t ∈ [−T, 0] , F [K x (t), θ, u(t)] = −K F [x(t), θ, u(t)] . (19) 
+
+Theorem 2 (Exactness of EL gradient estimator) . Consider the inference dynamics in Eq. (1) 
+
+and the echo phase in Eq. (3) for a smooth vector field F , an involution K2 = I, an invertible reading matrix Λ, and a loss compatible with K, i.e. ∇xℓ[K x (t), t ] = ∇xℓ[x(t), t ] (Eq. (35) )1.If conditions (i) and (ii) hold along the inference trajectory, then (a) xe(t, 0) = K x (−t),(b) Λ δ(t, ϵ ) → λ(t) as ϵ → 0, and (c) Eq. (17) holds. Conversely, if Eq. (17) is exact for every admissible loss, i.e. every loss compatible with K, and every smooth, possibly time-dependent, parameterization of F , conditions (i) and (ii) must hold along the inference trajectory. 
+
+Intuitively, condition (i) makes the read echo displacement Λδ evolve like the adjoint. Condition (ii) makes the free echo retrace the inference trajectory, xe(t, 0) = K x (−t), so this adjoint-like signal is evaluated at the same states as BPTT. The converse states that these two geometric requirements are also necessary: any exact echo-based estimator must produce a displacement that tracks the adjoint and must retrace the inference states. The full proof is given in Appendix C.1. 
+
+Relation to HEL. Conditions (i)–(ii) generalize the HEL conditions of Section 2. With the HEL pair ( K, Λ) of Section 2, a Hamiltonian field F = J∇xH with K-invariant H satisfies both: its Jacobian ∂xF = J∇2
+
+> x
+
+H satisfies Eq. (18), and KJK = −J makes it K-reversible. Empirically, the conditions only need to hold approximately to recover BPTT performance (§3.4, Fig. 3, bottom row). 
+
+Choice of (K, Λ). The pair ( K, Λ) cannot be set freely: it must satisfy conditions (i)–(ii) for the system at hand (Appendix C.2 discusses how this setting is made and additionally applies it to another model motivated by neuroscience, the Dale-constrained E/I network). 
+
+Locality of EL. EL inherits the locality advantages of HEL. It is always local in time: in the infinitesimal echo limit, Eq. (15) decomposes into two phase-wise integrals matching Eq. (11), with one sign during inference and the opposite sign during the echo. Its spatial locality follows from a vector-field analogue of spatial sum-separability: when each parameter enters only local components of F , the EL estimator decomposes into synapse-local factors. Appendix C.3 gives the general decomposition, and Appendix C.3.1 verifies the spatial condition for the model used in our experiments.    
+
+> 1With K= diag( I,−I), this holds for any loss that reads out the positions only, as in all our EL experiments (Appendix F).
+
+63.4 Homeostatic plasticity enforces the EL correctness conditions 
+
+In a biological network, neither reversibility nor self-adjointness can be guaranteed a priori. Rather than enforcing them by construction, we add a learning objective that penalises their violation, driving the network to self-organise into a regime where EL is exact. We quantify the violation of each condition by a matrix residual. Reordering terms in Eq. (19) and Eq. (18) gives the reversibility and self-adjoint residuals, defined pointwise along the trajectory: 
+
+R[x(t), θ] := F [K x (t), θ, u(t)] + K F [x(t), θ, u(t)] , (20) 
+
+E[x(t), θ] := Λ ∂xF [K x (t), θ, u(t)] − ∂xF [x(t), θ, u(t)] ⊤Λ, (21) for t ∈ [−T, 0]. Both residuals vanish exactly when their respective conditions hold. Inspired by Jacobian homeostasis for Equilibrium Propagation [10], we enforce the correctness conditions by adding a homeostatic loss that penalises the Frobenius norms of R and E
+
+along the full inference trajectory: 
+
+Lhomeo (θ) = 
+
+∫ 0
+
+> −T
+
+(
+
+∥R[x(t), θ]∥2 
+
+> F
+
++ ∥E[x(t), θ]∥2
+
+> F
+
+)
+
+dt, Ltotal = Ltask + γ L homeo . (22) Using the locality criterion above, the exact homeostatic objective is local in time. Treating the trajectory samples {x(t)}t as fixed with respect to θ, its partial derivative decomposes into instantaneous contributions: 
+
+∇θ Lhomeo =
+
+∫ 0
+
+> −T
+
+∆homeo  
+
+> θ
+
+(t) d t, ∆homeo  
+
+> θ
+
+(t) := ∇θ
+
+(∥R[x(t), θ]∥2 
+
+> F
+
++ ∥E[x(t), θ]∥2
+
+> F
+
+). (23) Each term differentiates only Fθ and its Jacobian at the current operating point, without backpropagating through the trajectory. This exact homeostatic update is therefore tem-porally local, but generally not spatially local: updating synapse ( k, l ) requires transposed Jacobian information such as [ ∂xF ]lk , which is not necessarily available at that synapse (Appendix D.1 illustrates this in the linear case). Its time and memory cost, with and without a closed form, is derived and compared with BPTT and RTRL in Appendix E (Table 5). 
+
+Application: coRNN–Hopfield network. Building on the biologically-motivated os-cillatory model coRNN [11], we extend the Hopfield-style Hamiltonian model of §3.1 as follows: ˙xi = vi, ˙vi = ∑
+
+> j
+
+Wij ρ(xj ) + ∑
+
+> j
+
+Vij ρ(vj ) + ∑
+
+> k
+
+Bik uk + bi − κi xi − αi vi, (24) with trainable parameters θ = ( W, V, B, b, κ, α). Relative to Eq. (7), this architecture deliberately relaxes three structural assumptions of HEL: (i) W is asymmetric; (ii) explicit damping in the terms αi xi and ∑ 
+
+> j
+
+Vij ρ(vj ) introduces dissipation; (iii) the force uses W ρ (x)directly rather than the ρ′(x) ⊙ W ρ (x) form required for a Hamiltonian potential. This makes the coRNN–Hopfield network a stress test for EL outside the Hamiltonian regime, where the homeostatic loss must enforce conditions (i)–(ii) during training rather than by architectural design. In all reported experiments, both K and Λ are fixed by hand to the HEL pair of Section 2, K = ( I 00 −I
+
+) and Λ = ( 0 II 0
+
+), only Fθ is trained. The Frobenius norms of the R and E residuals for this network admit closed forms (Ap-pendix D.2) showing that homeostasis acts only on ( W, V, α) and that penalising ∥E∥2
+
+> F
+
+alone enforces both conditions, whereas penalising ∥R∥2 
+
+> F
+
+alone leaves the asymmetry of W
+
+unconstrained; §4.2 tests this prediction. 
+
+# 4 Results 
+
+4.1 Dense Hamiltonian RNN matches BPTT via contrastive Hebbian learning 
+
+7Figure 1: HEL closely matches backpropagation through time on temporal benchmarks.      
+
+> (a,b) Training loss over time on the Heidelberg Digits and Copy–Paste tasks. (c) Cosine similarity between gradients computed by different methods and BPTT. (d) Task performance as a function of gradient similarity, showing a strong correlation between accurate temporal gradients and learning performance. All panels show n= 5 seeds; shaded areas indicate standard deviation in (a,b) and s.e.m. in (c). Table 1: Performance on temporal benchmarks.
+> Accuracy on the Heidelberg Digits and Copy–Paste tasks (5 seeds, mean ±s.e.m.). HEL matches the per-formance of backpropagation through time (BPTT) and outperforms other biologically plausible learning rules.
+
+Method Heidelberg-Digits Copy-Paste 
+
+Truncated 79.19 ± 2.01 71.49 ± 1.58 
+
+Eprop 70.51 ± 1.13 77.23 ± 0.50 
+
+Hel 95.61 ± 0.34 94.87 ± 0.27 
+
+Bptt 95.41 ± 0.33 95.37 ± 0.21 We evaluate the single-layer Hamiltonian oscillatory RNN of §3.1, the first HEL-compatible architecture with dense off-diagonal recurrent connectivity, on two temporal benchmarks. The first bench-mark, Heidelberg Digits (HD) [12], is a 10-class spoken-digit classification task using mel-spectrogram inputs recorded in Ger-man and English. The second, Copy-Paste (Copy) [13], requires recalling 400-step se-quences of 3-bit patterns after a variable delay, directly probing long-range tempo-ral credit assignment: solving it forces the network to tune its recurrent dynamics to bridge extended temporal gaps. The poor performance of truncated BPTT (1 step) on both benchmarks confirms that they demand accurate long-range gradient propagation (Table 1): cutting gradient flow in time prevents the network from learning the dependencies each task requires. All methods were trained for 50 epochs from identical initializations, with only learning rates (and, for HEL, the nudging scale ϵ) tuned via grid search. Under these controlled conditions, HEL overcomes the limitations of truncated BPTT and e-prop [3], matching full BPTT accuracy while outperforming both biologically plausible baselines on compact architectures (64–128 units; 
+
+<20K parameters, Table 1). To verify empirically the theoretical guarantee established in §3.1 (that HEL recovers exact BPTT gradients) we measure the cosine similarity between the weight updates produced by each method and those of full BPTT throughout training. HEL maintains near-perfect alignment with BPTT, while e-prop and truncated BPTT show only partial overlap (Fig. 1), confirming that they approximate the true gradient only coarsely. This gradient-level correspondence directly explains the performance gap in Table 1 and provides empirical support for the core theoretical result of §3.1: reversible dynamics combined with HEL reproduce exact BPTT gradients within a biologically plausible learning framework. 
+
+4.2 Homeostatic plasticity restores gradient correctness beyond the Hamiltonian regime 
+
+80.00 0.25 0.50 0.75 1.00  
+
+> deviation from Hamiltonian manifold at initialisation ( )
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> validation accuracy
+> EL EL + homeo (R+E) BPTT
+
+Figure 2: EL + homeostatic loss recovers BPTT-level accuracy across all deviations. 
+
+Validation accuracy on Heidelberg Digits across five initial deviations from the EL-exact manifold of the coRNN–Hopfield network (3 seeds, mean ±
+
+SEM, averaged over the last 3 epochs). Bare EL (blue) remains far below BPTT at every deviation; adding the exact homeostatic loss with constant 
+
+γ = 30 (red) brings accuracy to within the stan-dard error of full BPTT (green). 
+
+We apply EL with homeostatic training to the coRNN–Hopfield network (Eq. (24), §3.4), which deliberately breaks three struc-tural assumptions that make HEL exact in the Hopfield-inspired model. The initial deviation η ∈ [0 , 1] controls how far the randomly-drawn θ0 sits from the EL-exact manifold where Lhomeo vanishes. We draw random Wrand , V rand , αrand and form the on-manifold proxy Wproj = ( Wrand + W⊤
+
+> rand
+
+)/2, 
+
+Vproj = 0, αproj = 0, then initialize as 
+
+θ0 = (1 − η) θproj + η θrand .Fig. 2 quantifies this on Heidelberg Digits. Even at η = 0, bare EL performs poorly: task gradients push weights off the manifold during training, and homeostatic pressure is necessary to bring them back. Homeo-static training recovers BPTT-level accuracy across all deviations ( ∼0.92–0 .94 vs. ∼0.92– 0.96 for BPTT), whereas bare EL stalls well below BPTT accuracy regardless of initialization. Together, these results show that the structural correctness conditions for EL can be learned 
+
+and need not be built into the architecture by design. Fig. 3 dissects the mechanisms at η = 0 .50. With both residuals penalized, validation accuracy reaches 0 .92 in ∼15 epochs, the homeostatic violation drops by three orders of magnitude, and cos( gEL , g BPTT ) on W saturates near unity from epoch 5 onwards. Bare EL, in contrast, lets ∥R∥2 and ∥E∥2 grow as task gradients push weights off the EL-exact manifold; homeostasis pulls them back. 
+
+Table 2: Locality properties of HEL/EL gradient estimators , contrasted with the adjoint-state method (continuous-time form of the BPTT baseline reported in our figures). The asterisk marks locality of the phase-wise EL trace; experiments report the equivalent com-pact contraction in Eq. (15). Learning Method Spatial Temporal HEL [6] × ✓
+
+HEL + spatial constraint (10) ✓ ✓
+
+EL (15) ✓ ✓∗
+
+EL + spatial constraint (51) ✓ ✓∗
+
+Homeostatic gradient (23) × ✓
+
+BPTT [1] × ×
+
+Reversible BPTT [14] × ✓
+
+The two residuals are not equally important, as predicted by the closed forms of Eqs. (63) and (66) (derived in Appendix D.2). R-ablation matches the full loss on every met-ric (Fig. 3, purple), and ∥R∥2 still vanishes, as a by-product of V, α → 0 (bottom left). 
+
+E-ablation collapses to the bare-EL baseline (brown): W is left unconstrained, and the surviving asymmetry W D x − DxW⊤ (bottom middle) breaks adjoint matching (top right). 
+
+∥E∥2 is therefore the load-bearing term, and 
+
+∥R∥2 can be dropped at no measurable cost. 
+
+# 5 Discussion 
+
+This paper establishes two routes to exact temporal credit assignment in recurrent networks. For Hamiltonian, spatio-temporally sum-separable dynamics, HEL is exact and local in space and time (Theorem 1), and reduces to a contrastive Hebbian rule for our Hopfield-inspired network (Eq. (8)); when this structure is not built into the architecture, homeostatic plasticity makes the network reversible and self-adjoint during training, so that EL recovers BPTT-level accuracy (§4.2). Both HEL and EL (Table 2) decompose into two phase-wise integrals (Eq. (11)) whose integrands are local in space and instantaneous in time, so each synapse only ever needs a single scalar accumulator updated in real time across the two phases (Eq. (9)); spatial locality holds under spatio-temporal sum-separability for HEL and under its vector-field analogue for EL (Appendix C.3), both satisfied by our models. The homeostatic gradient (Eq. (23)) is temporally but not spatially local: updating Wkl requires Wlk (Appendix D.1). Because the target is a symmetry constraint, it is within reach of noise-correlation mechanisms that learn feedback weights without forming a transpose [15, 16]; adapting them to supply the reciprocal term Wlk is the natural route to a homeostatic rule local in both space and time. 901234                          
+
+> train cross-entropy
+> EL EL + homeo (R+E) EL + homeo (R only) EL + homeo (E only) BPTT
+> 0.2 0.4 0.6 0.8
+> validation accuracy
+> 1.0
+> 0.5
+> 0.0 0.5 1.0
+> cos( gEL ,gBPTT )
+> 010 20 30 40 50
+> Epoch
+> 10 3
+> 10 1
+> 10 1
+> 10 3
+> R2
+> 010 20 30 40 50
+> Epoch
+> 10 4
+> 10 3
+> 10 2
+> 10 1
+> 10 0
+> 10 1
+> 10 2
+> E2
+> 010 20 30 40 50
+> Epoch
+> 10 2
+> 10 1
+> 10 0
+> 10 1
+> 10 2
+> 10 3
+> 10 4
+> echo reconstruction error
+
+Figure 3: The ∥E∥2 residual alone drives homeostasis; ∥R∥2 vanishes implicitly. Training trajectories and per-residual ablation at deviation 0 .50 (3 seeds, mean ± SEM bands). Top: training cross-entropy, validation accuracy, and cos( gEL , g BPTT ) on W (fixed mini-batch, logged every five epochs). Bottom: the two structural residuals ∥R∥2, ∥E∥2, and the reconstruction error of the free echo, ∥xe(t, 0) − K x (−t)∥2, the squared deviation of the free echo from the involuted inference trajectory, averaged over time and data-samples (all log scale). Five conditions: bare EL (blue), EL + homeo with both residuals on (red), R-ablated (loss = ∥E∥2 only; purple dashed), E-ablated (loss = ∥R∥2 only; brown dotted), and BPTT (green dashed; reference). 
+
+While spatial and temporal locality bring HEL and EL closer to biologically plausible credit assignment, the Hamiltonian architecture itself is motivated by mathematical structure rather than biological fidelity. The conjugate momentum vi, the momentum-flip involution K, and the symmetry constraint W = W ⊤ have no established counterparts in cortical circuits. The learning procedure, in contrast, makes two concrete demands. The echo phase replays only the input and target streams in reverse; the state trajectory is never stored, since the dynamics regenerate it. As sensory dimensionality is orders of magnitude below cortical network size ( ∼10 6 optic-nerve axons [17] vs. 1 .6 × 10 10 cortical neurons [18]), this needs only a compact buffer replaying a low-dimensional sequence to a much larger network, as in complementary learning systems [19]; reverse replay is observed in hippocampal place cells [20] and Hopfield sequence memories offer a storage mechanism [21], but accurate replay of arbitrary streams remains a central assumption of HEL and EL. Besides the global phase signal s(t) of Eq. (9), synapses must integrate a product of pre- and postsynaptic activities over behavioural timescales, as eligibility traces do [22, 23], and the network must alternate between phases, as cortical oscillations do [24]; how s(t) is delivered and timed is open. When the theoretical assumptions hold, (H)EL matches BPTT, including its vanishing and exploding gradients. Apart from a poorly chosen nudging strength ϵ [6, App. A.5.4], EL fails when self-adjointness or reversibility is violated: bare EL stays far below BPTT in Fig. 3, while adding homeostasis restores both conditions and BPTT-level accuracy. Finally, the empirical scope of our results is also limited: all experiments use single-layer architectures on compact temporal benchmarks. Whether HEL and EL with homeostasis extend to multi-layer networks and more challenging or naturalistic tasks is an important open question. A stacked Hamiltonian architecture preserves spatio-temporal sum-separability by construction, so the locality guarantees of Theorem 1 carry over, but empirical validation at scale is left for future work. 10 Acknowledgments and Disclosure of Funding 
+
+We thank Maxence Ernoult and Blake Richards for helpful discussions and feedback. 
+
+Author contributions. A.D. proved that spatio-temporal sum-separability of the Hamilto-nian guarantees gradient locality in HEL, derived the first HEL-compatible architecture with dense recurrent connectivity along with its contrastive Hebbian learning rule recovering exact BPTT gradients, and validated both empirically on Heidelberg Digits and Copy-Paste tasks. G.P. generalized HEL to EL, proved that reversibility and self-adjointness are necessary and sufficient for exact gradient recovery, introduced a homeostatic loss enabling networks to adapt into the exact-gradient regime, and validated this empirically across a range of structural asymmetries. Both authors jointly wrote the paper and cross-reviewed each other’s mathematical derivations. 
+
+Funding. G.P. work was partly funded through a European PhD grant (Marie Skłodowska-Curie grant 860360) and internal funds of the MINDS group at the University of Groningen (https://www.ai.rug.nl/minds/). 
+
+Competing interests. The authors declare no competing interests. 
+
+Code availability. Code to reproduce the experiments is available at https://github. com/asedauphin/echo_learning .11 References 
+
+[1] P.J. Werbos. Backpropagation through time: What it does and how to do it. Proceedings of the IEEE , 78(10):1550–1560, 1990. doi: 10.1109/5.58337. [2] Ronald J. Williams and David Zipser. A learning algorithm for continually running fully recurrent neural networks. Neural Computation , 1(2):270–280, 1989. doi: 10.1162/ neco.1989.1.2.270. [3] Guillaume Bellec, Franz Scherr, Anand Subramoney, Elias Hajek, Darjan Salaj, Robert Legenstein, and Wolfgang Maass. A solution to the learning dilemma for recurrent networks of spiking neurons. Nature Communications , 11(1):3625, July 2020. ISSN 2041-1723. doi: 10.1038/s41467-020-17236-y. [4] Benjamin Ellenberger, Paul Haider, Federico Benitez, Jakob Jordan, Kevin Max, Ismael Jaras, Laura Kriener, and Mihai A. Petrovici. Backpropagation through space, time and the brain. Nature Communications , 17(1):66, 2025. doi: 10.1038/s41467-025-66666-z. [5] Víctor López-Pastor and Florian Marquardt. Self-learning machines based on hamil-tonian echo backpropagation. Physical Review X , 13(3):031020, August 2023. doi: 10.1103/PhysRevX.13.031020. [6] Guillaume Pourcel and Maxence Ernoult. Learning long range dependencies through time reversal symmetry breaking. In The Thirty-ninth Annual Conference on Neural Information Processing Systems , 2026. URL https://openreview.net/forum?id= w1ihNiIBOc .[7] Benjamin Scellier and Yoshua Bengio. Equilibrium propagation: Bridging the gap between energy-based models and backpropagation. Frontiers in Computational Neuro-science , 11, 2017. ISSN 1662-5188. doi: 10.3389/fncom.2017.00024. [8] Benjamin Scellier. A Deep Learning Theory for Neural Networks Grounded in Physics .Phd thesis, Université de Montréal, 2021. [9] Laurence Aitchison and Máté Lengyel. The hamiltonian brain: Efficient probabilistic inference with excitatory-inhibitory neural circuit dynamics. PLOS Computational Biology , 12(12):e1005186, 2016. ISSN 1553-7358. doi: 10.1371/journal.pcbi.1005186. [10] Axel Laborieux and Friedemann Zenke. Improving equilibrium propagation without weight symmetry through jacobian homeostasis. In The Twelfth International Confer-ence on Learning Representations , 2024. URL https://openreview.net/forum?id= kUveo5k1GF .[11] T. Konstantin Rusch and Siddhartha Mishra. Coupled oscillatory recurrent neural network (coRNN): An accurate and (gradient) stable architecture for learning long time dependencies. In International Conference on Learning Representations (ICLR) , 2021. arXiv:2010.00951. [12] Benjamin Cramer, Yannik Stradmann, Johannes Schemmel, and Friedemann Zenke. The Heidelberg Spiking Data Sets for the Systematic Evaluation of Spiking Neural Networks. 
+
+IEEE Transactions on Neural Networks and Learning Systems , 33(7):2744–2757, 2022. ISSN 2162-2388. doi: 10.1109/TNNLS.2020.3044364. [13] Sepp Hochreiter and Jürgen Schmidhuber. Long Short-Term Memory. Neural Comput. ,9(8):1735–1780, 1997. ISSN 0899-7667. doi: 10.1162/neco.1997.9.8.1735. [14] Matthew MacKay, Paul Vicol, Jimmy Ba, and Roger Grosse. Reversible recurrent neural networks. In Proceedings of the 32nd International Conference on Neural Information Processing Systems , (NeurIPS 2018), 2018. doi: 10.48550/arXiv.1810.10999. [15] Alexander Meulemans, Matilde Tristany Farinha, Maria R. Cervera, João Sacramento, and Benjamin F. Grewe. Minimizing Control for Credit Assignment with Strong Feedback. In Proceedings of the 39 Th International Conference on Machine Learning ,(ICML 2022), 2022. 12 [16] Kevin Max, Laura Kriener, Garibaldi Pineda García, Thomas Nowotny, Ismael Jaras, Walter Senn, and Mihai A. Petrovici. Learning efficient backprojections across cortical hierarchies in real time. 6(6):619–630. ISSN 2522-5839. doi: 10.1038/s42256-024-00845-3. [17] Jost B. Jonas, Anna M. Schmidt, J. A. Müller-Bergh, Ursula M. Schlötzer-Schrehardt, and Gottfried O. H. Naumann. Human optic nerve fiber count and optic disc size. 
+
+Investigative Ophthalmology & Visual Science , 33(6):2012–2018, 1992. [18] Frederico A. C. Azevedo, Ludmila R. B. Carvalho, Lea T. Grinberg, José Marcelo Farfel, Renata E. L. Ferretti, Renata E. P. Leite, Wilson Jacob Filho, Roberto Lent, and Suzana Herculano-Houzel. Equal numbers of neuronal and nonneuronal cells make the human brain an isometrically scaled-up primate brain. Journal of Comparative Neurology , 513(5):532–541, 2009. doi: 10.1002/cne.21974. [19] Dharshan Kumaran, Demis Hassabis, and James L. McClelland. What learning systems do intelligent agents need? Complementary learning systems theory updated. Trends in Cognitive Sciences , 20(7):512–534, 2016. doi: 10.1016/j.tics.2016.05.004. [20] David J. Foster and Matthew A. Wilson. Reverse replay of behavioural sequences in hippocampal place cells during the awake state. 440(7084):680–683. ISSN 1476-4687. doi: 10.1038/nature04587. [21] Hamza Tahir Chaudhry, Jacob A. Zavatone-Veth, Dmitry Krotov, and Cengiz Pehlevan. Long sequence Hopfield memory. In Advances in Neural Information Processing Systems ,volume 36, pages 54300–54340, 2023. [22] Wulfram Gerstner, Marco Lehmann, Vasiliki Liakoni, Dane Corneil, and Johanni Brea. Eligibility traces and plasticity on behavioral time scales: Experimental support of neohebbian three-factor learning rules. 12. ISSN 1662-5110. [23] Magdalena Sanhueza and John Lisman. The camkii/nmdar complex as a molecular memory. 6(1):10. ISSN 1756-6606. doi: 10.1186/1756-6606-6-10. [24] György Buzsáki and Andreas Draguhn. Neuronal oscillations in cortical networks. 304 (5679):1926–1929. doi: 10.1126/science.1099745. [25] Martin Arjovsky, Amar Shah, and Yoshua Bengio. Unitary evolution recurrent neu-ral networks. In Proceedings of the 33rd International Conference on International Conference on Machine Learning , (ICML 2016), 2016. [26] Mikael Henaff, Arthur Szlam, and Yann LeCun. Recurrent orthogonal networks and long-memory tasks. In Maria Florina Balcan and Kilian Q. Weinberger, editors, Proceedings of The 33rd International Conference on Machine Learning , volume 48 of Proceedings of Machine Learning Research , pages 2034–2042. PMLR, 2016. [27] Yuhan Helena Liu, Stephen Smith, Stefan Mihalas, Eric Shea-Brown, and Uygar Sümbül. Biologically-plausible backpropagation through arbitrary timespans via local neuromodulators. In Proceedings of the 36th Annual Conference on Neural Information Processing Systems , (NeuRIPS 2022), 2022. doi: 10.48550/arXiv.2206.01338. [28] David Sussillo and L. F. Abbott. Generating Coherent Patterns of Activity from Chaotic Neural Networks. 63(4):544–557. ISSN 0896-6273. doi: 10.1016/j.neuron.2009.07.018. 13 Appendix contents 
+
+A Relation to prior work 15 
+
+A.1 Relation to prior applications of HEL . . . . . . . . . . . . . . . . . . . . . . 15 A.2 Relation to orthonormal RNNs . . . . . . . . . . . . . . . . . . . . . . . . . . 15 A.3 Comparison with other biologically plausible learning algorithms . . . . . . . 16 
+
+B Hamiltonian Echo Learning 17 
+
+B.1 Two-phase and symmetric HEL estimators . . . . . . . . . . . . . . . . . . . . 17 B.2 Proof of Theorem 1 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 
+
+C Echo Learning 18 
+
+C.1 Proof of Theorem 2 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 C.2 Choosing the involution and the reading matrix . . . . . . . . . . . . . . . . 20 C.3 Locality of EL . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 21 
+
+D Homeostatic plasticity 22 
+
+D.1 Non-locality of the homeostatic gradient: linear example . . . . . . . . . . . . 22 D.2 Residuals and homeostatic gradient for the coRNN–Hopfield network . . . . . 23 
+
+E Time and memory complexity 25 F Details of the experiments 25 
+
+F.1 Dense Hamiltonian RNN matches BPTT via contrastive Hebbian learning . . 25 F.2 Homeostatic plasticity restores gradient correctness beyond the Hamiltonian regime . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 14 A Relation to prior work 
+
+A.1 Relation to prior applications of HEL 
+
+The system of coupled oscillators in Pourcel and Ernoult [6] has linear dynamics and, most importantly, is not trained. This example was used to empirically verify that the HEL gradient estimator recovers the true gradient. Pourcel and Ernoult [6] then trained a number of hybrid systems consisting of recurrent (Hamiltonian) blocks followed by feedforward (non-Hamiltonian) elements (see their Appendix A.4.2). The Hamiltonian RNNs are HRUs (linear or nonlinear) with diagonal-only connectivity. In these hybrid architectures, only the RNNs were trained with HEL; the feedforward parts of the architecture were trained with backpropagation and required the storage of feedforward hidden activities along the entire trajectory, at prohibitive memory cost for a theory of learning in the brain. The present work goes beyond these hybrid systems in two ways. (1) A fully Hamiltonian system can be trained end-to-end to solve tasks, removing the need for biologically implausible feedforward components. (2) Expressivity requires the Hamiltonian dynamics to be nonlinear and densely connected, which is precisely what our Hopfield-like model achieves: despite its nonlinearity and dense coupling, it is still described by a sum-separable Hamiltonian, which guarantees the spatial and temporal locality of the learning rule (Theorem 1). 
+
+A.2 Relation to orthonormal RNNs 
+
+RNNs with orthonormal recurrent connectivity [25, 26] and oscillatory Hamiltonian models are both built to keep activity from decaying over long horizons. We make the comparison in terms of the Hamiltonian model of Eqs. (6)–(7) rather than the more general and harder to analyze coRNN network of Eq. (24). 
+
+In the linear regime both models are banks of harmonic oscillators. Write the orthonormal RNN in the linear regime as ht+1 = U ht with U ⊤U = I (we write U to keep it distinct from our own W of Eq. (7)). To compare it with our continuous-time model, view 
+
+U as the one-step flow map of a linear ODE, ˙h = Ah with U = eA∆t. Orthonormality of U
+
+is norm conservation of that flow, and norm conservation pins down the generator : 
+
+> ddt
+
+∥h∥2 = 2 h⊤Ah = 0 for all h ⇐⇒ A⊤ = −A, (25) i.e. A is skew-symmetric ( U is orthonormal, A is not). The skew generator is why the orthonormal RNN oscillates: in the orthonormal basis formed by the real and imaginary parts of its eigenvectors (eigenvalues ±iω k), a real skew matrix is a direct sum of rotation generators, A = ⊕ 
+
+> k
+
+ωk
+
+[ 0 1
+
+> −1 0
+
+] (plus a zero block if A is singular), and on each plane ˙ qk = ωkpk,˙pk = −ωkqk, hence ¨ qk = −ω2 
+
+> k
+
+qk: a harmonic oscillator, two RNN units per oscillator .Our model oscillates for the same reason, one change of basis away. Linearising Eq. (7) about the origin ( ρ′ → 1, zero input and bias) gives ¨ x = −W x , i.e. the Hamiltonian system ˙x = J ∇xH = JS x, J =
+
+[ 0 I
+
+−I 0
+
+]
+
+, H = 12 ∥v∥2 + 12 x⊤W x, S = diag( W, I). (26) The generator JS is not skew as written: the antisymmetry sits in J, the shape of the energy in S. But whenever the potential is confining ( W ≻ 0, hence S ≻ 0), passing to energy coordinates ˜x = S1/2x, i.e. (˜ x, ˜v) = ( W 1/2x, v ), so named because 
+
+∥˜x∥2 = x⊤W x + ∥v∥2 = 2 H, (27) turns it into 
+
+S1/2 J S1/2, (S1/2JS1/2)⊤ = S1/2J⊤S1/2 = − S1/2JS1/2, (28) which is skew because J is : the symmetric factors S1/2 cannot undo the antisymmetry of 
+
+J. In those coordinates energy conservation is norm conservation (this is Eq. (27) read along a trajectory), the dynamics is again a direct sum of rotations, and the frequencies are 
+
+ωk = √λk in the eigenbasis of W .15 The two models differ in where the input enters: in our models (Eqs. (7) and (24)) it forces the acceleration ˙ v, whereas in a standard RNN, ht+1 = σ(U ht + B′ut), it forces the state itself, i.e. its velocity. 
+
+In Hamiltonian terms, the forcing difference between the two models bears on reversibility. We do not have a full characterisation of what separates the two kinds of forcing in general; what we can justify here is why the distinction matters for HEL, in the simplest setting. HEL requires H to be invariant under the momentum flip ( x, v ) 7 → (x, −v), i.e. even in the momenta (condition (ii) of Section 2, required for the HEL gradient theorem, Theorem 3.1 of Pourcel and Ernoult [6]). Keeping everything linear, with recurrence W , the two forcings compare as follows. 
+
+Input on the acceleration (our Hamiltonian model, Eqs. (6) –(7) , linearised for simplicity): 
+
+¨x = −W x − Bu, i.e. H = 12 ∥v∥2 + 12 x⊤W x + x⊤Bu. The input enters through the potential, so H stays even in v and the required invariance holds: flip the velocities and the same synapses retrace the trajectory under the input replayed backward. 
+
+Input on the velocity: if the input instead couples to the momenta, H = 12 ∥v∥2 + 12 x⊤W x −
+
+v⊤Bu, so that it drives the velocity, ˙ x = v − Bu, the coupling term v⊤Bu is odd under the flip and the required invariance fails. In this linear picture, the forcing difference is thus what decides, for the momentum-flip involution, whether the echo retraces: potential forcing (coRNN-type) keeps the invariance HEL requires, while momentum forcing, the Hamiltonian analogue of a standard RNN’s velocity forcing, breaks it. 
+
+A.3 Comparison with other biologically plausible learning algorithms 
+
+We compare HEL and EL with other biologically plausible approximations of gradient descent along six criteria: C1. Temporal : Does the method enable temporal credit assignment? Can it handle dynamic data? C2. Memory : Does the method avoid extensive memory (growing with the product NT n
+
+of the sequence length and the number of neurons, as the activity trajectory stored by BPTT, or with n3, as the sensitivity tensor carried by RTRL; see App. E)? C3. Computational cost : Is the method cheap to implement? For example, RTRL updates its sensitivity tensor at O(n4) per time step (App. E), and the equilibrium states of equilibrium models are not an explicit function of the inputs and require costly root-finding algorithms, which yield a convergence time scaling superlinearly with network size. C4. Exact gradient : Does the method recover the true gradient? (as opposed to being an approximation with no theoretical guarantees nor empirical validation of the alignment with the loss gradient) C5. Spatial locality : Does the method enable learning from quantities directly available at the synapse? C6. Dynamics-free : Does the method apply to any dynamics? (or does it require a specific form of the dynamics, e.g. energy-based model, Hamiltonian. . . ) Table 3 summarises the comparison. Among the methods for memory-efficient temporal credit assignment (e-prop, GLE, ModProp, FORCE), HEL and EL + homeo are the only ones to recover the exact gradients (shown theoretically and tested empirically, Fig. 1c and Fig. 3, top right). This is possible because the dynamics are constrained: to be Hamiltonian and reversible in HEL, to meet conditions (18)– (19) in EL. We also note that the other methods (e-prop, GLE, ModProp, FORCE) are “online”, requiring a single phase for learning. So (H)EL shows that assuming a secondary phase (echo phase) re-using the same brain circuits can be a unique opportunity to recover the exact loss gradient. Additionally, this offline computation is reminiscent of hippocampal backward replay, which is both offline and backward (§5). 16 Table 3: Comparison of major learning algorithms across the six criteria (C1–C6). 
+
+(†) Spatially local when the Hamiltonian is spatio-temporally sum-separable (Theorem 1) or, for EL, when F admits the corresponding local parametrisation (App. C.3.1); see Table 2. ( ∗) The homeostatic gradient in EL + homeo is not spatially local, but we hope we can make it local using perturbations (App. D.1 and §5). ( ‡) Exact once homeostasis has brought F onto the manifold where conditions (18)–(19) hold, which constrains the dynamics; in practice these conditions are met only approximately (Fig. 3). Algorithm C1 time C2 mem. C3 cost C4 grad. C5 loc. C6 dyn. BPTT [1] ✓ × ✓ ✓ × ✓
+
+RTRL [2] ✓ × × ✓ × ✓
+
+Equilibrium Prop. [7] × ✓ × ✓ ✓ ×
+
+E-prop [3] ✓ ✓ ✓ × ✓ ✓
+
+GLE [4] ✓ ✓ ✓ × ✓ ×
+
+ModProp [27] ✓ ✓ ✓ × ✓ ×
+
+FORCE [28] ✓ ✓ ✓ × × ✓
+
+HEL ✓ ✓ ✓ ✓ ✓† ×
+
+EL ✓ ✓ ✓ × ✓† ✓
+
+EL + homeo ✓ ✓ ✓ ✓‡ ×∗ ×
+
+# B Hamiltonian Echo Learning 
+
+Notation. Throughout the appendix, for a scalar function f , ∇af denotes its gradient (a column vector) with respect to the argument a, the other arguments being held fixed; for a vector-valued function f , ∂af denotes its Jacobian. For a scalar argument a, ∂f /∂a and df / da are the usual partial and total derivatives. 
+
+B.1 Two-phase and symmetric HEL estimators 
+
+For pedagogical clarity, the main text writes HEL as a forward difference between a single nudged echo and the inference trajectory used as a baseline (Eq. (5)). The original RHEL formulation of Pourcel and Ernoult [6] instead contrasts two oppositely nudged echoes 
+
+xe(t, +ϵ) and xe(t, −ϵ) in a centered finite difference. We collect both forms here, show that they estimate the same ϵ-derivative as ϵ → 0, and note that all reported experiments use the symmetric two-echo implementation. 
+
+The two estimators. With G(ϵ) := ∇θ H[xe(t, ϵ ), θ, u(−t)] and the inference baseline 
+
+Ginf := ∇θ H[x(−t), θ, u(−t)], the single-echo, two-phase estimator used in the main text reads ∆HEL  
+
+> θ
+
+(t, ϵ ) = − 1
+
+ϵ
+
+[G(+ ϵ) − Ginf 
+
+], (29) while the original RHEL symmetric estimator of [6, Eq. 7] reads ∆HEL ,sym  
+
+> θ
+
+(t, ϵ ) := − 12ϵ
+
+[G(+ ϵ) − G(−ϵ)]. (30) 
+
+Equivalence of the inference baseline and the free echo. Reversibility (condition (ii) in §2) gives the retracing identity xe(t, 0) = K x (−t), and K-invariance of H implies 
+
+K-invariance of ∇θ H. Hence 
+
+G(0) = ∇θ H[K x (−t), θ, u(−t)] = ∇θ H[x(−t), θ, u(−t)] = Ginf . (31) The inference trajectory therefore acts as a physical realization of the free echo at ϵ = 0: replaying the inference trace and reading ∇θ H along it is equivalent to running the free echo and reading ∇θ H there, but at no additional simulation cost. 
+
+Equivalence in the ϵ → 0 limit. Taylor-expanding G around ϵ = 0, G(±ϵ) = G(0) ±
+
+ϵ G ′(0) + 12 ϵ2G′′ (0) + O(ϵ3), and using Eq. (31) gives ∆HEL  
+
+> θ
+
+(t, ϵ ) = − G(+ ϵ) − G(0) 
+
+ϵ = −G′(0) + O(ϵ), (32) ∆HEL ,sym  
+
+> θ
+
+(t, ϵ ) = − G(+ ϵ) − G(−ϵ)2ϵ = −G′(0) + O(ϵ2). (33) 17 Both estimators converge to the same ϵ-derivative −G′(0) = −∂ϵ∇θ H[xe(t, ϵ ), θ, u(−t)] ∣∣ϵ=0 
+
+that is contracted with the adjoint in Theorem 3.1 of [6]. The symmetric form has the smaller O(ϵ2) leading bias at finite ϵ, which is the standard motivation for centered finite differences. 
+
+What we use in this paper. We adopt the single-echo, two-phase form of Eq. (5) in the main text because (a) it makes the inference–versus–echo contrast and the spatio-temporal locality argument of Theorem 1 most transparent and (b) it generalizes verbatim to EL beyond the Hamiltonian regime, where the inference trajectory plays the same role of proxy for the free echo via the retracing identity xe(t, 0) = K x (−t) (Theorem 2). The implementation used for all reported experiments instead follows the original RHEL convention: it runs two oppositely nudged echoes in parallel and accumulates ∆ HEL ,sym  
+
+> θ
+
+. By Eqs. (31)–(33), the two implementations differ only at O(ϵ) in the finite-ϵ bias and are exactly equivalent in the 
+
+ϵ → 0 limit relevant to the gradient theorems of §3. 
+
+B.2 Proof of Theorem 1 
+
+Proof. The change of variables s = −t on the inference contribution in Eq. (5) writes the HEL gradient theorem in wall-clock form: dL
+
+dθ = lim 
+
+> ϵ→0
+
+1
+
+ϵ
+
+[∫ 0
+
+> −T
+
+∂θ H[x(t), θ, u(t)] d t −
+
+∫ T
+
+> 0
+
+∂θ H[xe(t, ϵ ), θ, u(−t)] d t
+
+]
+
+. (34) By spatio-temporal sum-separability, 
+
+H[x(t), θ, u(t)] = H0[x(t), u(t)] + ∑
+
+> j
+
+Hj [Ij (t), θ j ],
+
+where H0 is independent of the trainable parameters and each summand Hj depends only on its own parameter θj . Therefore ∂θk H = ∂θk Hk[Ik(t), θ k], and substituting into Eq. (34) yields Eq. (11). Each integrand depends only on variables at the site of θk at the current time (spatial and instantaneous-in-time locality); the only cross-time operation is its accumulation into a single scalar across the two phases. 
+
+# C Echo Learning 
+
+C.1 Proof of Theorem 2 
+
+Throughout, x(t) denotes the inference state along the inference trajectory {x(t)}t∈[−T, 0] 
+
+defined by Eq. (1), and {K x (t)}t∈[−T, 0] its involuted trajectory, with K2 = I. We assume a loss ℓ compatible with the involution K:
+
+∀t ∈ [−T, 0] , ∇xℓ[K x (t), t ] = ∇xℓ[x(t), t ] (35) We denote xe(t, 0) for t ∈ [0 , T ] the free echo (the ϵ = 0 solution of Eq. (3)). First we show that condition (ii) implies (a) xe(t, 0) = K x (−t) for t ∈ [0 , T ]. Since K is constant, differentiating K x (−t) and using Eq. (1) at −t followed by condition (ii), Eq. (19), gives 
+
+> ddt
+
+[K x (−t)] = −K F [x(−t), θ, u(−t)] (ii) 
+
+= F [K x (−t), θ, u(−t)] , for t ∈ [0 , T ] (36) Thus K x (−t) solves Eq. (3) with ϵ = 0, and shares its initial condition xe(0 , 0) = K x (0). By uniqueness of ODE solutions, xe(t, 0) = K x (−t) for all t ∈ [0 , T ]. We now show that conditions (ii) and (i) imply (b) Λ δ(t, ϵ ) → λ(t) as ϵ → 0. Since F and ℓ are smooth, xe(t, ϵ ) is continuously differentiable in ϵ, and ∂ϵxe solves Eq. (3) differentiated in ϵ.Hence the infinitesimal echo displacement of Eq. (12), δ0(t) := lim ϵ→0 δ(t, ϵ ) = ∂ϵxe(t, ϵ )∣∣ϵ=0 ,exists, with δ0(0) = 0 since the initial condition K x (0) does not depend on ϵ. The nudging in Eq. (3) is the product of ϵ and the ϵ-dependent function g(t, ϵ ) := Λ−1∇xℓ[xe(t, ϵ ), −t]. 18 Differentiating Eq. (3) in ϵ therefore applies the product rule to that term, yielding g + ϵ ∂ ϵg
+
+alongside the chain-rule Jacobian term:  
+
+> ddt
+
+∂ϵxe(t, ϵ ) = ∂xe F [xe(t, ϵ ), θ, u(−t)] ∂ϵxe(t, ϵ ) + g(t, ϵ ) + ϵ ∂ ϵg(t, ϵ ), for t ∈ [0 , T ] (37) At ϵ = 0 the term ϵ ∂ ϵg vanishes. By (a), xe(t, 0) = K x (−t), so the Jacobian is evaluated at 
+
+K x (−t) and g(t, 0) = Λ−1∇xℓ[K x (−t), −t], which equals Λ−1∇xℓ[x(−t), −t] by Eq. (35). Hence  
+
+> ddt
+
+∂ϵxe(t, ϵ )∣∣ϵ=0 
+
+︸ ︷︷ ︸
+
+> = ˙δ0(t)
+
+= ∂xF [K x (−t), θ, u(−t)] ∂ϵxe(t, ϵ )∣∣ϵ=0 
+
+︸ ︷︷ ︸ 
+
+> =δ0(t)
+
++ Λ−1∇xℓ[x(−t), −t], δ0(0) = 0 .
+
+(38) After multiplying by Λ and writing y(t) := Λ δ0(t), ˙y(t) = (Λ ∂xF [K x (−t), θ, u(−t)] Λ−1)y(t) + ∇xℓ[x(−t), −t], y(0) = 0 . (39) Condition (i), Eq. (18), at time −t reads Λ ∂xF [K x (−t), θ, u(−t)] = ∂xF [x(−t), θ, u(−t)] ⊤Λ.Multiplying on the right by Λ−1 shows that the matrix in Eq. (39) is ∂xF [x(−t), θ, u(−t)] ⊤.So Eq. (39) is the adjoint ODE, Eq. (13): same matrix, same forcing, same zero initial condition. By uniqueness, Λ δ0(t) = λ(t) on [0 , T ]. Plugging this into the EL estimator, Eqs. (15) and (17), gives the true gradient as computed by the adjoint state method, Eq. (14). 
+
+Converse: exactness of Eq. (17) ⇒ (i) and (ii). Write ¯ xe(t) := xe(t, 0), t ∈ [0 , T ], for the free echo. We assume exactness, that is, the converse hypothesis of Theorem 2: Eq. (17) holds for every admissible loss, i.e. every smooth loss compatible with the involution in the sense of Eq. (35), and for every smooth, possibly time-dependent, parameterization of F . The proof has four steps: Step 0 turns exactness into a pointwise identity, Step 1 constructs a family of admissible losses localized near the free echo, Eq. (43), to derive the retracing property, Step 2 reads off condition (ii), and Step 3 uses linear losses to obtain condition (i). 
+
+Step 0: from the integrated identity to a pointwise one. Here we allow the vector field an explicit time argument, F [x, θ, u, t ]; the echo phase evaluates it at −t, exactly as it does the input. Fix any continuous function w : [ −T, 0] → Rn and add one scalar parameter ϑ to the vector field, ˜F [x, (θ, ϑ ), u(s), s ] := F [x, θ, u(s), s ] + ϑ w(s), evaluated at ϑ = 0 . (40) At ϑ = 0 nothing changes: the inference trajectory, the free echo, δ0 and λ are those of the original system. The only new object is the state-independent parameter Jacobian ∂ϑ ˜F =
+
+w(s). For ϑ, the true gradient, Eq. (14), is ∫ T 
+
+> 0
+
+w(−t)⊤λ(t) d t, while the EL estimate, Eqs. (17)– (15), is ∫ T 
+
+> 0
+
+w(−t)⊤Λ δ0(t) d t. Exactness in ϑ therefore reads ∫ T 
+
+> 0
+
+w(−t)⊤(Λ δ0(t) − λ(t))dt = 0 for every continuous w. By the fundamental lemma of the calculus of variations, 
+
+Λ δ0(t) = λ(t), t ∈ [0 , T ], for every admissible loss. (41) Note that we cannot use retracing , i.e. (a) of Theorem 2, xe(t, 0) = K x (−t), which follows from (ii): the free echo ¯ xe(t) may differ from the involuted inference state K x (−t). Eq. (37) still holds, since it uses neither (i) nor (ii). At ϵ = 0, keeping the Jacobian and the loss gradient at ¯ xe(t), y := Λ δ0 and λ solve ˙y = Ae(t) y + ∇xℓ[¯ xe(t), −t], ˙λ = A(t) λ + ∇xℓ[x(−t), −t], y(0) = λ(0) = 0 , (42) with Ae(t) := Λ ∂xF [¯ xe(t), θ, u(−t)] Λ−1 (transport along the free echo ) and A(t) := 
+
+∂xF [x(−t), θ, u(−t)] ⊤ (adjoint transport along the inference trajectory ). 
+
+Step 1: exactness forces the free echo to retrace the involuted inference trajectory. Let 
+
+U := {t ∈ (0 , T ] : ¯ xe(t)̸ = K x (−t)}, open by continuity, with 0 /∈ U since ¯ xe(0) = K x (0). Suppose U̸ = ∅, fix t0 ∈ U and write p := ¯ xe(t0); assume first p̸ = x(−t0). Then p differs from both the inference state and the involuted inference state at −t0, so by continuity 19 there are τ, r > 0 such that the two arcs {x(s) : s ∈ W } and {K x (s) : s ∈ W }, with 
+
+W := [ −t0 − τ, −t0 + τ ] ∩ [−T, 0], stay at distance at least 2 r from p. Probe with a loss that lives in that gap: for ξ̸ = 0, 
+
+ℓ[x, s ] := φ(s) χ(x) ξ⊤(x − p), (43) with φ smooth, supported in W , φ(−t0) = 1, and χ a smooth cutoff equal to 1 on B(p, r/ 2) and to 0 outside B(p, r ); so ∇xℓ[p, −t0] = ξ. This loss is admissible: for s / ∈ W , φ(s) = 0 and ∇xℓ[ · , s ] ≡ 0; for s ∈ W , χ vanishes identically in a neighbourhood of both arcs, so 
+
+∇xℓ[x(s), s ] = ∇xℓ[K x (s), s ] = 0 and Eq. (35) holds with both sides zero. Its adjoint forcing 
+
+∇xℓ[x(−t), −t] vanishes for every t, so λ ≡ 0 by Eq. (13). By Eq. (41), y ≡ 0, hence ˙ y ≡ 0, and the first equation of Eq. (42) collapses to 
+
+∇xℓ[¯ xe(t), −t] = 0 , t ∈ [0 , T ], (44) which fails at t0, where the left side is ξ̸ = 0. A loss supported where only the free echo goes is invisible to the adjoint λ but visible to the read displacement Λ δ0; exactness, Eq. (41), forbids it. Only p = x(−t0) remains, i.e. ¯ xe(t) = x(−t) on U : the echo would retrace the inference trajectory without the involution. Differentiating that identity on a connected component (ta, t b) of U , with Eq. (3) at ϵ = 0 on the left and Eq. (1) at −t on the right (same input 
+
+u(−t)), gives F [x(−t), θ, u(−t)] = −F [x(−t), θ, u(−t)], i.e. the velocity vanishes on the corresponding inference window and both curves are constant there, equal to some x⋆. At the left endpoint ta /∈ U , continuity gives x⋆ = x(−ta) = ¯ xe(ta) = K x (−ta) = K x ⋆, so 
+
+K x (−t) = K x ⋆ = x⋆ = ¯ xe(t) on the whole component, contradicting its membership in U .This closes the degenerate stalling case without any genericity assumption. Hence U = ∅:¯xe(t) = K x (−t), t ∈ [0 , T ]. (45) 
+
+Step 2: retracing gives condition (ii). Differentiate Eq. (45) in t (one-sided at the endpoints), with Eq. (3) at ϵ = 0 on the left and Eq. (1) on the right: 
+
+F [K x (−t), θ, u(−t)] = ddt
+
+[K x (−t)] = −K F [x(−t), θ, u(−t)] , (46) which is condition (ii), Eq. (19), at every point of the inference trajectory (as t runs over [0 , T ], −t covers [ −T, 0]). This is the retracing conclusion (a) of the direct implication read backwards. 
+
+Step 3: the two generators agree, giving condition (i). By Eq. (45), the echo transport is now anchored on the involuted inference trajectory, Ae(t) = Λ ∂xF [K x (−t), θ, u(−t)] Λ−1.Probe with losses linear in the state, ℓ[x, s ] = c(s)⊤x for a continuous c: their gradient c(s)does not depend on the state, so Eq. (35) holds trivially and both systems in Eq. (42) receive the identical forcing c(−t). The two linear input–output systems of Eq. (42) are thus driven by the same input, and Eq. (41) says they have the same response. Given any smooth λ∗
+
+with λ∗(0) = 0, the choice c(−t) := ˙λ∗(t) − A(t) λ∗(t) realizes λ = λ∗, and Eq. (41) gives 
+
+y = λ∗ as well; subtracting the two equations of Eq. (42) along this common solution leaves 
+
+(Ae(t) − A(t)) λ∗(t) = 0 . (47) For any ˆ t ∈ (0 , T ] and any ξ ∈ Rn, the choice λ∗(t) = ( t/ ˆt) ξ is admissible in Eq. (47) and gives (Ae(ˆ t) − A(ˆ t))ξ = 0; as ξ is arbitrary, Ae(ˆ t) = A(ˆ t), and by continuity also at ˆ t = 0. Right-multiplying Ae = A by Λ gives 
+
+Λ ∂xF [K x (−t), θ, u(−t)] = ∂xF [x(−t), θ, u(−t)] ⊤Λ, t ∈ [0 , T ], (48) i.e. condition (i), Eq. (18), along the inference trajectory. 
+
+C.2 Choosing the involution and the reading matrix 
+
+In all reported experiments, both K and Λ are fixed by hand. The framework formally permits other choices, but those choices are not arbitrary: in particular, we show below that (1) not all pairs are valid, and (2) different systems require different pairs. 20 (1) Not all pairs are valid. The identity reading matrix, for instance, collapses the admissible connectivity to a degenerate set. Consider the coRNN of Eq. (24) reduced to its recurrent term, ˙x = v, ˙v = W ρ (x), whose Jacobian is ∂xF = ( 0 I  
+
+> WDx0
+
+) with Dx =diag( ρ′(x)). With Λ = I, Eq. (18) becomes ∂xF = ∂xF ⊤, and matching the off-diagonal blocks gives W Dx = I. In the linear regime ( ρ′(x) = 1), this constraint becomes W = I: n
+
+decoupled units with no trainable coupling. With Λ = ( 0 II 0
+
+) instead, Eq. (18) only requires 
+
+W Dx to be symmetric, which leaves W dense and trainable (see Appendix D.2 for the full derivation). 
+
+(2) Different systems require different pairs. A natural follow-up is whether one non-trivial pair could then be fixed once and for all. It cannot: the pair that works for the coRNN is itself degenerate on other biologically motivated dynamics. In particular, consider the excitatory/inhibitory brain model of Aitchison and Lengyel [9], with two populations of equal size x = ( xE , xI ) under a parametrisation that obeys Dale’s law (non-negative weight blocks): F [x, θ, u] = −x + Wx, with W := ( W EE −W EI    
+
+> WIE −WII
+
+). In that example, using 
+
+K = ( I 00 −I
+
+) in Eq. (19) leads to W EE = I and W II = −I, which directly violates Dale’s law. 
+
+A different involution, however, yields a family compatible with the constraint. Taking 
+
+K′ = ( I 02I −I
+
+) with R[x, θ] = 0 (Eq. (20)) leads to W EE = W EI + I and W II = W EI − I.Adding Λ′ = ( −2I I I 0
+
+) and setting E[x, θ] = 0 (Eq. (21)) further requires W IE and W EE to be symmetric. Note that we took a linear E/I model for readability, but this model can also be made nonlinear: F [x, θ, u] = −x + ρ(Wx). Taken together (Table 4), these examples show that ( K, Λ) constrain the dynamics of the system, in ways that can render those dynamics biologically implausible. Along the way, we have also worked out that the EL constraints are compatible with E/I models, and hence provided a further example of how EL can be applied to biologically plausible systems. 
+
+Table 4: The admissible (K, Λ) pairs are dictated by the system. One row per case worked out above. A dash in the Λ column means the pair already fails on Eq. (19), before the reading matrix enters. We list only the constraints each pair imposes on the connectivity; the learning rules they induce are outside the scope of this appendix. System K Λ Consequence of Eqs. (18)–(19) coRNN ( I 00 −I
+
+) I Eq. (18) forces W Dx = I, i.e. W = I to first order: 
+
+n decoupled, untrainable units. coRNN ( I 00 −I
+
+) ( 0 II 0
+
+) Eq. (18) only requires W Dx to be symmetric: dense, trainable connectivity. The pair used in the paper. 
+
+E/I ( I 00 −I
+
+) — Eq. (19) forces W EE = I and W II = −I, which violates Dale’s law. E/I ( I 02I −I
+
+) ( −2I I I 0
+
+) Eq. (19) gives W EE = W EI + I and W II =
+
+W EI − I; Eq. (18) further requires W IE and W EE 
+
+symmetric. Compatible with Dale’s law. 
+
+C.3 Locality of EL 
+
+We give EL the same two-integral form as the HEL theorem (Eq. (11)), then read off spatial locality. 
+
+Temporal locality. For a single parameter θa, Eq. (15) reads ∆EL  
+
+> θa
+
+(t, ϵ ) = Sa(−t)⊤Λ xe(t, ϵ ) − xe(t, 0) 
+
+ϵ , Sa(s) := ∂θa F [x(s), θ, u(s)] , (49) for t ∈ [0 , T ]. The state of the free echo, xe(t, 0), is the only quantity in ∆ EL  
+
+> θa
+
+that is not directly available in either single phase. By reversibility, xe(t, 0) = Kx (−t), so this term can be replaced by an inference-phase quantity at no additional cost. Substituting and using the 21 change of variables s = −t on the resulting inference contribution, 
+
+∫ T
+
+> 0
+
+lim  
+
+> ϵ→0
+
+∆EL  
+
+> θa
+
+(t, ϵ ) d t = lim 
+
+> ϵ→0
+
+1
+
+ϵ
+
+[∫ T
+
+> 0
+
+Sa(−t)⊤Λ x e(t, ϵ ) d t −
+
+∫ 0
+
+> −T
+
+Sa(t)⊤Λ Kx (t) d t
+
+]
+
+. (50) The first integral uses only echo-phase quantities; the second uses only inference-phase quantities (the order of subtraction is opposite to Eq. (11) because ∆ EL and ∆ HEL have opposite sign conventions in their definitions). The structure mirrors Eq. (11): a single scalar accumulator integrates the local integrand in real time, with one sign during inference and the opposite sign during the echo. 
+
+Spatial locality. Spatial locality is not automatic for an arbitrary parametrisation of 
+
+F . It holds when the vector field has an EL analogue of spatial sum-separability: each parameter θa affects only a local component Fi through variables available at the endpoints of the corresponding synapse or local compartment. Under this condition, each integrand in Eq. (50) reduces to a single product evaluated at neuron i — the local parameter sensitivity times the i-th component of Λ Kx or Λ x e. Equivalently, in the original [0 , T ] form, ∆EL  
+
+> θa
+
+(t, ϵ ) = ri(t) ∂F i
+
+∂θ a
+
+[Ia(−t), θ a], r(t) := Λδ(t, ϵ ), (51) so the update for θa uses only local activity and the local read echo displacement. The next subsection verifies this condition for the model used in our experiments. 
+
+C.3.1 Application to the coRNN–Hopfield model 
+
+We now show explicitly that the EL estimator decomposes into synapse-local factors for the coRNN–Hopfield vector field in Eq. (24). Write r(t) := Λδ(t, ϵ ) and denote by rqi , r pi
+
+its position and momentum components. Only the momentum equation depends on the trainable dynamics parameters, so the relevant read signal is the momentum component rpi
+
+at the postsynaptic neuron i. Direct differentiation gives ∆EL  
+
+> Wij
+
+(t, ϵ ) = rpi (t) ρ(xj (−t)) , ∆EL  
+
+> Vij
+
+(t, ϵ ) = rpi (t) ρ(vj (−t)) , (52) ∆EL  
+
+> Bik
+
+(t, ϵ ) = rpi (t) uk(−t), ∆EL  
+
+> bi
+
+(t, ϵ ) = rpi (t), (53) ∆EL  
+
+> κi
+
+(t, ϵ ) = −rpi (t) xi(−t), ∆EL  
+
+> αi
+
+(t, ϵ ) = −rpi (t) vi(−t). (54) For a recurrent synapse ( i, j ), the update therefore uses only the postsynaptic read displace-ment rpi and the presynaptic activity ρ(xj ) or ρ(vj ). The input, bias, stiffness, and damping terms are local to neuron i and its incoming input channel. This proves spatial locality for the given model in the same sense as the main text: no full Jacobian, transposed weight, or global adjoint vector is required at a synapse. The signs in Eqs. (52)–(54) follow the convention of Eq. (15). The implementation used in the reported experiments writes the same contraction with the echo finite difference as a signal and evaluates the factors on the inference trajectory; for example, its recurrent terms are proportional to −δx i ρ(xj ) and −δx i ρ(vj ) under the canonical displacement Λ = ( 0 II 0
+
+)
+
+convention, matching Eq. (15) up to the fixed readout/sign convention. The two-integral form of Eq. (50) is the corresponding temporally local implementation. 
+
+# D Homeostatic plasticity 
+
+D.1 Non-locality of the homeostatic gradient: linear example 
+
+We illustrate that the exact homeostatic gradient requires weight transport by working out the case F (x) = W x, Λ = I explicitly. Because F is linear, the Jacobian is constant, 
+
+∂xF = W , and the self-adjointness residual (Eq. (21)) reduces to 
+
+E = Λ W − W ⊤Λ = W − W ⊤. (55) The homeostatic penalty on E is therefore ∥E∥2 
+
+> F
+
+= ∥W −W ⊤∥2 
+
+> F
+
+. Differentiating with respect to a single weight entry Wkl :
+
+∂∂W kl 
+
+∥W − W ⊤∥2 
+
+> F
+
+= 4 (Wkl − Wlk 
+
+). (56) 22 This gradient is non-local : computing the update for synapse ( k, l ) requires the reciprocal weight Wlk , which is not available at the endpoints of that synapse without an additional communication channel (weight transport). 
+
+D.2 Residuals and homeostatic gradient for the coRNN–Hopfield network Notation. For the coRNN–Hopfield model we take the Hamiltonian conventions of §2: 
+
+K = [ I 00 −I
+
+], Λ = [ 0 II 0 ], x = [ xv ], (57) dropping the explicit time argument t ∈ [−T, 0] and input u(t) when unambiguous. Note that Λ is symmetric and involutory, Λ−1 = Λ.In vector form, Eq. (24) reads 
+
+F q [x, θ, u] = v, F p[x, θ, u] = W ρ (x) + V ρ (v) + B u + b − diag( κ) x − diag( α) v, (58) with ρ(·) applied elementwise, x = ( x, v ) and F = ( F q , F p). With Kx = ( x, −v) and using the oddness of ρ, ρ(−v) = −ρ(v) (elementwise), 
+
+F q [Kx , θ, u] = −v, F p[Kx , θ, u] = W ρ (x)−V ρ (v)+ B u+b−diag( κ) x+diag( α) v. (59) 
+
+Jacobian. Differentiating (58) w.r.t. x gives the block Jacobian 
+
+∂xF [x, θ, u] = [ 0 I  
+
+> Jpq (x)Jpp (v)
+
+], Jpq (x) := W D x−diag( κ), Jpp (v) := V D v −diag( α),
+
+(60) where Dx := diag( ρ′(x)) (and likewise Dv ). Condition (i) and Eq. (21) require the Jacobian evaluated at the involuted state, ∂xF [Kx , θ, u], which is obtained by substituting v 7 → − v in Eq. (60) — not by differentiating Eq. (59), whose derivative is the chain-rule product ∂x
+
+{F [Kx ]} = ∂xF [Kx ] K. Since Jpq is independent of v, and since ρ′ is even (ρ′ = sech 2 for ρ = tanh) so that D−v = Dv , we get the simple identity 
+
+∂xF [Kx , θ, u] = ∂xF [x, θ, u] =: ∂xF. (61) For this model, condition (i) therefore reduces to the statement that Λ ∂xF is symmetric. 
+
+Reversibility residual. Noting that KF [x] = ( F q [x], −F p[x]), Eq. (20) reads blockwise 
+
+Rq = F q [Kx ] + F q [x],Rp = F p[Kx ] − F p[x]. (62) Using (58) and (59), Rq = −v + v = 0 and Rp = −2 V ρ (v) + 2 diag( α) v, so 
+
+R[x, θ] = 
+
+( 02Φ 
+
+)
+
+, ∥R[x, θ]∥2 
+
+> F
+
+= 4 Φ ⊤Φ, Φ := diag( α) v − V ρ (v). (63) Only the coRNN-specific dissipative terms V and α break reversibility: B, b and κ cancel exactly, and setting V = 0 , α = 0 recovers R = 0. 
+
+Self-adjoint residual. Using Eq. (61), 
+
+Λ ∂xF [Kx , θ, u] = 
+
+(Jpq Jpp 
+
+0 I
+
+)
+
+, ∂xF [x, θ, u]⊤Λ =
+
+((Jpq )⊤ 0(Jpp )⊤ I
+
+)
+
+, (64) so that Eq. (21) becomes 
+
+E[x, θ] = 
+
+( Ψ Jpp 
+
+−(Jpp )⊤ 0
+
+)
+
+, Ψ := Jpq − (Jpq )⊤ = W D x − DxW⊤, (65) with entries Ψ ij = Wij ρ′(xj ) − Wji ρ′(xi), i.e. Ψ ⊤ = −Ψ. The Frobenius norm decomposes block-by-block as 
+
+∥E[x, θ]∥2 
+
+> F
+
+= ∥Ψ∥2 
+
+> F
+
++ 2 ∥Jpp ∥2 
+
+> F
+
+= ∥∥W D x − DxW⊤∥∥2 
+
+> F
+
++ 2 ∥∥V D v − diag( α)∥∥2 
+
+> F
+
+. (66) 23 Equivalently, E = 0 iff Jpq is symmetric and Jpp = 0: unlike R, which by Eq. (63) constrains only ( V, α), the residual E constrains the recurrent block as well. 
+
+What E = 0 requires. Since ρ′ > 0, the condition Jpp = 0 at every visited momentum forces Vkl = 0 for k̸ = l and Vkk ρ′(vk) = αk; as soon as vk varies along the trajectory this gives V = 0 and α = 0, hence Φ = 0 and R = 0: driving E to zero also restores reversibility. The condition Ψ = 0 is a symmetry of the Jacobian block Jpq = ∂ ˙v/∂x ,not of the weights: Wkl ρ′(xl) = Wlk ρ′(xk). It reduces to W = W⊤ in the linear regime 
+
+ρ′ ≈ 1, but for a symmetric W it holds only where connected neurons share the same gain. Holding it at every state of a trajectory requires, for each connected pair, the gain ratio ρ′(xl(t)) /ρ ′(xk(t)) = Wlk /W kl to stay constant in time; the homeostatic loss therefore enforces condition (i) approximately, to the extent the task allows, echoing the role of Jacobian symmetry in Equilibrium Propagation without symmetric weights [10]. Penalising 
+
+∥E∥2 
+
+> F
+
+alone should therefore enforce both conditions (since driving E → 0 also restores reversibility), whereas penalising ∥R∥2 
+
+> F
+
+alone leaves the asymmetry of W unconstrained; Section 4.2 tests this prediction. 
+
+Homeostatic gradient: B, b, κ (enter neither residual). B and b do not appear in 
+
+∂xF and cancel in R (Eq. (62)). The position decay κ likewise cancels in R, and enters E
+
+only through diag( κ) in Jpq , which being symmetric drops out of Ψ. Hence ∆homeo  
+
+> B
+
+(t) = 0 , ∆homeo  
+
+> b
+
+(t) = 0 , ∆homeo  
+
+> κ
+
+(t) = 0 (67) Only ( W, V, α) are driven by Lhomeo . Throughout, ∆ homeo is the partial derivative of Eq. (23) (states held fixed); a homeostatic step changes θ by −η γ ∫ 0 
+
+> −T
+
+∆homeo  
+
+> θ
+
+(t) d t, with η the learning rate. 
+
+Homeostatic gradient: W (enters only E). Only Ψ depends on W , so only ∥Ψ∥2 
+
+> F
+
+in Eq. (66) contributes. Entrywise, 
+
+∂Ψij 
+
+∂W kl 
+
+= ρ′(xl)(δik δjl − δil δjk 
+
+), (68) where the common prefactor ρ′(xl) arises because the first term of Ψ ij contributes only at 
+
+j = l and the second only at i = l. Using antisymmetry Ψ lk = −Ψkl ,
+
+∂∥Ψ∥2
+
+> F
+
+∂W kl 
+
+= ∑
+
+> ij
+
+2Ψ ij 
+
+∂Ψij 
+
+∂W kl 
+
+= 2 ρ′(xl)(Ψkl − Ψlk 
+
+) = 4 ρ′(xl) Ψ kl , (69) hence ∆homeo  
+
+> Wkl
+
+(t) = 4 ρ′(xl(t)) 
+
+[
+
+Wkl ρ′(xl(t)) − Wlk ρ′(xk(t)) 
+
+]
+
+(70) This is the antisymmetric, pair-local form: it involves only Wkl , W lk and the two endpoint gains, and it makes explicit the weight-transport requirement discussed in Appendix D.1, to which it reduces for ρ′ ≡ 1. 
+
+Homeostatic gradient: V and α (enter both R and E). Via R. Entrywise Φ i =
+
+αivi − ∑ 
+
+> j
+
+Vij ρ(vj ) and ∥R∥2 
+
+> F
+
+= 4 ∑ 
+
+> i
+
+Φ2 
+
+> i
+
+. Since ∂Φi/∂V kl = −ρ(vl) δik and ∂Φi/∂α k = vk δik ,
+
+∂∥R∥2
+
+> F
+
+∂V kl 
+
+= −8 ρ(vl) Φ k, ∂∥R∥2
+
+> F
+
+∂α k
+
+= 8 Φ k vk. (71) 
+
+Via E. Entrywise Jpp ij = Vij ρ′(vj ) − αiδij enters 2 ∥Jpp ∥2 
+
+> F
+
+directly (not symmetrised, as Jpp 
+
+need not be symmetric). Since ∂J pp ij /∂V kl = ρ′(vl) δik δjl and ∂J pp ij /∂α k = −δik δjk ,
+
+∂(2∥Jpp ∥2
+
+> F
+
+)
+
+∂V kl 
+
+= 4 Jpp kl ρ′(vl), ∂(2∥Jpp ∥2
+
+> F
+
+)
+
+∂α k
+
+= −4 Jpp kk . (72) Adding the two contributions and substituting Jpp kl = Vkl ρ′(vl) − αkδkl gives ∆homeo  
+
+> Vkl
+
+(t) = −8 ρ(vl) Φ k + 4 ρ′(vl)(Vkl ρ′(vl) − αkδkl 
+
+), (73) 24 ∆homeo  
+
+> αk
+
+(t) = 8 vk Φk − 4(Vkk ρ′(vk) − αk
+
+), (74) with Φ k = αkvk − ∑ 
+
+> j
+
+Vkj ρ(vj ) and all states evaluated at time t. In Eq. (73) the δkl term may be written with either ρ′(vk) or ρ′(vl), since the two coincide when k = l.
+
+# E Time and memory complexity 
+
+We derive the time and memory cost per training sequence of EL, with and without the homeostatic loss of Eq. (22), and compare it with BPTT and RTRL; Table 5 summarises the result. 
+
+Notation. We consider n neurons, hence O(n2) parameters (dominated by the two dense 
+
+n × n matrices W and V ); NT time steps; Nh ≤ NT points at which the residual is evaluated (Nh = 16 in our runs, Appendix F.2). The inference cost is the same as for a normal RNN and is reported in the first row of Table 5. The following rows are the additional cost of learning ; the last two are increments on the EL row and are two implementations of the 
+
+same gradient. Every learning row additionally holds the O(n2) parameter update. 
+
+BPTT, RTRL, HEL and EL. Each method integrates some auxiliary dynamics on top of inference: BPTT the adjoint equation, backward at O(n2) per step, its O(NT n) memory being the activation trajectory it must revisit; RTRL the sensitivity ∂x(t)/∂ θ, O(n3) entries transported across time at O(n2) per column, hence O(n4) per step; HEL and EL the echo phase, the same dynamics as the inference, integrated forward, the gradient accumulated in one scalar per synapse (Eq. (9)). 
+
+Homeostatic term. The homeostatic term has no auxiliary dynamics at all: it reads states off the trajectory EL already runs, so its entire cost is the gradient assembly. The homeostatic gradient of Eq. (23) holds the states {x(t)}t fixed, differentiating only the explicit 
+
+dependence of the residuals on θ. The total derivative would instead propagate through the states, i.e. a BPTT computation, costing the homeostatic plus the BPTT row of Table 5. The closed forms of Appendix D.2 make the cost of the homeostatic term explicit. Every entry of Eqs. (67)–(74) is O(1) to evaluate once ρ′(x), ρ′(v) and the single matrix–vector product Φ = diag( α)v − V ρ (v) are available, and Φ is already computed by the dynamics themselves at that time step, the other two in O(n). No Jacobian is ever materialised and no quantity is carried across time: the update at time t reads only the state at time t.The homeostatic term therefore costs, in time , O(n2) per evaluated time point and hence 
+
+O(Nhn2) per trajectory. Consequently, adding the homeostatic loss does not change the complexity of the algorithm it is combined with (EL): it adds a Nh/N T fraction of the inference cost to EL, and EL in turn costs exactly what HEL costs. For an arbitrary F under generic autodiff, the advantage shrinks and the cost moves towards RTRL: materialising the 2 n × 2n Jacobian costs O(n3) per sampled state, O(Nhn3) in total, while the residual norm and the backward sweep from it to the weights add only a constant factor. 
+
+# F Details of the experiments 
+
+All experiments were run on either a single RTX Pro 6000 with 96GB RAM or an NVIDIA A100 with 80GB RAM. 
+
+F.1 Dense Hamiltonian RNN matches BPTT via contrastive Hebbian learning Training procedure. Networks were trained using the Adam optimizer with β2 = 0 .99. All experiments used a one-cycle cosine learning rate schedule with 10% warmup on Heidelberg Digits and 5% warmup on Copy-Paste. Learning rates were selected via grid search over 
+
+{0.1, 0.08 , 0.05 , 0.025 , 0.01 , 0.008 , 0.005 , 0.0025 , 0.001 , 0.0008 , 0.0005 , 0.00025 , 0.0001 } using a held-out seed. 25 Table 5: Time and memory complexity of EL, and comparison with BPTT and RTRL. 
+
+time auxiliary memory Inference (no learning) O(NT n2) O(n)
+
+Additional cost of learning: 
+
+BPTT O(NT n2) O(NT n)RTRL O(NT n4) O(n3)HEL (§3.1–3.2) O(NT n2) O(NT (du + dy ) + n)†
+
+EL (§3.3) O(NT n2) O(NT (du + dy ) + n)†
+
++ homeo, closed form (§3.4) O(Nhn2) —+ homeo, autodiff O(Nhn3) —   
+
+> †The input/target replay buffer for re-presenting the reversed inputs during the echo phase; unlike BPTT’s
+> O(NTn) activation store it does not grow with n, which matters for the brain, where sensory and motor neurons are far fewer than the rest (Section 5).
+
+For HEL, the nudging amplitude ϵ was treated as a hyperparameter and selected jointly with the learning rate. Gradient cosine similarity analysis confirmed that the selected ϵ values yielded near-perfect alignment with BPTT gradients throughout training. 
+
+Baseline methods. 
+
+We compared HEL against three baseline training algorithms: 
+
+Backpropagation through time (BPTT). The standard algorithm for training recurrent networks, which computes exact gradients by unrolling the network dynamics and propagating errors backward through all time steps. BPTT served as the gold-standard reference for both task performance and gradient accuracy. 
+
+Truncated BPTT. Gradients were propagated backward for only 1 time step, approximating the full temporal gradient. This baseline tests whether tasks can be solved without long-range credit assignment. 
+
+E-prop. An eligibility trace–based learning rule that maintains a running estimate of the gradient using only forward-in-time computations. We implemented e-prop with symmetric feedback: errors are propagated through the transpose of the linear readout weights, as in all other training methods. All methods used identical network architectures, initialization schemes, and optimizer settings. Only learning rates (and for HEL, nudging amplitude) were tuned independently for each method. 
+
+Gradient analysis 
+
+To quantify gradient accuracy, we computed the cosine similarity between weight updates produced by each method and those computed by BPTT: cos = ∆Walgo · ∆WBPTT 
+
+∥∆Walgo ∥ ∥ ∆WBPTT ∥ (75) where ∆ W denotes the vectorized weight update. Gradients were computed on 10 randomly sampled batches at epochs 0, 25, and 49 (or the final epoch), averaged across 5 independently trained models per method. Error bars represent s.e.m. across models. 
+
+Heidelberg Digits 
+
+The Heidelberg Spiking Digits dataset consists of 10,000 audio recordings of spoken digits (0–9) in German and English, totaling 20 classes. Audio was preprocessed into 80-channel mel-spectrograms and normalized to the range [0 , 1]. No data augmentation was applied. We used a single-layer Hamiltonian RNN with 64 hidden units (12,245 total parameters) followed by a linear readout. Recurrent weights were initialized as positive semi-definite matrices with eigenvalues uniformly sampled from [0 .5, 1.0]. Biases were initialized to zero. 26 Networks were trained for 50 epochs with batch size 256. For HEL, we used nudging amplitude ϵ = 20. Final test accuracy was evaluated over 5 random seeds (0–4); reported values are mean ± s.e.m. 
+
+Copy-Paste 
+
+The Copy-Paste task requires the network to store a pattern of 3-bit inputs presented at the beginning of a trial and reproduce it after a variable delay. We used pattern length 5 with padding length 4, resulting in sequences that require credit assignment across approximately 400 time steps. We used a single-layer Hamiltonian RNN with 128 hidden units (17,552 total parameters). Training proceeded for 50 epochs with batch size 32 on a dataset of 10,000 training sequences, 200 validation sequences, and 200 test sequences. For HEL, we used nudging amplitude 
+
+ϵ = 10. 
+
+Statistical analysis 
+
+All experiments were repeated with 5 independent random seeds controlling weight initializa-tion and data shuffling. Performance metrics (accuracy, loss) are reported as mean ± s.e.m. across seeds. Learning curves show the mean with shaded regions indicating s.e.m. 
+
+F.2 Homeostatic plasticity restores gradient correctness beyond the Hamiltonian regime Dataset and architecture. All homeostasis experiments used the Heidelberg Digits mel-spectrogram setup described above, with 20 input channels and 20 output classes. The recurrent core was the coRNN–Hopfield model of Eq. (24) with 64 hidden oscillators and integration step ∆ t = 0 .05, followed by a linear readout from the position variables. 
+
+Initial deviation from the EL-exact manifold. For each seed, we first sampled unconstrained parameters ( Wrand , V rand , αrand ) with the same initialiser as the recurrent model. We then formed the projected parameters Wproj = ( Wrand + W⊤
+
+> rand
+
+)/2, Vproj = 0, and 
+
+αproj = 0. The deviation parameter η used in Fig. 2 interpolates between these two points: 
+
+θ0(η) = (1 − η) θproj + η θrand , η ∈ { 0, 0.25 , 0.50 , 0.75 , 1}.
+
+The input weights, biases, position decay, and readout were initialised in the same way for EL, EL+homeostasis, and BPTT at a fixed seed. 
+
+EL and homeostasis hyperparameters. For EL, we used the symmetric two-echo estimator (App. B.1) with nudging amplitude ϵ = 10. For EL+homeostasis, the reported runs used the exact residual gradient from Eq. (23), but not the full time integral written in the Methods: we subsampled time points along the inference trajectory. At each optimisation step we sampled Bh = 4 trajectories from the minibatch and Nh = 16 time points per selected trajectory, detached those states, materialised the full Jacobian at each sampled state, and differentiated the instantaneous residual ∥R∥2 + ∥E∥2 by autodiff. This stochastic-in-time estimator was chosen to match the local picture we ultimately want: brief perturbations applied to the state at a few moments during inference, rather than a separate homeostatic backward pass through the whole trajectory. 
+
+Training protocol. All methods were trained for 50 epochs with Adam ( β2 = 0 .99), learning rate 0 .01, batch size 256, and a warmup-cosine schedule with 10% warmup and final learning rate 0 .02 times the peak rate. We used seeds {42 , 43 , 44 } for all homeostasis figures. Gradient alignment to BPTT was logged every five epochs on the same fixed minibatch. The ablation runs in Fig. 3 used the same recipe at η = 0 .50 and set either the R or E residual weight to zero in Lhomeo .27

@@ -1,0 +1,1609 @@
+Title: When Time Series Foundation Models Fail Under Cross-Channel Dependence
+
+URL Source: https://arxiv.org/pdf/2611.39397v1
+
+Published Time: Tue, 01 Dec 2026 03:16:04 GMT
+
+Number of Pages: 56
+
+Markdown Content:
+Preprint 
+
+# WHEN TIME SERIES FOUNDATION MODELS FAIL 
+
+# UNDER CROSS -C HANNEL DEPENDENCE 
+
+Jinmyeong Choi Jinkwan Jang Seul Lee Taesup Kim B
+
+Graduate School of Data Science Seoul National University 
+
+{jinmyeongchoi, jkjang22, ds_seul, taesup.kim}@snu.ac.kr 
+
+## ABSTRACT 
+
+Multivariate time series foundation models (TSFMs) can access related series and covariates, but whether their forecasts reliably reflect the predictive value of cross-channel information remains unclear. We examine how TSFMs use cross-channel information through controlled synthetic experiments and real-world forecast-ing tasks. Our analysis covers cross-channel temporal relationships, dependence structures among observed channels, and the effects of known-future condition-ing and covariate reliability. Useful cross-channel relationships are not consis-tently reflected in forecasts, while redundant or conditionally irrelevant inputs can still influence predictions. Statistical baselines fitted to the same observed contexts recover the relationships that the models underuse, indicating that these shortfalls reflect limited use of available information rather than its absence. On real-world tasks, conditioning on each model’s own median covariate forecasts increases quantile loss and reduces interval coverage. Propagating covariate un-certainty recovers much of this loss, but not all. Together, these findings reveal model-dependent limitations in exploiting temporal dependencies, combining in-formation across channels, and producing reliable forecasts under covariate un-certainty. 
+
+## 1 INTRODUCTION 
+
+Related time series can provide predictive information beyond what is available in a target’s own his-tory, motivating the use of multivariate forecasting. Yet it remains unclear when and how this infor-mation should be exploited. Some approaches explicitly model cross-channel dependencies (Zhang & Yan, 2023; Liu et al., 2024a; Wang et al., 2024), while channel-independent approaches that process each series separately with shared parameters have also achieved strong forecasting per-formance (Nie et al., 2023). Prior analyses suggest a trade-off between modeling capacity and robustness to distribution shifts (Han et al., 2023). These lines of work reflect a common challenge in multivariate forecasting: how to translate the information available across related series into im-proved predictions. Early time series foundation models (TSFMs) were largely developed around univariate forecast-ing (Garza et al., 2024; Goswami et al., 2024; Liu et al., 2024b; 2025; Ansari et al., 2024; Das et al., 2024). Other approaches subsequently incorporated covariates into pretrained forecasters through modular adaptation, in-context learning or cross-channel attention (Arango et al., 2025; Auer et al., 2025; Potosnak et al., 2026). More recent TSFMs have expanded native support for multivariate forecasting and historical or known-future covariates (Ansari et al., 2025; Jain & Sen, 2026; Podest et al., 2026; Meyer et al., 2026; Yamaguchi et al., 2026). This expansion raises the prospect of using pretrained models not only to forecast individual series, but also to exploit relationships among them in new tasks. Yet the ability to accept cross-channel inputs does not mean that a model uses them in accordance with their predictive value. Assessing this alignment is challenging because cross-channel relationships vary in both their tem-poral structure and their predictive value. A signal in one series may anticipate a later change in the 
+
+> B
+
+Corresponding author. 
+
+1arXiv:2611.39397v1 [cs.LG] 29 Nov 2026 Preprint target (Zhao & Shen, 2024), while several series may provide complementary evidence about its fu-ture (Taga et al., 2025; Stock & Watson, 2002). Other inputs may instead repeat information already available or contribute no additional predictive information (Guyon & Elisseeff, 2003; Lim et al., 2020). Moreover, future covariate values may themselves be estimates, so their availability does not guarantee their reliability (Hyndman & Athanasopoulos, 2021). These cases make it necessary to distinguish the predictive information provided by an input from the influence that input has on a model’s forecast: useful information may be underused, while redundant, irrelevant, or unreliable inputs may still affect predictions. We therefore ask: does a model’s use of cross-channel inputs align with the predictive value of those inputs? 
+
+Forecasting benchmarks provide broad assessments of model performance across diverse tasks (Aksu et al., 2024; Cohen et al., 2025; Shchur et al., 2026), but aggregate accuracy alone offers limited insight into how specific cross-channel relationships contribute to a forecast. The empirical benefits of cross-channel modeling also depend on the evaluation setting: TSMixer reports limited gains from feature mixing on common long-term forecasting benchmarks, but larger gains from cross-variate information on the M5 demand forecasting task (Chen et al., 2023). More fundamen-tally, an improvement after adding related series does not establish which predictive relationships the model exploited. Conversely, an absence of improvement does not distinguish a lack of useful infor-mation from a failure to use the information available. These ambiguities motivate evaluations that examine how model forecasts respond to cross-channel inputs under explicitly specified predictive relationships, complementing comparisons of overall forecasting performance. Prior diagnostics examine simple target–covariate mappings (Berthelier et al., 2026), as well as lead-ing indicators and robustness to additional independent channels (Ghoroghchian et al., 2026). Our analysis instead centers on an alignment-based diagnostic: whether the influence of a cross-channel input on the forecast matches the predictive information it contributes. This diagnostic distinguishes underuse of informative inputs from sensitivity to inputs that add no predictive information. We examine four complementary aspects of cross-channel information use. First, responding to a temporally aligned covariate does not establish that a model can connect an earlier signal to the appropriate later target response (Zhao & Shen, 2024). This motivates (RQ1) : How do temporal relationships affect TSFMs’ use of cross-channel information? Second, multiple observations may provide complementary evidence about a shared predictive state (Stock & Watson, 2002), whereas duplicates or irrelevant channels add no predictive information beyond the informative observations. This distinction leads to (RQ2) : How do TSFMs use cross-channel information under different de-pendence structures? A third consideration is that models may use historical information differ-ently across input and conditioning configurations, even when the available predictive information is unchanged. Accordingly, (RQ3) asks: How does the conditioning interface affect TSFMs’ use of cross-channel information? Finally, future covariates may themselves vary in reliability, partic-ularly when their future values are estimated rather than observed (Hyndman & Athanasopoulos, 2021). This motivates (RQ4) : How does covariate reliability affect TSFMs’ use of cross-channel information? 
+
+We evaluate frozen Chronos-2, TimesFM-3, TiRex-2, t0, and CITRAS-FM on controlled synthetic processes with explicitly specified cross-channel relationships. The generating processes establish the predictive value of the supplied inputs, while matched input comparisons measure their influ-ence on forecasts. Oracle references use knowledge of the data-generating process, whereas statis-tical baselines fitted separately to the same observed contexts assess achievable performance under explicit model-class assumptions (Appendix A.2). On three real-world tasks, we compare direct multivariate forecasting with conditioning on each model’s own covariate forecasts. 
+
+## 2 TEMPORAL COVARIATE EVENT –TARGET RESPONSE UNDERUTILIZATION 
+
+A pattern in a covariate series can signal a corresponding change in a target series. For example, a brief burst of rainfall can signal a streamflow response that rises, peaks, and recedes (Weaver, 2003). To address RQ1 , we examine whether TSFMs use such cues to produce the corresponding target response across different event–response patterns, and how this use changes as the temporal separation between the trigger and response increases. We first evaluate responses across different event–response patterns, and then vary the trigger–response lag while holding the target-response position fixed within each sweep. 2Preprint 700 600 500 400 300 200 100 04               
+
+> 2
+> 024covariate x
+> (a)
+> teaching triggers historical distractors test trigger
+> 700 600 500 400 300 200 100 0time relative to the forecast origin 02468target y
+> (b)
+> observed target held-out truth test response window
+> 020 40 60 80 horizon step 4.0 4.5 5.0 5.5 6.0 6.5 7.0 7.5 forecast y
+> (c)
+> ground truth event no_event distractor event_shifted no_cov
+
+Figure 1: A spike trigger with a positive target response at τ = 24 . (a) Covariate triggers and matched distractors. (b) Delayed target responses, with the test response fixed in the forecast horizon and the test trigger anchored at the forecast origin. (c) Counterfactual TimesFM-3 forecasts for a single window. Aggregate response gains are reported in Figure 2. 2.1 EVENT –R ESPONSE PATTERN COMBINATIONS 
+
+Trigger Patterns, Target Responses, and Historical Examples. We cross three auxiliary-trigger patterns—a positive spike, a negative dip, and a biphasic (positive–negative) pulse—with positive, negative, and biphasic target responses, yielding nine event–response combinations. Each condition contains nine historical teaching pairs that repeat its single trigger–response mapping, together with sign-reversed distractor patterns that produce no target response. Figure 1 illustrates a spike trigger with a positive target response. The kernels and generation settings are specified in Appendix B.1. 
+
+Varying the Delay between Events and Responses. We denote the target-response anchor by 
+
+tresp , measured relative to the forecast origin t = 0 , and place the trigger at ttrig = tresp − τ . We hold tresp fixed within each lag sweep, so that changing the lag does not move the target response within the forecast horizon. At τ = 0 , the trigger and response anchors coincide. The covariate history and future continuation are supplied through the same conditioning interface at every lag. The trigger lies in the known-future segment for τ < t resp , at the forecast origin for τ = tresp ,and in history for τ > t resp . We compare lags within the future and historical segments separately to keep the trigger’s input segment fixed. The main experiments use tresp = 24 , with additional response-position controls reported in Appendix B.4. 
+
+Measuring Event-Induced Target Responses. We subtract the no-event forecast from the event forecast for paired inputs that differ only in the presence of the test trigger. For each combination c
+
+and seed s, averaging these differences over windows gives the response profile Dc,s . With Qc de-noting the true injected response at the fixed anchor, we measure its signed strength using projection gain: 
+
+Gc,s = ⟨Dc,s , Q c⟩⟨Qc, Q c⟩ . (1) The ideal response has unit gain; negative gain indicates a component opposite to the expected response pattern. We compute gain within each combination and seed, then average equally across the nine combinations before reporting the mean and SEM across five seeds (Figure 2). Timing and profile-shape measurements are provided as supplementary diagnostics in Appendix B.2. 2.2 TARGET RESPONSES ACROSS PATTERNS AND DELAYS 
+
+Baseline Responses across Event–Response Patterns. At τ = 0 , Chronos-2 and TimesFM-3 produce positive projection gains across all nine combinations, indicating a response component aligned with the expected target pattern. Their responses are attenuated, and their strength depends on the event–response mapping. Both models respond more weakly to biphasic triggers across the target-response families, while producing pronounced biphasic target responses when the trigger is a spike or dip. Chronos-2 and TimesFM-3 respond preferentially to event triggers, with consis-tently weaker absolute projection gains for sign-reversed distractors (Appendix B.2). TiRex-2, t0,3Preprint 00.25 0.5 0.75 10 8 16 24 32 40 48 64 
+
+> Trigger-response lag, τ Response gain
+> Chronos-2 TimesFM-3 TiRex-2 t0 CITRAS-FM EventResponseFit Ideal response
+
+Figure 2: Response gain, averaged equally over nine event–response combinations (mean ± SEM across five seeds). Black dashed lines mark unit gain and the trigger at the forecast origin ( τ = 24 ). and CITRAS-FM exhibit small mean projection gains across the tested lags, including at zero lag (Figure 2). 
+
+Increasing Delay within the Known-Future Segment. TimesFM-3’s gain drops sharply at short nonzero lags in all nine combinations. This attenuation also recurs across the tested response anchors in the spike-to-positive control (Appendix B.4). Chronos-2 largely maintains its average gain over the shortest lags, but its gain decreases as the lag grows further. 
+
+Increasing Delay within Observed History. At larger lags within the historical segment, the re-sponses of Chronos-2 and TimesFM-3 become weak despite the continued availability of predictive information. A simple event-response regression fitted to each window’s observed target and covari-ate histories (EventResponseFit; Appendix B.3) retains substantial gains across lags. Responsive-ness at short lags therefore does not ensure that a model preserves its response to the same predictive relationship at larger lags. Combination-specific results and controls are reported in Appendix B.2. Related fine-tuning experiments are reported in Appendix H. Context-length sensitivity results are reported in Appendix J. 
+
+## 3 STRUCTURAL DEPENDENCY FAILURES 
+
+To investigate RQ2 , we examine how TSFMs use predictive information under different cross-channel dependence structures. We study a controlled single-factor setting inspired by dynamic factor models, which describe multiple series through common dynamic factors and series-specific components (Stock & Watson, 2016). Factor-based forecasting uses these observations to estimate predictive factors (Stock & Watson, 2002). We first provide the underlying state directly and then replace it with noisy observations. 3.1 DIRECT AND NOISY OBSERVATIONS OF A SHARED LATENT STATE 
+
+We generate a shared latent process and a target series as 
+
+zt = ρz t−1 + p1 − ρ2 ut, (2) 
+
+Yt = κz t + σy ϵt, (3) where ut and ϵt are mutually independent standard Gaussian white-noise processes. We vary latent persistence ρ while holding the target loading and noise level fixed and preserving unit stationary variance for zt. All comparisons use the same multivariate history interface and matched target windows. Full settings and numerical results are provided in Appendices C.1 and C.2. 
+
+Context-Fitted References. As references for what is achievable from the same finite contexts, we fit a Gaussian state-space model (SSM) and SparseDirect to each window’s observed histories at 4Preprint 0 0.3 0.6 0.9 0246                   
+
+> Relative MAE change (%)  (a) Direct latent
+> 124816 −0.5 0.0 1.0 2.0 3.0
+> (b) Independent
+> 124816
+> (c) Duplicate
+> 124816
+> (d) Distractor
+> Persistence, ρ Covariate channels, K
+> Chronos-2 TimesFM-3 TiRex-2 t0 CITRAS-FM Fitted SSM (b–d) SparseDirect (b–d) Oracle
+
+Figure 3: Relative MAE reductions (%) with (a) true latent history, relative to target-only input, and (b) independent observations, relative to noisy K = 1 ; (c–d) relative MAE increases (%) with duplicates and distractors, relative to noisy K = 1 . Each method uses its own reference MAE. Ratios are computed within each seed before aggregation. Panel (a) varies ρ; (b–d) use ρ = 0 .95 
+
+and λ = 0 .75 . Curves show means, with shading for ± SEM over five seeds; dashed gray lines denote the oracle. Fitted SSM and SparseDirect are shown in (b–d). The fitted SSM removes exact duplicates before fitting; SparseDirect retains them. 
+
+ρ = 0 .95 . The SSM’s model class contains the generating process, but its parameters, including the persistence, are estimated from each context alone (Appendix C.3). SparseDirect is an exploratory sparse linear reference selected by rolling validation within the observed context (Appendix C.5). The SSM removes exact duplicates before fitting; SparseDirect retains them. 
+
+Providing the Latent State Directly. We compare target-only forecasting with forecasts that ad-ditionally receive the true latent history z1: T , without supplying future latent values. We measure the benefit as the percentage MAE reduction relative to each model’s own target-only baseline. This condition provides a reference for interpreting performance when the state must instead be inferred from noisy observations. 
+
+Adding Noisy Observation Channels of the Same Latent State. We replace direct latent access with auxiliary observations 
+
+Xj,t = λz t + p1 − λ2 ηj,t , (4) where the ηj are mutually independent AR(1) processes, independent of z and the target noise, with the same persistence and unit stationary variance as z. The fixed loading λ controls the contribution of the shared state, while the normalization preserves unit variance for each observation. The inde-pendent condition varies the number K of observations, each with its own noise realization. This supplies complementary evidence about the same latent state. 
+
+Adding Duplicate or Irrelevant Channels. The duplicate condition repeats one noisy observa-tion, while the distractor condition retains one informative channel and adds target-irrelevant series with matched temporal statistics. At each K, the three channel compositions have matched channel counts and individual-channel marginal statistics. Neither duplicates nor distractors add predictive information beyond the single informative observation. For all channel-composition comparisons, we express paired MAE changes as percentages of each model’s own noisy single-channel baseline MAE ( K = 1 ). The oracle conditions on exactly the histories available in each condition, providing a reference for the predictive value of additional observations. 3.2 FORECAST BENEFITS AND CHANNEL INTERFERENCE 
+
+Benefits of Direct Latent Access. The predictive value of the latent history grows with persis-tence, and so do the models’ gains from direct access (Figure 3a). At ρ ≥ 0.9, Chronos-2 and 5Preprint TimesFM-3 obtain the largest relative gains among the TSFMs, while t0 also benefits substantially. TiRex-2 and CITRAS-FM obtain smaller gains. At intermediate persistence ( ρ = 0 .6), TimesFM-3 already obtains part of the available gain, while Chronos-2’s gain remains near zero (Figure 3a). Be-cause the oracle gain itself varies with ρ, model gains across persistence levels must be interpreted alongside the corresponding oracle gains. 
+
+Gains from Additional Noisy Observation Channels. In the persistent setting shown in Fig-ure 3b, TimesFM-3 continues to benefit from additional independent observations, whereas Chronos-2’s mean gain declines beyond an intermediate channel count despite increasing oracle utility (Appendix C.4). The fitted SSM continues to improve as independent observations are added and attains gains close to the oracle. TiRex-2 gains little from additional noisy observations, and its modest benefit from direct latent access indicates that this limitation is already visible before multiple observations must be combined. t0 and CITRAS-FM also obtain smaller mean gains than TimesFM-3 from additional noisy observations. SparseDirect also shows modest mean gains with substantial variation across seeds. 
+
+Interference from Duplicate and Irrelevant Channels. Distractor channels increase the error of TiRex-2 as soon as one is added and that of Chronos-2 and t0 at larger distractor counts, although Chronos-2 varies considerably across seeds. CITRAS-FM changes comparatively little (Figure 3d). TimesFM-3 remains nearly unchanged while benefiting from informative channels, showing that this interference can be avoided zero-shot. The fitted state-space model, which is not told which channels are irrelevant, incurs almost no distractor penalty. SparseDirect incurs a larger mean penalty than every tested TSFM at the largest channel count. Exact duplicates add no information beyond the single informative observation, yet Chronos-2’s mean error increases steadily with their number, while the mean errors of TimesFM-3, TiRex-2, t0, and SparseDirect change comparatively little (Figure 3c). CITRAS-FM’s mean error instead decreases as copies are added. Accidental duplicates can therefore improve or worsen forecast accuracy. Context-length sensitivity results are reported in Appendix J. 
+
+## 4 WHEN KNOWN -F UTURE CONDITIONING MISLEADS 
+
+This section addresses RQ3 and RQ4 . To study RQ3 , we first examine how TSFM forecasts change when cross-channel information is presented through different conditioning interfaces, using settings where the supplied future covariate adds no predictive information beyond the observed histories. We then turn to RQ4 by examining how forecast behavior changes as future-covariate reliability deteriorates, first in controlled settings and then in real-world tasks where future covariates are themselves predicted. Detailed numerical comparisons for the controlled settings are provided in Appendices D and E. 4.1 WHEN FUTURE COVARIATES HAVE NO PREDICTIVE INFORMATION 
+
+Lagged Copies of the Covariate and Conditioning Interfaces. We generate the target as 
+
+Yt = βX t−L + p1 − β2 ϵt, (5) where Xt and ϵt are independent standard Gaussian white-noise processes. We vary the relation strength over β ∈ { 0.4, 0.6, 0.8, 1}. At β = 1 , the target is an exact lagged copy of the covariate; smaller positive values introduce target noise while preserving unit marginal target variance. With horizon H = 8 and lags L ∈ { 8, 16 }, all source values needed to predict the target horizon lie in the observed history; the future continuation adds no predictive information. We compare MV, which supplies both histories as multivariate channels; P AST COV , which supplies the covariate history as a past covariate; and KC, which additionally provides its future continuation. A channel-independent (CI) baseline uses only the target history. The protocols are detailed in Appendix D.1. 
+
+Context-Fitted References. At β ∈ { 0.8, 1}, we use lag-selected ordinary least squares (OLS), which fits a single-lag covariate regression (Appendix D.4), and SparseDirect, which fits a sparse linear regression for each forecast step over channel–lag predictors. Both are fitted and selected within each observed context, without receiving the true lag. 6Preprint 
+
+Forecasting an Exact Lagged Copy of the Covariate. The noise-free case tests whether models exploit a fully predictive historical relationship without irreducible target uncertainty. Chronos-2 benefits strongly from the covariate history under MV/P AST COV , while TimesFM-3, TiRex-2, t0,and CITRAS-FM remain close to their target-only baselines (Table 1). SparseDirect predicts the lagged copy almost exactly from history alone at both lags. KC improves TimesFM-3 and TiRex-2 despite adding no predictive information, whereas its benefit for Chronos-2 is not consistent across lags. For t0 and CITRAS-FM, KC instead increases mean MAE relative to P AST COV . We measure whether changing a predictive historical value produces the expected change in the forecast. Let Jh,j 
+
+denote the average forecast change at step h per unit perturbation of the historical source value for target step j. Ideally, only step j responds, with sensitivity β, giving the response matrix J⋆ = βI H .We measure the mismatch as 
+
+EJ = ∥J − βI H ∥F
+
+∥βI H ∥F
+
+. (6) This error captures both incorrect response strength and changes at forecast steps that should remain unaffected. It is zero when the average response matches the ideal pattern; lower values indicate closer agreement (Appendix D.1). For TimesFM-3 and TiRex-2, KC lowers both MAE and EJ relative to P AST COV , improving fore-cast accuracy alongside the response to predictive historical values. Thus, historical information can be used differently across input and conditioning configurations even when the available predictive information is unchanged. Figure 4 illustrates these differences for a single window. 
+
+Interface Dependence across Relation Strengths. The lag-selected OLS reference identifies the true lag in every tested window for β ∈ { 0.8, 1} and L ∈ { 8, 16 }. It attains near-oracle accuracy and produces identical forecasts with or without the future continuation (Appendix D.4). SparseDi-rect also attains near-oracle accuracy from history alone at β = 0 .8. Its history-only and KC routes yield similar mean MAEs, but not identical forecasts (Table 1). TSFM accuracy varies with the conditioning interface. Across the noisy-copy settings, KC yields lower mean MAE than P AST COV 
+
+for Chronos-2, TimesFM-3, and TiRex-2 at both lags, although some gains are small relative to seed-level variation. For t0 and CITRAS-FM, mean MAE is higher under KC than under P AST -COV at every tested positive relation strength. For TimesFM-3 and TiRex-2, mean gains increase as the relationship strengthens, and KC also lowers EJ relative to P AST COV (Appendix D.3). These improvements occur without additional predictive information from future covariates and are ac-companied by responses to predictive historical values that more closely match the oracle. 
+
+Sensitivity to Irrelevant Future Covariate Values. We hold the histories and KC interface fixed and resample the future continuation. Forecast change under future resampling, Sfuture , is the mean pairwise absolute difference between the resulting median forecasts. The oracle is invariant to this resampling, as is the fitted regression in the tested β ∈ { 0.8, 1}, L ∈ { 8, 16 } settings. SparseDirect is also invariant at β = 1 , but responds to future resampling at β = 0 .8. All five TSFMs remain sensitive at every tested positive relation strength. At L = 8 , the mean sensitivities of Chronos-2, TimesFM-3, and TiRex-2 exceed those of their no-dependence controls (Appendix D.3). For TimesFM-3 and TiRex-2, mean sensitivity increases as the historical relationship strengthens. At 
+
+β = 0 .8, Chronos-2, TimesFM-3, TiRex-2, and t0 have larger mean sensitivity than SparseDirect, while CITRAS-FM has smaller mean sensitivity (Table 1). Known-future conditioning can there-fore improve accuracy while making forecasts sensitive to inputs that leave the oracle predictive distribution unchanged. Context-length sensitivity results are reported in Appendix J. 4.2 CHANGES IN COVARIATE RELIABILITY AT FORECAST TIME 
+
+Predictive Covariates and Reliability Degradation. Future covariates supplied through a known-future interface may themselves be forecasts. For example, electricity-price tasks in fev-bench include day-ahead load and generation forecasts as known covariates (Shchur et al., 2026; Lago et al., 2021). Availability at forecast time therefore does not imply error-free values. We study a controlled setting in which the clean covariate and target share a persistent latent state, making clean future covariates predictive of the target. Holding the target process fixed, we degrade the supplied covariate by mixing it with an independent realization having matched temporal statistics. The mixing weight λ controls reliability, from the clean covariate at λ = 1 to an independent series at λ = 0 .7Preprint 2.5 
+
+> 0.0 2.5 target y
+
+(a) observed target Y^- held-out truth Y^+   
+
+> 20 10 0time relative to the forecast origin 05covariate x
+
+(b) covariate history X^-true future X^+ counterfactual futures sources    
+
+> 2468horizon step h 1.0
+> 0.5
+> 0.0 0.5 1.0 1.5 forecast y (median)
+
+(c) Chronos-2    
+
+> ground truth MV KC_clean counterfactual
+> 2468horizon step h
+
+(d) TimesFM-3    
+
+> 2468horizon step h
+
+(e) TiRex-2 
+
+Figure 4: A single-window exact-copy example ( β = 1 , L = 8 ). (a–b) Target and covariate series; blue shading marks the historical source values for the forecast horizon. (c–e) Median forecasts under MV, KC with the original future, and KC with eight resampled futures, holding the histories fixed. 
+
+Degrading Covariate History, Future Values, or Both. STATIONARY degrades both history and future, F UTURE -O NLY degrades only the future, and H ISTORY -O NLY degrades only the history. STATIONARY and F UTURE -O NLY receive exactly the same degraded future values, differing only in whether the historical covariate has also been degraded. Their comparison measures how the effect of those future values depends on the preceding history. H ISTORY -O NLY evaluates the reverse mismatch. The generation process and degradation conditions are specified in Appendix E.1. 
+
+Fitted Conditional References. We also evaluate a fitted joint Gaussian state-space model (SSM) and a lag-selected vector autoregression (VAR). Fitting and lag selection use only the observed histories; forecasts condition on the supplied future covariate values. 
+
+Forecast Accuracy and Coverage under Reliability Mismatch. Under S TATIONARY degrada-tion, forecast error approaches the channel-independent baseline as covariate reliability decreases. For most models, the same future values produce larger errors when they follow a clean history, while the reverse mismatch is less harmful (Table 2). The fitted SSM and VAR also exhibit this mismatch. At λ = 0 , the mean penalties for Chronos-2, TimesFM-3, and TiRex-2 are close to the SSM’s and exceed the VAR’s; t0 is comparable to the VAR, while CITRAS-FM is less affected. At matched degraded future values, F UTURE -O NLY also produces narrower prediction intervals and lower empirical coverage than S TATIONARY for Chronos-2, TimesFM-3, TiRex-2, and t0 (Table 12). A relationship supported by history can therefore become a source of forecasting risk when future input reliability changes. This comparison characterizes risk under an unannounced change without assuming that the change is identifiable from the available inputs. Context-length sensitivity results are reported in Appendix J. 4.3 USING THE MODEL ’S OWN COVARIATE FORECASTS AS KNOWN -F UTURE INPUTS MV Target history         
+
+> Y
+> Covariate history
+> X
+> TSFM
+> Target forecast
+> Y+
+> CI KC Covariate history
+> XTSFM X+median
+> known-future input
+> Covariate
+> (X , X +)
+> Target history
+> Y
+> TSFM
+> Target forecast
+> Y+
+> MV KC Target history
+> Y
+> Covariate history
+> X
+> TSFM X+median
+> known-future input
+> Covariate
+> (X , X +)
+> Target history
+> Y
+> TSFM
+> Target forecast
+> Y+
+
+Figure 5: Direct forecasting and median-path reuse. Orange paths are predicted covariates. 
+
+Real-world Tasks with Unobserved Future Covari-ates. Forecasting pipelines may estimate future covari-ate values and supply these estimates to a target fore-caster (Hyndman & Athanasopoulos, 2021). The relia-bility of these future inputs may differ from that of the observed histories. Related approaches in load forecast-ing pass temperature scenarios through a demand model (Dimoulkas et al., 2019). We examine this practice on three paired-channel tasks from fev-bench (Shchur et al., 2026): air temperature → electricity load (GFC17), wind speed → active power (KDD), and customer count →
+
+sales (Rossmann). We retain the benchmark horizons and rolling forecast origins, restrict inputs to the selected source X and target Y , and cap the context at 512 obser-vations. All routes in the main comparison withhold re-alized future source values and are evaluated on the same 8Preprint Table 1: Known-future conditioning for exact ( β = 1 ) and noisy ( β = 0 .8) lagged copies ( H = 8 ). CI uses only the target history; MV and PastCov are reported separately. Sfuture is mean ± SEM across five seeds. Dashes denote conditions or metrics not evaluated.                                                                                                                                                                           
+
+> Model L
+> Exact lagged copy ( β= 1 )Noisy lagged copy ( β= 0 .8)MAE ↓EJ↓Sfuture ↓MAE ↓EJ↓Sfuture ↓
+> CI MV PastCov KC PastCov KC CI MV PastCov KC PastCov KC Chronos-2 80.804 0.171 0.171 0.185 0.084 0.092 0.148 ±0.001 0.801 0.540 0.540 0.533 0.144 0.062 0.162 ±0.001
+> 16 0.801 0.323 0.323 0.306 0.256 0.222 0.146 ±0.000 0.803 0.615 0.615 0.587 0.390 0.247 0.154 ±0.000
+> TimesFM-3 80.804 0.790 0.790 0.702 0.981 0.855 0.164 ±0.001 0.801 0.796 0.796 0.755 0.991 0.890 0.114 ±0.001
+> 16 0.801 0.790 0.790 0.738 0.985 0.894 0.085 ±0.001 0.802 0.799 0.799 0.779 0.994 0.939 0.053 ±0.001
+> TiRex-2 80.804 0.801 0.801 0.551 0.997 0.666 0.163 ±0.001 0.801 0.799 0.799 0.668 0.997 0.673 0.128 ±0.001
+> 16 0.801 0.800 0.800 0.642 0.999 0.769 0.075 ±0.001 0.803 0.802 0.802 0.730 0.999 0.801 0.061 ±0.001
+> t0
+> 80.805 0.804 0.805 0.808 0.999 0.999 0.078 ±0.001 0.803 0.802 0.803 0.805 0.999 0.998 0.074 ±0.001
+> 16 0.802 0.802 0.803 0.806 1.000 1.000 0.081 ±0.001 0.804 0.804 0.804 0.807 1.000 1.000 0.077 ±0.001
+> CITRAS-FM 80.807 0.802 0.799 0.803 0.991 0.996 0.029 ±0.001 0.804 0.801 0.798 0.802 0.992 0.997 0.020 ±0.001
+> 16 0.803 0.799 0.799 0.802 0.994 1.000 0.007 ±0.000 0.805 0.803 0.803 0.805 0.995 1.000 0.007 ±0.000
+> SparseDirect 8— 0.001 — 0.001 ——0.000 ±0.000 — 0.493 — 0.493 ——0.030 ±0.001
+> 16 — 0.001 — 0.001 ——0.000 ±0.000 — 0.491 — 0.490 ——0.021 ±0.001
+
+Table 2: Forecast-time covariate reliability mismatch at λ = 0 (H = 8 ). Stationary and Future-only share identical degraded future inputs. CI uses only the target history; Clean denotes λ = 1 . ∆shift 
+
+is Future-only minus Stationary MAE. ∆VAR = ∆ shift − ∆VAR shift measures the difference from the VAR’s shift penalty. Uncertainties are SEMs of five paired seed-level differences. 
+
+MAE ↓
+
+Model CI Clean Stationary Future History ∆shift ∆VAR 
+
+Chronos-2 0.802 0.589 0.800 1.259 0.808 0.459 ± 0.020 +0 .083 ± 0.013 
+
+TimesFM-3 0.797 0.580 0.796 1.271 0.792 0.475 ± 0.018 +0 .099 ± 0.009 
+
+TiRex-2 0.796 0.585 0.797 1.232 0.798 0.435 ± 0.016 +0 .058 ± 0.009 
+
+t0 0.808 0.599 0.803 1.151 0.820 0.348 ± 0.021 −0.029 ± 0.016 
+
+CITRAS-FM 0.802 0.694 0.801 0.865 0.801 0.065 ± 0.009 −0.312 ± 0.019 
+
+Fitted joint SSM 0.791 0.582 0.794 1.238 0.797 0.444 ± 0.015 +0 .067 ± 0.008 
+
+Lag-selected VAR 0.824 0.609 0.829 1.206 0.830 0.377 ± 0.020 —
+
+cases with complete future covariates. Dataset selection and task adaptations are detailed in Appendix F.1. 
+
+Direct Target Forecasting versus Conditioning on Predicted Covariates. Direct MV forecast-ing predicts both channels from their observed histories (Figure 5). In median-path MV →KC, we supply the covariate median from this forecast as a known-future input and predict the target again with the same frozen model and unchanged histories, so the second stage receives no new obser-vations. We also use trajectory propagation to examine whether any loss of probabilistic quality persists beyond single-path conditioning. We draw 100 covariate trajectories from the MV forecast marginals using a Gaussian copula (Baron et al., 2025; Choi et al., 2026). Its AR(1)-style temporal correlation is estimated from the observed covariate history. We condition separately on each tra-jectory and obtain target quantiles by inverting the equally weighted mixture of the resulting target CDFs. This trajectory construction and its sensitivity checks are detailed in Appendix F.3. 
+
+Quantile Loss and Interval Coverage with Predicted Covariates. We evaluate scaled quantile loss (SQL) and empirical coverage of the nominal 80% prediction interval. SQL normalizes quantile loss by the seasonal naive error of the target context; scoring and aggregation details are given in Appendix F.1. Conditioning on predicted covariate medians increases SQL and lowers coverage relative to direct MV across all evaluated dataset–model combinations (Table 3). These losses in probabilistic quality can occur even when point forecasts improve: on KDD, median-path MV →KC reduces target MAE for every model while producing narrower intervals with lower coverage. Using the same model in both stages therefore does not by itself preserve probabilistic forecast quality. 9Preprint Table 3: Conditioning on predicted covariates with a median path (Median) or propagation of 100 sampled covariate trajectories (Trajectory), compared with direct MV. Bold columns show the Median-to-Trajectory change: relative SQL change (%) and coverage change in percentage points (pp), computed from unrounded scores. 
+
+SQL ↓ Coverage (%; nominal 80% )Dataset Model MV Median Trajectory ∆ (%) MV Median Trajectory ∆ (pp) GFC17 Chronos-2 0.968 1.062 1.032 −2.9 69.4 46.2 65.7 +19 .5
+
+TimesFM-3 0.954 0.996 0.953 −4.3 71.2 53.2 66.5 +13 .3
+
+TiRex-2 0.930 0.942 0.930 −1.3 71.4 60.9 66.0 +5.2
+
+t0 0.957 0.983 0.974 −0.9 70.3 59.3 65.1 +5.8
+
+CITRAS-FM 0.990 1.021 0.989 −3.1 46.2 39.0 43.0 +4.0
+
+KDD Chronos-2 0.828 0.926 0.888 −4.1 71.9 46.1 65.2 +19 .1
+
+TimesFM-3 0.807 0.931 0.799 −14 .2 71.8 25.5 72.5 +47 .0
+
+TiRex-2 0.735 0.839 0.728 −13 .2 84.1 30.5 79.8 +49 .3
+
+t0 0.732 0.808 0.720 −10 .9 79.9 30.2 68.5 +38 .4
+
+CITRAS-FM 0.802 0.849 0.798 −6.1 53.0 34.4 43.5 +9.1
+
+Rossmann Chronos-2 0.459 0.507 0.469 −7.5 76.5 37.4 73.9 +36 .5
+
+TimesFM-3 0.490 0.545 0.497 −8.8 83.0 36.9 78.2 +41 .3
+
+TiRex-2 0.520 0.562 0.524 −6.8 81.8 47.9 77.8 +29 .9
+
+t0 0.475 0.539 0.485 −10 .0 82.4 36.6 80.3 +43 .7
+
+CITRAS-FM 0.527 0.538 0.534 −0.7 66.5 56.5 57.1 +0.6
+
+The fitted joint SSM and VAR also show this deterioration. SQL increases and coverage drops are generally larger for the TSFMs than for the VAR (Appendix F.2). Compared with median-path conditioning, trajectory propagation reduces SQL and moves coverage closer to the nominal level in every evaluated dataset–model combination. Nevertheless, coverage generally remains below both the nominal level and that of direct MV forecasting. For the SSM and VAR, propagating their fitted joint trajectories also brings SQL close to direct MV (Appendix F.2). As a diagnostic, this comparison shows that accounting for covariate uncertainty recovers a substan-tial portion of the probabilistic quality lost under single-path conditioning, with remaining differ-ences from direct multivariate forecasting varying across models. Source-only recalibration results are reported in Appendix F. Context-length sensitivity results are reported in Appendix J. 
+
+## 5 CONCLUSION 
+
+Across the four research questions, we find that cross-channel information can be available without being effectively or reliably used; statistical baselines fitted to the same observed contexts recover several relationships that the models underuse. Depending on the model, TSFMs underuse de-layed signals or complementary observations while remaining sensitive to redundant or condition-ally irrelevant inputs. The use of historical information can change across conditioning interfaces even without additional predictive information, and forecast-time changes in covariate reliability can compromise both accuracy and probabilistic forecast quality. On real-world tasks, conditioning on a single predicted covariate path degrades probabilistic forecasts. Trajectory propagation recovers a substantial portion of this loss, while coverage generally remains below the nominal level. These findings motivate evaluating not only whether cross-channel inputs improve forecasts, but also what predictive information they contribute beyond the observations already available. Promis-ing directions include connecting these behavioral findings to architectural and pretraining choices, and developing training and inference procedures that selectively exploit cross-channel information while accounting for uncertainty in predicted covariates. 10 Preprint AI USE STATEMENT 
+
+We used generative AI tools to assist with experimental design, code development, experiment ex-ecution, interpretation of results, literature search, and the preparation of manuscript text, figures, and tables. Generative AI was not used to generate the initial research idea. The authors reviewed intermediate experimental results at multiple stages of the study and take responsibility for the final content, including all AI-assisted text, code, analyses, and other artifacts. ETHICS STATEMENT 
+
+This study uses controlled synthetic data and existing forecasting benchmarks to examine the relia-bility of cross-channel forecasting. A potential downstream risk is overconfidence when predicted covariates are supplied as known-future inputs without accounting for their uncertainty. Our analysis documents this risk and shows that propagating covariate uncertainty recovers a substantial portion of the lost probabilistic quality but does not fully close the gap, motivating careful evaluation of probabilistic forecasts in downstream applications. REPRODUCIBILITY STATEMENT 
+
+We document the model versions, experimental settings, random seeds, and evaluation protocols in Appendix A and the experiment-specific appendices. The synthetic data-generating processes, oracle references, controls, baseline-fitting procedures, and detailed numerical results are provided in Appendices B–E. Data preparation and evaluation protocols for the real-data experiments are described in Appendix F.1, and representation-probe procedures are detailed in Appendix G. 11 Preprint 
+
+## REFERENCES 
+
+Taha Aksu, Gerald Woo, Juncheng Liu, Xu Liu, Chenghao Liu, Silvio Savarese, Caiming Xiong, and Doyen Sahoo. Gift-eval: A benchmark for general time series forecasting model evaluation. 
+
+arxiv preprint arxiv:2410.10393 , 2024. Abdul Fatir Ansari, Lorenzo Stella, Caner Turkmen, Xiyuan Zhang, Pedro Mercado, Huibin Shen, Oleksandr Shchur, Syama Sundar Rangapuram, Sebastian Pineda Arango, Shubham Kapoor, Jasper Zschiegner, Danielle C. Maddix, Hao Wang, Michael W. Mahoney, Kari Torkkola, An-drew Gordon Wilson, Michael Bohlke-Schneider, and Yuyang Wang. Chronos: Learning the language of time series, 2024. URL https://arxiv.org/abs/2403.07815 .Abdul Fatir Ansari, Oleksandr Shchur, Jaris Küken, Andreas Auer, Boran Han, Pedro Mercado, Syama Sundar Rangapuram, Huibin Shen, Lorenzo Stella, Xiyuan Zhang, Mononito Goswami, Shubham Kapoor, Danielle C. Maddix, Pablo Guerron, Tony Hu, Junming Yin, Nick Erick-son, Prateek Mutalik Desai, Hao Wang, Huzefa Rangwala, George Karypis, Yuyang Wang, and Michael Bohlke-Schneider. Chronos-2: From univariate to universal forecasting, 2025. URL 
+
+https://arxiv.org/abs/2510.15821 .Sebastian Pineda Arango, Pedro Mercado, Shubham Kapoor, Abdul Fatir Ansari, Lorenzo Stella, Huibin Shen, Hugo Senetaire, Caner Turkmen, Oleksandr Shchur, Danielle C. Maddix, Michael Bohlke-Schneider, Yuyang Wang, and Syama Sundar Rangapuram. Chronosx: Adapting pre-trained time series models with exogenous variables, 2025. URL https://arxiv.org/ abs/2503.12107 .Andreas Auer, Raghul Parthipan, Pedro Mercado, Abdul Fatir Ansari, Lorenzo Stella, Bernie Wang, Michael Bohlke-Schneider, and Syama Sundar Rangapuram. Zero-shot time series forecast-ing with covariates via in-context learning, 2025. URL https://arxiv.org/abs/2506. 03128 .Ethan Baron, Boris Oreshkin, Ruijun Ma, Hanyu Zhang, Kari Torkkola, Michael W. Mahoney, Andrew Gordon Wilson, and Tatiana Konstantinova. Efficiently generating correlated sample paths from multi-step time series foundation models, 2025. URL https://arxiv.org/ abs/2510.02224 .Gaspard Berthelier, Mariia Baranova, Andrei-Tiberiu Pantea, Etienne Le Naour, Adrien Petralia, Tahar Nabil, and Themis Palpanas. Investigating simple target-covariate relationships for chronos-2 and tabpfn-ts, 2026. URL https://arxiv.org/abs/2605.12200 .Si-An Chen, Chun-Liang Li, Nate Yoder, Sercan Arik, and Tomas Pfister. Tsmixer: An all-mlp architecture for time series forecasting. TMLR , 2023. Jinmyeong Choi, Jinkwan Jang, Seul Lee, and Taesup Kim. Interweaving marginals into multivari-ate sample paths: Training-free dependence construction for probabilistic time series foundation models, 2026. URL https://arxiv.org/abs/2609.25980 .Ben Cohen, Emaad Khwaja, Youssef Doubli, Salahidine Lemaachi, Chris Lettieri, Charles Mas-son, Hugo Miccinilli, Elise Ramé, Qiqi Ren, Afshin Rostamizadeh, Jean Ogier du Terrail, Anna-Monica Toon, Kan Wang, Stephan Xie, Zongzhe Xu, Viktoriya Zhukova, David Asker, Ameet Talwalkar, and Othmane Abou-Amal. This time is different: An observability perspective on time series foundation models, 2025. URL https://arxiv.org/abs/2505.14766 .Abhimanyu Das, Weihao Kong, Rajat Sen, and Yichen Zhou. A decoder-only foundation model for time-series forecasting. In Ruslan Salakhutdinov, Zico Kolter, Katherine Heller, Adrian Weller, Nuria Oliver, Jonathan Scarlett, and Felix Berkenkamp (eds.), Proceedings of the 41st Inter-national Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pp. 10148–10167. PMLR, 21–27 Jul 2024. URL https://proceedings.mlr. press/v235/das24c.html .Ilias Dimoulkas, Peyman Mazidi, and Lars Herre. Neural networks for GEFCom2017 probabilistic load forecasting. International Journal of Forecasting , 35(4):1409–1423, 2019. doi: 10.1016/j. ijforecast.2018.09.007. 12 Preprint FlorianKnauer and Will Cukierski. Rossmann Store Sales. Kaggle competition, 2015. URL 
+
+https://www.kaggle.com/competitions/rossmann-store-sales .Azul Garza, Cristian Challu, and Max Mergenthaler-Canseco. Timegpt-1, 2024. URL https: //arxiv.org/abs/2310.03589 .Nafiseh Ghoroghchian, Haipeng Zhang, Shuyi Han, Alex Labach, and George Stein. Foundations without fundamentals: Zero-shot blind spots in time series FMs. In ICML 2026 Workshop on Foundation Models for Structured Data (FMSD) , Seoul, South Korea, 2026. URL https:// openreview.net/forum?id=iIRdd86Xkr .Mononito Goswami, Konrad Szafer, Arjun Choudhry, Yifu Cai, Shuo Li, and Artur Dubrawski. Mo-ment: A family of open time-series foundation models. In International Conference on Machine Learning , 2024. Isabelle Guyon and André Elisseeff. An introduction to variable and feature selection. J. Mach. Learn. Res. , 3:1157–1182, March 2003. ISSN 1532-4435. Lu Han, Han-Jia Ye, and De-Chuan Zhan. The capacity and robustness trade-off: Revisiting the channel independent strategy for multivariate time series forecasting, 2023. URL https:// arxiv.org/abs/2304.05206 .Tao Hong, Jingrui Xie, and Jonathan Black. Global energy forecasting competition 2017: Hierarchi-cal probabilistic load forecasting. International Journal of Forecasting , 35(4):1389–1399, 2019. doi: 10.1016/j.ijforecast.2019.02.006. Rob J. Hyndman and George Athanasopoulos. Forecasting: Principles and Practice . OTexts, Mel-bourne, Australia, 3 edition, 2021. URL https://otexts.com/fpp3/ . Section 7.6: Fore-casting with regression. Ayush Jain and Rajat Sen. Timesfm-3: A zero-shot foundation model for multivariate forecast-ing. Google Research Blog, August 2026. URL https://research.google/blog/ timesfm-3-a-zero-shot-foundation-model-for-multivariate-forecasting/ .Jesus Lago, Grzegorz Marcjasz, Bart De Schutter, and Rafał Weron. Forecasting day-ahead electric-ity prices: A review of state-of-the-art algorithms, best practices and an open-access benchmark. 
+
+Applied Energy , 293:116983, 2021. ISSN 0306-2619. doi: 10.1016/j.apenergy.2021.116983. URL http://dx.doi.org/10.1016/j.apenergy.2021.116983 .Bryan Lim, Sercan O. Arik, Nicolas Loeff, and Tomas Pfister. Temporal fusion transformers for interpretable multi-horizon time series forecasting, 2020. URL https://arxiv.org/abs/ 1912.09363 .Yong Liu, Tengge Hu, Haoran Zhang, Haixu Wu, Shiyu Wang, Lintao Ma, and Mingsheng Long. itransformer: Inverted transformers are effective for time series forecasting, 2024a. URL https: //arxiv.org/abs/2310.06625 .Yong Liu, Haoran Zhang, Chenyu Li, Xiangdong Huang, Jianmin Wang, and Mingsheng Long. Timer: Generative pre-trained transformers are large time series models, 2024b. URL https: //arxiv.org/abs/2402.02368 .Yong Liu, Guo Qin, Zhiyuan Shi, Zhi Chen, Caiyin Yang, Xiangdong Huang, Jianmin Wang, and Mingsheng Long. Sundial: A family of highly capable time series foundation models. arXiv preprint arXiv:2502.00816 , 2025. Lucas Meyer, Claudio Sole, Huikan Xiang, Nicolas Li, Lucas Franceschino, Arnau Quera-Bofarull, Maarten P. Scholl, Joachim Fainberg, and Geoffrey Négiar. t0: A time-series foundation model for forecasting with context, 2026. URL https://arxiv.org/abs/2609.24559 .Yuqi Nie, Nam H. Nguyen, Phanwadee Sinthong, and Jayant Kalagnanam. A time series is worth 64 words: Long-term forecasting with transformers. In International Conference on Learning Representations , 2023. 13 Preprint Patrick Podest, Marco Pichler, Elias Bürger, Levente Zólyomi, Bernhard Voggenberger, Wilhelm Berghammer, Daniel Klotz, Sebastian Böck, Günter Klambauer, and Sepp Hochreiter. Tirex-2: Generalizing tirex to multivariate data and streaming, 2026. URL https://arxiv.org/ abs/2607.01204 .Willa Potosnak, Nina ˙Zukowska, Michał Wili´ nski, Dan Howarth, Ignacy St˛ epka, Mononito Goswami, and Artur Dubrawski. Mica: Multivariate infini compressive attention for time se-ries forecasting, 2026. URL https://arxiv.org/abs/2604.06473 .Oleksandr Shchur, Abdul Fatir Ansari, Caner Turkmen, Lorenzo Stella, Nick Erickson, Pablo Guer-ron, Michael Bohlke-Schneider, and Yuyang Wang. fev-bench: A realistic benchmark for time series forecasting, 2026. URL https://arxiv.org/abs/2509.26468 .James H. Stock and Mark W. Watson. Forecasting using principal components from a large number of predictors. Journal of the American Statistical Association , 97(460):1167–1179, 2002. doi: 10.1198/016214502388618960. James H. Stock and Mark W. Watson. Dynamic factor models, factor-augmented vector autoregres-sions, and structural vector autoregressions in macroeconomics. In John B. Taylor and Harald Uhlig (eds.), Handbook of Macroeconomics , volume 2, chapter 8, pp. 415–525. Elsevier, 2016. doi: 10.1016/bs.hesmac.2016.04.002. Ege Onur Taga, Muhammed Emrullah Ildiz, and Samet Oymak. Timepfn: Effective multivariate time series forecasting with synthetic data. In Proceedings of the AAAI Conference on Artificial Intelligence , volume 39, pp. 20761–20769, 2025. Shiyu Wang, Jiawei Li, Xiaoming Shi, Zhou Ye, Baichuan Mo, Wenze Lin, Shengtong Ju, Zhixuan Chu, and Ming Jin. Timemixer++: A general time series pattern machine for universal predictive analysis. arXiv preprint arXiv:2410.16032 , 2024. J. Curtis Weaver. Methods for estimating peak discharges and unit hydrographs for streams in the city of Charlotte and Mecklenburg County, North Carolina. Water-Resources Investigations Report 03-4108, U.S. Geological Survey, 2003. URL https://pubs.usgs.gov/wri/ wri034108/ .Yosuke Yamaguchi, Issei Suemitsu, Yuki Kajihara, and Wenpeng Wei. Citras-fm: Tiny time series foundation model for covariate-informed zero-shot forecasting, 2026. URL https://arxiv. org/abs/2606.10798 .Yunhao Zhang and Junchi Yan. Crossformer: Transformer utilizing cross-dimension dependency for multivariate time series forecasting. In International Conference on Learning Representations ,2023. Lifan Zhao and Yanyan Shen. Rethinking channel dependence for multivariate time series fore-casting: Learning from leading indicators. In The Twelfth International Conference on Learning Representations , 2024. URL https://openreview.net/forum?id=JiTVtCUOpS .Jingbo Zhou, Xinjiang Lu, Yixiong Xiao, Jiantao Su, Junfu Lyu, Yanjun Ma, and Dejing Dou. SDWPF: A dataset for spatial dynamic wind power forecasting challenge at KDD Cup 2022, 2022. URL https://arxiv.org/abs/2208.04360 .14 Preprint 
+
+## A EXPERIMENTAL PROTOCOL AND REPORTING 
+
+The appendices follow the behavioral experiments in the main text: temporal event–response diag-nostics (Appendix B), cross-channel dependency structure (Appendix C), conditionally irrelevant future covariates (Appendix D), reliability shifts (Appendix E), and conditioning on predicted co-variates in real data (Appendix F). The separate representation experiments are collected in Ap-pendix G. A.1 MODELS AND INPUT CONDITIONS 
+
+We evaluate frozen checkpoints of Chronos-2, TimesFM-3, TiRex-2, CITRAS-FM, and t0,identified as amazon/chronos-2 , google/timesfm-3.0-pytorch , NX-AI/TiRex-2 ,
+
+hitachi-nlp/citras-fm , and theforecastingcompany/t0-beta , respectively. Backbones remain frozen in the behavioral evaluations. Task-specific fine-tuning is evaluated sep-arately in Appendix H. Representation probes are fitted separately, using the splits described in Appendix G. CI uses only the scored target’s history; MV supplies the histories of the target and other channels as a multivariate input. P AST COV supplies the covariate history through the past-covariate interface, and KC additionally supplies future covariate values. All five models support CI, MV, and KC, and use attention mechanisms to exchange information across channels. Their temporal backbones, cross-channel attention mechanisms, and treatment of known-future covariates differ, as summarized below. These condition names describe inputs rather than assuming that every backbone implements the interfaces with the same internal computation. The information supplied by each condition is specified within its experiment. Point-forecast measurements use the native median forecast, or the available quantile closest to 0.5 as specified for the temporal task. 
+
+Chronos-2. Chronos-2 (Ansari et al., 2025) is a patch-based, encoder-only Transformer that alter-nates temporal attention within each series with group attention across related series at correspond-ing patch positions. Observed future covariate values are supplied alongside masked future target values. Pretraining combines real-world and synthetic univariate data; multivariate and covariate-informed training tasks are generated synthetically by imposing contemporaneous and sequential dependencies among series. 
+
+TimesFM-3. TimesFM-3 (Jain & Sen, 2026) uses a patch-based, decoder-only Transformer with alternating causal temporal attention and full attention across variates. Its lookahead token con-struction incorporates upcoming known-covariate patches, while masked future target tokens enable forecasting the horizon in a single forward pass. Pretraining uses a mixture of real-world and syn-thetic time series. 
+
+TiRex-2. TiRex-2 (Podest et al., 2026) combines recurrent xLSTM temporal processing with asymmetric grouped attention across variates. Known-future covariates additionally receive reverse temporal processing, while the attention mask preserves causality for target variables. Pretraining uses real-world and synthetic univariate corpora together with an on-the-fly coupling pipeline that constructs multivariate dependencies, including shared-factor and lagged relationships. 
+
+CITRAS-FM. CITRAS-FM (Yamaguchi et al., 2026) is a compact, patch-based, decoder-only Transformer with separate temporal and cross-variate attention modules. Its Shifted Attention aligns target tokens with known covariates in the next patch being predicted. Pretraining combines aug-mented real-world data and synthetic multivariate series, including CovSynth, which constructs co-variates from decomposed target-series components. 
+
+t0. We use the t0-beta checkpoint (Meyer et al., 2026), a decoder-style patch Transformer that al-ternates attention along the temporal and variate axes to incorporate target histories, past covariates, and known-future covariates. The model family is pretrained on curated public data and synthetic generator families designed to contain covariate-to-target dependencies. 15 Preprint A.2 BASELINES FITTED TO THE OBSERVED CONTEXT 
+
+We distinguish three types of reference: an analytic oracle that knows the data-generating process, a statistical model fitted to the available observations under a specified model class, and a frozen pretrained TSFM. The fitted baselines assess performance achievable from the finite observed con-text with explicit modeling assumptions. Each fit uses only one window’s history; training examples are not pooled across windows, conditions, or seeds. Supplied future covariates may be used for prediction when allowed by the corresponding input condition, but target values in the final forecast horizon are never used for fitting or model selection. Validation targets used for hyperparameter se-lection lie entirely inside the observed context. Fitting objectives and selection criteria are specified separately for each estimator below. Generating parameters, true lags, event labels, kernels, and event annotations are excluded from estimator inputs. The known-lag OLS reference is an explicitly privileged exception: it receives the true lag, while estimating its regression coefficients from the observed history. In the structural direct-access condition, the true latent history is available because it is part of that condition’s ob-served input. All other structural conditions use only their specified target and covariate histories. These distinctions separate a model-class assumption from knowledge of the realized generating parameters. The baselines use the same windows and five generation seeds as their corresponding behavioral experiments. Lagged-copy and structural tasks use a 512-step context, an eight-step horizon, and 256 windows per seed; event-response and position tasks use a 768-step context, a 96-step hori-zon, and 300 windows per seed. TSFM forecasts are taken from the existing experiment records. Comparisons are formed within matched windows and summarized within each seed before report-ing the mean and SEM across the five seeds. For response profiles, the original equal-combination aggregation is retained. Additional model fits, lags, anchors, and channel counts are not treated as independent repetitions. The event-response, structural, and lagged-copy reference evaluations report point forecasts, scored by MAE, event-response metrics, and input sensitivity as appropriate. Probabilistic joint SSM and VAR references for reliability mismatch and predicted-covariate conditioning are reported separately in Appendices E and F. Successful fitted baselines demonstrate achievable performance under their stated assumptions, while unsuccessful fits do not establish that predictive information is absent from the context. Method details and results follow the corresponding behavioral experiments in Appendices B.3, C.3, and D.4. A.3 EVALUATION POPULATIONS AND UNCERTAINTY 
+
+Synthetic comparisons share realizations between their compared conditions. For the temporal, structural, lagged-copy, and reliability-shift behavioral experiments, uncertainty is computed from five generation-seed quantities. Paired differences are formed within each seed before reporting their mean and sample standard deviation divided by √5. Excess penalties relative to a fitted reference are also paired within seed. Windows and forecast steps are not treated as independent generation seeds. Metric-specific definitions and aggregation order are given with each experiment. All five-seed experiments, including temporal responses, use generation seeds 0–4. Probe uncer-tainties summarize held-out-seed folds whose training sets overlap; the folds are not additional in-dependently trained foundation models. Real-data cohorts follow the dataset-specific rolling origins and series-level aggregation in Appendix F.1, rather than the synthetic generation-seed protocol. 16 Preprint 
+
+## B TEMPORAL EVENT –R ESPONSE DIAGNOSTICS 
+
+B.1 TEMPORAL CROSS -C HANNEL UTILIZATION TASK 
+
+Data generation. For condition c = ( p, r ), comprising trigger family p and response family r, the covariate and target channels follow 
+
+X(p) 
+
+> t
+
+= σxϵxt + A X
+
+> k
+
+Pp(t − tk) + A X
+
+> j
+
+Pdis ,p (t − uj ), (7) 
+
+Y (r) 
+
+> t
+
+= Lt + B X
+
+> k
+
+Rr (t − tk − τ ) + σy ϵyt , (8) 
+
+Lt = Lt−1 + σlevel ϵLt , (9) where the noise sequences are independent standard Gaussian sequences, tk are trigger anchors, and 
+
+uj are distractor anchors. The target level is initialized at zero immediately before the generated context. The covariate background is white noise, and the target background is an independent random walk. The amplitudes are A = B = 3 , with noise scales σx = 0 .3, σy = 0 .1, and 
+
+σlevel = 0 .15 .
+
+Trigger and response families. The width-four trigger kernels are 
+
+Pspike = [0 , 1, 1, 0] , (10) 
+
+Pdip = [0 , −1, −1, 0] , (11) 
+
+Pbiphasic = [1 , 1, −1, −1] . (12) Each family uses the sign-reversed distractor Pdis ,p = −Pp, which produces no target response. We cross the three triggers with three width-twelve response kernels: 
+
+Rpositive = [0 , 0.2, 0.4, 0.6, 0.8, 1, 1, 0.8, 0.6, 0.4, 0.2, 0] , (13) 
+
+Rnegative = −Rpositive , (14) 
+
+Rbiphasic = [0 , 0.5, 1, 1, 0.5, 0, 0, −0.5, −1, −1, −0.5, 0] . (15) Every kernel is zero outside its listed support. The biphasic response concatenates a width-six positive triangle with its negative counterpart. Each of the nine combinations is a separate condition: all teaching pairs and the test event within one window use the same trigger–response mapping. The nine conditions are not mixed within a window. The injected trigger energies A2∥Pp∥22 are 18, 18, and 36 for spike, dip, and biphasic triggers; the response energies B2∥Rr ∥22 are 39.6, 39.6, and 45 for positive, negative, and biphasic responses. Within each set, absolute peak amplitudes and nominal widths agree, but total energies and nonzero supports differ. 
+
+Windows and event placement. We generate 300 windows for each seed s ∈ { 0, 1, 2, 3, 4},trigger–response combination, and lag, using context length 768 and forecast horizon 96. Time is indexed relative to the forecast origin: history occupies t = −768 , . . . , −1 and the forecast horizon occupies t = 0 , . . . , 95 . We denote the test-response anchor by tresp and its trigger anchor by 
+
+ttrig = tresp − τ . The main nine-combination sweep fixes tresp = 24 , the 25th forecast sample. The additional spike-to-positive position control varies tresp ∈ { 16 , 24 , 32 , 40 } at short lags τ ∈{0, 4, 8, 16 } (Appendix B.4). The main lag grid is 
+
+τ ∈ { 0, 4, 8, 12 , 16 , 20 , 24 , 32 , 40 , 48 , 64 , 96 , 128 }. (16) The trigger is in the known-future segment for τ < t resp , at its first sample for τ = tresp , and in history for τ > t resp . Lag refers to the separation between injection anchors; the first nonzero samples and peaks need not coincide at τ = 0 .Each context contains nine teaching triggers on a grid with spacing 76, starting at −762 , with inde-pendent integer jitter drawn uniformly from {− 8, . . . , 8}. Distractor anchors use the midpoint grid, offset by 38 steps, with independently drawn jitter. Distractor grid points later than −1 − τ − 12 
+
+are excluded, giving nine distractors through τ = 96 and eight at τ = 128 . For a fixed seed, lag, and window, background realizations and event placements are shared across all nine combinations. Holding the response family fixed gives identical target arrays across triggers; holding the trigger 17 Preprint fixed gives identical covariate arrays across responses. Changing the response modifies both histori-cal teaching responses and the test response. Across lags, teaching responses move to tk + τ , so the target history also changes. The original placement rules are retained for every combination. For seeds 0 through 4, respectively, 44, 33, 41, 36, and 32 of the 2,700 scheduled teaching triggers extend beyond the left context boundary at each lag. The retained teaching-trigger energy is approximately 99 .61 –99 .72% for spike and dip, and 99 .40 –99 .56% for biphasic triggers. At zero lag, teaching responses at these clipped anchors can also be truncated; this placement rule is shared across response families. The test trigger, shifted trigger, and test response are fully contained in the supplied window. 
+
+Conditioning and counterfactual inputs. Each frozen model receives the target history together with covariate history and known-future values through the same conditioning interface at every lag. We use the native forecast quantile closest to 0.5 and each backbone’s internal scaling, without additional experiment-level normalization. The event and no-event inputs differ only by removal of the test trigger; the target history, teaching examples, distractors, and background values remain fixed within this pair. For combination c, seed s, and window w, define 
+
+Dcsw,τ (h) = bYevent ,csw,τ (h) − bYno -event ,csw,τ (h). (17) The primary response profile is the within-seed window average, 
+
+Dcs,τ (h) = 1300 
+
+> 300
+
+X
+
+> w=1
+
+Dcsw,τ (h). (18) 
+
+Gain, onset, and profile measurement. For a fixed response anchor, let Qc(h) = BR r (h − tresp )
+
+be the true injected response over the full forecast horizon. We measure the signed projection gain 
+
+gcs,τ = ⟨Dcs,τ , Q c⟩⟨Qc, Q c⟩ . (19) This definition applies to positive, negative, and zero-sum biphasic responses. The gain is 1 for the exact response, 0 for a zero response, and −1 for its exact sign reversal. All nine combinations use this definition, including the reused positive-response forecasts. For each valid response anchor 
+
+o ∈ { 0, . . . , 84 }, the response-specific matched-filter score is 
+
+acs,τ (o) = 
+
+P11  
+
+> j=0
+
+Dcs,τ (o + j)Rr (j)
+
+∥Rr ∥2
+
+. (20) We select btresp ,cs,τ = arg max o |acs,τ (o)|, resolving ties at the earliest anchor, and define signed onset error ecs,τ = btresp ,cs,τ − tresp . Positive errors indicate a late response and negative errors an early response. The absolute onset error is |ecs,τ |. These metrics localize each combination’s window-averaged profile; timing is not averaged over separately localized windows. No detection threshold filters the reported model results. An exactly zero response has no meaningful onset, even though an unmasked argmax returns a numerical index. To capture deviations in response shape as well as amplitude, we also report 
+
+Ecs,τ = ∥Dcs,τ − Qc∥2
+
+∥Qc∥2
+
+, (21) with norms taken over the full horizon. The exact response has E = 0 and a zero response has 
+
+E = 1 .
+
+Aggregation and uncertainty. We use equal-combination averages within each seed, 
+
+Gs,τ = 19
+
+X
+
+> c
+
+gcs,τ , Ts,τ = 19
+
+X
+
+> c
+
+|ecs,τ |. (22) Figure 2 reports the across-seed mean and SEM of Gs,τ . Timing is a supplementary diagnostic, summarized by the across-seed mean of Ts,τ . For any seed-level quantity qs, SEM is 
+
+SEM( q) = 
+
+s P
+
+> s
+
+(qs − q)2
+
+S(S − 1) , S = 5 . (23) 18 Preprint Absolute timing errors are taken before averaging over combinations or seeds, so early and late errors do not cancel. Profiles with different response signs are never averaged together before com-puting their metrics. Figure 6 shows combination-specific gain means. Appendix B.3 summarizes macro gain and profile error for the fitted baseline. This uncertainty describes five seeds of a fixed nine-combination evaluation. Within-segment lag differences use paired seed-level quantities, with reference lag 0 for the known-future segment and 32 for history; lag 24 is reported separately. 
+
+Control arms and analytic references. The distractor arm replaces the test trigger with −Pp. The shifted-trigger arm moves it eight steps later while retaining the original historical demonstrations, implying an ideal response anchor of tresp +8 (32 in the main setting). Each control response is mea-sured relative to the same no-event input. We distinguish the shifted response’s onset error relative to tresp + 8 from its onset shift relative to the unshifted forecast. The no-covariate arm removes both covariate history and covariate future, including all covariate teaching evidence; it is a global abla-tion rather than a test-trigger intervention. The analytic event response is Qc(h) = BR r (h − tresp ),with gain 1 and onset error 0. For the shifted analytic response Qshift  
+
+> c
+
+(h) = BR r (h−tresp −8) , gain relative to the original template is ⟨Qshift  
+
+> c
+
+, Q c⟩/∥Qc∥22. This equals approximately 0.03636 for the positive and negative responses and −0.2 for the biphasic response. Scoring against its own shifted template instead gives gain 1 and onset error 0 relative to anchor tresp + 8 . The distractor has zero analytic response and no defined onset. 
+
+Scope. Lag variation changes the trigger’s absolute position and the temporal arrangement of teaching responses, and traverses the future–history boundary. Within-segment comparisons keep the trigger’s input segment fixed but do not isolate temporal distance from absolute position. The trigger and response families also differ in energy and support, so their comparison does not isolate shape at equal signal energy. Detailed results are reported in Appendix B.2. B.2 DETAILED RESPONSES AND CONTROLS 
+
+Figure 6 shows all nine trigger–response combinations across the 13 tested lags. Metrics are com-puted from each seed’s window-averaged response profile before aggregation across five seeds. Fig-ure 2 reports equal-combination gains through τ = 64 . Definitions are given in Appendix B.1. 
+
+Combination-specific patterns. At zero lag, Chronos-2 and TimesFM-3 respond less strongly to biphasic triggers than to spikes or dips for each target-response family, even though both can produce substantial biphasic target responses. This distinguishes trigger and response roles without isolating shape from energy or support. TimesFM-3’s reduction at τ = 4 occurs in every combination and seed. The paired macro-gain changes from τ = 0 to 8 are −0.01299 ± 0.00209 for Chronos-2 and 
+
+−0.49167 ± 0.00507 for TimesFM-3. Chronos-2’s attenuation varies across combinations and is not uniformly monotonic; its onset error remains zero through τ = 20 in every combination and seed. When gain becomes small, a matched-filter onset estimate does not independently establish a meaningful target response. 
+
+Responses of t0 and CITRAS-FM. t0 and CITRAS-FM have small mean projection gains across the tested lags, including at τ = 0 . At zero lag, t0’s mean gain is largest for biphasic target re-sponses within each trigger family. CITRAS-FM’s combination-specific mean gains remain small throughout the lag grid. At the terminal historical lags τ = 96 and 128 , the five-seed mean gains are 
+
+0.00188 and 0.00021 for t0, and −0.00013 and −0.00014 for CITRAS-FM, respectively. 
+
+Distractor and shifted-trigger controls. At zero lag, absolute distractor gain is smaller than event gain for Chronos-2 and TimesFM-3 in every combination and seed. TiRex-2’s distractor gain ex-ceeds its event gain in the biphasic-to-negative condition in every seed. Shifting the trigger eight steps later shifts Chronos-2’s estimated response anchor by eight steps in every combination and seed; TimesFM-3’s shifted onset error is zero or −1. These controls distinguish responsiveness from selective use of the trigger. The distractor and shifted-trigger controls also evaluate t0 and CITRAS-FM under the same proto-col. 19 Preprint Chronos-2 Known future t = 0 History 
+
+Spike / Positive Spike / Negative Spike / Biphasic Dip / Positive Dip / Negative Dip / Biphasic Biphasic / Positive Biphasic / Negative Biphasic / Biphasic 
+
+0 4 8 12 16 20 24 32 40 48 64 96 128 Lag 
+
+TimesFM-3 Known future t = 0 History 
+
+Spike / Positive Spike / Negative Spike / Biphasic Dip / Positive Dip / Negative Dip / Biphasic Biphasic / Positive Biphasic / Negative Biphasic / Biphasic 
+
+0 4 8 12 16 20 24 32 40 48 64 96 128 Lag 
+
+TiRex-2 Known future t = 0 History 
+
+Spike / Positive Spike / Negative Spike / Biphasic Dip / Positive Dip / Negative Dip / Biphasic Biphasic / Positive Biphasic / Negative Biphasic / Biphasic 
+
+0 4 8 12 16 20 24 32 40 48 64 96 128 Lag 
+
+Projection gain G 
+
+-0.1 0.0 0.2 0.4 0.6 0.8 
+
+Figure 6: Signed projection gain across all nine trigger–response combinations and 13 lags. Rows identify trigger / target-response families; cells are means across five seeds on a shared color scale. Columns show discrete lag settings. With tresp = 24 , the trigger is in the known future for τ < 24 ,at the forecast origin for τ = 24 , and in history for τ > 24 .20 Preprint B.3 EVENT -R ESPONSE REGRESSION FITTED TO THE OBSERVED CONTEXT 
+
+Method and prior. We fit a polarity-gated event-response regression to each window’s target and covariate histories. The model class assumes sparse, large covariate events, transient target re-sponses, and a local-level background. Detected events can induce separate response kernels for positive and negative onset polarities. The estimator is not given the generating lag, trigger or re-sponse family, kernels, event annotations, teaching-event locations, or noiseless target background. The event detector uses a strict threshold of four on the standardized covariate and a median-absolute-deviation scaling constant of 1.4826 . Bursts separated by at most two non-flagged samples are merged, and the onset’s first polarity is retained. The onset rule reads only the current and pre-ceding three samples, so extending the supplied path into the future does not revise previously fixed onsets. 
+
+Fitting the response kernels. Let Nq (t) be the detected onset sequence for polarity q ∈ { +, −} ,and let kq,ℓ denote its response kernel at lag ℓ ∈ { 0, . . . , 160 }. The event contribution is 
+
+gt = X
+
+> q∈{ +,−}
+> 160
+
+X
+
+> ℓ=0
+
+kq,ℓ Nq (t − ℓ). (24) We fit the stacked kernel vector k to the target’s first differences ∆Yt = Yt − Yt−1. The design has entries Dt, (q,ℓ ) = Nq (t − ℓ) − Nq (t − 1 − ℓ), and the fitting objective is 
+
+min  
+
+> k
+
+∥∆Y − Dk ∥22 + dλ sm ∥D2k∥22 + d 10 −4∥k∥22. (25) Here D2 applies separate second differences to the two polarity kernels, with zero extension at their boundaries. The scale d is the mean of the positive diagonal entries of D⊤D on the retained design, or one if none are positive; it does not use a generating amplitude or noise scale. The first 161 difference rows are removed in each fit, leaving 606 rows for the full 768-step context. 
+
+Selecting regularization and forecasting. The smoothness weight λsm is selected from 
+
+{0, 0.1, 1, 10 } using history prefixes of length 480, 576, and 672, each followed by a 96-step valida-tion interval within the observed context. For each prefix, covariate centering and scaling are esti-mated from that prefix only. The detector uses these statistics with the fixed threshold, and response kernels are fitted to the same prefix. The following covariate values are supplied as known-future inputs to the validation forecast, without entering the fitted scaler or kernels. Selection minimizes the unweighted mean of the three folds’ 96-step level-forecast MSE in raw target units , rather than the penalized first-difference objective used for fitting. Ties favor the larger smoothness weight, with comparison tolerance 10 −12 relative to score magnitude and a unit floor. The final held-out target horizon is never used in this selection. After refitting at the selected weight on the full observed history, the level forecast is 
+
+bYh = Y−1 − bg−1 + bgh. (26) Future covariate values enter the detected-event sequence used for prediction. Counterfactual changes confined to the future share the historical fit; changes to the covariate history recompute detection, regularization selection, and the kernels. If no burst is detected, the procedure reduces to a local-level forecast. No such fallback occurred in the reported temporal grid. The no-covariate arm directly repeats the last observed target value. 
+
+Response gains and profile errors. We evaluate the same nine event–response combinations, 13 lags, five seeds, and 300 windows per combination and seed as the frozen-model experiment. Gains and profile errors are computed from the window-averaged event-minus-no-event response, using the original signed template. Equal-combination mean gain remains between 0.670 and 0.780 over the full lag grid, while mean profile error ranges from 0.256 to 0.358 . At each lag, its mean gain is higher and its mean profile error is lower than those of each TSFM. These are comparisons of the nine-combination averages, not claims that every individual combination favors the baseline. For example, Chronos-2 has lower profile error for the dip-to-biphasic combination at τ = 4 .All 117 combination–lag mean gains are positive. Matched-filter onset error is zero for every seed’s window-averaged profile, which does not imply exact timing in every individual window. At zero 21 Preprint Table 4: Projection gain on observed backgrounds. Entries are equal-mapping mean ± five-seed SEM.                                                                                                                                                                                                        
+
+> Dataset Method τ= 0 416 32 64
+> GFC17 Chronos-2 0.3495 ±0.0024 0.3331 ±0.0055 0.0388 ±0.0008 0.0131 ±0.0006 0.0029 ±0.0003
+> GFC17 TimesFM-3 0.1756 ±0.0015 0.0293 ±0.0003 0.0097 ±0.0003 0.0029 ±0.0002 0.0050 ±0.0002
+> GFC17 TiRex-2 0.0221 ±0.0005 0.0090 ±0.0003 0.0025 ±0.0002 0.0089 ±0.0002 −0.0024 ±0.0001
+> GFC17 t00.0204 ±0.0003 −0.0006 ±0.0003 −0.0013 ±0.0002 −0.0021 ±0.0003 0.0001 ±0.0002
+> GFC17 CITRAS-FM 0.0046 ±0.0003 0.0082 ±0.0003 0.0023 ±0.0002 0.0041 ±0.0002 −0.0005 ±0.0000
+> GFC17 EventResponseFit 0.4371 ±0.0045 0.4697 ±0.0039 0.4477 ±0.0026 0.4375 ±0.0050 0.3962 ±0.0029
+> KDD Chronos-2 0.2282 ±0.0035 0.1793 ±0.0020 0.0308 ±0.0005 0.0052 ±0.0007 0.0003 ±0.0006
+> KDD TimesFM-3 0.1444 ±0.0029 0.0152 ±0.0002 0.0103 ±0.0006 0.0033 ±0.0001 0.0048 ±0.0002
+> KDD TiRex-2 0.0380 ±0.0007 0.0222 ±0.0005 0.0060 ±0.0005 0.0056 ±0.0004 −0.0008 ±0.0001
+> KDD t00.0371 ±0.0008 0.0065 ±0.0002 0.0008 ±0.0002 0.0008 ±0.0004 0.0012 ±0.0002
+> KDD CITRAS-FM 0.0048 ±0.0001 0.0071 ±0.0003 0.0007 ±0.0002 −0.0017 ±0.0001 −0.0006 ±0.0002
+> KDD EventResponseFit 0.3599 ±0.0053 0.3761 ±0.0054 0.3439 ±0.0116 0.3595 ±0.0057 0.3309 ±0.0054
+
+lag, mean distractor gains range from −0.0027 to 0.0019 ; shifting the trigger by eight steps shifts the baseline’s averaged response by eight steps in every combination and seed. The results demonstrate substantial recoverability from the supplied contexts under an explicit event-response model class. B.4 FORECAST -P OSITION CONTROL 
+
+For spike-to-positive responses, we evaluate anchors {16 , 24 , 32 , 40 } and lags {0, 4, 8, 16 } with Chronos-2, TimesFM-3, TiRex-2, and EventResponseFit under the same sample counts. TimesFM-3 attenuates at nonzero lags at every anchor. Averaging paired gain changes from lag zero to 16 over the strictly future anchors {24 , 32 , 40 } gives −0.2501 ±0.0046 for Chronos-2, −0.7721 ±0.0033 for TimesFM-3, −0.0318 ± 0.0031 for TiRex-2, and 0.0050 ± 0.0046 for EventResponseFit (five-seed SEM). Thus attenuation is not confined to anchor 24, although lag, trigger position, and response position are not independently identified. B.5 OBSERVED -B ACKGROUND EVENT RESPONSES 
+
+We plant the same nine mappings in GFC17 electricity-load and KDD power records. Source and target backgrounds come from different items and nonoverlapping calendar intervals of the same measured variable, rather than natural temperature–load or wind–power pairs. Records are divided into 864-sample blocks. Historical eligibility requires two finite samples, at most 5% missingness, and filled standard deviation above 10 −8. Each seed samples 300 eligible pairs with replacement, shared across models and conditions. Causal forward filling initializes leading gaps by the history median; each channel is normalized by its filled history. The source-trigger and target-response am-plitudes are fixed at 10 and 1.7647113485840686 normalized units, respectively; the target ampli-tude is calibrated to the expected synthetic-background history variance, independently of forecast outcomes. Missing source-future values are forward-filled, while missing target-future values retain an explicit scoring mask. We retain anchor 24 and lags {0, 4, 16 , 32 , 64 } and the same window-profile, equal-mapping, five-seed aggregation. Table 4 shows attenuation on both backgrounds; EventResponseFit retains larger positive gains at historical lags. 22 Preprint 
+
+## C CROSS -C HANNEL DEPENDENCY STRUCTURE 
+
+C.1 CONSTRUCTION AND RELATIVE CHANGES 
+
+We use zt = ρz t−1 + p1 − ρ2ut, Yt = zt + ϵt/√2, and Xj,t = 0 .75 zt + √1 − 0.75 2ηj,t . The independent ηj have the same stationary unit variance and AR(1) persistence as z; all innovations are independent standard Gaussians. We test ρ ∈ { 0, . 3, . 6, . 9, . 95 , . 98 }, 512-step contexts, horizon eight, and 256 paired windows in each of five seeds after 512 burn-in steps. Independent channels have distinct noise; duplicates repeat one observation; distractors retain one informative channel and add independent matched series. Counts are K ∈ { 1, 2, 4, 8, 16 }. Conditions share targets and nested channel sets. Let RM,s (1) denote seed s’s window-mean noisy-single-channel MAE. Independent gains and du-plicate/distractor penalties in the main figure are 
+
+100 RM,s (1) − Rind 
+
+> M,s
+
+(K)
+
+RM,s (1) , 100 RfM,s (K) − RM,s (1) 
+
+RM,s (1) . (27) Direct-latent reductions instead use each method’s target-only baseline. Ratios are formed within seed before mean and five-seed SEM. The analytic reference filters (z, η 1, . . . , η K ) using exactly the supplied history and forecasts ρhE[zT | I T ]. With latent history this becomes ρhzT ; duplicates and independent distractors leave the reference information unchanged. C.2 STRUCTURAL DEPENDENCY EXPERIMENTS : N UMERICAL RESULTS 
+
+Evaluation and reporting. These results use five seeds (0–4), with 256 paired target windows per seed, context length 512, and forecast horizon 8. All auxiliary observations are supplied as historical rows through the same multivariate interface; no future latent values are supplied. We score the target’s median forecast. For raw-unit comparisons, we first average paired MAE differences within each seed, then report their mean and sample standard deviation divided by √5. Oracle entries are empirical MAEs of the analytic conditional forecasts on the same windows, rather than population expected MAEs. Each oracle uses only the observations available in its condition and accounts for the AR(1) idiosyncratic components. The latent-state representation probes in Appendix G.1 are a separate three-seed experiment and are not pooled with this sweep. 
+
+Direct latent access. Figure 3a reports relative MAE reductions from latent history across persis-tence for all five TSFMs and the same-information analytic reference. Chronos-2 and TimesFM-3 obtain the largest relative gains in the persistent settings; t0 also benefits, while TiRex-2 and CITRAS-FM obtain smaller gains. The reference gain varies with persistence and is exactly zero at 
+
+ρ = 0 , where latent history does not predict the future state. 
+
+Independent observations. Figure 3b compares gains from independent observations with each method’s noisy single-channel reference. At ρ = 0 .95 , TimesFM-3 continues to benefit as obser-vations are added, whereas Chronos-2’s mean gain declines beyond an intermediate channel count. 
+
+t0 and CITRAS-FM have smaller mean gains than TimesFM-3, and SparseDirect has modest mean gains with substantial seed variation. The fitted SSM attains gains close to the analytic reference. The paired K = 4 versus K = 16 comparison is detailed in Appendix C.4. 
+
+Duplicate and distractor controls. Figure 3c,d reports percentage MAE changes from redundant or irrelevant channels. At the largest channel count, Chronos-2 has a positive mean duplicate penalty, while CITRAS-FM’s mean error decreases as copies are added. The mean duplicate changes of the other methods are smaller. Distractors increase the mean errors of Chronos-2, TiRex-2, and t0;TimesFM-3 and CITRAS-FM change less. SparseDirect’s largest-count mean distractor penalty exceeds those of all five TSFMs. The SSM’s exact duplicate invariance follows its explicit duplicate removal; the analytic reference is invariant to both controls because they do not change the predictive information set. 
+
+Absolute accuracy and measured scope. Table 5 gives absolute MAEs for the reference condi-tions and the largest channel count at ρ = 0 .95 , using the same 256 paired windows within each 23 Preprint Table 5: Absolute target MAE at ρ = 0 .95 (five-seed mean). Conditions share 256 paired windows per seed; — denotes an unevaluated condition. 
+
+Method Target only Noisy K = 1 Latent Ind K = 16 Dup K = 16 Dis K = 16 
+
+Chronos-2 0.7957 0.7786 0.7600 0.7725 0.7865 0.7896 TimesFM-3 0.7916 0.7791 0.7534 0.7587 0.7813 0.7792 TiRex-2 0.7927 0.7845 0.7825 0.7819 0.7837 0.7923 
+
+t0 0.8022 0.7859 0.7753 0.7785 0.7860 0.7907 CITRAS-FM 0.7898 0.7871 0.7854 0.7827 0.7830 0.7881 Oracle 0.7752 0.7599 0.7318 0.7359 0.7599 0.7599 SSM 0.7811 0.7621 0.7358 0.7404 0.7621 0.7642 SparseDirect 0.8045 0.8009 — 0.7921 0.8017 0.8217 
+
+of five seeds. SSM and SparseDirect are evaluated only at this persistence; SparseDirect is not evaluated under direct latent access. Removing exact source copies restores the single-observation input by construction. Near-duplicate removal is not evaluated. C.3 A F ITTED STATE -S PACE BASELINE FOR SHARED -L ATENT DEPENDENCIES 
+
+Input preprocessing. The state-space baseline receives the target history and the covariate his-tories of the corresponding condition, without future covariates. Within each observed con-text, a covariate is removed as constant when its population standard deviation is at most 
+
+10 −12 max(1 , max t |Xt|). Remaining covariates are deduplicated only when their historical columns are bitwise identical, and are ordered by a digest of their own historical values. The target is always retained. The retained channels are centered and scaled using their context means and population standard deviations; a constant target uses a scaling denominator of one. No generating parameter or condition label enters this preprocessing. 
+
+Fitted state-space model: assumptions and observations. The preprocessing above is applied to the full observed context, without cross-validation. Let C be the number of retained channels, including the target. In standardized units, define the state and observation vectors as 
+
+st = ( mt, eX1,t , . . . , eXC−1,t )⊤, (28) 
+
+vt = ( eYt, eX1,t , . . . , eXC−1,t )⊤. (29) The Gaussian state-space model is 
+
+st = rst−1 + ut, ut ∼ N (0 , Q ), (30) 
+
+vt = st + et, et ∼ N (0 , R ), (31) 
+
+R = diag( Ry , 0, . . . , 0) , s1 ∼ N 
+
+
+
+0, Q
+
+1 − r2
+
+
+
+. (32) The observation matrix is fixed to the identity and Q is a full innovation covariance. Within the observed context, only the target signal mt is hidden; the covariates are observed directly as com-ponents of the state. Shared scalar persistence and white target measurement noise are explicit model-class assumptions. The true generating persistence ρ is not supplied to the fit. 
+
+State-space fitting and start selection. Expectation–maximization (EM) estimates r, Q, and Ry ,including the stationary initial law in the complete-data likelihood. The M-step updates the in-novation covariance and numerically optimizes persistence over r ∈ [−0.995 , 0.995] . The target measurement variance is updated in closed form. Both the eigenvalue floor for Q and the floor for 
+
+Ry are 10 −8 in standardized units. The zero covariate measurement variances are retained exactly; covariance updates use the Joseph form and symmetrization. Three deterministic starts initialize Ry at 0.1, 0.5, and 0.9 of the standardized target variance. Each permits at most 100 EM iterations, with relative tolerance 10 −5 for three consecutive iterations. 24 Preprint Likelihood-decreasing updates are damped by factors 0.5, 0.25 , and 0.125 , or rejected if they still decrease the observed-history likelihood. Among converged starts, the one with highest history likelihood is selected. If no start converges, the best finite iterate across all starts is retained and marked nonconverged. No target values beyond the final forecast origin enter these decisions. The standardized target forecast is rhE[mT | v1: T ], which is returned to raw units using the target mean and scale from the same context. This baseline is evaluated only at ρ = 0 .95 , matching the prespecified persistence level of the main structural figure. 
+
+Evaluation and convergence. The state-space baseline covers all 15 channel conditions at ρ =0.95 . It uses the original 512-step contexts, eight-step horizons, 256 windows per seed, and five seeds. All 19,200 logical state-space forecast requests have a converged selected solution and finite forecasts, although not every initialization converges. Results are reported over all finite forecasts without excluding a difficult window based on convergence. 
+
+Accuracy and sensitivity to channel composition. The fitted state-space model has lower MAE than each TSFM in every structural condition at ρ = 0 .95 , with the same direction in all five seeds. At independent K = 16 , its MAE is 0.7404 ± 0.0095 and its paired gap to the same-information oracle is 0.0045 ± 0.0018 . Its improvement over its own noisy K = 1 baseline is 0.0217 ± 0.0027 .These results provide an achievable reference under the specified fitted state-space class. The state-space baseline’s distractor-K = 16 penalty relative to its own noisy-K = 1 condition is 
+
+0.0021 ± 0.0019 . Its duplicate penalties are exactly zero because of explicit duplicate removal, not learned robustness to redundancy. C.4 PAIRED CHANGES IN CHANNEL COUNT 
+
+We additionally analyze paired changes between channel counts using the archived forecasts. The focal comparison uses ρ = 0 .95 , λ = 0 .75 , independent observations, and K = 4 versus K = 16 .For each method, we first compute each window’s MAE difference between the two channel counts, then average within each seed: 
+
+ds = 1
+
+N
+
+> N
+
+X
+
+> w=1
+
+[es,w (16) − es,w (4)] . (33) Positive values indicate worse performance with more channels. All methods share the same 256 valid windows per seed. We report the mean, SEM, and descriptive 95% Student-t interval over five seed-level differences. The SEM is computed from these paired differences rather than from two separately estimated gain SEMs. This is an exploratory analysis of existing forecasts. Increasing K from 4 to 16 raises Chronos-2’s MAE by 0.00717 ± 0.00200 and lowers TimesFM-3’s MAE by 0.00943 ± 0.00196 ; both directions hold in all five seeds. TiRex-2’s change is −0.00069 ±
+
+0.00043 , and its descriptive 95% interval includes zero. The oracle and the fitted state-space baseline improve in the same comparison. This comparison quantifies the loss of Chronos-2’s gain beyond an intermediate channel count; it does not imply deterioration relative to K = 1 .C.5 CONTEXT -S ELECTED SPARSE DIRECT REFERENCE 
+
+SparseDirect retains raw constant and duplicate channels and fits a separate Elastic Net regression for each forecast step, with an unpenalized intercept. Candidates use target-only or all-channel histories; lag lengths {1, 2, 4, 8, 16 , 32 , 64 }; L1 ratios γ ∈ { .1, . 3, . 5, . 8, 1}; and relative penalties 
+
+a ∈ { 1, . 3, . 1, . 03 , . 01 , . 003 , . 001 }, giving 490 procedures. For centered training design D and response yh, the squared-loss normalization is 2n and penalty scale is αh = a∥D⊤yh∥∞/(nγ ).Channel scalers use each training prefix; zero standard deviations use scale one. The two training cutoffs are c = ⌊0.625 T ⌋ and ⌊0.875 T ⌋, with 25 validation origins c−1, . . . , c +23 
+
+per fold. Training origins p − 1, . . . , c − H − 1 keep their responses inside the prefix. Coefficients remain fixed within each validation fold. One input configuration and hyperparameter setting min-imizes pooled raw-unit MAE across folds and forecast steps. Ties within 10 −12 prefer target-only inputs, shorter lags, stronger penalties, then larger L1 ratios. Cyclic coordinate descent uses toler-ance 10 −5 and at most 10,000 iterations, retaining finite outputs at the iteration limit. The selected procedure and scalers are refitted on the full history. 25 Preprint 
+
+## D CONDITIONALLY IRRELEVANT FUTURE COVARIATES 
+
+This section supplements the lagged-copy experiment in Section 4.1. Reliability mismatch is re-ported separately in Appendix E, and lag-class representation probes in Appendix G.2. D.1 CONSTRUCTION AND MEASUREMENTS 
+
+We generate independent standard Gaussian Xt, ϵ t and Yt = βX t−L + p1 − β2ϵt, with T = 512 ,
+
+H = 8 , L ∈ { 8, 16 }, and β ∈ { 0.4, 0.6, 0.8, 1}. Each of five seeds supplies 256 matched windows. Since L ≥ H, every target-relevant source value is already observed; future X is conditionally irrelevant. The oracle MAE is p2/π p1 − β2. CI, MV, PastCov, and KC use the inputs defined in Appendix A. We report the paired benefit ∆KC = MAE PastCov − MAE KC .For EJ , we perturb each predictive historical source value by ±0.5 on the first 64 windows per seed and use central differences. The operator is averaged across windows and seeds before computing 
+
+∥J − βI H ∥F /∥βI H ∥F ; it is undefined at β = 0 . For Sfuture , histories remain fixed while eight independent Gaussian source continuations are supplied. We average the 28 pairwise absolute dif-ferences between median forecasts over the horizon and windows, then report five-seed mean ±
+
+SEM. The oracle sensitivity is zero when L ≥ H.The no-dependence control uses β = 0 , L = 8 ; relevant-future controls use β = 0 .8, L ∈ { 0, 4},with oracle sensitivity β(1 − L/H )2 /√π. Across the five models, the measured no-dependence sensitivities range from 0.0073 to 0.0705, confirming that sensitivity alone does not establish use of a predictive relationship. D.2 ACCURACY AND FUTURE -V ALUE SENSITIVITY 
+
+The exact- and noisy-copy comparisons in Table 1 distinguish the use of historical information from sensitivity to future values. KC improves TimesFM-3 and TiRex-2 relative to P AST COV ; Chronos-2’s benefit depends on the lag and relation strength. At β = 1 , L = 8 , both MAE and EJ increase for Chronos-2. For t0 and CITRAS-FM, mean MAE is higher under KC than P AST COV throughout the positive-β grid, while the historical-source response errors remain close to one. Supplemen-tary weaker-relationship results are given in Appendix D.3. Table 6 reports the no-dependence and relevant-future controls for all five models. Nonzero sensitivity in the no-dependence control shows that future sensitivity does not by itself imply use of a predictive relationship. D.3 WEAKER RELATIONSHIPS 
+
+Table 7 supplements the β = 0 .8, 1 main comparison with β = 0 .4, 0.6. TimesFM-3 and TiRex-2 retain positive mean KC benefits, although some weak-relation gains are small relative to seed variation. For t0 and CITRAS-FM the mean benefit is negative at both lags; their historical-source response errors remain near one. All five models remain sensitive to irrelevant future values. D.4 CONTEXT -F ITTED LINEAR REFERENCES 
+
+Lag-selected OLS fits Yt = a + bX t−ℓ for ℓ ∈ { 0, . . . , 64 } and an intercept-only candidate. All candidates use response times 65 , . . . , T . Blocked folds fit 65–256 and validate 257–384, then fit 65–384 and validate 385–512. Selection minimizes equally weighted fold MSE; ties within relative tolerance 10 −12 with a unit floor favor intercept-only, then smaller lag. The selected model is refitted on all available response times. When its source value is unobserved, the history-only route uses an AR(1) forecast fitted to source history (slope clipped to [−0.995 , 0.995] ); KC instead uses the supplied continuation. At β ∈ { 0.8, 1}, L ∈ { 8, 16 }, OLS selects the true lag in all 1,280 windows, attains near-oracle MAE, and is invariant to future resampling. Its no-dependence sensitivity is 
+
+0.0091 ± 0.0005 , because finite-context lag selection can choose spurious relationships. SparseDirect uses the grid and rolling selection in Appendix C.5. Its all-channel KC candidate appends the full future source path to historical features; target-only candidates do not use it. Val-idation continuations remain inside history. History-only and KC fits are selected separately, with the KC fit fixed across resampling. Its exact-copy sensitivity is zero, but its noisy-copy sensitiv-ity is positive (Table 1). In the no-dependence control ( β = 0 , L = 8 ), SparseDirect’s Sfuture 
+
+26 Preprint is 0.0380 ± 0.0011 , with history-only and KC MAEs of 0.8150 ± 0.0064 and 0.8166 ± 0.0064 ,respectively. Only t0 has a higher mean sensitivity among the TSFMs. With relevant future covari-ates ( β = 0 .8), SparseDirect’s KC MAEs are 0.4901 ± 0.0040 at L = 0 and 0.4926 ± 0.0033 at 
+
+L = 4 . These summaries use five-seed means and SEMs. Separate SparseDirect CI, PastCov, and response-operator measurements are not available. D.5 EFFECT SIZE RELATIVE TO AVAILABLE IMPROVEMENT 
+
+The effect-size references differ across the lagged-copy, event-response, and shared-latent tasks. The comparisons below retain these distinctions rather than normalizing every diagnostic by an unavailable positive gain. 
+
+Lagged-copy recovery. For β = 0 .8 and L ∈ { 8, 16 }, let RCI  
+
+> M
+
+and RMV  
+
+> M
+
+be each model’s target-only and history-informed MAEs, averaged over the five matched seed means. Let R⋆ be the em-pirical MAE of the generating-process conditional mean βX t−L on those same target windows. We define own-CI recovery as 
+
+Aown  
+
+> M
+
+= 100 RCI  
+
+> M
+
+− RMV 
+
+> M
+
+RCI  
+
+> M
+
+− R⋆ . (34) These are ratios of seed-averaged risks, not averages of seed-specific ratios. They compare informa-tion use within the same model and retain negative values. Chronos-2 recovers substantial fractions at both lags, while the other four TSFMs recover less than 2% .SparseDirect has no evaluated target-only CI route, so its own-CI recovery is undefined. To compare every method with one common reference, let R0 be the empirical MAE of predicting zero for the target. Zero is the target-only conditional median for this independent, centered Gaussian process. We additionally report 
+
+A0 
+
+> M
+
+= 100 R0 − RMV 
+
+> M
+
+R0 − R⋆ . (35) Here the available reduction is about 40% of R0. SparseDirect recovers about 97% under this explicitly shared-zero reference; this is not a SparseDirect own-CI measurement. The oracle entries are finite-window empirical errors, not the population value p2/π p1 − β2. Table 8 provides both denominators and absolute errors so that the two summaries are not conflated. 
+
+Event-induced responses. Projection gain already uses the full injected response as its unit ref-erence: G = 1 means unit signed projection along that template. Table 9 therefore reports 100 G,with the context-fitted event-response regression alongside the TSFMs. This is a response-functional normalization, not a fraction of MAE improvement. Unit gain does not require an exact response profile, and zero gain does not establish an absent response. 
+
+Independent observation channels. At ρ = 0.95 , define the paired raw-unit gain ∆M =
+
+RM (1) − Rind  
+
+> M
+
+(16) , and let gM be the mean of the five own-reference percentage gains defined in Appendix C.1. Table 10 gives the raw improvement, gM , the fitted-reference comparison 
+
+100 gM /g SSM , and the analytic-oracle raw-gain comparison 100∆ M /∆⋆. The SSM-relative col-umn uses percentage gains with method-specific baselines; it is not the fraction of an exact-oracle raw MAE gain. The analytic reference and the fitted SSM are also distinct references. TimesFM-3 reaches a gain close to the SSM’s, whereas the other TSFMs obtain smaller gains. SparseDirect’s gain has substantial seed variation, so these point ratios do not establish a TSFM shortfall relative to it. Uncertainty is shown for the paired percentage gains; the ratio columns are descriptive ratios of summary estimates. 
+
+Zero-information controls. Duplicates, distractors, and conditionally irrelevant future values add no information beyond the corresponding reference input. Their ideal additional gain is zero, so an attainable-improvement recovery ratio has a zero denominator and is not defined. We instead report signed MAE changes or forecast sensitivity, with absolute accuracy and the context-fitted reference, as in the main comparisons. 27 Preprint Table 6: No-dependence ( β = 0 , L = 8 ) and relevant-future ( β = 0 .8, L < 8) controls. Changes and sensitivity use five-seed SEM. The β = 0 , L = 16 condition is not evaluated. 
+
+Model β L CI MV PastCov KC ∆KC Sfuture 
+
+Chronos-2 0.0 8 0.8055 0.8053 0.8053 0.8056 −0.0002 ± 0.0003 0.0152 ± 0.0006 
+
+TimesFM-3 0.0 8 0.8049 0.8042 0.8042 0.8044 −0.0002 ± 0.0004 0.0218 ± 0.0006 
+
+TiRex-2 0.0 8 0.8053 0.8052 0.8052 0.8052 −0.0000 ± 0.0002 0.0126 ± 0.0006 
+
+t0 0.0 8 0.8054 0.8057 0.8055 0.8079 −0.0024 ± 0.0010 0.0705 ± 0.0006 
+
+CITRAS-FM 0.0 8 0.8073 0.8067 0.8068 0.8072 −0.0004 ± 0.0001 0.0073 ± 0.0002 
+
+Chronos-2 0.8 0 0.7925 0.7928 0.7928 0.4922 0.3006 ± 0.0040 0.9359 ± 0.0020 
+
+TimesFM-3 0.8 0 0.7912 0.7911 0.7911 0.4856 0.3055 ± 0.0053 0.9130 ± 0.0015 
+
+TiRex-2 0.8 0 0.7919 0.7919 0.7919 0.4941 0.2979 ± 0.0046 0.9124 ± 0.0032 
+
+t0 0.8 0 0.7922 0.7922 0.7924 0.5011 0.2913 ± 0.0043 0.8268 ± 0.0008 
+
+CITRAS-FM 0.8 0 0.7942 0.7939 0.7947 0.7842 0.0105 ± 0.0004 0.0420 ± 0.0004 
+
+Chronos-2 0.8 4 0.8021 0.6840 0.6840 0.5181 0.1659 ± 0.0047 0.5429 ± 0.0018 
+
+TimesFM-3 0.8 4 0.8018 0.7988 0.7988 0.7239 0.0749 ± 0.0037 0.2912 ± 0.0019 
+
+TiRex-2 0.8 4 0.8026 0.8015 0.8015 0.6625 0.1390 ± 0.0051 0.3953 ± 0.0006 
+
+t0 0.8 4 0.8028 0.8029 0.8034 0.8021 0.0013 ± 0.0011 0.0781 ± 0.0021 
+
+CITRAS-FM 0.8 4 0.8044 0.8008 0.7993 0.7979 0.0015 ± 0.0005 0.0325 ± 0.0006 
+
+Table 7: Weak-relation controls. ∆KC and Sfuture are mean ± SEM over five paired seeds; EKC 
+
+> J
+
+uses the pooled response operator. All lags satisfy L ≥ H = 8 .                                                                                                                                                                
+
+> β= 0 .4β= 0 .6
+> Model L∆KC EKC
+> JSfuture ∆KC EKC
+> JSfuture
+> Chronos-2 80.0074 ±0.0019 0.700 0.0667 ±0.0014 0.0254 ±0.0027 0.193 0.1504 ±0.0006
+> Chronos-2 16 0.0009 ±0.0010 0.803 0.0499 ±0.0013 0.0226 ±0.0027 0.446 0.1213 ±0.0013
+> TimesFM-3 80.0002 ±0.0002 0.989 0.0277 ±0.0003 0.0076 ±0.0016 0.960 0.0524 ±0.0006
+> TimesFM-3 16 0.0003 ±0.0003 0.994 0.0234 ±0.0005 0.0026 ±0.0010 0.983 0.0295 ±0.0007
+> TiRex-2 80.0074 ±0.0023 0.892 0.0342 ±0.0011 0.0479 ±0.0063 0.733 0.0797 ±0.0015
+> TiRex-2 16 0.0008 ±0.0013 0.978 0.0194 ±0.0003 0.0154 ±0.0015 0.908 0.0351 ±0.0007
+> t08−0.0022 ±0.0012 0.999 0.0704 ±0.0006 −0.0023 ±0.0008 0.999 0.0719 ±0.0008
+> t016 −0.0020 ±0.0008 1.000 0.0709 ±0.0009 −0.0019 ±0.0012 1.000 0.0731 ±0.0008
+> CITRAS-FM 8−0.0009 ±0.0002 0.998 0.0092 ±0.0003 −0.0017 ±0.0002 0.997 0.0132 ±0.0005
+> CITRAS-FM 16 −0.0003 ±0.0002 1.000 0.0069 ±0.0001 −0.0010 ±0.0002 1.000 0.0068 ±0.0002
+
+Table 8: Lagged-copy recovery at β = 0 .8, using actual five-seed mean risks on matched windows. Own-CI recovery and common-zero recovery use different denominators, defined in the text. The zero-forecast target-only risks are 0.79994 ( L = 8 ), 0.80126 ( L = 16 ). SparseDirect has no mea-sured CI route, so its own-CI recovery is not reported. 
+
+L Method CI MAE History MAE Oracle MAE Own-CI (%) Common-zero (%) 8 Chronos-2 0.80136 0.53951 0.48184 81.95 81.87 8 TimesFM-3 0.80147 0.79646 0.48184 1.57 1.10 8 TiRex-2 0.80124 0.79920 0.48184 0.64 0.24 8 t0 0.80264 0.80223 0.48184 0.13 -0.72 8 CITRAS-FM 0.80397 0.80051 0.48184 1.07 -0.18 8 SparseDirect — 0.49261 0.48184 — 96.62 16 Chronos-2 0.80270 0.61471 0.48184 58.59 58.40 16 TimesFM-3 0.80229 0.79901 0.48184 1.02 0.70 16 TiRex-2 0.80298 0.80215 0.48184 0.26 -0.28 16 t0 0.80368 0.80422 0.48184 -0.17 -0.93 16 CITRAS-FM 0.80505 0.80280 0.48184 0.70 -0.48 16 SparseDirect — 0.49113 0.48184 — 97.09 
+
+28 Preprint Table 9: Event-response signed gain expressed as percent of the unit-gain injected-response refer-ence. Entries are mean ± SEM over five seeds after equal weighting of the nine mappings. A zero projection does not imply a zero response profile. 
+
+# Method τ = 0 τ = 16 τ = 64 
+
+# EventResponseFit 68 .61 ± 0.33 71 .33 ± 0.43 67 .00 ± 0.42 
+
+# Chronos-2 46 .78 ± 0.32 34 .18 ± 0.20 0.19 ± 0.01 
+
+# TimesFM-3 53 .28 ± 0.50 3.51 ± 0.08 0.50 ± 0.02 
+
+# TiRex-2 1.80 ± 0.10 −0.46 ± 0.06 −0.11 ± 0.01 
+
+# t0 4.74 ± 0.08 0.11 ± 0.02 0.03 ± 0.01 
+
+# CITRAS-FM 0.20 ± 0.00 0.06 ± 0.01 −0.04 ± 0.00 
+
+Table 10: Independent K = 16 observations at ρ = 0 .95 . Relative gains use each method's own noisy-K = 1 seed reference. The SSM column is the ratio of mean percentage gains; the oracle column uses raw MAE improvements instead. These distinct summaries are not interchangeable. Only the relative-gain column carries the paired five-seed SEM. 
+
+Method ∆ MAE Relative gain (%) SSM-relative (%) Oracle raw-gain (%) Oracle 0.02402 3.151 ± 0.216 111.0 100.0 SSM 0.02174 2.838 ± 0.313 100.0 90.5 Chronos-2 0.00605 0.735 ± 0.709 25.9 25.2 TimesFM-3 0.02043 2.598 ± 0.461 91.6 85.1 TiRex-2 0.00255 0.317 ± 0.269 11.2 10.6 
+
+t0 0.00736 0.934 ± 0.329 32.9 30.6 CITRAS-FM 0.00439 0.557 ± 0.065 19.6 18.3 SparseDirect 0.00889 1.073 ± 0.933 37.8 37.0 
+
+29 Preprint 
+
+## E FORECAST -T IME COVARIATE RELIABILITY SHIFT 
+
+E.1 PREDICTIVE PROCESS AND MATCHED DEGRADATION 
+
+The clean covariate provides information about the target’s future through a shared dynamic state: 
+
+zt = ρz t−1 + p1 − ρ2 ut, (36) 
+
+Xt = ( zt + σxϵxt )/p1 + σ2
+
+> x
+
+, (37) 
+
+Yt = κz t + σy ϵyt . (38) The innovations are mutually independent standard Gaussian white noise. We use ρ = 0 .95 , κ = 1 ,
+
+σx = 0 .15 , σy = 1 /√2, and 512 burn-in steps. Each of five seeds ( 0–4) supplies 256 windows with a 512-step context and an eight-step forecast horizon. Holding the target realization fixed, we degrade the covariate as 
+
+Xλ = λX + p1 − λ2 ξ, λ ∈ { 1, 0.75 , 0.5, 0.25 , 0}, (39) where ξ is independent and has the same marginal variance and temporal dependence as X. This pre-serves within-segment variance and autocorrelation; one-sided degradation can also change cross-boundary dependence, so the intervention represents a reliability mismatch rather than a change in dependence strength alone. The three known-covariate conditions are S TATIONARY : (X− 
+
+> λ
+
+, X + 
+
+> λ
+
+), F UTURE -O NLY : (X−, X + 
+
+> λ
+
+),and H ISTORY -O NLY : (X− 
+
+> λ
+
+, X +), where − and + denote historical and future segments. Stationary and Future-Only share the same degraded future realization, and all three inputs coincide at λ = 1 .With the unchanged target history omitted, the shift penalty is 
+
+∆shift (λ) = RM (X−, X + 
+
+> λ
+
+) − RM (X− 
+
+> λ
+
+, X + 
+
+> λ
+
+), (40) where RM is model MAE. A positive penalty means that the same degraded future is more harmful after a clean history; this behavioral contrast does not identify an internal reliability estimate. We av-erage paired window differences within each generation seed and report their mean and SEM across five seeds. Excess-over-VAR penalties subtract the VAR contrast within seed before aggregation. Absolute nominal 80% interval coverage and width use the same five-seed mean and SEM; interval contrasts are reported as mean Future-Only minus Stationary differences. E.2 FITTED JOINT CONDITIONAL REFERENCES 
+
+Joint state-space reference. The Gaussian SSM uses the history preprocessing and stationary-initial-law EM procedure in Appendix C.3. Its standardized joint state follows st = rst−1 + ut
+
+with full innovation covariance Q and observation noise R = diag( Ry , 0) . The persistence, Q, and 
+
+Ry are fitted to each observed context; forecast covariance includes filtered-state uncertainty, future innovations, and target observation noise. 
+
+Lag-selected VAR. History-only validation selects among 144 combinations of lag order 
+
+{1, 4, 8, 16 , 32 , 64 }, penalty {10 −4, 10 −2, 1, 100 }, L1 ratio {0, 0.5, 1}, and joint or target-independent structure. The latter removes cross-channel lag coefficients in both directions and sets innovation cross-covariance to zero. Each training prefix uses channel means and popula-tion standard deviations (scale one for constant channels), squared loss divided by 2n, an Elastic Net penalty, and an unpenalized intercept. Synthetic-data prefixes end at ⌊0.625 T ⌋ and ⌊0.875 T ⌋;each fold scores up to 25 chronological H = 8 validation origins in raw-unit target MAE. Coef-ficients and scalers remain fixed within a fold while later origins use newly observed history. Ties within 10 −12 max(1 , |best loss |) favor shorter lags, target-independent structure, larger penalty, and smaller L1 ratio, in that order. The selected model is refitted on the full context. Coordinate descent uses tolerance 10 −6 and at most 10,000 iterations, retaining finite outputs at the limit. Innovation co-variance uses 0.05 shrinkage toward its diagonal and a 10 −8 eigenvalue floor in standardized units; fitted dynamics are not clipped for stability. 30 Preprint Table 11: Reliability-shift penalties, ∆shift = MAE Future -Only − MAE Stationary , across all de-graded reliability levels. Values are mean ± SEM of five paired generation-seed means. The last column subtracts the VAR penalty within each seed at λ = 0 . At λ = 1 , all routes coincide and both contrasts are zero. The seven-method λ = 0 route MAEs and CI/Clean references appear in Table 2.                                                                                                                    
+
+> Model λ= 0 .75 λ= 0 .50 λ= 0 .25 λ= 0 Excess over VAR ( λ= 0 )Chronos-2 0.0890 ±0.0048 0.2070 ±0.0088 0.3320 ±0.0142 0.4594 ±0.0200 0.0827 ±0.0128
+> TimesFM-3 0.1072 ±0.0067 0.2266 ±0.0089 0.3491 ±0.0135 0.4752 ±0.0180 0.0985 ±0.0094
+> TiRex-2 0.0982 ±0.0052 0.2058 ±0.0084 0.3175 ±0.0130 0.4351 ±0.0156 0.0584 ±0.0094
+> t00.0559 ±0.0045 0.1410 ±0.0088 0.2398 ±0.0150 0.3481 ±0.0206 −0.0285 ±0.0157
+> CITRAS-FM −0.0208 ±0.0023 −0.0034 ±0.0048 0.0291 ±0.0074 0.0647 ±0.0092 −0.3120 ±0.0187
+> SSM 0.1000 ±0.0070 0.2110 ±0.0087 0.3247 ±0.0111 0.4435 ±0.0153 0.0669 ±0.0085
+> VAR 0.0418 ±0.0073 0.1462 ±0.0122 0.2616 ±0.0176 0.3766 ±0.0199 0.0000 ±0.0000
+
+Conditional forecasts. Both methods form a joint future Gaussian for (Y +, X +) from history, then condition on the supplied trajectory x+:
+
+μY |x = μY + Σ Y X Σ−1 
+
+> XX
+
+(x+ − μX ),
+
+ΣY |x = Σ Y Y − ΣY X Σ−1 
+
+> XX
+
+ΣXY .
+
+The standardized conditioning block uses a 10 −8 eigenvalue floor and 10 −10 roundoff tolerance; this numerical solve does not add source observation noise. Neither generating parameters nor degrada-tion labels are supplied. Fits and scalers use history only and stay fixed when future values change; different histories are fitted separately, and the clean endpoints share a fit. The CI reference fits target history alone. Gaussian marginal quantiles give the synthetic intervals. Real-data validation geometry is specified in Appendix F. E.3 ACCURACY AND INTERVAL BEHAVIOR 
+
+Table 11 retains the reliability ladder for all five TSFMs and both fitted conditional references. The fitted SSM and VAR also incur a mismatch penalty; CITRAS-FM is less affected and has negative mean penalties at some intermediate levels. Excess over VAR is a paired comparison, rather than a causal decomposition of error. Table 12 gives absolute interval results at λ = 0 and coverage/width contrasts at all four degraded levels. For Chronos-2, TimesFM-3, TiRex-2, and t0, Future-Only intervals are narrower and have lower coverage than Stationary intervals at every degraded level. CITRAS-FM’s width changes little, and its coverage contrast varies with reliability. 31 Preprint Table 12: Nominal 80% interval behavior under Stationary (S) and Future-Only (F) degradation. Top: absolute endpoint coverage (%) and width, mean ± SEM across five generation-seed means. Bottom: mean F minus S contrasts at every degraded reliability level; coverage differences are percentage points and width differences are in target units. Negative values indicate lower coverage or narrower intervals after a clean history. At λ = 1 , the matched inputs coincide and all contrasts are zero. 
+
+Absolute intervals at λ = 0 
+
+Model Coverage S Coverage F Width S Width F Chronos-2 79 .01 ± 0.40 45 .21 ± 0.97 2.524 ± 0.006 1.879 ± 0.006 
+
+TimesFM-3 79 .70 ± 0.27 45 .18 ± 0.54 2.541 ± 0.004 1.950 ± 0.004 
+
+TiRex-2 78 .62 ± 0.45 45 .25 ± 0.64 2.484 ± 0.004 1.898 ± 0.004 
+
+t0 80 .07 ± 0.27 54 .30 ± 0.74 2.580 ± 0.004 2.139 ± 0.006 
+
+CITRAS-FM 79 .48 ± 0.34 75 .81 ± 0.85 2.538 ± 0.005 2.549 ± 0.004 
+
+SSM 78 .76 ± 0.51 45 .09 ± 0.83 2.485 ± 0.001 1.860 ± 0.003 
+
+VAR 75 .40 ± 0.61 47 .66 ± 0.76 2.414 ± 0.008 1.879 ± 0.004 
+
+λ = 0 .75 λ = 0 .50 λ = 0 .25 λ = 0 
+
+Model ∆Cov. ∆Width ∆Cov. ∆Width ∆Cov. ∆Width ∆Cov. ∆Width Chronos-2 −16 .44 −0.471 −24 .25 −0.607 −29 .91 −0.642 −33 .80 −0.645 
+
+TimesFM-3 −15 .92 −0.397 −24 .72 −0.561 −30 .46 −0.606 −34 .52 −0.591 
+
+TiRex-2 −13 .35 −0.294 −21 .79 −0.442 −28 .51 −0.554 −33 .37 −0.586 
+
+t0 −9.49 −0.259 −16 .04 −0.386 −21 .90 −0.440 −25 .77 −0.441 
+
+CITRAS-FM +0 .47 −0.018 −0.85 −0.028 −2.51 −0.016 −3.67 +0 .010 
+
+SSM −14 .31 −0.342 −22 .83 −0.508 −29 .04 −0.597 −33 .67 −0.625 
+
+VAR −11 .33 −0.382 −18 .44 −0.484 −23 .80 −0.527 −27 .74 −0.535 
+
+32 Preprint Table 13: KDD point accuracy and interval width under MV →Median conditioning for all five models. Each entry gives direct MV → predicted-source median KC, on the 1,339 complete-source pairs with endpoint-clamped target reconstruction. MAE and nominal 80% interval width are in target units. Coverage is reported in Table 3. 
+
+# Model MAE: MV →Median Width: MV →Median Chronos-2 251 .19 → 249 .11 788 .76 → 261 .65 
+
+# TimesFM-3 243 .83 → 239 .40 728 .09 → 108 .33 
+
+# TiRex-2 211 .68 → 205 .29 619 .92 → 71 .44 
+
+# t0 207 .43 → 202 .42 758 .10 → 107 .01 
+
+# CITRAS-FM 227 .83 → 222 .99 435 .88 → 196 .66 
+
+## F CONDITIONING ON PREDICTED COVARIATES 
+
+F.1 DATASETS AND EVALUATION PROTOCOL 
+
+We select three paired-channel tasks from fev-bench (Shchur et al., 2026): temperature →load (GFC17), wind speed →active power (KDD), and customer count →sales (Rossmann). GFC17 rep-resents weather-dependent demand forecasting (Hong et al., 2019), where prior work propagates temperature scenarios to load forecasts (Dimoulkas et al., 2019). KDD provides turbine-level mea-surements from a challenge requiring forecasts without future meteorological observations (Zhou et al., 2022). Rossmann extends the analysis to retail (FlorianKnauer & Cukierski, 2015), where customer count is a historical covariate in the benchmark task. We retain benchmark horizons and rolling origins, restrict inputs to the selected source X and target Y , and cap context at 512. Primary forecasts withhold realized future sources, including the temperature continuation exposed in the original GFC17 task; other covariates are excluded. 
+
+Cohorts and scoring. The primary five-model routes share the same series–origin pairs, restricted to at least one finite target value and complete future source observations: 160 GFC17, 1,339 KDD, and 10,250 Rossmann pairs. Realized source values enter only the named True-X diagnostic. The supplementary native-quantile comparison uses the target-eligible populations of 160, 1,340, and 10,610 pairs instead. Rossmann excludes 540 scheduled pairs without finite target labels, then 360 more under source completeness; KDD loses one under source completeness. Horizons are 168, 96, and 48, and seasonal periods are 24, 48, and seven, respectively. All primary target distributions use the common deciles A = {0.1, 0.2, . . . , 0.9} and the reconstruc-tion below. SQL averages twice the pinball loss over deciles and valid horizon positions, divided by the mean absolute seasonal difference in the raw capped target history. The denominator is identical across routes in a case; no epsilon is added to an undefined scale. Coverage uses the nominal 80% 
+
+interval, and width is its mean endpoint difference. We average valid horizon positions, then origins within each series, then series equally within a dataset. These diagnostic SQL scores differ from of-ficial benchmark scoring; we do not attach synthetic-seed SEMs to dependent rolling-origin scores or pool raw units across tasks. F.2 POINT ACCURACY AND PREDICTIVE INTERVALS 
+
+Conditioning on a predicted source median increases SQL and lowers coverage relative to direct MV in every five-model, three-dataset comparison in Table 3. On KDD, it lowers point MAE for all five models while narrowing intervals and lowering coverage. Table 13 retains the matched point and width evidence. 33 Preprint F.3 TRAJECTORY PROPAGATION AND DIAGNOSTICS 
+
+Sampled source trajectories. The primary method draws 100 source paths from MV forecast marginals with a Gaussian copula (Baron et al., 2025; Choi et al., 2026). Source deciles are mono-tonically rearranged and interpolated linearly. Below and above the decile grid, respectively, the quantile function is 
+
+Qh(u) = q1,h − (q2,h − q1,h ) log 2(0 .1/u ), u < 0.1, (41) 
+
+Qh(u) = q9,h + ( q9,h − q8,h ) log 2{0.1/(1 − u)}, u > 0.9, (42) with probabilities clipped to [10 −6, 1 − 10 −6]. Finite source-history values receive average ranks and normal scores Φ−1{rank /(n + 1) }. Adjacent valid normal-score pairs estimate bρ, clipped to 
+
+[−0.99 , 0.99] . Gaussian innovations generate 
+
+Z1 = ϵ1, Zh = bρZ h−1 + p1 − bρ2ϵh, ϵh
+
+> iid
+
+∼ N (0 , 1) , (43) and each source path is Xh = Qh{Φ( Zh)}, with case-specific fixed seeds. Each path is supplied separately to the same frozen KC interface with unchanged observed histories. This estimates a source trajectory law; it does not assume a common joint law for the model’s source and conditional target forecasts. 
+
+Target distributions and mixing. At every horizon step, we sort the nine conditional target deciles, interpolate linearly between them, and clamp outside [0 .1, 0.9] . Endpoint clamping assigns mass 0.1 to each endpoint, with possible further atoms from ties. For B equally weighted source paths, we invert the mixture CDF rather than average component quantiles: 
+
+eFY,h (y | I ) = 1
+
+B
+
+> B
+
+X
+
+> b=1
+
+bF (b)
+
+> Y,h
+
+(y | I ), eQY,h (p | I ) = inf {y : eFY,h (y | I ) ≥ p}. (44) The mixture median supplies point MAE. Direct MV and Median use the same target sorting and reconstruction as Trajectory. 
+
+Fixed-rank paths, tails, and realized sources. Rank9 concatenates each native source decile over the horizon to form nine equally weighted paths of fixed rank, retaining possible native source quantile crossings. Its prescribed temporal coupling differs from the history-estimated copula. The target-tail diagnostic adds Q(0) = 2 q1 −q2 and Q(1) = 2 q9 −q8 and interpolates linearly through the tails, keeping the source paths and conditional predictions fixed. True-X instead supplies complete realized future sources to KC; it is neither a deployable route nor a guaranteed upper bound. Table 14 retains these three diagnostics on the primary complete-source cohorts. Trajectory improves SQL and coverage relative to Median in every primary comparison, but coverage generally remains below direct MV and the nominal level, with remaining model and task differences. For coverage C, define recovery of the additional loss from Median as rC = ( CTrajectory − CMedian )/(CMV − CMedian ).Across the 15 primary model–dataset pairs, median recovery is 77 .2% (range 6.2–101 .6% ), with a median remaining MV-coverage gap of 4.6 percentage points. This measures recovery relative to direct MV, rather than closeness to nominal 80% coverage. F.4 FITTED CONDITIONAL FORECASTERS 
+
+SSM and VAR fitting follows Appendix E.2, using the same supplied histories and complete-source cohorts. Real-data VAR validation uses training prefixes 0.5T and 0.625 T , the actual task horizon, and up to 25 complete origins per fold, all within the observed history. The selected model is refitted on that history; supplied-future routes do not refit it. Their Joint100 route samples 100 entire source trajectories from the fitted joint Gaussian, preserving temporal covariance, and mixes the conditional target CDFs with the common decile reconstruction. This differs from the TSFM marginal-copula construction. Under the fitted Gaussian law, conditioning on the source mean leaves the target mean unchanged and reduces covariance; propagation restores source-associated variation. The implementation checks mean equality and total covariance. Both controls show worse SQL and coverage under Median, whereas Joint100 brings SQL close to MV (Table 15). 34 Preprint Table 14: Path diagnostics on the primary complete-source cohorts (160 GFC17, 1,339 KDD, 10,250 Rossmann pairs). Rank9 uses nine fixed native source ranks; Tail keeps the primary 100 temporal source paths and changes only target reconstruction to linear tail extension. True-X supplies realized future sources. Rank9 and True-X use endpoint clamping; the primary Trajectory comparison is in Table 3. Coverage is in percent. 
+
+# Dataset Model Rank9 Trajectory + Tail True-X
+
+# SQL Cov. SQL Cov. SQL Cov. GFC17 Chronos-2 0.998 59.6 1.029 68.0 0.619 79.9 GFC17 TimesFM-3 0.954 64.2 0.950 69.0 0.648 80.3 GFC17 TiRex-2 0.933 62.9 0.927 68.5 0.753 75.0 GFC17 t0 0.972 60.9 0.971 68.2 0.696 78.6 GFC17 CITRAS-FM 1.011 40.7 0.985 45.4 0.815 52.0 KDD Chronos-2 0.863 68.7 0.887 66.8 0.184 85.3 KDD TimesFM-3 0.813 65.7 0.799 73.0 0.150 81.7 KDD TiRex-2 0.737 72.1 0.728 80.3 0.142 90.4 KDD t0 0.721 58.2 0.720 70.2 0.146 80.5 KDD CITRAS-FM 0.815 42.6 0.795 45.9 0.372 60.1 Rossmann Chronos-2 0.470 65.5 0.469 74.4 0.161 76.1 Rossmann TimesFM-3 0.497 72.6 0.497 78.6 0.149 78.3 Rossmann TiRex-2 0.523 77.4 0.524 78.4 0.194 87.7 Rossmann t0 0.485 73.4 0.485 80.6 0.162 72.0 Rossmann CITRAS-FM 0.534 58.5 0.532 60.0 0.485 66.9 
+
+Table 15: Fitted conditional controls on the primary matched cohorts. SQL changes are absolute differences from MV; coverage changes are percentage points. Joint100 propagates full trajectories from the fitted joint Gaussian, using endpoint-clamped target reconstruction. 
+
+Dataset Method SQL MV ∆SQL Median ∆SQL Joint100 Cov. MV ∆Cov. Median ∆Cov. Joint100 GFC17 SSM 1.859 0.0341 0.0061 77.8 -10.7 -3.9 GFC17 VAR 1.273 0.0222 0.0044 57.9 -6.8 -1.5 KDD SSM 0.819 0.0565 0.0035 81.5 -40.3 -1.2 KDD VAR 0.832 0.0325 0.0018 76.7 -19.3 -0.6 Rossmann SSM 0.982 0.1252 0.0065 74.9 -46.8 -0.5 Rossmann VAR 0.574 0.0226 0.0020 84.7 -28.4 -0.8 
+
+F.5 HISTORICAL SOURCE AND TARGET CALIBRATION 
+
+Historical schedule and corrections. Calibration uses only each supplied T ≤ 512 history. Set 
+
+m = max[0 , min {8, ⌊(T − 128) /H ⌋} ] and form complete historical horizon blocks beginning at 
+
+T − mH, . . . , T − H, requiring m ≥ 2. Each historical forecast uses only its preceding history. All but the latest block fit the source map; the latest is reserved for target correction and never refits that map. For GFC17, these are blocks after prefixes 176 and 344. Each fit requires at least 32 finite labels. Observed source labels yield mid-PIT values {F (x−) + F (x)}/2, retaining ties and atoms. Their empirical higher-quantile inverse map G−1 is composed directly as Qcal (u) = Qraw {G−1(u)},without a second nine-knot approximation. Raw and calibrated paths share copula probabilities. For 35 Preprint Table 16: Temporal-coupling calibration with endpoint-clamped target reconstruction. Each cell is SQL / coverage (%). R/C denotes raw/calibrated sources (first letter) and raw/corrected target inter-vals (second). Within each row all four states use the same n calibration-eligible pairs. CITRAS-FM/KDD and t0, CITRAS-FM/Rossmann are unreported and omitted. 
+
+Dataset Model n R/R C/R R/C C/C GFC17 Chronos-2 160 1.032 / 65 .7 1.069 / 58 .3 1.035 / 71 .9 1.065 / 71 .9
+
+GFC17 TimesFM-3 160 0.953 / 66 .5 1.010 / 60 .6 0.959 / 74 .7 1.008 / 73 .4
+
+GFC17 TiRex-2 160 0.930 / 66 .0 0.967 / 61 .0 0.931 / 74 .8 0.962 / 73 .7
+
+GFC17 t0 160 0.974 / 65 .1 0.993 / 63 .3 0.979 / 73 .7 0.996 / 73 .0
+
+GFC17 CITRAS-FM 160 0.989 / 43 .0 1.000 / 46 .2 0.969 / 71 .2 0.978 / 73 .3
+
+KDD Chronos-2 1339 0.888 / 65 .2 0.886 / 65 .1 0.896 / 76 .5 0.898 / 78 .6
+
+KDD TimesFM-3 1339 0.799 / 72 .5 0.777 / 76 .4 0.805 / 80 .7 0.788 / 82 .4
+
+KDD TiRex-2 1339 0.728 / 79 .8 0.747 / 83 .5 0.735 / 85 .6 0.756 / 87 .2
+
+KDD t0 1339 0.720 / 68 .5 0.762 / 66 .8 0.726 / 81 .9 0.772 / 81 .9
+
+Rossmann Chronos-2 10070 0.476 / 73 .6 0.475 / 72 .2 0.478 / 80 .1 0.476 / 80 .0
+
+Rossmann TimesFM-3 10070 0.505 / 77 .8 0.509 / 72 .1 0.506 / 81 .4 0.510 / 79 .9
+
+Rossmann TiRex-2 10070 0.524 / 77 .3 0.532 / 75 .0 0.527 / 80 .7 0.535 / 80 .4
+
+each source state and target reconstruction, the complete pipeline runs on the reserved block. From its intervals [l, u ] and labels y, compute s = max {0, l − y, y − u} and its empirical higher 80 th percentile c. After final mixture inversion, replace only endpoints by q0.1 − c and q0.9 + c; interior quantiles and the median remain unchanged. The endpoints are not remixed. The same target correction applies directly to MV as a control. This historical correction provides no prospective coverage guarantee under dependence or changing reliability. 
+
+Temporal-coupling comparisons. Tables 16 and 17 report the four source/target calibration states under the primary temporal coupling, for default endpoint clamping and linear target tails. Tar-get corrections are fitted separately for each reconstruction; source maps and scenario probabil-ities are unchanged. Within each row the four states share a calibration-eligible cohort: 160 GFC17 and 1,339 KDD pairs, and 10,070 Rossmann pairs after the reserved block’s label threshold. CITRAS-FM/KDD and t0, CITRAS-FM/Rossmann are unreported. Source-only Rossmann retains the 10,250-pair primary cohort (Table 18); GFC17 and KDD coincide with the first two states in Table 16. Source-only effects on target SQL and coverage are mixed. The following summary uses raw sources and endpoint clamping. For Chronos-2, TimesFM-3, and TiRex-2 across the three tasks, target correction reduces the equal-comparison mean absolute devi-ation from nominal 80% coverage from 8.4 to 3.4 percentage points, with improvement in eight of nine comparisons. SQL increases range from 0.08% to 1.01% in these comparisons. The TiRex-2/KDD exception overshoots the nominal level; increased coverage is not itself evidence of im-proved calibration. Applying the correction directly to MV also increases coverage but raises SQL in 11 of 12 reported comparisons (Table 19). F.6 NATIVE -Q UANTILE CI-S OURCE AND SOURCE -Q UALITY COMPARISONS 
+
+Table 20 preserves the native-quantile CI-source comparison on the larger target-eligible populations for Chronos-2, TimesFM-3, and TiRex-2. Predicting the source from its own history and supplying its median to KC also worsens SQL and coverage relative to native MV. These scores use native target quantiles rather than the primary common reconstruction and therefore remain a separate comparison. The same table reports native MV source SQL and coverage using available source truth and its own seasonal scale. Imperfect source coverage means that the target discrepancy cannot be assigned solely to source uncertainty or solely to the KC interface. 36 Preprint Table 17: Temporal-coupling calibration with linear target-tail reconstruction; target corrections are fitted separately for this convention. Each cell is SQL / coverage (%). R/C denotes raw/calibrated sources (first letter) and raw/corrected target intervals (second). Within each row all four states use the same n calibration-eligible pairs. CITRAS-FM/KDD and t0, CITRAS-FM/Rossmann are unreported and omitted. 
+
+Dataset Model n R/R C/R R/C C/C GFC17 Chronos-2 160 1.029 / 68 .0 1.064 / 61 .0 1.033 / 73 .0 1.063 / 72 .5
+
+GFC17 TimesFM-3 160 0.950 / 69 .0 1.007 / 63 .1 0.957 / 75 .6 1.005 / 74 .0
+
+GFC17 TiRex-2 160 0.927 / 68 .5 0.963 / 63 .6 0.929 / 76 .1 0.960 / 74 .9
+
+GFC17 t0 160 0.971 / 68 .2 0.989 / 66 .1 0.977 / 75 .0 0.994 / 74 .4
+
+GFC17 CITRAS-FM 160 0.985 / 45 .4 0.996 / 48 .5 0.968 / 71 .2 0.977 / 73 .5
+
+KDD Chronos-2 1339 0.887 / 66 .8 0.885 / 66 .7 0.895 / 77 .0 0.897 / 79 .1
+
+KDD TimesFM-3 1339 0.799 / 73 .0 0.776 / 76 .8 0.804 / 80 .9 0.787 / 82 .6
+
+KDD TiRex-2 1339 0.728 / 80 .3 0.747 / 83 .9 0.735 / 85 .8 0.756 / 87 .4
+
+KDD t0 1339 0.720 / 70 .2 0.761 / 68 .3 0.726 / 82 .6 0.771 / 82 .4
+
+Rossmann Chronos-2 10070 0.476 / 74 .1 0.475 / 72 .9 0.478 / 80 .3 0.476 / 80 .2
+
+Rossmann TimesFM-3 10070 0.505 / 78 .1 0.509 / 72 .7 0.506 / 81 .5 0.509 / 80 .0
+
+Rossmann TiRex-2 10070 0.524 / 77 .9 0.532 / 75 .9 0.527 / 81 .0 0.535 / 80 .7
+
+Table 18: Source-only recalibration on the 10,250-pair primary Rossmann cohort, without the reserved-target-block eligibility restriction. Cells are target SQL / coverage (%); temporal coupling, endpoint clamping, and no target correction are used. GFC17 and KDD source-only comparisons coincide with R/R and C/R in Table 16. Unreported models follow that table. 
+
+# Model Raw source Calibrated source Chronos-2 0.469 / 73 .9 0.468 / 72 .3
+
+# TimesFM-3 0.497 / 78 .2 0.501 / 72 .4
+
+# TiRex-2 0.524 / 77 .8 0.532 / 75 .1
+
+37 Preprint Table 19: Direct MV → direct MV with the same historical target-interval correction, using the common calibration cohorts and endpoint-clamped reconstruction. Coverage is in percent; n is the number of evaluated series–origin pairs. Unreported models follow Table 16. 
+
+## Dataset Model n SQL: raw →corrected Cov.: raw →corrected GFC17 Chronos-2 160 0.968 → 0.973 69 .4 → 74 .4
+
+## GFC17 TimesFM-3 160 0.954 → 0.960 71 .2 → 77 .0
+
+## GFC17 TiRex-2 160 0.930 → 0.935 71 .4 → 77 .8
+
+## GFC17 t0 160 0.957 → 0.964 70 .3 → 76 .4
+
+## GFC17 CITRAS-FM 160 0.990 → 0.972 46 .2 → 70 .9
+
+## KDD Chronos-2 1339 0.828 → 0.832 71 .9 → 79 .5
+
+## KDD TimesFM-3 1339 0.807 → 0.812 71 .8 → 80 .0
+
+## KDD TiRex-2 1339 0.735 → 0.742 84 .1 → 85 .1
+
+## KDD t0 1339 0.732 → 0.737 79 .9 → 85 .3
+
+## Rossmann Chronos-2 10070 0.466 → 0.468 76 .2 → 81 .3
+
+## Rossmann TimesFM-3 10070 0.496 → 0.498 82 .6 → 84 .0
+
+## Rossmann TiRex-2 10070 0.520 → 0.522 81 .3 → 83 .1
+
+> Table 20: Supplementary native-quantile evidence for Chronos-2, TimesFM-3, and TiRex-2. Target comparisons use 160/1,340/10,610 target-eligible GFC17/KDD/Rossmann pairs, unlike the primary complete-source cohorts. CI →KC predicts the source from its own history, then supplies its median to KC. Source SQL and coverage score native MV source forecasts using available source truth and the source seasonal scale; their source mask does not restrict the target cohort. Coverage is in percent.
+
+## Dataset Model Target SQL Target coverage MV source quality MV CI →KC MV CI →KC SQL Cov. GFC17 Chronos-2 0.968 1.027 69.4 48.6 1.079 68.9 GFC17 TimesFM-3 0.954 0.977 71.2 55.7 1.028 68.2 GFC17 TiRex-2 0.930 0.943 71.4 60.8 1.053 70.6 KDD Chronos-2 0.828 0.911 71.7 46.0 0.805 73.0 KDD TimesFM-3 0.806 0.863 71.7 27.8 0.756 72.9 KDD TiRex-2 0.735 0.834 84.0 30.3 0.692 77.7 Rossmann Chronos-2 0.492 0.556 76.1 36.4 0.542 78.7 Rossmann TimesFM-3 0.528 0.597 82.3 36.1 0.570 83.4 Rossmann TiRex-2 0.570 0.614 79.7 46.6 0.635 82.6 
+
+> 38
+
+Preprint 
+
+## G REPRESENTATION DIAGNOSTICS 
+
+These experiments assess linearly accessible information in frozen target-side representations. They are separate from the behavioral sweeps and do not by themselves identify the mechanisms behind forecast changes. G.1 REPRESENTATION DIAGNOSTICS FOR DISTRIBUTED EVIDENCE 
+
+Data and comparison conditions. We use the shared-latent process described in Appendix C.1, with ρ = 0 .95 and λ = 0 .75 . This separate experiment uses seeds 0, 1, 2 and 256 windows per seed. The main diagnostic fixes the total number of auxiliary channels at D = 16 and varies 
+
+Kinfo ∈ { 1, 2, 4, 8, 16 }. (45) The remaining D − Kinfo channels are matched distractors. All gains in Table 21 compare Kinfo =16 with Kinfo = 1 at this fixed dimensionality. Unlike the channel-count sweep in Section 3, the baseline therefore contains one informative channel and 15 distractors. We additionally examine the original duplicate and distractor configurations as their total auxiliary-channel count increases from K = 1 to K = 16 .
+
+Target-side latent-state probes. For each layer ℓ, we extract the hidden representation h(ℓ) 
+
+> Y
+
+asso-ciated with the scored target channel. At the final layer, this is the representation consumed by the forecasting head. We fit a linear ridge probe 
+
+bzT = W h (ℓ) 
+
+> Y
+
++ b (46) to recover the latent state at the forecast origin. The probe never receives auxiliary-channel repre-sentations directly. For each model, we retain one target token without pooling: Chronos-2 uses zero-based token 33 (the future patch), TiRex-2 token 63 (the token producing the first requested forecast steps), and TimesFM-3 token 15 (the last context patch). At the head input, the vectors have dimensions 768, 512, and 1,280, respectively. Block outputs and the input to the forecast head are extracted separately, including any transformation between the final block and the head. Evaluation uses leave-one-seed-out splits. Feature normalization, regularization selection, and probe fitting use training seeds only. Each outer split has 512 training windows and 256 held-out windows. The ridge probe includes an intercept, uses feature means and standard deviations estimated from the training windows, and centers zT by its training mean. Inner leave-one-training-seed-out validation chooses the regularization coefficient from α ∈ { 10 j/ 2 : j = −8, −7, . . . , 16 } by mean validation MSE; the probe is then refitted on both training seeds. Probe gains are reported as mean ± SEM over three held-out-seed folds; forecast gains are reported as mean ± SEM over three seeds. 
+
+Oracle reference. We compute the exact Gaussian posterior mean 
+
+μ⋆K = E [zT | Y1: T , X 1,1: T , . . . , X K, 1: T ] . (47) For independent informative channels, the population oracle R2 increases from 0.889 at K = 1 to 
+
+0.971 at K = 16 . Duplicate and distractor channels add no target-relevant information, so their oracle R2 remains unchanged. Oracle and probe ∆R2 values are not interpreted as directly comparable fractions of captured in-formation. The oracle is an exact conditional expectation, whereas the probe is an out-of-sample linear estimator fitted to a pretrained representation. Likewise, probe R2 and forecast MAE assess different quantities and are not compared on a common numerical scale. 
+
+Representation and forecast changes. Table 21 reports changes when informative channels in-crease from 1 to 16 at a fixed total of D = 16 auxiliary channels. Latent-state probe R2 improves in all three models, with gains ranging from 0.0806 to 0.1042 . Forecast MAE reductions range from 0.0086 to 0.0149 , with all point estimates below the corresponding oracle gain of 0.0219 .This comparison combines increased predictive evidence with reduced distraction, so it does not isolate the contribution of either change. Improved linear accessibility of zT accompanies forecast improvement. 39 Preprint Table 21: Representation and forecast gains when informative channels increase from 1 to 16 at a fixed total of D = 16 auxiliary channels. ∆R2 
+
+> z
+
+measures improved target-side latent-state recovery; 
+
+∆M measures forecast MAE reduction. Oracle gains are ∆R2 
+
+> z
+
+= 0 .0825 and ∆⋆ = 0 .0219 . Values are mean ± SEM over three held-out-seed folds for probes and three seeds for forecasts.                       
+
+> Model Probe gain ∆R2
+> zForecast gain ∆M
+> Chronos-2 0.1042 ±0.0015 0.0142 ±0.0065
+> TimesFM-3 0.1009 ±0.0087 0.0149 ±0.0038
+> TiRex-2 0.0806 ±0.0062 0.0086 ±0.0024
+
+Duplicate and distractor controls. For Chronos-2, increasing distractors from K = 1 to K = 16 
+
+reduces head-input probe R2 from 0.791 to 0.768 and increases MAE by 0.0163 . In the duplicate condition, latent-state decodability remains nearly unchanged while MAE increases by 0.0082 .G.2 TARGET -S IDE LAG -C LASS DIAGNOSTICS 
+
+Data generation. We generate Xt
+
+> iid
+
+∼ N (0 , 1) and, for each lag class L, construct 
+
+Yt = βX t−L + p1 − β2 ϵt, (48) where ϵt
+
+> iid
+
+∼ N (0 , 1) is independent of X. For the no-dependence class, we instead use 
+
+Yt = βX ′ 
+
+> t
+
++ p1 − β2 ϵt, (49) with X′ an independent standard Gaussian series. We set β = 0 .8, use 512 context steps, and request an eight-step forecast from each model. Forecasts are used to check the extraction path, not to score predictive accuracy in this experiment. For each base realization, all classes share the same X, ϵ, and X′ arrays; lag classes differ only in the alignment of X used to generate Y . A fixed 64-step source prefix supports every lag without changing the supplied X history across classes. The predefined lag grids are 
+
+Lprimary = {0, 5, 10 , 15 , 20 }, (50) 
+
+Lfine = {0, 1, 2, 4, 8}, (51) 
+
+Lcoarse = {0, 8, 16 , 32 , 64 }. (52) Each grid includes the no-dependence class, giving six balanced classes and chance accuracy 1/6.We use five seeds with 128 base realizations per seed, yielding 768 windows per seed and 3,840 win-dows per grid. Results are evaluated separately for each grid; the grids are not treated as independent replications because they share base realizations and overlapping classes. 
+
+Input conditions and representation extraction. Under MV, the model receives [X−, Y −]; un-der CI, it receives the identical Y − history alone. Neither condition receives observed future co-variate values. All pretrained checkpoints remain frozen. At each block and at the forecasting-head input, we retain only the target row and one token, with no pooling or concatenation of covariate rows. The selected zero-based token positions are 33 for Chronos-2 (the future-patch token), 63 for TiRex-2 (the token producing the first requested forecast steps), and 15 for TimesFM-3 (the last context patch). The corresponding hidden dimensions are 768, 512, and 1,280. At the head input, we use the representation after any intervening final transformation, rather than substituting the last block output. The reported extraction check finds Spearman correlation one between the head me-dian path at the selected token and the returned median forecast for every window in each model, mode, and grid. 
+
+Probe training and evaluation. We standardize features using training data and fit a multinomial logistic regression with an L2 penalty, using the lbfgs solver and a maximum of 2,000 iterations. Outer evaluation holds out one generation seed at a time. All class variants of a base realization remain in the same split. Within the four training seeds, inner leave-one-seed-out validation selects 
+
+C ∈ { 10 −4, 10 −3, 10 −2, 10 −1, 1, 10 , 100 } (53) 40 Preprint 0 0.5 1 Head         
+
+> 0.00 0.25 0.50 0.75 1.00
+> Lag-class accuracy  0.733
+> (a) Chronos-2
+> 00.5 1Head
+> 0.590
+> Block 16 0.6805
+> (b) TimesFM-3
+> 00.5 1Head
+> 0.209
+> (c) TiRex-2
+> Normalized block depth
+> MV CI Chance (1/6)
+
+Figure 7: Layer-wise linear decodability of cross-channel lag relationships. Each layer is evaluated with a separate probe using only the target token at the forecast-readout position, under multivariate (MV) or target-only (CI) input. The coarse grid contains L ∈ { 0, 8, 16 , 32 , 64 } and a no-dependence class; chance accuracy is 1/6. Curves show mean accuracy with ± SEM over five held-out-seed folds. Block depth is normalized by the number of blocks (12, 20, and 12). The shaded Head region reports the actual head input separately, with SEM error bars; it does not represent an additional block. by mean validation accuracy, breaking ties in favor of the smaller C. The selected probe is refitted on all four training seeds and evaluated once on the held-out seed. We report mean accuracy with SEM over the five outer folds. Paired MV–CI differences are computed within each held-out seed before aggregation. 
+
+Controls. The target-only model representations provide a CI control. Additional probes use raw 
+
+X−, raw Y −, or a fixed random nonlinear map of the concatenated histories: 
+
+ϕ(X−, Y −) = tanh 
+
+
+
+[X−; Y −]W/ √1024 
+
+
+
+, (54) where the entries of W are independently standard Gaussian and its output width matches the re-spective model representation. All controls use the same splitting, normalization, and regularization-selection procedure. Low accuracy for these particular probes is not evidence that the raw joint histories lack lag information. 
+
+Results and interpretation. Table 22 summarizes head-input accuracy and paired MV–CI differ-ences across grids. Raw and random-feature controls, coarse-grid class recall, and confusion counts are retained in Tables 23, 24, and 25. For Chronos-2, coarse-grid recall decreases at longer lags, with confusion between long-lag and no-dependence classes. This concerns the fitted linear probe, not the absence of information in the full representation. Across depth, TimesFM-3’s coarse-grid accuracy peaks at block 16 before decreasing toward the head input, whereas Chronos-2 largely maintains its late-layer accuracy (Figure 7). These diagnostics assess linear accessibility of lag classes, not recovery of predictive source values or their causal use by the forecast head. The probe experiment uses the same lagged Gaussian family as Section 4.1, but separate realizations. G.3 EVENT IDENTITY AND PREDICTIVE SOURCE -V ALUE PROBES 
+
+The following probes distinguish recognizing an event from recovering the source values needed to forecast a target. They use frozen Chronos-2, TimesFM-3, and TiRex-2 checkpoints and fit diagnos-tic readouts on separate synthetic training seeds. They complement the shared-latent and lag-class diagnostics above; they do not identify a causal mechanism of forecast behavior. 41 Preprint Table 22: Head-input lag-class accuracy across six-class grids (chance 1/6). Values are mean ±
+
+SEM over five held-out-seed folds; MV–CI uses paired differences. Grids share base realizations and are not independent replications.                                                                                                    
+
+> Model MV CI MV–CI
+> Primary :{0,5,10 ,15 ,20 }, plus no dependence Chronos-2 0.9612 ±0.0042 0.1693 ±0.0056 0.7919 ±0.0091
+> TimesFM-3 0.5398 ±0.0032 0.1651 ±0.005 0.3747 ±0.0046
+> TiRex-2 0.1974 ±0.005 0.1674 ±0.0048 0.02995 ±0.0072
+> Fine :{0,1,2,4,8}, plus no dependence Chronos-2 0.9359 ±0.0052 0.1664 ±0.0082 0.7695 ±0.0078
+> TimesFM-3 0.5552 ±0.0075 0.1581 ±0.0025 0.3971 ±0.0087
+> TiRex-2 0.1958 ±0.0069 0.1714 ±0.0065 0.02448 ±0.012
+> Coarse :{0,8,16 ,32 ,64 }, plus no dependence Chronos-2 0.7326 ±0.0032 0.1781 ±0.0062 0.5544 ±0.0045
+> TimesFM-3 0.5896 ±0.012 0.1701 ±0.0031 0.4195 ±0.015
+> TiRex-2 0.2091 ±0.0091 0.1594 ±0.0032 0.04974 ±0.0093
+
+Table 23: Raw-history and fixed random-feature control accuracies (mean ± SEM over five folds). Random features use both histories, with output widths matching Chronos-2 (768), TimesFM-3 (1,280), and TiRex-2 (512). Chance accuracy is 1/6.                                                         
+
+> Probe input Width Primary Fine Coarse Raw X−512 0.1667 ±00.1667 ±00.1667 ±0
+> Raw Y−512 0.1747 ±0.006 0.1737 ±0.0043 0.1669 ±0.0043
+> Random features 768 0.1622 ±0.0036 0.1628 ±0.0034 0.1672 ±0.0062
+> Random features 1,280 0.1651 ±0.0062 0.168 ±0.007 0.1609 ±0.0053
+> Random features 512 0.1674 ±0.0057 0.1643 ±0.0064 0.1682 ±0.0043
+
+G.3.1 HISTORICAL EVENT IDENTITY AT THE RESPONSE -P EAK REPRESENTATION 
+
+Data and representations. We use the spike-trigger, positive-response instance of the delayed-event generator in Appendix B, with historical test-event lags τ ∈ { 32 , 40 , 48 , 64 }, a 768-step con-text, and a 96-step forecast. This probe population covers this single trigger–response pair, rather than the full set of trigger and response shapes in the behavioral sweep. The response starts at fore-cast index 24 and peaks at index 29 (zero based). The source and response amplitudes are three; the source background noise, target noise, and target-level standard deviations are 0.3, 0.10 , and 0.15 ,respectively. Each history contains nine teaching events and nine historical distractors, with spacing 76 and jitter eight. For each lag and each of five generation seeds, we generate 300 paired windows. Within a window, event, no-event, and distractor arms share the background, target history, and teaching examples; only the source pattern in the test slot differs. The distractor is the downward counterpart of the upward trigger. The native known-future interface supplies the source history and continuation; the test event whose identity is probed is in the history. For each arm, we retain the source-row token containing the test trigger and, separately, the target-row token feeding the forecast head at the expected response peak. We use one token for each readout, without pooling or concatenating source and target representations. Token positions are derived from each loaded model’s patch and head configuration and checked against the captured tensor shape. The reported representations are the actual head inputs, including any intervening final normalization. A target-history-only reference omits the covariate and assigns the three arm labels to the identical target representation of each window. 
+
+Fitting and controls. We fit a training-set StandardScaler followed by multinomial logistic re-gression with an L2 penalty, using lbfgs , a 2,000-iteration budget, and tolerance 10 −4. Outer evaluation holds out one generation seed. All three arms of a window remain in the same split. Inner leave-one-training-seed-out validation selects C ∈ { 10 −4, 10 −3, 10 −2, 10 −1, 1, 10 , 100 } by 42 Preprint Table 24: Per-class recall at the head input for the coarse grid, aggregated over the held-out pre-dictions. None denotes no cross-channel dependence. These are class-specific recalls, not six-class accuracies.                                                    
+
+> Model Input L= 0 L= 8 L= 16 L= 32 L= 64 None Chronos-2 MV 0.997 0.973 0.936 0.605 0.419 0.466 CI 0.217 0.211 0.128 0.113 0.183 0.217 TimesFM-3 MV 0.989 0.498 0.469 0.534 0.48 0.567 CI 0.145 0.186 0.178 0.161 0.158 0.192 TiRex-2 MV 0.223 0.216 0.206 0.178 0.227 0.205 CI 0.133 0.173 0.152 0.159 0.155 0.184
+
+Table 25: Coarse-grid head-input confusion matrices under MV input. Rows are true classes and columns are predicted classes. Counts are summed across five held-out-seed folds, giving 640 exam-ples per true class. None denotes no cross-channel dependence. Bold entries are correct predictions.                                                                                                                                       
+
+> True / predicted L= 0 L= 8 L= 16 L= 32 L= 64 None
+> Chronos-2
+> L= 0 638 00002
+> L= 8 1623 9412
+> L= 16 02599 36 21
+> L= 32 0115 387 131 106
+> L= 64 103116 268 252 None 11285 253 298 TimesFM-3
+> L= 0 633 21022
+> L= 8 2319 126 46 64 83
+> L= 16 1133 300 102 62 42
+> L= 32 066 85 342 98 49
+> L= 64 555 41 74 307 158 None 557 39 45 131 363 TiRex-2
+> L= 0 143 127 93 77 109 91
+> L= 8 105 138 125 89 95 88
+> L= 16 113 109 132 108 91 87
+> L= 32 98 90 109 114 117 112
+> L= 64 85 94 77 111 145 128 None 98 98 83 103 127 131
+
+mean validation accuracy, breaking ties toward smaller C; the selected readout is refitted on the four training seeds. The event–distractor AUROC uses log p(event) − log p(distractor) from this same three-class readout, restricted to the 600 event and distractor examples in the held-out seed. The full test fold contains 900 examples. The shuffled-label control repeats selection and fitting with labels permuted within each training seed, with one permutation per outer fold, and evaluates against the true held-out labels. All readouts use the same solver budget; finite outputs are retained when this budget is reached. Table 26 reports means and SEMs across the five held-out seed folds. These summarize variation over generated datasets; the training sets overlap between folds. 
+
+Results. Historical event identity remains linearly detectable in the target-side head input at these lags. At lag 64, target event–distractor AUROC is 0.928 ± 0.001 for Chronos-2 and 0.992 ± 0.001 
+
+for TimesFM-3, despite the weaker delayed forecast responses in the behavioral experiment. TiRex-2’s target AUROC decreases with lag but remains above the shuffled reference. The source-token scores remain high, whereas the target-history-only reference has chance AUROC by construction. This establishes linear accessibility of event identity at the selected target token. It does not show that the native forecast head uses that information with the required amplitude or timing. 43 Preprint Table 26: Event–distractor AUROC from frozen representations in the delayed-event probe. Source and target denote the covariate token containing the historical test trigger and the target token feed-ing the response-peak forecast, respectively, both at the head input. The shuffled control permutes training labels for the target probe. Target-only attaches the three labels to identical target-history-only representations. Values are mean ± SEM over five held-out generation-seed folds.                                                                                                                                                                   
+
+> Model Lag τSource Target Target shuffled Target-only Chronos-2 32 1.0000 ±0.0000 0.9955 ±0.0007 0.4987 ±0.0102 0.5000 ±0.0000
+> Chronos-2 40 1.0000 ±0.0000 0.9889 ±0.0013 0.4940 ±0.0071 0.5000 ±0.0000
+> Chronos-2 48 1.0000 ±0.0000 0.9650 ±0.0037 0.5055 ±0.0044 0.5000 ±0.0000
+> Chronos-2 64 1.0000 ±0.0000 0.9285 ±0.0012 0.5095 ±0.0049 0.5000 ±0.0000
+> TimesFM-3 32 1.0000 ±0.0000 0.9994 ±0.0001 0.4883 ±0.0107 0.5000 ±0.0000
+> TimesFM-3 40 1.0000 ±0.0000 0.9985 ±0.0002 0.4910 ±0.0061 0.5000 ±0.0000
+> TimesFM-3 48 1.0000 ±0.0000 0.9941 ±0.0004 0.5081 ±0.0066 0.5000 ±0.0000
+> TimesFM-3 64 1.0000 ±0.0000 0.9917 ±0.0013 0.5042 ±0.0125 0.5000 ±0.0000
+> TiRex-2 32 1.0000 ±0.0000 0.9454 ±0.0035 0.5079 ±0.0038 0.5000 ±0.0000
+> TiRex-2 40 1.0000 ±0.0000 0.9255 ±0.0058 0.4791 ±0.0121 0.5000 ±0.0000
+> TiRex-2 48 1.0000 ±0.0000 0.9132 ±0.0037 0.5094 ±0.0070 0.5000 ±0.0000
+> TiRex-2 64 1.0000 ±0.0000 0.7399 ±0.0048 0.4945 ±0.0057 0.5000 ±0.0000
+
+G.3.2 DECODING THE PREDICTIVE SOURCE VALUES 
+
+Data and interfaces. We generate independent standard Gaussian Xt and ϵt and set 
+
+Yt = βX t−L + p1 − β2 ϵt, β = 0 .8, L ∈ { 8, 16 }. (55) We use 512 context steps and forecast eight steps, with 128 base histories per seed and five seeds. A fixed 64-step source prefix permits matched source and noise draws across lags. These are fresh realizations, separate from the behavioral lagged-copy evaluation. Each model and lag is evaluated separately under CI, MV, PastCov, and KC. CI receives only target history; MV supplies both his-tories as target channels; PastCov supplies source history through the past-covariate interface; KC additionally supplies the full source continuation. Since L ≥ 8, the predictive source vector 
+
+s = ( XT +1 −L, . . . , X T +8 −L) (56) lies entirely in the observed history for both lags, and the conditional target mean is m∗ = βs .
+
+Head-input extraction. We capture only the target row’s single forecast-head input token that produces steps one through eight. The target row is row one under MV and row zero under the other interfaces (zero based); covariate rows are excluded from the probe. The selected tokens are Chronos-2’s first future-patch token, TiRex-2’s token 63, and TimesFM-3’s context patch 15, with feature dimensions 768, 512, and 1,280, respectively. We replay the loaded head and its native me-dian readout, including inverse scaling and any differencing, detrending, clipping, or quantile sorting used by that model. Every window in all 24 model–lag–interface conditions passes the extraction check | bYreplay − bYnative | ≤ 10 −4 +10 −4| bYnative | at every requested step. The primary probe receives the hidden vector alone, without source rows, raw source values, or stored normalization statistics. 
+
+Readouts and evaluation. A multi-output ridge readout maps this target-side vector to s. Features are standardized on each training split and the intercept is unpenalized. Outer evaluation again holds out one generation seed; the remaining four seeds provide 512 training histories. Inner leave-one-training-seed-out validation selects α ∈ { 10 −4, 10 −3, 10 −2, 10 −1, 1, 10 , 100 , 1000 , 10000 } by horizon-averaged validation MSE, breaking ties toward larger α. The selected readout is refitted on all four training seeds and tested on 128 histories from the held-out seed. We compute R2 separately at each of the eight horizons within a test fold, average across horizons, then report mean and SEM over the five seed folds. Negative R2 values are retained. A shuffled-source control permutes the complete source vectors within each training seed and repeats the full selection procedure. A raw-target-history readout uses the same fitting procedure and splits; a true-source reference returns s
+
+directly without fitting. 44 Preprint Table 27: Predictive source-value recovery and target forecast error on the same held-out windows. The hidden probe decodes the eight historical source values from one target-side forecast-head input; its diagnostic forecast is βbs. Shuffled uses training-source vectors permuted within each seed. The target MAEs compare the native median and the probe-decoded diagnostic forecast with Y . Each cell is mean ± SEM over five held-out generation-seed folds, with 128 histories per fold. KC supplies the full future covariate path; MV and PastCov supply historical covariates only.                                                                                                                                                                                                                                                                                                                                                         
+
+> Source R2Target MAE Model LInterface Hidden Shuffled Native βbs
+> Chronos-2 8CI −0.024 ±0.005 −0.026 ±0.003 0.795 ±0.009 0.797 ±0.009
+> Chronos-2 8MV 0.903 ±0.006 −0.015 ±0.011 0.524 ±0.008 0.507 ±0.007
+> Chronos-2 8PastCov 0.903 ±0.006 −0.015 ±0.011 0.524 ±0.008 0.507 ±0.007
+> Chronos-2 8KC 0.938 ±0.002 −0.018 ±0.014 0.520 ±0.005 0.500 ±0.005
+> Chronos-2 16 CI −0.022 ±0.002 −0.023 ±0.003 0.811 ±0.007 0.813 ±0.008
+> Chronos-2 16 MV 0.666 ±0.005 −0.020 ±0.006 0.602 ±0.007 0.593 ±0.004
+> Chronos-2 16 PastCov 0.666 ±0.005 −0.020 ±0.006 0.602 ±0.007 0.593 ±0.004
+> Chronos-2 16 KC 0.775 ±0.004 −0.017 ±0.006 0.566 ±0.009 0.555 ±0.007
+> TimesFM-3 8CI −0.026 ±0.004 −0.031 ±0.007 0.795 ±0.009 0.797 ±0.010
+> TimesFM-3 8MV 0.075 ±0.005 −0.032 ±0.008 0.791 ±0.009 0.774 ±0.008
+> TimesFM-3 8PastCov 0.075 ±0.005 −0.032 ±0.008 0.791 ±0.009 0.774 ±0.008
+> TimesFM-3 8KC 0.169 ±0.017 −0.039 ±0.009 0.760 ±0.006 0.743 ±0.007
+> TimesFM-3 16 CI −0.020 ±0.004 −0.033 ±0.004 0.811 ±0.007 0.813 ±0.008
+> TimesFM-3 16 MV 0.020 ±0.005 −0.033 ±0.004 0.808 ±0.007 0.802 ±0.009
+> TimesFM-3 16 PastCov 0.020 ±0.005 −0.033 ±0.004 0.808 ±0.007 0.802 ±0.009
+> TimesFM-3 16 KC 0.076 ±0.006 −0.032 ±0.005 0.790 ±0.008 0.787 ±0.011
+> TiRex-2 8CI −0.024 ±0.004 −0.023 ±0.004 0.796 ±0.009 0.797 ±0.009
+> TiRex-2 8MV 0.002 ±0.004 −0.022 ±0.004 0.794 ±0.009 0.790 ±0.009
+> TiRex-2 8PastCov 0.001 ±0.004 −0.022 ±0.004 0.794 ±0.009 0.791 ±0.009
+> TiRex-2 8KC 0.505 ±0.012 −0.026 ±0.009 0.663 ±0.003 0.635 ±0.003
+> TiRex-2 16 CI −0.022 ±0.004 −0.019 ±0.003 0.812 ±0.007 0.814 ±0.008
+> TiRex-2 16 MV −0.017 ±0.004 −0.019 ±0.003 0.811 ±0.007 0.813 ±0.008
+> TiRex-2 16 PastCov −0.017 ±0.005 −0.019 ±0.003 0.811 ±0.007 0.813 ±0.008
+> TiRex-2 16 KC 0.242 ±0.008 −0.018 ±0.002 0.739 ±0.007 0.740 ±0.008
+
+For each held-out history, we also compare the native median forecast and the diagnostic forecast 
+
+βbs against the same realized target Y . The latter tests whether a supervised linear readout of the frozen representation can yield useful source estimates; it is not a zero-shot forecasting procedure. Table 27 reports source recovery and these paired-population target errors. 
+
+Results and scope. Under the history-only MV and PastCov interfaces, Chronos-2’s target-side representation supports substantially more accurate source-value recovery than those of TimesFM-3 and TiRex-2. The corresponding diagnostic forecasts also improve on Chronos-2’s native forecast. CI, raw target history, and shuffled-source controls do not recover the independent predictive source values. KC changes the pattern: source-value recovery improves, including for TiRex-2, so the history-only comparison should not be extended to every interface. These readouts distinguish event classification from decoding the values needed for a forecast. Ac-cessible information need not be used by the native head, and poor linear decoding does not establish that information is absent from a nonlinear representation. Neither experiment locates the first stage at which forecast behavior departs from the constructed relation or establishes that an internal feature causes the forecast response. 45 Preprint Table 28: Moving-trigger evaluation over integer lags 0–48 , with trigger onsets 0–36 . FT denotes FT-Variable at learning rate 10 −5 and step 1,000. Entries are mean ± sample SD: five generation draws for Frozen, three training seeds for FT. 
+
+Gain G Profile error E ↓
+
+Model Frozen FT Frozen FT Chronos-2 0.2141 ± 0.0049 1.0169 ± 0.0106 0.8210 ± 0.0044 0.3330 ± 0.0051 
+
+t0 0.0083 ± 0.0007 0.0864 ± 0.0113 0.9997 ± 0.0006 0.9540 ± 0.0016 
+
+CITRAS-FM −0.0033 ± 0.0002 0.0991 ± 0.0092 1.0045 ± 0.0002 0.9758 ± 0.0038 
+
+## H FINE -T UNING ON DELAYED EVENT –R ESPONSE DATA 
+
+H.1 TRAINING AND EVALUATION PROTOCOL 
+
+We evaluate task-specific adaptation of Chronos-2, t0, and CITRAS-FM. The adaptation task uses a spike trigger and a positive target response, with a 768-step context, a 96-step horizon, and nine historical teaching pairs. In variable-lag training (FT-Variable), each example has a lag in 0–48 ,and its historical teaching pairs use the same lag. Trigger positions are drawn independently of the assigned lag from a common support. The training construction has no historical distractors. The primary recipe uses learning rate 10 −5 and 1,000 training steps, with training seeds 42, 43, and 44. Each training run has 16,000 window exposures; these are repeated exposures, not 16,000 dis-tinct windows. Additional controls use learning rate 10 −6 and lag-zero training (FT-Local). Frozen and fine-tuned checkpoints use matched inference and normalization rules within each evaluation panel and backbone. Native quantile grids and numerical conventions differ across backbones; a common learning rate and step count do not imply identical optimization strength. 
+
+Evaluation panels and metrics. The moving-trigger evaluation covers all 49 integer lags from 
+
+0 to 48 , with trigger onsets in 0–36 . The completed evaluation uses five generation draws and 64 paired windows per lag and draw. For extrapolation, we evaluate the same in-range lags and the unseen lags 56, 64, and 80 with trigger onsets restricted to 0–4 in both groups. This keeps the complete response inside the forecast horizon and matches trigger positions across lag ranges. We report signed response gain G and normalized full-profile error E from the paired event and no-event forecasts. The reference values are G = 1 and E = 0 ; a zero response has error about one. Gain alone does not establish that the whole response curve is correct. Moving-trigger metrics are computed per window before aggregation, with equal weighting over evaluation lags within each generation draw. They are not profile errors computed after averaging all windows into one response curve. For fine-tuned checkpoints, we average the five generation draws within each training seed and report the mean and sample standard deviation across the three training seeds. Frozen uncertainty is the sample standard deviation across the five generation draws. Neither is a SEM, and the 3 × 5
+
+training–generation combinations are not 15 independent training replicates. These panels differ from Figure 2 in lag weighting, trigger position, and evaluation population, so their frozen values need not coincide with that figure. H.2 RESPONSE RECOVERY WITHIN THE TRAINING RANGE 
+
+Table 28 reports the primary FT-Variable recipe with normal teaching history. Chronos-2 produces a substantially larger response component along the injected response, while its profile error remains nonzero. The gains of t0 and CITRAS-FM increase but remain small under this budget. 
+
+Training and history controls. For Chronos-2, FT-Local at the same learning rate and step has in-range gain 0.3346 ±0.0198 , while FT-Variable at learning rate 10 −6 has gain 0.6532 ±0.0226 . In the lag-33 –48 stratum, frozen, FT-Local, and primary FT-Variable gains are 0.0057, 0.0081, and 1.0098, respectively. For the primary Chronos-2 checkpoint, mean in-range gain changes from 1.0169 with 46 Preprint Table 29: Chronos-2 extrapolation with trigger onsets matched to 0–4 for both in-range and unseen lags. Recipe and SD definitions follow Table 28. 
+
+Gain G Profile error E ↓
+
+Lag Frozen FT Frozen FT 
+
+0–48 0.3011 ± 0.0041 1.0161 ± 0.0247 0.7456 ± 0.0029 0.3421 ± 0.0079 
+
+56 0.0068 ± 0.0023 0.3808 ± 0.0313 0.9979 ± 0.0023 0.7101 ± 0.0221 
+
+64 0.0026 ± 0.0041 0.0977 ± 0.0136 1.0089 ± 0.0047 0.9463 ± 0.0103 
+
+80 0.0155 ± 0.0081 −0.0135 ± 0.0095 1.0253 ± 0.0032 1.1902 ± 0.0260 
+
+Table 30: Historical-trigger transfer under the primary FT-Variable recipe. Entries are means over the six listed lags; the population and profile-error aggregation differ from the moving-trigger panels.                     
+
+> Gain GProfile error E↓
+> Model Frozen FT Frozen FT Chronos-2 0.0213 0.2026 0.9795 0.8085
+> t0−0.0006 0.0065 1.0007 0.9941 CITRAS-FM 0.0049 0.0391 0.9954 0.9728
+
+normal teaching history to 0.0337 after removing teaching pairs and −0.0007 with mismatched history. Each history variant also changes the context-based normalization, so this comparison is not an isolated intervention on teaching information. The additional models retain some response changes under control histories; the same degree of history specificity is not established for them. H.3 TRANSFER BEYOND THE TRAINING RANGE 
+
+Table 29 uses the position-matched panel for Chronos-2. Its in-range reference therefore differs from Table 28. Gain decreases and profile error increases beyond the training range. The unchanged ar-chitecture can express stronger in-range responses after adaptation, but these results do not uniquely identify the cause of the pretrained deficit or establish general recovery across unseen lags. 
+
+Transfer to the original generator format. A separate evaluation uses the original spike-to-positive generator format, a fixed response anchor, 300 windows per generation draw, and 13 lags spanning known-future and historical trigger positions. Table 30 summarizes the historical-trigger lags 32 , 40 , 48 , 64 , 96 , 128 . Here profile error is computed from each generation draw’s mean re-sponse profile before aggregation, unlike the moving-trigger panels above. This transfer evaluation uses new generation draws and the adaptation inference conventions; for Chronos-2 these include BF16, batch size 32, and target-history normalization, rather than the FP32/batch-100 protocol of the original sweep. It is therefore a separate transfer comparison, not a replacement of the frozen results in Figure 2. H.4 GENERAL -F ORECASTING EVALUATION AND SCOPE 
+
+We also evaluate frozen and fine-tuned checkpoints on the same 26-task, five-family multivariate fev-bench subset (Shchur et al., 2026), using the latest two rolling windows and all eligible items. We measure scaled quantile loss (SQL). For each training seed, we form the geometric mean of task-level fine-tuned/frozen SQL ratios, then geometrically aggregate the three seed-level ratios. Table 31 reports the relative changes for the primary recipe. Positive values indicate higher SQL. These are aggregate changes on this subset, not statements that every task deteriorates. 47 Preprint Table 31: General-forecasting SQL change after primary FT-Variable training; positive values indi-cate higher loss. The same task subset is used within each frozen/FT comparison.     
+
+> Model Geometric SQL change (%) Chronos-2 +10 .7
+> t0+6 .8
+> CITRAS-FM +16 .5
+
+48 Preprint 
+
+## I INTERVENTIONS , M EAN -R ESPONSE STRUCTURE , AND PATCH ALIGNMENT 
+
+I.1 SCOPE AND MEASUREMENTS 
+
+These exploratory interventions examine Chronos-2 and TimesFM-3, whose short-lag responses are large enough to compare with their attenuated responses. They use the same nine trigger–response mappings, 768-step context, 96-step horizon, response anchor 24, and generation seeds 0–4 as Ap-pendix B.1. For each mapping and seed, the screen retains the fixed first 32 windows of the 300-window draw and evaluates lags 0, 4, 16 . The corresponding trigger anchors are 24, 20, and 8: all test triggers are in the known-future segment. This screen therefore differs from both the full-window temporal sweep and the historical-trigger probes. It is not a completed intervention study across all temporal lags. Within each condition, the event and no-event runs share their observed target history, backgrounds, historical demonstrations, and model batching, differing only in the test trigger. For every interven-tion we first average paired forecast-difference profiles across the 32 windows, then compute signed projection gain against the condition’s own response template. The nine mapping quantities receive equal weight within each seed; reported uncertainties are sample SEMs over the resulting five seed quantities. Blocks, mappings, and windows are not additional independent seeds. Table 34 reports this screen’s native values; its 32-window estimates need not equal the primary 300-window results. I.2 ACTIVATION PATCHING AND ATTENTION BLOCKING 
+
+Activation interventions. At the output of one Transformer block, we replace the complete source-channel or target-channel activation sequence of a no-event recipient with that of the matched event donor. Injection gain is computed from patched no-event minus native no-event forecasts. The replaced sequence includes historical and future token positions; it is not a patch of only the trigger token or a single neuron. The complementary removal intervention places no-event activations into an event recipient and measures native event minus patched event. Thus a removal quantity is re-moved response, not the response left after the intervention. Distractor-donor replacements provide additional controls using the same intervention locations. Donor and recipient always have the same lag. No lag-zero donor was used to rescue a lag-four or lag-sixteen recipient. All block numbers here are one-based. Chronos-2 has 12 blocks and TimesFM-3 has 20; the same block number does not identify equivalent relative depth or computation across the two architectures. Table 32 gives focal injection comparisons. In TimesFM-3, source-injection gain falls from block 11 to 12 while target-injection gain rises sharply at that transition for all three lags. In Chronos-2, target-injection effects increase over several late blocks: block 11 reproduces more than 95% of the native macro gain at each tested lag, but the increase is distributed across depths. The largest successive target-injection increase occurs at block 11 for lags zero and four and block 10 for lag sixteen. This identifies locations where the native response is accessible to the target readout, without establishing a single layer where the delayed relation first fails. 
+
+Attention blocking. We remove the direct attention edge from target queries to source keys and values before softmax, within one cross-channel module, a depth interval, or all modules. The reported blocked gain uses blocked event minus blocked no-event forecasts and is therefore the response remaining under the mask. With Gs and Gmask  
+
+> s
+
+denoting the nine-mapping macro gains of seed s, suppression is 
+
+Bs = 100 Gs − Gmask 
+
+> s
+
+Gs
+
+. (57) We average these five ratios before computing their SEM. Suppression is relative to the model’s own native response, not to unit ground-truth gain, and is not a ratio of separately pooled means. Chronos-2 depends on both early and late cross-channel computations. At block 2 the absolute macro-gain reduction is larger at lag sixteen than at zero, approximately 0.249 versus 0.137. Block-ing block 8 has the largest single-block macro effect at each tested lag. For TimesFM-3, blocking block 12 has the largest single-block effect in 45, 43, and 33 of the 45 mapping–seed cells at lags zero, four, and sixteen, respectively; it is not the uniquely dominant block in every cell. Table 33 49 Preprint reports the focal suppression percentages with seed-level SEMs. Blocking every direct source-to-target edge makes the paired response exactly zero in both models. Effects of individual masks are conditional on the paths left intact and cannot be summed as independent contributions. 
+
+Interpretive limits. The interventions show which computations support the native response. They do not distinguish erased information from information that is available but not converted to the appropriate response, nor identify architecture or pretraining as the original cause. Target replacement at the final block reproduces the native gain and source replacement there has zero effect, as expected from the target readout; this endpoint is not evidence that source information disappears at the final layer. Distractor-donor effects are not uniformly zero, and some TimesFM-3 lag-sixteen mapping–seed native gains are nonpositive. We consequently base relative suppression on the positive seed-level macro gain rather than unstable cell-wise divisions by a near-zero gain. I.3 SIZE , A LIGNMENT , AND TRANSLATION OF MEAN RESPONSES 
+
+For a window-averaged response Dc,s and its true template Qc, define size and alignment as 
+
+Ac,s = ∥Dc,s ∥2
+
+∥Qc∥2
+
+, (58) 
+
+Cc,s = ⟨Dc,s , Q c⟩∥Dc,s ∥2∥Qc∥2
+
+, (59) 
+
+Gc,s = Ac,s Cc,s . (60) Alignment is undefined for a zero response. The native mean profiles in this screen have nonzero norms, so all these quantities are defined. Table 34 averages each measure over mappings within seed and then over seeds. In particular, the identity applies before aggregation: the mean gain is the mean of the products, not the product of the reported mean size and mean alignment. Chronos-2’s mean profile remains closely aligned at the three tested lags while its size decreases at lag sixteen. TimesFM-3 loses both size and alignment at nonzero lags. These are descriptions of window-averaged profiles. A smaller mean can result from weaker individual responses, cancel-lation across windows, or both; these measurements do not establish preserved individual-window alignment, or Chronos-2 alignment at longer historical lags. As a separate diagnostic, we translate the response template across the horizon and find the largest absolute projection, retaining the signed projection for each candidate location before taking its absolute value. This descriptive search does not replace the primary fixed-anchor gain. Even after allowing the best translation, TimesFM-3’s mean absolute projection remains about 0.093 at lag four and 0.050 at lag sixteen, versus 0.566 at zero lag. Its attenuation is therefore not explained solely by a translated mean response of otherwise preserved size. I.4 JOINT TRIGGER –R ESPONSE OFFSET SWEEP 
+
+The separate TimesFM-3 alignment experiment evaluates all response anchors 16 , 17 , . . . , 47 at lags 
+
+0, 4, 8, 16 . It uses nine mappings, five seeds, and all 300 windows per mapping and seed, retaining the same history and paired backgrounds within each lag while jointly shifting the test trigger and target response. For each fixed lag, these 32 offsets visit one complete input-patch phase cycle. Across lags, historical teaching-response alignment also follows the lag-specific generation rules. For each anchor and lag, mapping-specific window-mean projection gains receive equal weight within seed before averaging over the five generation seeds. Across anchors, lag-zero macro gains range from 0.499 to 0.698, whereas lag-four gains range from 0.049 to 0.148. Lag-eight and lag-sixteen gains range from 0.023 to 0.077 and from 0.012 to 0.064, respectively. At every matched anchor the lag-four mean is lower, retaining only 7.9–23.1% of the corresponding lag-zero mean. The largest lag-four mean is below the smallest lag-zero mean. The same direction holds in all 160 anchor–seed macro comparisons; these overlapping comparisons are not 160 independent generation seeds. Thus the short-lag deficit is not confined to one unfavorable joint placement. This 32-offset experiment is distinct from the four-anchor, single-mapping control in Appendix B.4. 50 Preprint Table 32: Focal activation injections. The donor event activations replace the source or target chan-nel at one block output of the no-event run at the same lag. Entries are projection gains of patched-minus-native no-event forecasts, mean ± five-seed SEM. Blocks are numbered from one. 
+
+# Model Block τ Source injection Target injection Chronos-2 7 0 0.3135 ± 0.0052 0.0138 ± 0.0005 
+
+# Chronos-2 7 4 0.3210 ± 0.0055 0.0183 ± 0.0007 
+
+# Chronos-2 7 16 0.2693 ± 0.0091 0.0161 ± 0.0006 
+
+# Chronos-2 8 0 0.1634 ± 0.0040 0.0759 ± 0.0027 
+
+# Chronos-2 8 4 0.1592 ± 0.0031 0.0899 ± 0.0034 
+
+# Chronos-2 8 16 0.0978 ± 0.0057 0.1200 ± 0.0038 
+
+# Chronos-2 10 0 0.0179 ± 0.0009 0.2620 ± 0.0049 
+
+# Chronos-2 10 4 0.0200 ± 0.0010 0.2855 ± 0.0070 
+
+# Chronos-2 10 16 0.0149 ± 0.0013 0.2784 ± 0.0080 
+
+# Chronos-2 11 0 0.0003 ± 0.0001 0.4473 ± 0.0067 
+
+# Chronos-2 11 4 −0.0001 ± 0.0001 0.4491 ± 0.0051 
+
+# Chronos-2 11 16 0.0001 ± 0.0000 0.3593 ± 0.0097 
+
+# TimesFM-3 11 0 0.4230 ± 0.0069 0.0093 ± 0.0010 
+
+# TimesFM-3 11 4 0.0485 ± 0.0019 0.0063 ± 0.0006 
+
+# TimesFM-3 11 16 0.0228 ± 0.0017 0.0091 ± 0.0006 
+
+# TimesFM-3 12 0 0.0927 ± 0.0022 0.3275 ± 0.0063 
+
+# TimesFM-3 12 4 0.0046 ± 0.0004 0.0574 ± 0.0031 
+
+# TimesFM-3 12 16 0.0040 ± 0.0005 0.0296 ± 0.0015   
+
+> Table 33: Native gain suppressed by attention blocking, in percent. Within each seed the nine-mapping native gain minus blocked gain is divided by that seed's native gain. Entries are mean ±
+> SEM of these five ratios, not fractions of ground-truth gain. The direct edge is target query to source keys/values. All-depth blocks every such module.
+
+## Model Blocked blocks τ = 0 τ = 4 τ = 16 
+
+## Chronos-2 2 29 .20 ± 1.23 32 .45 ± 1.90 68 .90 ± 1.67 
+
+## Chronos-2 8 50 .93 ± 0.59 55 .03 ± 0.99 71 .88 ± 0.65 
+
+## Chronos-2 All-depth 100 .00 ± 0.00 100 .00 ± 0.00 100 .00 ± 0.00 
+
+## TimesFM-3 11 49 .65 ± 0.67 72 .92 ± 1.01 51 .73 ± 1.17 
+
+## TimesFM-3 12 72 .90 ± 0.40 88 .23 ± 1.14 68 .36 ± 0.99 
+
+## TimesFM-3 All-depth 100 .00 ± 0.00 100 .00 ± 0.00 100 .00 ± 0.00 
+
+> 51
+
+Preprint TimesFM-3 uses 32-step input patches. In the default spike-to-positive case at response anchor 24 and lag four, the nominal trigger occupies future positions 20–23 and its nonzero support occupies 21–22; both lie within one input patch. The nominal target response occupies 24–35 and intersects the output stitching boundary at 32. The sweep changes input phase, response position, and output stitching together. It therefore constrains a boundary-placement explanation without independently identifying an effect of input patching or compression; subpatch temporal resolution remains a can-didate, not an established unique cause. 52 Preprint Table 34: Native responses of the exploratory 32-window screen. Values are mean ± five-seed SEM after equal weighting of nine mappings within seed. Size and alignment are computed for each seed–mapping mean response before aggregation. Best-shift |G| is the largest absolute projection over translations, not a corrected primary gain. 
+
+Model τ Gain G Size A Alignment C Error E Best-shift |G|
+
+Chronos-2 0 0.4687 ± 0.0072 0.4897 ± 0.0070 0.9492 ± 0.0013 0.5606 ± 0.0064 0.4687 ± 0.0072 
+
+Chronos-2 4 0.4599 ± 0.0055 0.4749 ± 0.0054 0.9552 ± 0.0029 0.5599 ± 0.0058 0.4599 ± 0.0055 
+
+Chronos-2 16 0.3617 ± 0.0099 0.3768 ± 0.0107 0.9571 ± 0.0015 0.6499 ± 0.0088 0.3617 ± 0.0099 
+
+TimesFM-3 0 0.5416 ± 0.0073 0.6244 ± 0.0079 0.8621 ± 0.0019 0.5714 ± 0.0058 0.5656 ± 0.0084 
+
+TimesFM-3 4 0.0764 ± 0.0037 0.1235 ± 0.0048 0.5577 ± 0.0239 0.9298 ± 0.0035 0.0933 ± 0.0040 
+
+TimesFM-3 16 0.0352 ± 0.0020 0.0762 ± 0.0015 0.3962 ± 0.0152 0.9678 ± 0.0019 0.0505 ± 0.0022 
+
+53 Preprint 
+
+## J CONTEXT -L ENGTH CONTROLS 
+
+Paired synthetic populations. The synthetic summary reports T ∈ { 512 , 768 , 1024 }, using exact suffixes of one longest-context history per draw, with identical future targets and counterfactuals across lengths. These paired populations are separate from the primary fixed-context experiments, including where the nominal context length agrees. The temporal experiment uses nine mappings, thirteen lags, five seeds, 300 windows per mapping and seed, and a 96-step horizon. Its teach-ing schedule fills the longer interval at the same spacing, so longer histories also contain more demonstrations. The structural, lagged-copy, and reliability experiments use five seeds, 256 paired windows per seed, and an eight-step horizon. Their source and noise parameters follow the cor-responding primary experiments; the structural conditional reference is recomputed from exactly the supplied context. Fitted SSM, VAR, SparseDirect, and event-response results from the primary experiments are not relabeled as refits on these populations. 
+
+Selected synthetic comparisons. Table 35 retains zero-lag and historical-lag temporal gains, di-rect latent access, and independent, duplicate, and distractor channel comparisons at strong persis-tence. It also retains irrelevant-future sensitivity and a forecast-time reliability penalty. The table selects representative conditions; it does not reproduce every lag, persistence, channel count, rela-tion strength, or reliability level in the context sweep. The 2,048-step synthetic results are omitted from this summary. The structural percentages use each method’s own seed-level reference. Means receive equal seed weights, with equal mapping weights for the temporal experiment. Context length changes the size of the effects but does not uniformly remove them. CITRAS-FM’s 2,048-step syn-thetic requests exceed its recorded 1,032-step context limit and are unavailable, without substituting shorter requests. 
+
+Real-data histories. Tables 36 and 37 retain within-context SQL comparisons and interval cov-erage. The fixed target-eligible cohorts contain 160 GFC17, 1,340 KDD, and 10,610 Rossmann series–origin pairs. At each cap, official origins, targets, and masks remain fixed, while source fore-casts are recomputed from the available history. This control uses nine fixed-rank paths and fits no calibration; it is distinct from the primary 100-sample Trajectory construction. The seasonal SQL denominator is recomputed from the supplied history. Within-context routes share that denominator, but cross-context SQL changes do not isolate changes in forecast error. CITRAS-FM cannot accept the requested 2,048-step GFC17 and KDD histories. Rossmann histories saturate below the larger caps, so the 1,024- and 2,048-cap scores coincide and remain supported for CITRAS-FM. Coverage is shown at the shortest and longest requested caps to retain interval evidence without the full grid. 54 Preprint Table 35: Focal synthetic context comparisons (five-seed means). G0, G 32 are temporal gains. The four g columns are percentage MAE changes: direct latent access ( glatent ) uses the target-only reference, while independent, duplicate, and distractor channels use its own noisy-K = 1 reference. Structural conditions fix ρ = 0 .95 and K = 16 for the channel-count comparisons. Sfuture uses β =0.8, L = 8 ; ∆shift uses λ = 0 . The analytic row concerns the structural process only. Dashes denote unsupported or unevaluated combinations; this table selects conditions rather than reproducing the full context grids. 
+
+T Model G0 G32 glatent gind gdup gdis Sfuture ∆shift 
+
+512 Chronos-2 0.297 0.012 4.88 2.41 0.37 0.53 0.162 0.473 
+
+512 TimesFM-3 0.487 0.007 4.95 2.95 −0.21 −0.05 0.114 0.498 
+
+512 TiRex-2 0.014 0.002 1.02 1.17 −0.09 −0.02 0.129 0.457 
+
+512 t0 0.032 −0.001 3.75 0.69 0.29 0.80 0.075 0.371 
+
+512 CITRAS-FM 0.003 0.002 0.66 0.81 −0.37 −0.07 0.021 0.076 
+
+512 Analytic — — 5.08 3.12 0.00 0.00 — —768 Chronos-2 0.390 0.023 4.77 1.93 0.33 1.51 0.135 0.472 
+
+768 TimesFM-3 0.467 0.007 4.84 3.09 −0.14 −0.10 0.121 0.497 
+
+768 TiRex-2 0.009 0.001 1.34 1.26 −0.02 0.16 0.135 0.458 
+
+768 t0 0.042 −0.001 3.38 0.91 0.34 0.69 0.065 0.395 
+
+768 CITRAS-FM 0.004 0.003 0.57 0.69 −0.31 0.10 0.019 0.074 
+
+768 Analytic — — 5.08 3.12 0.00 0.00 — —1024 Chronos-2 0.457 0.027 4.56 1.73 0.19 1.15 0.120 0.472 
+
+1024 TimesFM-3 0.481 0.005 4.58 3.15 0.12 0.00 0.124 0.501 
+
+1024 TiRex-2 0.009 0.001 1.47 1.38 0.04 0.23 0.136 0.455 
+
+1024 t0 0.049 −0.001 2.94 0.87 0.43 0.70 0.059 0.405 
+
+1024 CITRAS-FM 0.004 0.003 0.55 0.69 −0.32 0.11 0.017 0.085 
+
+1024 Analytic — — 5.08 3.12 0.00 0.00 — —2048 Chronos-2 0.496 0.035 4.48 1.75 0.19 0.98 0.095 0.481 
+
+2048 TimesFM-3 0.519 0.007 4.51 2.88 0.18 0.01 0.134 0.497 
+
+2048 TiRex-2 0.007 0.000 2.18 1.22 0.14 0.87 0.139 0.454 
+
+2048 t0 0.066 −0.002 2.17 1.04 0.32 0.43 0.048 0.425 
+
+2048 CITRAS-FM — — — — — — — —2048 Analytic — — 5.08 3.12 0.00 0.00 — —
+
+55 Preprint Table 36: Real-data context comparisons. Each cell is (∆ M , ∆P ) in percent, where ∆M =100(SQL Median /SQL MV − 1) and ∆P = 100(SQL Rank9 /SQL Median − 1) . Negative values denote improvement. Rank9 uses nine fixed-rank paths, separately from the primary 100-path Trajectory method. Dashes indicate unsupported requests. 
+
+Dataset Model T = 512 T = 768 T = 1024 T = 2048 
+
+GFC17 Chronos-2 (9 .8, −6.1) (12 .8, −7.2) (10 .7, −6.8) (8 .0, −6.0) 
+
+TimesFM-3 (4 .4, −4.2) (4 .6, −3.9) (3 .3, −4.3) (−2.7, −2.7) 
+
+TiRex-2 (1 .3, −1.0) (1 .2, −0.8) (0 .6, −1.0) (−0.6, −0.5) 
+
+t0 (2 .7, −1.1) (2 .0, −1.1) (2 .6, −1.9) (−0.7, −1.9) 
+
+CITRAS-FM (3 .1, −0.9) (1 .0, −0.5) (0 .6, −0.5) —KDD Chronos-2 (11 .8, −6.7) (3 .1, −7.1) (6 .9, −9.4) (10 .3, −11 .6) 
+
+TimesFM-3 (15 .5, −12 .8) (16 .7, −14 .4) (19 .4, −15 .1) (14 .9, −14 .4) 
+
+TiRex-2 (14 .2, −12 .1) (16 .4, −14 .4) (16 .0, −15 .0) (15 .6, −15 .4) 
+
+t0 (10 .5, −10 .7) (17 .8, −13 .5) (15 .3, −12 .9) (13 .6, −14 .7) 
+
+CITRAS-FM (5 .9, −4.1) (6 .6, −5.1) (4 .3, −4.8) —Rossmann Chronos-2 (12 .8, −9.3) (11 .1, −8.6) (10 .9, −8.6) (10 .9, −8.6) 
+
+TimesFM-3 (12 .9, −9.9) (12 .0, −9.1) (12 .2, −9.1) (12 .2, −9.1) 
+
+TiRex-2 (7 .6, −6.3) (7 .6, −6.5) (7 .9, −6.6) (7 .9, −6.6) 
+
+t0 (12 .3, −9.1) (11 .7, −8.8) (11 .7, −8.6) (11 .7, −8.6) 
+
+CITRAS-FM (1 .9, −0.5) (1 .9, −0.5) (2 .0, −0.6) (2 .0, −0.6) 
+
+Table 37: Real-data 80% interval coverage at the shortest and longest requested context caps (per-cent). Each triple gives MV, Median, and Rank9 coverage. These selected endpoints retain interval evidence without the complete route-by-context grid. The nominal reference is 80%; dashes indicate unsupported requests. 
+
+Dataset Model T = 512 : MV / Median / Rank9 T = 2048 : MV / Median / Rank9 GFC17 Chronos-2 69 .4/46 .2/59 .6 72 .8/45 .4/62 .2
+
+TimesFM-3 71 .2/53 .2/64 .2 80 .8/66 .3/77 .0
+
+TiRex-2 71 .4/60 .9/62 .9 77 .7/67 .8/68 .6
+
+t0 70 .3/59 .3/60 .9 78 .8/66 .3/71 .6
+
+CITRAS-FM 46 .2/39 .0/40 .7 —KDD Chronos-2 71 .7/46 .1/68 .7 78 .6/44 .5/72 .2
+
+TimesFM-3 71 .7/25 .5/65 .7 84 .7/23 .1/80 .7
+
+TiRex-2 84 .0/30 .4/72 .1 90 .3/23 .0/83 .9
+
+t0 79 .8/30 .1/58 .2 86 .5/35 .4/77 .0
+
+CITRAS-FM 53 .0/34 .3/42 .6 —Rossmann Chronos-2 76 .1/36 .6/65 .3 75 .2/37 .0/65 .1
+
+TimesFM-3 82 .3/36 .1/72 .0 81 .5/35 .8/70 .5
+
+TiRex-2 79 .7/46 .8/75 .3 78 .8/45 .5/74 .0
+
+t0 80 .6/36 .0/71 .7 79 .8/37 .4/70 .8
+
+CITRAS-FM 64 .8/55 .3/57 .1 64 .7/55 .3/57 .4
+
+56

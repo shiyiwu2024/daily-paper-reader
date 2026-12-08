@@ -1,0 +1,1652 @@
+Title: CaliPath: Causally Calibrated Shared and Routed Pathways for Continual Learning
+
+URL Source: https://arxiv.org/pdf/2612.05589v1
+
+Published Time: Fri, 04 Dec 2026 03:04:32 GMT
+
+Number of Pages: 18
+
+Markdown Content:
+> 1
+
+# CaliPath: Causally Calibrated Shared and Routed Pathways for Continual Learning 
+
+QiHe Liu, Haoxiang Zhang, YongCheng Zhong, Fei Ye, Adrian G. Bors, Senior Member, IEEE, JingLing Sun, Rongyao Hu, ShiJie Zhou, Member, IEEE, and Jiguo Yu, Fellow, IEEE 
+
+Abstract —Continual visual recognition must accommodate domain shifts and recurring class groups while retaining knowl-edge across heterogeneous feature spaces. We propose CaliPath (Causally Calibrated Shared and Routed Pathways), which in-tegrates frozen statistical memory, a continually updated shared pathway, low-rank banks, and local experts. Its causal in-variant knowledge calibration (CIKC) enforces consistency of class-discriminative coordinates under background swaps, then projects paired-intervention second moments off the span of background-randomized class means to calibrate covariances and align a classifier using synthetic features. We establish zero covariance inflation and Fisher-ratio preservation within the pro-tected subspace, and enable exact statistical classifier evaluation through Woodbury identities. At inference, the frozen reference supplies bank probability masses for normalized, reliability-dependent memory fusion. Local experts refine within-group conditionals while exactly preserving fused group marginals under disjoint class ownership. With a small labeled calibration memory that only selects and scales the readout, CaliPath produces globally normalized predictions for individual images without replaying images in training or requiring task, domain, or group identifiers. With all baselines rerun under the same strict per-query protocol, CaliPath achieves the highest accuracy across seven continual streams, leads the 790-class seven-domain sequence by 11 percentage points, and surpasses the best base-line’s worst-group accuracy on background-confounded CUB by 
+
+17 percentage points. 
+
+Index Terms —Continual learning, causal invariance, probabil-ity calibration, mixture model, domain shift. 
+
+I. I NTRODUCTION 
+
+# VISUAL recognition systems deployed over extended pe-riods must accommodate changes in both the concepts they encounter and the conditions under which those concepts are observed. New categories may arrive from unfamiliar domains, while previously encountered class groups may recur with different backgrounds, styles, or acquisition conditions. Continual learning addresses this evolving setting, in which adapting to incoming observations can degrade recognition of earlier concepts through catastrophic forgetting [1]. The chal-lenge becomes more pronounced when past images cannot be replayed and inference must proceed without task or domain identifiers. Under these conditions, a learner must classify 
+
+Q. Liu, H. Zhang, Y. Zhong, F. Ye, J. Sun, R. Hu, S. Zhou, and J. Yu are with the University of Electronic Science and Technology of China, Chengdu, China (e-mail: qiheliu@uestc.edu.cn; 202622330503@std.uestc.edu.cn; 202422090410@std.uestc.edu.cn; feiye@uestc.edu.cn; jlsun@uestc.edu.cn; ryhu@uestc.edu.cn; sjzhou@uestc.edu.cn; jiguoyu17@uestc.edu.cn). A. G. Bors is with the University of York, York, U.K. (e-mail: adrian.bors@york.ac.uk). (Corresponding author: Fei Ye. )time           
+
+> group A group B A returns new domain B returns new domain
+> every query answered alone ( B= 1 ) · no task or domain ID
+> old new Shared pathway only
+> always updated: earlier domains drift
+> Routed banks only
+> isolated banks: no cross-group boundary
+> old new
+
+CaliPath    
+
+> calibrated by CIKC; fused via L0readout
+> C100-R3 C100-R2 CUB-R3 TCR CRT
+
+Fig. 1. One stream, two demands. Top: class groups return under shifted appearance while new domains keep arriving, and every query is answered alone ( B = 1 ) with no task or domain identifier. Bottom: a shared pathway alone lets new domains push earlier ones away; routed banks alone keep each group in its own subspace, with no boundary across groups and scores on unequal scales; CaliPath calibrates both with CIKC and fuses them through the probability-conserving L0 readout. Radar: gap to the best structure on seven streams (rings 0, −2, −4 pp; development split). 
+
+each image independently over all seen classes, requiring both effective adaptation and a coherent global decision rule. Large-scale pre-training provides a strong starting point for continual visual recognition. Rather than learning every representation from scratch, a learner can reuse transferable features and adapt a relatively small set of parameters. Prompt-based methods such as L2P exploit a learnable prompt pool to adapt pretrained models [2], whereas RanPAC highlights the value of random feature expansion and accumulated class statistics [3]. Other approaches combine pretrained knowledge with adaptable representations. APER aggregates pretrained and adapted embeddings [4]. EASE expands task-specific adapter subspaces and complements historical prototypes in the expanded representation [5], and SEMA employs adaptive module expansion and learned routing for adapter reuse and composition [6]. These developments establish complementary representations, statistical memory, and modular adaptation as useful building blocks. Their integration under recurring class groups and strict identifier-free inference, however, creates several coupled design requirements. The first requirement is to reconcile knowledge sharing with preservation of historical feature spaces. A shared adaptive pathway can learn discriminative structure across successive episodes, but updating that pathway also changes the inputs arXiv:2612.05589v1 [cs.CV] 3 Dec 2026 2
+
+supplied to historical classifiers and stored class statistics, so freezing classifier parameters alone does not preserve their behavior. Separate modules stabilize inactive feature spaces, but each learns from a smaller part of the stream. A continual learner should keep shared adaptation while controlling which local representations may change. The second requirement concerns global comparability. Statistical classifiers and local experts operating in different feature spaces need not produce scores with comparable scales or offsets. A confident local prediction ranks the expert’s own classes but does not establish that the input belongs to its group, so competent experts alone do not suffice when all seen classes compete without a group identifier. Combining them requires a common reference for allocating probability across groups and a separate mechanism for refining predictions within each group. The third requirement is to suppress sensitivity to nuisance variation without indiscriminately restricting discriminative adaptation. Prediction distillation can constrain historical out-puts or transfer behavior between models, as illustrated by Learning without Forgetting [7] and knowledge distillation [8]. Prediction agreement, however, does not identify which feature directions respond to background or appearance, and penaliz-ing variation across augmented views also affects directions that distinguish classes. This motivates a calibration mech-anism that uses controlled within-object interventions while explicitly protecting the class-discriminative subspace: invari-ance is required only along the discriminative coordinates during training, and the remaining directions are calibrated after training. To address these requirements, we propose CaliPath 
+
+(Causally Calibrated Shared and Routed Pathways), an exten-sion of our conference version AEMM [9]. The framework combines a frozen statistical reference, shared and routed parameter memories, and local experts through causal invariant knowledge calibration (CIKC) and a probability-conserving global readout. Its central design is to assign distinct roles to transferable statistical knowledge, continually shared adap-tation, and group-specific discrimination, then connect their predictions through explicitly normalized probabilities (Fig. 1). The frozen statistical memory, denoted by L0, accumulates class statistics in a fixed pretrained feature space and uses regularized discriminant analysis (RDA) to provide a global reference distribution. A shared pathway continuously updates lightweight adapters to learn across episodes. In parallel, routed banks isolate group-specific adaptation through gated low-rank residuals on a common module that is frozen once multiple banks are present. Only the active bank is updated, so inactive banks keep their feature functions exactly. Local experts use low-rank adaptation [10] to provide an additional within-group statistical perspective. Banks follow class own-ership and an episode-level routing decision creates or reuses experts, while test-time prediction remains global rather than depending on an externally selected expert. CIKC acts at two points of an episode. During training, each image is paired with a view in which its low-attention patches are swapped for another image’s background, and the features of the swapped view must keep the class-discriminative co-ordinates of the original image. Restricting the invariance to these coordinates leaves the remaining feature directions free to adapt. After training, with the representation fixed, CIKC es-timates a second-moment matrix from paired interventions on the same objects, projects it onto the orthogonal complement of the subspace spanned by background-randomized class means, and normalizes it by its effective rank. The resulting operator is used in two complementary ways. Causal-RDA adds it to class covariance estimates, reducing the influence of intervention-sensitive components in the Mahalanobis metric. Causal classifier alignment trains a global head on balanced synthetic features and their projected perturbations. The global readout addresses the remaining mismatch be-tween memory spaces. In its hierarchical form, the frozen reference determines bank probability masses, while calibrated bank classifiers determine within-bank conditional probabili-ties. These predictions are combined with the shared head and shared RDA through normalized logarithmic fusion, whose sample-dependent weights reflect prediction-margin stability under prescribed intervention views. Local experts then refine the conditional distribution within each group while preserving the group’s probability mass in the fused distribution. Under disjoint class ownership, this construction guarantees normal-ization and exact group marginal conservation, allowing local specialization without transferring probability mass between groups. No past image is replayed for training: a small labeled calibration memory, disjoint from the test data, only selects and scales the readout, and each test image is classified alone, without identifiers or other test images. The contributions of this work are fourfold:  
+
+> •
+
+We develop a continual recognition framework that inte-grates frozen statistical memory, a continually adapted shared pathway, isolated routed banks, and local low-rank experts. The architecture combines cross-episode sharing with invariant inactive-bank feature functions under explicitly frozen states, while coordinating bank and expert allocation across new arrivals and class-group revisits.  
+
+> •
+
+We formulate CIKC as a two-stage mechanism: an in-variance constraint restricted to the observed class-signal subspace during training, and an episode-end calibration based on paired intervention moments projected away from background-randomized class-mean differences. We establish its signal-subspace preservation property, de-rive exact covariance-based evaluation using Woodbury identities, and apply the calibrated geometry to statistical classification and synthetic-feature classifier alignment.  
+
+> •
+
+We introduce a normalized global readout that com-bines reference-based bank probabilities, intervention-dependent fusion, and group-marginal-preserving expert injection. The formulation separates across-group proba-bility allocation from within-group refinement and sup-ports independent, identifier-free predictions over all seen classes.  
+
+> •
+
+Under a strict per-query protocol without identifiers, we re-run thirteen pre-trained continual learners on seven streams. CaliPath is the most accurate on all of them, 3
+
+leads the seven-domain sequence by 11 .1 pp and the worst group of a background-confounded benchmark by 
+
+16 .9 pp, and ablations show that both pathways, both CIKC stages and the calibrated readout are needed. AEMM [9] pairs an invariant and an evolved ViT represen-tation, fuses them with learned attention weights, adds one expert per task, and keeps the experts consistent through prediction and feature distillation. This paper replaces each part: complementary memories ( L0, a shared pathway, routed banks that serve recurring class groups, and experts allocated per episode) take the place of the dual backbone; CIKC replaces distillation with intervention-based invariance and co-variance calibration; a probability-conserving readout replaces the learned fusion weights; and the evaluation adds recurring class groups, a background-confounded benchmark and the strict per-query protocol. II. R ELATED WORK 
+
+A. Continual Learning 
+
+Continual learning (CL) acquires knowledge from a se-quence of tasks while preserving earlier capabilities [11]–[14]. Rehearsal-based methods [15]–[17] replay stored or generated samples; they need a memory buffer and lose effectiveness when the stored samples no longer represent shifted domains. Regularization-based methods [18]–[20] constrain changes in important parameters or features and trade plasticity for sta-bility. Architecture-based methods [21], [22] allocate task-specific parameters or expand the network, which limits in-terference but adds cost and leaves cross-task transfer unused. Most benchmarks present each class once; class-incremental learning with repetition [23] lets classes reappear, which re-wards accumulating knowledge across visits. Our class-revisit streams return each group under a shifted appearance. Pre-trained models (PTMs) make continual learning far more parameter-efficient. Prompt-based approaches [2], [24]– [26] freeze the transformer and optimize prompt tokens, with null-space prompt tuning [27] adding importance-aware orthogonal regularization; yet their representation remains bounded by the frozen backbone, limiting plasticity on hetero-geneous domains. SEMA [6] and InfLoRA [28] add expand-able or parameter-efficient modules, whose stability–plasticity trade-off has been analyzed with neural tangent kernels [29], and RanPAC [3] expands frozen features with random projec-tions and accumulated class statistics. Statistical classifiers on frozen features are strong in this setting: SimpleCIL [4] uses class prototypes, RanPAC decorrelates randomly projected features, and FeCAM [30] scores class-wise Mahalanobis distances under shrunk covariances. CaliPath keeps such a memory, L0, as a fixed global reference and calibrates the covariances causally, so that intervention-sensitive directions do not dominate the metric. Most of these methods still rely on a single adapted representation, which must both preserve historical knowledge and adapt to emerging domains. In con-trast, CaliPath keeps a continually shared pathway for cross-group discrimination alongside routed banks whose feature functions stay fixed while they are inactive, so that transferable adaptation and zero drift of earlier groups coexist. 
+
+B. Multi-Domain Continual Learning 
+
+Multi-Domain Continual Learning (MDCL) lets the input distribution change from task to task, with large visual and semantic gaps between domains. The MTIL benchmark [31] chains tasks drawn from differ-ent visual domains, so a model must adapt to each new domain while keeping what it learned on the earlier ones. Existing methods have attempted to address domain shifts through prompt learning, expert routing, or vision-language pre-training. For example, prompt-based methods such as DAP [25] and CODA-Prompt [26] introduce adaptive prompts to capture domain-specific information. Vision-language ap-proaches such as StarPrompt [32], MoE-Adapters [33], and PROOF [34] (which expands and fuses task-specific projec-tions atop frozen encoders) exploit large-scale semantic knowl-edge for cross-domain generalization. Expansion methods also differ in how they choose experts: SEMA routes each sample through a learned mixture of adapters, EASE [5] concatenates the subspaces of all task adapters, and LEAR [35] selects an expert from the statistics of a whole test batch, which reveals the domain of the batch. CaliPath instead weights its memories per query, without a domain identifier. 
+
+C. Representation Adaptation and Knowledge Preservation 
+
+Updating the feature extractor helps new tasks but moves the representations that earlier tasks rely on, whereas freezing it limits adaptation. Feature alignment and distillation [7], [8] ease this conflict by matching predictions or constraining selected parameters, yet similar predictions can arise from different feature distributions, so prediction-level consistency does not guarantee representation-level stability. Recent work constrains updates via flatness-aware orthogonal gradient pro-jection [36] or null-space prompt regularization [27], while dual continual bias adaptors [37] correct classifier bias with bi-level optimization and incremental batch normalization. Yet parameter constraints alone do not separate background nuisance from class signal, and batch-normalized adaptation departs from strict single-image inference. CIKC acts on feature geometry instead: it constrains only class-discriminative coordinates during training and calibrates classifiers away from intervention-sensitive directions after each episode, without test-batch statistics. 
+
+D. Spurious Correlations and Calibrated Prediction 
+
+A classifier trained where the background co-varies with the class can learn the background instead of the object [38], and its average accuracy hides the failure on the groups where the correlation breaks. Group distributionally robust optimization [39] therefore reports and optimizes the worst-group accuracy, and invariant risk minimization [40] seeks fea-tures whose relation to the label is stable across environments; both need environment or group labels during training. CIKC instead intervenes on the same objects, which needs no group labels, restricts the training-stage invariance to the class-signal subspace, and calibrates only the directions outside it. Fusing several memories also needs comparable probabilities: modern networks are often over-confident, and temperature scaling 4(a) Continual adaptation and two-stage CIKC  (b) Probability-conserving readout  B = 1, no ID           
+
+> Frozen parameters Trainable (active) Post-episode calibration Forward pass Training / routing / reliability
+> Stream
+> D1→···→Dt
+> Grp A
+> Dom B
+> A rev.
+> no raw replay
+
+x       
+
+> ViT-B/16
+> ⋮
+> blocks 0–11
+> 9–11 → Q,V
+> Frozen memory
+> φ0(x)
+> RDA L0
+> Shared pathway Θs
+> W↓σW↑
+> cos
+
+a                    
+
+> RDA bs
+> Bank 0…
+> Routed Bank m
+> +BmAm
+> RDA br
+> E0,...
+> Local expert Em
+> QKV
+> LoRA
+> local RDA
+> λ=0E
+> Episode-level allocation
+> Proute
+> t
+> Gt(m)
+> mm(2)
+> λm2≥λm1
+> confident
+> otherwise
+> reuse m
+> open new
+> active m
+> m
+> not calibrated by
+
+Two-stage CIKC                      
+
+> Stage 1: training
+> xlow-attn v(x)
+> Lin v=βU
+> obs (z(v(x)) −sg [z(x)]) 2
+> 2
+> +Lin v
+> Stage 2: readout
+> K=4:δx,j →Mt
+> P⊥
+> −−→N(NU=0)
+> Σc(γ,0) Σc(γ,λ)
+
+Sdo                                        
+
+> S⊥
+> μobs
+> c
+> μdo
+> c
+> preserv eSdo ·damp S⊥
+> Causal-RDA μc←μdo
+> cbs,br
+> Σc(γ,λ)=(1 −γ)Σc+γΣp+λN
+> Causal-CA z=z+N-noise a
+> query xv1shuffled v2blanked
+> self-views
+> ∆h(x, v)
+> on ch(x)↦→rh
+> 1. Calibration and hierarchical readout Th,shared TB
+> L0
+
+a bs br          
+
+> group mass P0(m|x)
+> pm(c|m, x)
+> phier
+> br(c|x)
+> 2. Reliability-weighted fusion
+
+ωh ∝ πheκrh
+
+L0
+
+ωL0
+
+a
+
+ωa
+
+bs
+
+ωbs
+
+> bhier
+> r
+
+ωbr                                 
+
+> log-pool
+> softmax p(c|x)
+> 3. Expert injection
+> p(c|x)=P(m|x)(1 −α)p(c|m, x)+αp E(c|m, x)
+> E
+> shared TE
+> OOF α
+> Gm:P(m|x)
+> p(c|x)
+> p(c|x)
+> group mass conserved
+> Prediction
+> yt=arg max cp
+
+Fig. 2. Overview of CaliPath. (a) Continual adaptation and two-stage CIKC. A frozen ViT-B/16 feeds four modules, each ending in a readout head: the frozen statistical memory L0, which CIKC leaves untouched; a shared pathway updated in every episode (cosine head a, RDA head bs); routed banks, of which only the active bank m⋆ is trained ( br ); and LoRA experts on the query and value projections of blocks 9–11 ( E). A training-only allocation reuses the most confident group or opens a new one. CIKC acts twice: during training, Linv ties the class-signal coordinates of each image to those of its background swap; with the weights fixed, paired intervention moments projected off Sdo give eN , which widens the class covariances of bs and br only along S⊥ (Causal-RDA) and perturbs synthetic features for a (Causal-CA). (b) Readout of one query at a time ( B = 1 ) without identifiers: (1) calibrated heads, with group masses 
+
+P0(m | x) from L0 weighting the bank conditionals; (2) log-pool fusion weighted by each head’s reliability on the query’s own views; (3) expert refinement inside each group that keeps the group mass, followed by the arg max of p⋆.
+
+on held-out data [41] is a simple remedy. CaliPath calibrates every head and bank this way before fusion and reports the calibration error of the fused readout (Section IV-F). III. M ETHODOLOGY 
+
+A. Problem Formulation and Overview 
+
+We consider a sequence of labeled episodes {D t}Tt=1 , where episode t contains classes Ct and the set of classes observed up to that episode is Yt = Stu=1 Cu. An episode may introduce new classes or revisit previously observed classes under a different appearance distribution. At stage t, the learner uses a fitting split Dfit  
+
+> t
+
+and a disjoint labeled calibration split At.Neither split contains test examples. Fitting images update pa-rameters only in their own episode. Persistent memory consists of model parameters, class statistics, calibration parameters, and a calibration memory that accumulates half of every At.The calibration memory never updates the representation; it serves gradient-free selection (shrinkage, intervention strength, injection weight) and the scalar readout fits (temperatures, bank scales and offsets, fusion weights). At inference, each image x is processed independently and classified over all seen classes: 
+
+byt(x) = arg max 
+
+> c∈Y t
+
+p⋆t (c | x). (1) No task, domain, or group identifier is supplied, and no statistics are estimated from a test batch. Multiple deterministic views of the same image, when used for reliability estimation, do not introduce information from other test examples. The framework combines three complementary forms of memory (Fig. 2). A frozen statistical memory, denoted by 
+
+L0, provides a common reference space. Parameter memory contains a continually updated shared pathway and a bank of selectively updated routed pathways. Local low-rank experts provide additional discrimination within class groups. Causal invariant knowledge calibration (CIKC) ties the discriminative coordinates of the adapted spaces to background interventions during training and, after each episode, calibrates the statistical classifiers and a synthetic-feature classification head with the representations fixed. A normalized global readout subse-quently combines the memories and injects expert knowledge without changing its group probability masses. For the hierarchical readout, let Gt = {G m,t }Mt−1 
+
+> m=0
+
+denote the class groups associated with the routed banks. We require 
+
+Yt = GMt−1 
+
+> m=0
+
+Gm,t , (2) where F denotes a disjoint union. Thus, every class has a unique bank and expert owner, and a revisit brings back the classes of its group. The probability identities below rest on this ownership. Group metadata is stored during training and is not an identifier provided for a test image. We suppress the stage index when it is clear from context. 
+
+B. Frozen Statistical Memory 1) Feature geometry and sufficient statistics: Let h(k)0 (x) ∈
+
+RD be the k-th selected token summary of a frozen pretrained 5
+
+vision transformer [42], normalized by its final LayerNorm. The statistical memory uses a fixed concatenation, 
+
+ϕ0(x) = concat  h(1) 0 (x), . . . , h (4) 0 (x) ∈ Rd0 , (3) where d0 = 4 D; in all experiments the four summaries are the CLS features of blocks 8, 9 and 11 and the mean patch token of block 11 (zero-based, d0 = 3072 ). The selected summaries and their ordering remain unchanged throughout the stream. For a generic feature map z : X → Rd, the memory of class c
+
+consists of its count nc, mean μc, and unnormalized centered scatter Sc:
+
+μc = 1
+
+nc
+
+X
+
+> i:yi=c
+
+z(xi),Sc = X
+
+> i:yi=c
+
+ z(xi) − μc
+
+  z(xi) − μc
+
+⊤.
+
+(4) Throughout this section, vectors are columns, Sc denotes scatter, and bΣc denotes covariance. Define 
+
+bΣc = Sc
+
+max( nc − 1, 1) ,
+
+bΣpool =
+
+P 
+
+> c
+
+Sc
+
+max {P
+
+> c
+
+(nc − 1) , 1} .
+
+(5) A singleton class has zero scatter. We regularize the pooled covariance using oracle-approximating shrinkage (OAS) [43], with shrinkage coefficient ρOAS ∈ [0 , 1] , and a positive numerical ridge: 
+
+Σp = (1 − ρOAS )bΣpool + ρOAS 
+
+tr( bΣpool )
+
+d Id + εcov Id, (6) where εcov > 0. Consequently, Σp is positive definite even when the empirical covariance is singular. 
+
+2) Regularized discriminant analysis: Regularized discrim-inant analysis (RDA) [44] interpolates between class-specific and pooled covariance estimates: 
+
+Σc(γ) = (1 − γ)bΣc + γΣp, 0 < γ ≤ 1. (7) We use uniform class priors, giving the score 
+
+sc(z) = − 12
+
+h
+
+(z − μc)⊤Σc(γ)−1(z − μc)+ log det Σ c(γ)
+
+i
+
+.
+
+(8) The common Gaussian normalization and prior constants are omitted. Setting γ = 1 gives a shared-covariance classifier; the unregularized QDA endpoint γ = 0 is admissible only when every class covariance is positive definite. The implemented search uses positive values of γ. Applying Eq. (8) to ϕ0(x)
+
+gives the L0 readout. Class statistics are merged without retaining their underly-ing images. For two summaries (n, μ, S ) and (n′, μ ′, S ′), let 
+
+δ = μ′ − μ. Their combined summary is 
+
+n+ = n + n′, μ+ = μ + n′
+
+n + n′ δ, S+ = S + S′ + nn ′
+
+n + n′ δδ ⊤.
+
+(9) These identities are exact for observations expressed in the same feature coordinates. Because ϕ0 is frozen, L0 supports exact cumulative moment updates. 
+
+C. Shared and Routed Parameter Memory 1) Continually updated shared pathway: The shared path-way keeps the pretrained transformer weights frozen and adds a bottleneck adapter [45] to each block. Suppressing the token index and the transformer’s standard normalization operations, its update is 
+
+rℓ = hℓ−1 + Attn ℓ(hℓ−1),hℓ = rℓ + FFN ℓ(rℓ) + sad W ↑ 
+
+> ℓ
+
+σ W ↓ 
+
+> ℓ
+
+rℓ
+
+, (10) where W ↓ 
+
+> ℓ
+
+∈ Rb×D , W ↑ 
+
+> ℓ
+
+∈ RD×b, b = 64 , and sad = 0 .1.The up-projection is initialized to zero. The resulting trainable adapter parameters Θs are updated throughout the stream. Let zs(x) ∈ RD denote the layer-normalized final CLS feature of the shared pathway. A global cosine head has rows 
+
+wc, with normalized similarity 
+
+uc(x) = w⊤ 
+
+> c
+
+zs(x)
+
+∥wc∥2∥zs(x)∥2
+
+. (11) Norms are numerically lower-bounded when evaluating this expression. The episode-specific classification loss, a class-masked CosFace loss [46], uses only current class rows; for a pair (x, y ),
+
+Lcls = − log es0(uy (x)−mcf )
+
+es0(uy (x)−mcf ) + P 
+
+> c∈C t\{ y}
+
+es0uc(x) , (12) where s0 = 40 and mcf = 0 .1. Class masking excludes absent classes from this loss; the two terms below limit the drift of the shared features. Feature alignment and prototype orthogonality, as in RSIAT [47], further constrain the shared pathway. Let z− 
+
+> s
+
+be its frozen episode-start snapshot, μ− 
+
+> c
+
+the stored prototypes of the classes Yt−1 seen before the episode, and Rψt a small residual autoencoder that transports snapshot features into the current space, ˆzs(x) = Rψt (sg[ z− 
+
+> s
+
+(x)]) . For a mini-batch Bt,
+
+Lalign = 1
+
+|B t|D
+
+X
+
+> (x,y )∈B t
+
+zs(x) − ˆzs(x) 22,
+
+Lorth = 1
+
+|B t||Y t−1|
+
+X
+
+> (x,y )∈B t
+
+X
+
+> c∈Y t−1
+
+Rψt (μ− 
+
+> c
+
+)⊤
+
+ˆzs(x),
+
+Ls = 1
+
+|B t|
+
+X
+
+> (x,y )∈B t
+
+Lcls (x, y ) + βal Lalign + βor Lorth ,
+
+(13) with (βal , β or ) = (1 , 0.4) . Here sg stops gradients and v =
+
+v/ ∥v∥2; both terms vanish in the first episode. The alignment term holds the current features near the transported snapshot, while the orthogonality term, whose inputs are frozen, only shapes Rψt . The autoencoder is an auxiliary training module and is not part of the global readout. At episode end, statistics of observed classes are merged us-ing Eq. (9). For an absent class, its stored mean is transported using feature changes observed on current fitting examples: 
+
+di = z+ 
+
+> s
+
+(xi) − z− 
+
+> s
+
+(xi),aci = exp {−∥ z− 
+
+> s
+
+(xi) − μ− 
+
+> c
+
+∥22/(2 h2)}
+
+P 
+
+> j
+
+exp {−∥ z− 
+
+> s
+
+(xj ) − μ− 
+
+> c
+
+∥22/(2 h2)} ,μ+ 
+
+> c
+
+= μ− 
+
+> c
+
++ X
+
+> i
+
+aci di, S+ 
+
+> c
+
+= S− 
+
+> c
+
+, n+ 
+
+> c
+
+= n− 
+
+> c
+
+.
+
+(14) 6
+
+Here the kernel bandwidth is fixed at h = 4 √D. Each absent class moves with the feature changes of the current examples nearest to it, and its stored scatter is kept. The shared pathway yields a global head a and an RDA readout bs.
+
+2) Routed banks with isolated updates: The routed pathway separates a common bottleneck module Abase ,ℓ from bank-specific low-rank residuals. Bank 0 initially trains the common module. When a second bank is created, the common module is frozen and evaluated deterministically for the remainder of the stream. For a new bank m ≥ 1, define 
+
+rm,ℓ = hm,ℓ −1 + Attn ℓ(hm,ℓ −1),r′ 
+
+> m,ℓ
+
+= rm,ℓ + FFN ℓ(rm,ℓ ), (15) 
+
+hm,ℓ = r′ 
+
+> m,ℓ
+
++ tanh( gm,ℓ )Abase ,ℓ (r′
+
+> m,ℓ
+
+) + Bm,ℓ Am,ℓ r′
+
+> m,ℓ
+
+,
+
+where Am,ℓ ∈ Rrb×D , Bm,ℓ ∈ RD×rb , rb = 8, and 
+
+gm,ℓ ∈ R. We initialize Am,ℓ randomly and set Bm,ℓ = 0 and 
+
+gm,ℓ = 0 . Thus a new bank initially implements the frozen transformer, while its output factors and gates can receive nonzero gradients. Initializing both low-rank factors to zero would instead suppress their initial gradients. After the common module has been frozen, a revisit to bank 
+
+0 activates an initially zero residual without gating away its previously learned common module: 
+
+h0,ℓ = r′ 
+
+> 0,ℓ
+
++ Abase ,ℓ (r0,ℓ ) + B0,ℓ A0,ℓ r0,ℓ . (16) For bank 0 the common module and the residual read the at-tention output r0,ℓ , as the shared adapter does in Eq. (10). The placement is the same before and after adding this residual, so its insertion preserves the existing forward function. Before a bank is first trained, its output geometry zm(x) ∈
+
+RD is selected on calibration data from either the final CLS feature or the mean of the last four CLS features, and this choice is then fixed for all statistics and heads of that bank. Only the selected bank’s parameters and local training head are updated, using the masked classification loss. Inactive banks retain their parameters, buffers, feature geometry, and local statistical readouts, and all stochastic layers are disabled during their evaluation. Under these conditions, for every inactive bank m,
+
+z(t) 
+
+> m
+
+(x) = z(t−1)  
+
+> m
+
+(x). (17) Every bank except the active one therefore keeps its feature function exactly once the common module is frozen. 
+
+3) Local experts and episode-level allocation: Each group has a local expert that adapts the query and value projections in transformer blocks 9–11 under zero-based indexing. For either projection and a column input v ∈ RD , the adapted map is 
+
+(W + ∆ Wm)v = W v + BEmAEmv, AEm ∈ RrE ×D ,BEm ∈ RD×rE , rE = 8 . (18) Any fixed LoRA scaling is absorbed into the factors. The expert and its local head are optimized by within-group cross-entropy, with the head warm-started on revisits; it gates the frozen and adapted CLS tokens as in AEMM [9]. The expert supplies two within-group scores for c ∈ G m: the head logits 
+
+˜zE,c (x), divided by their calibration standard deviation, and the probabilities pE (c | m, x ) of a feature-space RDA. Allocation is performed once per incoming episode, using a probe subset Proute  
+
+> t
+
+⊆ D fit  
+
+> t
+
+. Let Hm be the existing local heads associated with group m and pj their locally normalized predictions. Define 
+
+Gt(m) = 1
+
+|H m|
+
+X
+
+> j∈H m
+
+1
+
+|P route  
+
+> t
+
+|
+
+X
+
+> x∈P route
+> t
+
+max 
+
+> c∈Y j
+
+pj (c | x). (19) Let m⋆ and m(2) denote the best and second-best groups. The allocation reuses group m⋆ when 
+
+Gt(m⋆) − Gt(m(2) ) ≥ λm1 and Gt(m⋆) ≥ λm2; (20) otherwise it opens a new group, with λm1 = 0 .10 and λm2 =0.05 . With a single existing group the margin is taken as zero, so a second group is opened; ties are resolved by a fixed order. This rule allocates the local experts. Routed banks follow class ownership instead: an episode with unseen classes opens a new bank, and otherwise trains the bank that owns most of its classes, which keeps the partition of Eq. (2). 
+
+D. Causal Invariant Knowledge Calibration 
+
+CIKC acts in two stages. The training stage adds an invari-ance term to the episode objective of the active spaces. The readout stage runs after episode training: feature extraction uses evaluation mode and the previously fixed geometry, noth-ing is back-propagated into the representation, and synthetic-feature classifier alignment optimizes only a classification head. Both stages use the same intervention. The frozen backbone’s CLS attention ranks the patches of each image; the patches in the lower half for both the image and a donor image are exchanged, covering 30% –50% of the image, so the object stays and its background changes without any segmentation mask. We write v(x) for such a view. The frozen memory L0
+
+takes part in neither stage. 
+
+1) Training stage: invariance inside the observed signal subspace: For the three spaces trained in an episode, namely the shared pathway, the active routed bank, and the local expert, let z be the layer-normalized statistical feature of that space and let Uobs be an orthonormal basis of 
+
+Sobs = span {μc − μc′ : c, c ′ ∈ C t}, (21) computed from the observed class means of the current group with the episode-start features and kept fixed within the episode. Each training image enters together with its view 
+
+v(x), and the loss of the space becomes 
+
+LCIKC = Lcls (x, y ) + η Lcls (v(x), y )+ β U ⊤
+
+> obs
+
+ z(v(x)) − sg[ z(x)]  22, (22) where Lcls is the classification loss of that space, η = 0 .15 ,and β is set once, on the first batch of the stream, so that the invariance term matches the classification loss in magnitude; it then stays fixed. This last term, Linv in Fig. 2, asks the class-discriminative coordinates of a background-swapped image to stay where those of the original image are, and leaves every other direction free. The training stage is used on streams with a background intervention generator (the CUB streams), where the background is tied to the species; aerial scenes or leaf textures have no comparable object–background split, so on the other streams CIKC consists of its readout stage. 7
+
+2) Readout stage: paired intervention moments: For an adapted feature map z, the readout stage uses a class-balanced probe set Pt ⊆ D fit  
+
+> t
+
+and K = 4 views vj (x) of each probe image. The intervention moment and the counterfactual class means are 
+
+M new  
+
+> t
+
+= 1
+
+K|P t|
+
+X
+
+> x∈P t
+
+XKj=1 δx,j δ⊤ 
+
+> x,j
+
+,δx,j = z(x) − z(vj (x)) ,μdo c = 1
+
+K|P t,c |
+
+X
+
+> x∈P t,c
+> K
+
+X
+
+> j=1
+
+z(vj (x)) ,
+
+(23) where Pt,c holds the probes of class c. Writing z(vj (x)) = 
+
+z(x)−s(x)+ ej (x), with a systematic shift s(x) and zero-mean residuals, 
+
+E[δx,j δ⊤ 
+
+> x,j
+
+| x] = s(x)s(x)⊤ + Cov( ej (x) | x). (24) The moment is not centered, so the directions along which a background change moves the features enter it in full. The counterfactual mean μdo c averages only the swapped views and is therefore the class mean with the background randomized. On streams without a background generator, the two views are independent photometric perturbations, δx = z(v1(x)) −
+
+z(v2(x)) enters with weight 1/2, and μdo c = μc.When the current episode covers the entire class support of the space, we refresh Mt = M new  
+
+> t
+
+. Otherwise, the unnor-malized sum and the count of the previous moment decay by 
+
+γM = 0 .7 before the new pairs are added, so Mt is a count-weighted average that favors recent episodes; with no previous moment, Mt = M new  
+
+> t
+
+.
+
+3) Signal-preserving projection and normalization: Let Yz
+
+be the classes represented in the current space, and let μdo =
+
+|Y z |−1 P 
+
+> c
+
+μdo c . The protected signal subspace is spanned by the counterfactual class means, 
+
+Sdo = span {μdo c − μdo c′ : c, c ′ ∈ Y z }
+
+= span {μdo c − μdo : c ∈ Y z }, (25) and we write S = Sdo below. When the background is corre-lated with the class, the observed means separate partly along the background and Sobs carries that direction; randomizing the background moves it out of Sdo , so the readout stage can calibrate it. Obtain an orthonormal basis U ∈ Rd×rsig 
+
+from all nonzero singular directions of the centered matrix of counterfactual means, where rsig ≤ min( d, |Y z | − 1) . Define 
+
+P⊥ = Id − U U ⊤, N = P⊥MtP⊥. (26) Using all signal directions is essential for the exact preserva-tion property below. For N̸ = 0 , its participation-ratio effective rank and normalized nuisance matrix are 
+
+reff (N ) = [tr( N )] 2
+
+∥N ∥2
+
+> F
+
+,
+
+eN = reff (N )
+
+d
+
+tr(Σ p)tr( N ) N. 
+
+(27) If N = 0 , we define eN = 0 without evaluating either ratio. For nonzero N , 1 ≤ reff (N ) ≤ rank( N ) and 
+
+tr( eN )
+
+reff (N ) = tr(Σ p)
+
+d . (28) The operator is invariant to positive scalar rescaling of Mt,with the class statistics fixed. If the mean differences span the entire feature space, P⊥ = 0 and calibration correctly reduces to the uncalibrated model. 
+
+4) Causal-RDA and exact evaluation: Causal-RDA inflates covariance only along the projected intervention directions: 
+
+Σc(γ, λ ) = (1 − γ)bΣc + γΣp + λ eN , λ ≥ 0. (29) This positive-definite matrix replaces Σc(γ) in Eq. (8), and the class mean μc there is replaced by μdo c . Causal-RDA calibrates the shared RDA readout bs and every routed bank br , each with its own eN and μdo ; the local experts keep λ = 0 . Let 
+
+H = γΣp + λ eN = LL ⊤, QcQ⊤ 
+
+> c
+
+= (1 − γ)bΣc, (30) where L is a Cholesky factor and Qc ∈ Rd×kc is an exact thin factor, with kc ≤ min( d, n c − 1) . Define Vc = L−1Qc,
+
+KcK⊤ 
+
+> c
+
+= Ikc + V ⊤ 
+
+> c
+
+Vc, and uc = L−1(z − μdo c ). Woodbury’s identity and the determinant lemma [48] give 
+
+(z − μdo c )⊤Σc(γ, λ )−1(z − μdo c ) = ∥uc∥22 − ∥ K−1 
+
+> c
+
+V ⊤ 
+
+> c
+
+uc∥22,
+
+log det Σ c(γ, λ ) = 2 
+
+> d
+
+X
+
+> j=1
+
+log Ljj + 2 
+
+> kc
+
+X
+
+> j=1
+
+log( Kc)jj .
+
+(31) Empty factors are allowed when kc = 0 . These expressions are exact and avoid a separate dense covariance inversion for each class. Changing γ or λ requires updating the shared factor and 
+
+the dependent class-specific factors. 
+
+Proposition 1 (Signal preservation): Let Σ ≻ 0 be any uncalibrated covariance in the space and Σλ = Σ + λ eN .For positive weights νc summing to one, define the between-class scatter SB = P 
+
+> c
+
+νc(μc − μν )( μc − μν )⊤, where 
+
+μν = P 
+
+> c
+
+νcμc. For v̸ = 0 , define the Fisher ratio Jλ(v) = 
+
+v⊤SB v/ (v⊤Σλv). Then 
+
+Jλ(v) = J0(v), v ∈ S \ { 0},Jλ(v) = v⊤Σvv⊤Σv + λv ⊤ eN v J0(v) ≤ J0(v), v̸ = 0; 
+
+(32) for λ > 0 and J0(v) > 0, equality holds exactly when eN v =0; and for a counterfactual class-mean difference ∆ = μdo c −
+
+μdo c′ ∈ S ,
+
+∆⊤U (U ⊤ΣU )−1U ⊤∆ ≤ ∆⊤Σ−1 
+
+> λ
+
+∆ ≤ ∆⊤Σ−1∆. (33) For the zero-dimensional signal space the left side is defined as zero. 
+
+Proof: eN U = 0 gives v⊤Σλv = v⊤Σv on S, and eN ⪰ 0
+
+gives v⊤Σλv ≥ v⊤Σv elsewhere, hence Eq. (32). The upper bound in Eq. (33) follows from Σλ ⪰ Σ; the lower bound from restricting the variational maximization of the Mahalanobis distance to S.The covariance correction therefore inflates nothing inside the protected signal subspace. 
+
+a) Nuisance-offset interpretation: Write eN = RΛR⊤
+
+using only its positive eigenvalues. For λ > 0 and δ = z −μdo c ,
+
+δ⊤Σ−1 
+
+> λ
+
+δ = min 
+
+> b
+
+n
+
+(δ − Rb )⊤Σ−1(δ − Rb )+ λ−1b⊤Λ−1b
+
+o
+
+.
+
+(34) 8
+
+The quadratic term therefore permits a penalized offset in 
+
+S⊥. Equivalently, a Gaussian latent offset with covariance λΛ
+
+produces the inflated covariance by marginalization. The full RDA score also includes its log determinant. 
+
+5) Causal classifier alignment: Classifier alignment [49] trains the shared global head on balanced synthetic fea-tures while freezing zs. Draw c ∼ Uniform( Yt) and 
+
+ez ∼ N (μc, Σc(γ)) . Let Rq Λq R⊤ 
+
+> q
+
+contain the largest q =min {5, rank( eN )} positive eigenpairs. Construct 
+
+ez′ = ez + Rq Λ1/2 
+
+> q
+
+ξ, ξ ∼ N (0 , I q ). (35) For q = 0, set ez′ = ez. If pW denotes the global head distribution, the causal alignment objective is 
+
+LCausal -CA (W ) = Ec, ez,ξ 
+
+−λc1 log pW (c | ez)
+
+− λc2 log pW (c | ez′)+ λc3DKL 
+
+ sg[ pW (· | ez)] ∥ pW (· | ez′) ,
+
+(36) where λc1, λc2 and λc3 weight the three terms and are set to (0 .85 , 0.15 , 0.20) . The standard alternative minimizes 
+
+E[− log pW (c | ez)] . Both heads are trained from the same pre-alignment initialization and compared on calibration data. The KL target is detached within each update; the clean cross-entropy still trains the head. Synthetic perturbations leave the projection onto S unchanged. 
+
+E. Probability-Conserving Global Readout 1) Temperature calibration and bank comparability: For a global score vector sh(x), a positive temperature Th gives 
+
+ph(c | x) = exp {sh,c (x)/T h}
+
+P 
+
+> j∈Y t
+
+exp {sh,j (x)/T h} , (37) where h ∈ { L0, a, b s}. Temperatures are fitted using cali-bration NLL [41]. Bank-specific RDA scores are normalized within their own class support, with one temperature TB
+
+shared by all banks: 
+
+pm(c | m, x ) = exp {sm,c (x)/T B }
+
+P 
+
+> j∈G m
+
+exp {sm,j (x)/T B } . (38) The hierarchical routed distribution is 
+
+P0(m | x) = X
+
+> c∈G m
+
+pL0 (c | x),phier  
+
+> br
+
+(c | x) = P0(m | x)pm(c | m, x ), c ∈ G m.
+
+(39) It is a normalized distribution with bank marginal P0(m | x).Adding a class-independent offset to any bank’s scores leaves it unchanged. Temperatures are applied before the hierarchy, as in Eqs. (37)–(38); applying a further global temperature to the assembled distribution would generally alter its bank marginals. An alternative explicitly calibrates bank score scales and offsets: 
+
+paff  
+
+> br
+
+(c | x) = exp {amsm,c (x) + bm}
+
+P
+
+> n
+
+P 
+
+> j∈G n
+
+exp {ansn,j (x) + bn} , (40) where am = eθm with |θm| ≤ 16 and bm ∈ R; a common offset leaves Eq. (40) unchanged. The parameters minimize calibration NLL after each bank’s scores are centered. This alternative is fitted only when the admissible calibration data cover all participating banks; otherwise the hierarchical readout is used. Identity calibration is retained unless the fit improves calibration accuracy, with NLL breaking ties. When available, the fitted alternative and Eq. (39) are compared on calibration data. Only the hierarchical version has the exact L0-marginal identity. Parameters of unsupported inac-tive banks are retained when their calibration examples are unavailable. 
+
+2) Reliability-dependent normalized fusion: Let H =
+
+{L0, a, b s, b r } and choose nonnegative static weights πh with P 
+
+> h
+
+πh = 1 , fitted by calibration NLL on clean images alone or jointly with their intervention views under a weak pull towards uniform weights; the criterion of Section III-F chooses between the two. Heads with πh = 0 are excluded. Reliability is measured on two views of the query itself, with fixed seeds: v1 shuffles the positions of its low-attention patches and v2 replaces them by their mean color plus small noise. No other test image is involved. Let bch(x) be the class predicted by head h on x, and let ∆h(x, v ) = log ph(bch(x) | v) −
+
+max c̸=bch(x) log ph(c | v) be the margin of that prediction on view v; it turns negative once the view changes the prediction. We define 
+
+rh(x) = mean v ∆h(x, v ),
+
+brh(x) = rh(x) − μcal 
+
+> h
+
+σcal  
+
+> h
+
++ ε ,ωh(x; κ) = πh exp {κbrh(x)}
+
+P 
+
+> j∈H
+
+πj exp {κbrj (x)} , κ ≥ 0.
+
+(41) The standardization moments are computed on calibration data and frozen at inference. With only one seen class, fusion is unnecessary and the class probability is one. Otherwise, the final fused distribution is the normalized logarithmic pool [50] 
+
+fc(x) = X
+
+> h∈H
+
+ωh(x; κ) log ph(c | x),p(c | x) = exp fc(x)
+
+P 
+
+> j∈Y t
+
+exp fj (x) .
+
+(42) The denominator is essential: a weighted sum of log prob-abilities is generally not itself a normalized log probability. At κ = 0 , ωh = πh exactly, recovering static fusion. All normalization is implemented with log-sum-exp operations. 
+
+3) Expert injection with fixed group marginals: For the fused distribution, define 
+
+P (m | x) = X
+
+> c∈G m
+
+p(c | x),p(c | m, x ) = p(c | x)
+
+P (m | x) .
+
+(43) The softmax-based construction gives positive group masses. A local expert is calibrated with one shared temperature TE
+
+and normalized within Gm, and its knowledge is injected by 
+
+p⋆(c | x) = P (m | x)
+
+h
+
+(1 − α)p(c | m, x )+ αp E (c | m, x )
+
+i
+
+,
+
+(44) 9
+
+where c ∈ G m and 0 ≤ α ≤ 1, or by tilting the conditional odds with the head logits, 
+
+p⋆(c | x) = P (m | x) p(c | m, x ) eα˜zE,c (x)
+
+P 
+
+> c′∈G m
+
+p(c′ | m, x ) eα˜zE,c ′ (x) . (45) Since each conditional distribution sums to one, 
+
+X
+
+> c∈G m
+
+p⋆(c | x) = P (m | x), X
+
+> c∈Y t
+
+p⋆(c | x) = 1 . (46) At α = 0 , the original fused distribution is recovered. Thus an expert can redistribute probability only within its own group, and the group decision arg max m P (m | x) is unchanged. 
+
+F. Calibration and Sequential Optimization 1) Counterfactual calibration criterion: All choices are made without test labels. On streams without an input interven-tion generator, feature-level calibration uses fixed symmetric views z(j, ±) = z ± pλj rj , where (λj , r j ) are retained eigenpairs of eN . These eigenvalues are distinct from the calibration strength λ in Eq. (29). If no positive eigenvalue is present, use the identity view. The same views are used for all candidates being compared. When an input intervention generator is available, and for full-system fusion selection and reliability estimation, we instead use fixed input-level views, with all pathways processing the same transformed image. This defines a common intervention across different feature spaces and also applies to L0, which has no projected nuisance operator. On the CUB streams these are the attention-guided background swaps, and otherwise the prescribed input transformations are fixed before candidate comparison. For a candidate setting ϑ, let by0 
+
+> i
+
+(ϑ) and byvi (ϑ) be predictions for clean calibration example (xi, y i) and its fixed view v ∈ V i.Define 
+
+H0(ϑ) = X
+
+> i
+
+1[by0 
+
+> i
+
+(ϑ) = yi],Hcf (ϑ) = X
+
+> i
+
+X
+
+> v∈V i
+
+1[byvi (ϑ) = yi],Hcc (ϑ) = X
+
+> i
+
+X
+
+> v∈V i
+
+1[by0 
+
+> i
+
+(ϑ) = yi ∧ byvi (ϑ) = by0 
+
+> i
+
+(ϑ)] .
+
+(47) Here correct consistency is rewarded only when the clean prediction is correct. Let NLL 0 and NLL cf denote mean negative log likelihood over clean examples and intervention views, respectively. Given a candidate set Ω containing a baseline ϑ0, first impose the clean-accuracy constraint 
+
+Ωsafe = {ϑ ∈ Ω : H0(ϑ) ≥ H0(ϑ0)}. (48) Then select 
+
+ϑ⋆ ∈ arg max lex 
+
+> ϑ∈Ωsafe
+
+
+
+Hcf (ϑ) + Hcc (ϑ),
+
+− NLL 0(ϑ) − NLL cf (ϑ)
+
+
+
+.
+
+(49) On a complete tie, we prefer the baseline; among tied non-baseline numerical settings, we prefer the smallest intervention strength. The baseline is λ = 0 for Causal-RDA, the standard head for classifier alignment, and κ = 0 for reliability fusion. The guard keeps clean calibration accuracy at least at the level of the baseline. 
+
+2) Out-of-fold gating of expert injection: We choose the injection form, Eq. (44) or Eq. (45), and α ∈{0, 0.03 , 0.1, 0.3, 1} using up to four folds (fewer when a class has fewer calibration objects) partitioned by object identity, so all views of an object remain in the same fold. Conditioned on the learned representations and their fixed geometries, readout calibration parameters used for a fold’s predictions are fit using the other folds. The representation and local experts are trained on the separate fitting split. Concatenating the held-out predictions gives HOOF (α) and NLL OOF (α). A positive candidate is eligible only if 
+
+HOOF (α) > H OOF (0) and 
+
+NLL OOF (α) ≤ NLL OOF (0) . (50) Among α = 0 and the eligible candidates of either form, we rank the out-of-fold predictions by Eq. (49) and prefer the smaller α on ties. Calibration parameters are subsequently refit on the whole calibration memory. 
+
+3) Training and inference procedure: Each episode first allocates a bank and an expert and fixes the geometry of new spaces. Training then updates the shared pathway with Eq. (13), the active bank with masked CosFace and the local expert with within-group cross-entropy, each through Eq. (22) on streams with background interventions. After training, in evaluation mode, the learner updates all statistics, estimates the intervention moments, builds the pro-jected operators, selects Causal-RDA strengths and aligns the standard and causal heads on synthetic features. Temperatures, readout choices, fusion parameters, and expert injection are calibrated on the calibration memory. On the CUB streams, the counterfactual means and interference moments of the final readout are re-estimated once from the arrived fitting images, without gradient updates. The RDA shrinkage candidates are defined as {0.1, 0.25 ,
+
+0.5, 0.75 , 0.9, 0.95 , 0.99 , 1} ({0.75 , 0.85 , 0.9, 0.95 , 0.99 , 1} for small-sample spaces), and Causal-RDA strength candidates are 
+
+{0, 0.1, 0.25 , 0.5, 1, 2} on natural streams and {0, 0.5, 1, 2, 5,
+
+10 , 100 , ∞} under counterfactual calibration, where λ = ∞
+
+runs RDA on the projection onto ker eN . Classifier alignment uses 256 synthetic examples per class and 10 epochs, with samples redrawn each epoch and SGD learning rate 0.005 .
+
+G. Parameter and Computational Costs 
+
+For a 12 -block transformer with D = 768 , the shared bottleneck pathway and the common routed module each contain approximately 1.19 million adapter parameters, in-cluding biases. Each additional routed bank uses 12(2 Dr b +1) = 147 ,468 parameters, excluding its classification head. An expert adapting two projections in three blocks uses 
+
+3 × 2 × 2Dr E = 73 ,728 low-rank parameters, also excluding its head. Thus the parameter bank grows with the allocated groups, not necessarily with the episode arrivals. For a d-dimensional space, dense moment storage requires 
+
+O(|Y z |d2) memory, growing with the classes and spaces. Given thin scatter factors, each Causal-RDA setting requires a shared O(d3) Cholesky factorization and class-specific prepro-cessing of O(d2kc + dk 2 
+
+> c
+
++ k3 
+
+> c
+
+). Precomputing Wc = VcK−⊤                                                          
+
+> c10
+> TABLE I CONTINUAL BENCHMARKS . T HE LAST COLUMN IS THE PER -EPISODE BUDGET OF CALI PATH (1×); TRAINED BASELINES RECEIVE THREE TIMES THE STEPS ON THE CLASS -REVISIT STREAMS AND TWO PASSES PER STAGE ON THE CROSS -DOMAIN STREAMS (3×). Regime Stream Dataset(s) Classes Episodes Revisits Budget per episode Class revisit C100-R3 CIFAR-100 100 30 10 groups ×3 visits 38 steps, batch 32 C100-R2 CIFAR-100 100 50 25 groups ×2 visits 15 steps, batch 32 CUB-R3 CUB-200 170 51 17 groups ×3 visits 38 steps, batch 32 Cross-domain Seven-domain CIFAR-10/100, TinyImageNet, ImageNet-R, CropDisease, CUB-200, RESISC45 790 7–one pass per stage Three-domain TinyImageNet, CropDisease, RESISC45 (TCR / CRT / RTC) 280 3–one pass per stage Counterfactual CUB-CF CUB-200, low-attention patches swapped 170 –6 views / object evaluation only Held-out family CUB-200, ground-truth foreground composited 170 –6 views / object evaluation only CUB-SC CUB-200, background tied to class ( p= 0 .9;indep./rev. panels) 170 51 17 groups ×3 visits 38 steps, batch 32
+
+yields ∥K−1 
+
+> c
+
+V ⊤ 
+
+> c
+
+uc∥22 = ∥W ⊤ 
+
+> c
+
+uc∥22. With cached L−1μdo c , a query needs one shared O(d2) triangular solve and O(dk c +d)
+
+work per class. CIKC adds K views per probe image at the readout stage and one swapped view per training image at the training stage. At inference, the forward passes of banks, experts and reliability views are independent and can run in parallel; the readout chain is vector operations only. IV. E XPERIMENTS 
+
+We evaluate CaliPath under a strict protocol: no task, domain, or group identifier at inference, every test query classified alone ( B = 1), no exemplar replay in training, and all classes seen so far competing in one label space. One architecture with one set of calibration rules faces two regimes that earlier work treats separately, class revisits under shifting appearance and heterogeneous domain expansion . The evaluation answers five questions: (i) does one system win both regimes (Section IV-B); (ii) why are both adaptation pathways and class-set bank ownership needed (Section IV-C); (iii) what does each component carry (Section IV-D); (iv) is CIKC safe without confounding and effective with it (Section IV-E); and (v) how does the calibrated readout support identifier-free inference, and at what cost (Sections IV-F–IV-H). 
+
+A. Experimental Setup 
+
+Benchmarks. Table I lists the streams. Class-revisit streams 
+
+bring class groups back under shifted appearance or few sam-ples: C100-R3 and the longer C100-R2 on CIFAR-100 [51], and CUB-R3 on 170 species of CUB-200 [52], where R k
+
+means that each class group is visited k times. Cross-domain streams add a new dataset at each stage: the 790-class seven-domain sequence [9] CIFAR-10 → CIFAR-100 → TinyIm-ageNet [53] → ImageNet-R [54] → CropDisease [55] →
+
+CUB-200 → RESISC45 [56], and the three orders TCR, CRT and RTC of TinyImageNet, CropDisease and RESISC45. 
+
+Counterfactual benchmarks change the background and keep the object: CUB-CF swaps the low-attention patches of 850 CUB-200 development objects ( 6 views each); a held-out family composites the true foreground onto other backgrounds and is used only for evaluation; and CUB-SC trains with a background that matches the class in 90% of the images and tests on independent and reversed backgrounds. 
+
+Protocol. At each stage, the training split is partitioned into a fitting split for parameter updates and a disjoint calibration split. All post-hoc selection quantities in CaliPath—including covariance shrinkage rates, CIKC regularization strengths, affine bank temperatures, reliability fusion weights, and out-of-fold expert gates—are estimated exclusively on the calibration memory, which keeps 35 images per class on the CIFAR-100 streams, 4 on the CUB streams and about 5% of the training images on the domain sequences (one image per class costs at most 1.6 pp on development data); CIKC regular-ization strengths are selected via the counterfactual criterion of Eq. (49). All model states and calibration parameters are frozen before the official test split is evaluated once. The main results are reported on it ( 10 ,000 images for each CIFAR-100 stream, 1,700 objects for CUB-R3, 4,993 for CUB-SC, 58 ,786 
+
+for the seven-domain sequence and 26 ,992 for each three-domain order); quantities that need predictions after every stage use a development split held out from the training data (†). Baselines that rely on test-batch statistics are examined in Section IV-G. 
+
+Metrics. Three continual metrics summarize each stream: 
+
+Last , the cumulative accuracy across all seen classes after the final episode; Avg , the mean cumulative accuracy across all stream prefixes; and FM , the average forgetting measured from each group’s peak accuracy to its terminal accuracy. On cross-domain sequences, following [9], Avg denotes the mean accuracy across all domains after the final stage, supplemented by LA (learning accuracy immediately after each domain’s stage) and the order sensitivity Spread across TCR, CRT, and RTC. 
+
+Baselines. We benchmark against thirteen representative pre-trained ViT continual learners spanning four methodolog-ical families: (1) analytic and Gaussian statistical learn-ers on frozen features: SimpleCIL [4], RanPAC [3], and FeCAM [30]; (2) prompt-based methods : L2P [2], Du-alPrompt [24], CODA-Prompt [26], and APT [58]; (3) 
+
+adapter and low-rank subspace methods : InfLoRA [28], SD-LoRA [57], and RSIAT [47]; and (4) modular expansion and mixture methods : EASE [5], SEMA [6], and LEAR [35]. Every baseline uses the identical ViT-B/16 backbone [42], 11 
+
+TABLE II CLASS -REVISIT STREAMS (%), TEST SPLIT , STRICT PER -QUERY PREDICTION (B = 1 ) WITHOUT IDENTIFIERS . A LL BASELINES ARE RE -RUN UNDER ONE PROTOCOL ; TRAINED BASELINES USE THE 3× BUDGET AND TRAINING -FREE ONES ARE MARKED NO -TRAIN . B EST IN BOLD , SECOND BEST UNDERLINED ; – MARKS A RUN THAT IS NOT AVAILABLE ; † : DEVELOPMENT SPLIT .C100-R3 C100-R2 CUB-R3 Method Budget Last ↑ Avg † ↑ Last ↑ Avg † ↑ Last ↑ Avg † ↑
+
+SimpleCIL [4] no-train 70.8 76.4 70.4 74.0 76.1 78.5 RanPAC [3] no-train 74.5 73.8 76.6 76.6 74.5 69.3 FeCAM [30] no-train 73.0 78.0 72.5 75.8 76.9 77.6 L2P [2] 3× 74.1 76.2 62.4 64.5 50.8 56.4 DualPrompt [24] 3× 74.6 75.7 62.0 64.6 54.1 57.8 CODA-Prompt [26] 3× 78.2 79.1 61.6 65.6 56.8 58.1 InfLoRA [28] 3× 82.5 85.7 71.2 72.9 71.4 74.2 SD-LoRA [57] 3× 82.8 82.9 76.6 76.5 74.2 74.6 APT [58] 3× 82.7 85.4 75.4 76.2 57.9 63.0 RSIAT [47] 3× 84.5 86.8 79.6 79.7 77.0 75.8 EASE [5] 3× 70.8 76.4 70.5 73.9 76.4 79.4 SEMA [6] 3× 75.9 79.0 – – 65.9 71.0 LEAR [35] 3× 69.3 75.7 67.2 70.6 70.2 74.2 CaliPath (ours) 1× 88.6 90.5 85.2 88.9 84.1 84.0 
+
+TABLE III CROSS -DOMAIN STREAMS (%), TEST SPLIT , STRICT PER -QUERY PREDICTION (B = 1 ) WITHOUT DOMAIN IDENTIFIERS . L EFT :
+
+> SEVEN
+
+-DOMAIN SEQUENCE WITH 790 CLASSES , RANKED BY THE DOMAIN AVERAGE (A VG ). R IGHT : DOMAIN AVERAGE OF THE THREE -DOMAIN SEQUENCE IN EACH OF ITS THREE ORDERS . B EST IN BOLD , SECOND BEST UNDERLINED ; † : DEVELOPMENT SPLIT .Seven-domain Three-domain, Avg ↑
+
+Method Avg ↑ Last ↑ LA † ↑ FM † ↓ TCR CRT RTC SimpleCIL [4] 69.5 66.0 72.3 4.3 75.2 75.2 75.2 RanPAC [3] 61.5 72.3 62.7 2.3 79.6 79.6 79.6 FeCAM [30] 76.0 82.6 75.5 0.8 84.1 84.1 84.1 L2P [2] 53.1 51.3 62.2 10.7 – – –DualPrompt [24] 56.6 53.7 65.0 10.2 – – –CODA-Prompt [26] 55.3 50.5 66.1 12.2 – – –InfLoRA [28] 68.9 76.1 75.7 8.7 88.7 90.1 89.7 SD-LoRA [57] 72.1 85.3 78.0 7.5 87.2 87.2 87.3 APT [58] 59.1 58.3 70.6 14.2 – – –RSIAT [47] 78.4 90.9 85.2 9.6 91.6 87.5 90.0 EASE [5] 67.6 64.1 70.3 4.0 – – –SEMA [6] 71.4 70.4 78.3 8.8 – – –LEAR [35] 66.8 72.5 78.0 13.8 82.1 83.4 82.3 CaliPath (ours) 89.5 94.1 89.5 0.9 93.6 93.1 92.8 
+
+initialization, and data splits, and trained baselines run with the 3× budget of Table I (up to +11 .4 pp over 1× on the development split), where reruns of RSIAT, SD-LoRA and InfLoRA vary by at most 0.9 pp across seeds; auxiliary post-stage operations (e.g., classifier alignment or feature recon-struction) are permitted and explicitly audited in Section IV-H. 
+
+Implementation. CaliPath keeps the ViT-B/16 backbone strictly frozen. The shared pathway inserts a parallel bottleneck adapter across all 12 transformer blocks; each routed bank allocates a lightweight rank-8 parallel branch with a zero-initialized gate per block; and each local expert attaches a rank-8 LoRA module to the query and value projections of blocks 9–11. Prior to training each bank, the calibration split selects whether bank features are extracted from the final block or the mean of the last four blocks, keeping the bank’s training head, distillation anchor, and Gaussian statistics locked to that readout layer thereafter. CIKC uses at most 128 class-balanced probe images per episode. Shared pathway and banks use SGD C100-R3 C100-R2 CUB-R3 Seven TCR CRT RTC 
+
+50 60 70 80 90 100 
+
+> final accuracy (%)
+
+88.6  
+
+> +4.1
+
+85.2 
+
+> +5.6
+
+84.1 
+
+> +7.1
+
+89.5 
+
+> +11.1
+
+93.6 
+
+> +2.0
+
+93.1 
+
+> +3.0
+
+92.8 
+
+> +2.8
+
+class revisit domain expansion    
+
+> CaliPath lead strongest baseline other baselines
+
+Fig. 3. All seven streams side by side, each on its main metric (Last for the class-revisit streams C100-R3, C100-R2 and CUB-R3; Avg for the domain-expansion streams). Crimson bar: CaliPath, with its value; rose stem: its lead over the strongest baseline of the stream (blue dot); grey dots: every other baseline that reports the stream. 
+
+(learning rate 0.01 , momentum 0.9), experts SGD at 0.03 ;training heads use CosFace (scale 40 , margin 0.1), the global readout a cosine scale of 16 ; single runs use seed 2026. Every other hyperparameter is either fixed for all benchmarks or selected on the calibration split by the rules above; none is tuned per benchmark. 
+
+B. Main Results: Both Regimes Won 
+
+Fig. 3 gives the overview: on each of the seven streams, CaliPath is ahead of the strongest baseline of that stream, by 
+
+2.0 to 11 .1 pp. 
+
+Class revisits. CaliPath achieves the highest final accuracy (Last ) and the highest prefix mean ( Avg ) on all three revisit streams (Table II). As shown by the stagewise trajectories in Fig. 4(a–d), this advantage emerges from the very first revisit and widens steadily: CaliPath outperforms the strongest baseline, RSIAT, by +4 .1 pp at the end of C100-R3, +5 .6 pp on C100-R2, and +7 .1 pp on fine-grained CUB-R3. Two complementary mechanisms drive this margin. First, our sta-12 
+
+TABLE IV ABLATION OF THE TWO ADAPTATION PATHWAYS (%; L AST ON THE CLASS -REVISIT STREAMS , A VG ON THE DOMAIN STREAMS ; DEVELOPMENT SPLIT ). ALL THREE CUB-R3 ENTRIES COME FROM ONE RUN WITH TRAINING -STAGE CIKC. C100-R3 C100-R2 CUB-R3 Seven TCR CRT RTC shared pathway only 88.8 84.4 83.3 84.3 91.0 91.5 90.8 routed banks only 87.2 81.5 82.1 88.8 93.7 93.0 93.0 
+
+both pathways (CaliPath) 89.1 84.8 83.8 88.8 93.5 93.0 92.7 1 10 20 30 
+
+episode 
+
+70 80 90 100   
+
+> accuracy on all seen classes (%)
+> visit 1 visit 2 visit 3
+
+RSIAT 
+
++4.1 
+
+a C100-R3 
+
+88.6 
+
+84.5 
+
+1 25 50 
+
+episode 
+
+40 60 80 100  
+
+> visit 1 visit 2
+
+RSIAT 
+
++5.6 
+
+b C100-R2 
+
+85.2 
+
+79.6 
+
+1 17 34 51 
+
+episode 
+
+60 75 90   
+
+> visit 1 visit 2 visit 3
+
+RSIAT 
+
++7.1 
+
+c CUB-R3 
+
+84.1 
+
+77.0 
+
+1 2 3 4 5 6 7
+
+stage 
+
+60 75 90 
+
+RSIAT 
+
++11.1 
+
+d Seven-domain 
+
+89.5 
+
+78.4      
+
+> C-10 C-100 Tiny IN-R Crop CUB RESISC
+
+accuracy on each domain (%) 
+
+1†
+
+2†
+
+3†
+
+4†
+
+5†
+
+6†
+
+7
+
+> after training stage
+
+98 93 89 80 76 81 74 76 78 58 71 74 76 61 98 68 74 77 62 97 82 
+
+66 73 74 64 97 83 91 
+
+e RSIAT forgetting 9.6 †
+
+final mean 78.4      
+
+> C-10 C-100 Tiny IN-R Crop CUB RESISC
+
+accuracy on each domain (%) 
+
+98 96 90 96 87 88 96 88 87 77 96 88 87 77 99 96 88 87 77 99 82 
+
+96 88 86 78 99 85 94 
+
+f CaliPath forgetting 0.9 †
+
+final mean 89.5 
+
+20 40 60 80 100 
+
+accuracy after the last stage (%) 
+
+C-10 C-100 Tiny IN-R Crop CUB RESISC 
+
++29.5 +14.5 +11.8 +13.7 +2.5 +2.4 +3.2 
+
+g Final accuracy per domain    
+
+> CaliPath strongest baseline of the stream other baselines (darker = stronger) lead
+
+Fig. 4. Main results. (a–d) Accuracy on all seen classes after each episode of the three class-revisit streams and after each stage of the seven-domain sequence; CaliPath in crimson, the strongest baseline of each stream in blue, the other baselines in grey, with the lead shaded. (e, f) Seven-domain sequence: accuracy on each domain (columns) after each training stage (rows) for RSIAT and CaliPath; forgetting appears as a column fading downwards. (g) Accuracy per domain after the last stage; ticks are the other baselines. End labels and last rows: test split; trajectories, earlier stages and forgetting: development split ( †). 
+
+tistical memory evaluates all seen classes symmetrically with-out the recency bias that plagues continually updated linear heads when absent classes receive no gradients. Second, the shared pathway accumulates cross-group discriminative fea-tures across all visits, while on low-shot fine-grained streams (CUB-R3, 10 images per class per visit) the routed banks preserve the exact coordinate geometry of earlier species groups. 
+
+Heterogeneous domain expansion. On the 790-class seven-domain sequence, CaliPath attains the highest Avg (89 .5% ,
+
++11 .1 pp over RSIAT) with a forgetting of only 0.9% (RSIAT: 
+
+9.6% ), while on the three-domain benchmarks it leads every cyclic permutation, with only 0.72 pp between the best and the worst order (Table III). Fig. 4(d–g) illustrates both the cumulative trajectory across the seven domains and the final ranking: CaliPath maintains an unbroken upper envelope at every stage. The gains exceed 11 pp on CIFAR-10, CIFAR-100, TinyImageNet and the style-shifted ImageNet-R, and are largest on CIFAR-10 ( +29 .5 pp), whose ten classes are fre-quently swallowed by visually overlapping CIFAR-100 classes in methods that rely on hard domain routing (Fig. 4(e–g)). 
+
+C. Why Two Pathways Are Structurally Necessary 
+
+All ablations and mechanism analyses (Sections IV-C–IV-F) are run on the development split, disjoint from the fitting and calibration splits. 
+
+Single pathways suffer regime-specific collapse; dual path-ways minimize the worst-case gap. A central architectural thesis of CaliPath is that continual recognition requires both cross-episode knowledge consolidation and drift-free subspace 13 C100-R3 C100-R2 CUB-R3 Seven TCR CRT RTC worst 
+
+0−1 −2 −3 −4 −5    
+
+> gap to best pathway (pp)
+> Class revisit Domain expansion Worst
+> −3.3 −4.5 −4.5 −3.3
+> −0.3
+
+a Pathway complementarity regime crossover 
+
+40 50 60 70 80 90 
+
+> −3.3 −4.5 −14.4 −42.8 −7.7 −8.5
+
+accuracy (%) 
+
+b What each component carries     
+
+> Shared pathway only Routed banks only Both (CaliPath) without the component full model
+
+Fig. 5. Why two pathways, and what each component carries. (a) Gap to the best pathway on seven streams with only the shared pathway, only the routed banks, or both: each single pathway fails in one regime, while CaliPath stays within 0.3 pp everywhere (right: worst case). (b) Accuracy of the full model (filled) and without one component (open), each on the stream that stresses it. Development split. TABLE V TWO -STAGE CIKC (%). ( A) R EADOUT STAGE OFF / ON WITHOUT CONFOUNDING (∆ WITH 95% INTERVAL ). ( B) R EADOUT VARIANTS ON 
+
+CUB-SC. ( C) T RAINING -STAGE INVARIANCE ON CLEAN CUB-R3, SEED 
+
+2026; THREE SEEDS , CF / FLIP : NONE 66 .1 ± 0.3 / 30 .8 ± 0.2, FULL SPACE 70 .5 ± 0.6 / 24 .6 ± 0.8, KL IN Sobs 72 .7 ± 0.5 / 22 .8 ± 0.3, OURS 
+
+71 .8 ± 0.7 / 23 .4 ± 0.7. CF: HELD -OUT COUNTERFACTUAL ACCURACY .
+
+(a) No confounding: readout stage off / on Stream Off On ∆ (95% CI) C100-R3 88.9 89.1 +0.13 [−0.09, +0.34] 
+
+C100-R2 84.7 84.8 +0.19 [−0.01, +0.39] 
+
+Seven 88.8 88.8 −0.02 [−0.05, +0.02] 
+
+TCR 93.5 93.5 +0.02 [−0.01, +0.05] 
+
+CRT 93.0 93.0 +0.00 [−0.02, +0.03] 
+
+RTC 92.8 92.7 −0.05 [−0.11, +0.00] 
+
+CUB-R3 81.8 83.8 +2.00 [+0.59, +3.41] 
+
+(b) Readout stage, CUB-SC Readout Indep. ↑ Rev. ↑ Worst ↑
+
+off 69.7 66.4 65.4 reliability fusion only 70.0 66.4 65.5 augmentation + readout stage 72.7 70.1 69.6 
+
+readout stage (ours) 72.9 70.2 69.5 
+
+(c) Training stage, clean CUB-R3 Invariance loss Clean ↑ CF ↑ Flip ↓
+
+none 83.1 65.8 31.0 augmentation only 83.1 66.0 30.8 KL consistency, same scope 83.8 72.3 23.1 bank only, foreground-mask swap 84.2 69.1 27.2 full feature space 83.2 70.1 25.5 inside Sobs (ours) 83.8 72.6 23.0 
+
+isolation, and that a calibrated readout can weight both without knowing the stream regime in advance. Fig. 5(a) tests this the-sis by measuring, on seven streams, the gap of each pathway configuration to the best one. The shared pathway alone stays within 0.5 pp of the best on all three class-revisit streams, but falls 4.5 pp behind on the seven-domain sequence and 1.6–
+
+2.7 pp behind on the three-domain orders, because every new domain is learned in the parameters that hold the earlier ones. Routed banks alone lead or tie on every cross-domain stream, but fall 3.3 pp behind on C100-R2, 1.9 pp on C100-R3, and 
+
+1.6 pp on CUB-R3, because isolated per-group banks never learn a boundary across groups. On the fine-grained CUB-R3 revisits the shared pathway is the stronger of the two, and adding the routed banks still raises accuracy by 0.5 pp ( 83 .3% 
+
+to 83 .8% ). Each pathway alone thus has a weak spot in one of the two regimes, and only their combination is stable across both. Fusing both through the calibrated readout, CaliPath is never more than 0.3 pp behind the best configuration on any stream, cutting the worst-case gap by more than an order of magnitude (from 3.3–4.5 pp to 0.3 pp; Fig. 5(a), right). Table IV lists the accuracies behind these gaps. 
+
+Class-set ownership guarantees zero inactive-bank drift. 
+
+Routed banks eliminate representation drift only when each bank exclusively owns a fixed set of classes. Under class-set ownership, each bank is updated only in the stage that introduces its classes, and the parameters of every inactive bank stay unchanged at every stage of the seven-domain sequence ( ∥∆θb∥2 = 0 , Eq. (17)). A learned similarity router does not keep this separation: in a control run over the first four stages of the same sequence, it rewrites Bank 0 in stages 3 and 4 until that bank holds 410 of the 510 classes seen so far, while Banks 2–6 stay unused. 
+
+D. What Each Component Carries 
+
+Each component of CaliPath answers one kind of stress, and Fig. 5(b) removes each one on the stream where that stress is present: the shared pathway on C100-R2, the routed banks on the seven-domain sequence, the readout calibration on C100-R3 and C100-R2, and CIKC on CUB-SC and the held-out counterfactual family (Sections IV-C, IV-E and IV-F). Each is worth 3 to 43 pp on its own stress test, while keeping it costs at most 0.3 pp where that stress is absent (Fig. 5(a), Table V(a)). Where CIKC acts is visible in the errors it removes. We split the errors on clean CUB-R3 into errors that land in a wrong group and errors inside the right group. On held-out counterfactual views, the two CIKC stages cut wrong-group errors from 24 .7% to 17 .6% , while errors inside the right 14 40 50 60 70 80 
+
+worst-group accuracy (%) 
+
+46810 12 14 16 18 20 
+
+> objects whose prediction flips (%)
+> SimpleCIL RanPAC FeCAM CODA-Prompt APT
+> InfLoRA
+> SD-LoRA RSIAT EASE SEMA LEAR
+> no CIKC †
+> readout-stage CIKC †
+
+CaliPath 
+
+> +16.9 pp worst group vs. InfLoRA
+> better trained baseline training-free baseline
+
+Fig. 6. CUB-SC. Worst-group accuracy against the share of objects whose prediction flips with the scene (lower is better, axis inverted). Light blue: trained baselines; light green: training-free baselines. The arrows follow CaliPath from no CIKC, to the readout stage (both development split †), to both stages. TABLE VI CUB-SC (%): THE BACKGROUND AGREES WITH THE CLASS IN 90% OF THE TRAINING IMAGES . I NDEP ./R EV .: INDEPENDENT / REVERSED BACKGROUNDS ; W ORST : THE LOWER OF THE ACCURACIES ON PREFERRED AND ON NON -PREFERRED BACKGROUNDS ; G AP : THEIR DIFFERENCE ; F LIP : OBJECTS WHOSE PREDICTION CHANGES WITH THE SCENE ; † : DEVELOPMENT SPLIT .Method Indep. ↑ Rev. ↑ Worst ↑ Gap ↓ Flip ↓
+
+SimpleCIL [4] 53.2 49.2 48.2 10.5 18.5 RanPAC [3] 52.6 49.8 49.2 7.5 13.4 FeCAM [30] 51.9 47.9 47.3 9.8 17.9 CODA-Prompt [26] 44.3 42.1 41.3 6.1 11.1 InfLoRA [28] 58.3 56.8 56.2 4.1 9.6 SD-LoRA [57] 59.4 56.9 56.2 6.8 13.3 APT [58] 45.1 42.7 42.3 6.1 10.8 RSIAT [47] 59.2 55.6 54.9 9.6 16.7 EASE [5] 54.4 50.5 49.4 10.0 17.5 SEMA [6] 47.3 44.2 43.3 8.1 15.5 LEAR [35] 53.5 51.3 51.0 5.1 16.0 CaliPath w/o training CIKC 72.9 † 70.2 † 69.5 † 7.0 † 11.5 †
+
+CaliPath (ours) 74.6 73.3 73.2 3.2 7.1 
+
+group move only from 11 .1% to 9.8% : a changed background mostly sends a query to the wrong group, and that is precisely the error CIKC removes. On the original images both error types stay low, and accuracy rises from 82 .2% to 83 .8% .
+
+E. Causal Invariant Knowledge Calibration (CIKC) 
+
+Safe when nothing is confounded. The readout stage of CIKC stays switched on for every stream, so it must cost nothing where the background carries no spurious signal. Table V(a) switches the readout stage off and on under the same fixed readout. On C100-R3, C100-R2, the seven-domain sequence, and the three orders of the three-domain sequence the change stays within ±0.2 pp and every 95% interval covers zero. On CUB-R3, where each species is photographed in its own habitat, the same switch adds +2 .0 pp ( 95% interval 
+
+[+0 .6, +3 .4] ). −2 02
+
+a L0 frozen memory 
+
+> unchanged
+
+b a shared head 
+
+−2 0 2−2 02
+
+c bs shared RDA 
+
+−2 0 2
+
+d br routed banks 
+
+reliability margin, readout-stage CIKC only reliability margin, both stages  
+
+> becomes correct with training CIKC becomes wrong
+
+Fig. 7. Where training-stage CIKC acts, per readout head. Each point is one held-out counterfactual view ( 850 objects × 6 views): the head’s reliability margin (log-probability of the predicted class minus the best other class, normalized on the calibration split) with the readout stage only ( x) and with both stages ( y). Red / blue: views that become correct / wrong with the training stage. 
+
+Effective when the background predicts the class. CUB-SC pairs each species with a preferred background in 90% of the training images and tests on independent and reversed backgrounds (Table VI). Every baseline ends with a worst-group accuracy between 41 .3% and 56 .2% ; CaliPath reaches 
+
+73 .2% , +16 .9 pp above the strongest baseline (InfLoRA), with the smallest gap between preferred and reversed backgrounds (3.2 pp) and the fewest objects whose prediction flips with the scene ( 7.1% , against 9.6% for the best baseline). Fig. 6 shows how the two stages share this gain: on the development split the readout stage lifts the worst group from 65 .5% to 69 .5% ,and the training stage adds another 3.6 pp while cutting the flips from 11 .5% to 6.8% ; the figure ends at the test result. 
+
+The gain is not augmentation. Training on the same swapped views as plain data augmentation leaves the model where it was: on clean CUB-R3 the held-out counterfactual accuracy stays at 66 .0% (65 .8% without any invariance loss) and the flips at 30 .8% (Table V(c)). On CUB-SC, augmentation followed by the readout stage reaches the same worst group as the readout stage alone ( 69 .6% against 69 .5% ; Table V(b)), well below the 73 .2% of training-stage CIKC. What helps is the invariance constraint, not the extra views. 
+
+Why the constraint is confined to Sobs . Table V(c) varies where and how the training-stage invariance is enforced. Enforcing it in the full feature space reaches 70 .1% held-out counterfactual accuracy ( 70 .5 ± 0.6% over three seeds); restricting it to the subspace Sobs spanned by the observed class-mean differences, so that the class-discriminative coor-dinates must not move when the background changes, reaches 
+
+72 .6% and cuts the flips from 31 .0% to 23 .0% , while clean accuracy rises from 83 .1% to 83 .8% . A KL consistency term over the same scope reaches a similar 72 .3% (72 .7±0.5% over three seeds, against 71 .8±0.7% for the projected penalty): the 15 factual x
+
+a Interventions and predictions (Long-tailed Jaeger)    
+
+> low-attention patches training view
+> v(x): swapped inference view
+> v1: shuffled inference view
+> v2: blanked
+
+64.1 65.8 72.6  
+
+> +8.5 pp
+> held-out CF accuracy (%) ↑
+
+b Held-out effect 
+
+33.0 31.0 23.0    
+
+> −9.9 pp
+> prediction flips (%) ↓
+> −20 020 −10 −5 0510
+> nuisance displacement  Δubg
+
+c No CIKC   
+
+> −20 020
+
+signal displacement Δusig 
+
+d Readout-stage CIKC   
+
+> −20 020
+
+e Full CIKC   
+
+> 10 −1 10 010 1
+
+displacement size   
+
+> nuisance |Δ ubg |
+> signal |Δ usig |
+
+f Displacement sizes                         
+
+> CaliPath /no CIKC
+> ✓0.91 —✗California Gull ✓0.96 ✓0.80
+> ✓0.98 —✓0.68 ✓0.98 ✓0.97
+> Fig. 8. CIKC at work. (a) An image x, its low-attention patches, the training view v(x)with those patches swapped for another image’s background, and the two single-image views used at inference, each with its top-1 prediction without CIKC and with CaliPath ( ✓: correct, with the probability of the true class;
+> ×: the class chosen instead). (b) Accuracy and prediction flips on a held-out family of interventions, without CIKC (grey), with the readout stage (orange), and with both stages (red). (c–e) Displacement of counterfactual views in the readout coordinates (usig , u bg )for the three states of (b); the dashed ellipse covers 90% of the views. (f) Distribution of the displacement along each direction (dashed: median).
+
+scope of the constraint matters more than the form of the loss. Per head (Fig. 7), L0 is untouched, while about two thirds of the held-out views gain margin in each adapted head, lifting counterfactual accuracy to 68 .2% (a), 71 .0% (bs) and 59 .4% 
+
+(br ) from 62 .0, 64 .9 and 57 .4% .
+
+An intervention family never seen in training. The training views replace the low-attention patches of an image with another image’s background, with no segmentation mask (Fig. 8(a)); evaluation uses a family of interventions that train-ing never sees. On it, the readout stage raises counterfactual accuracy from 64 .1% to 65 .8% , and both stages together to 
+
+72 .6% (+8 .5 pp), while the flips fall from 33 .0% to 23 .0% 
+
+(Fig. 8(b)). The result does not hinge on the readout strength: for every λ ∈ {0.5, 2, 10 , ∞} the held-out accuracy with the readout stage stays between 72 .4% and 72 .7% (71 .6% at 
+
+λ = 0 ), and the value selected on the calibration split gives 
+
+72 .6% . The training stage is similarly forgiving: halving or doubling the loss weight β gives 70 .3% and 71 .3% , and a ratio 
+
+η of 0.075 or 0.30 gives 72 .2% and 71 .9% , against 72 .6% at the defaults. 
+
+The training stage transfers. Run on C100-R3 with the β and 
+
+η fixed on CUB, training-stage CIKC raises the counterfactual accuracy under the same background swaps from 71 .3% to 
+
+77 .0% (+5 .7 pp, object-level 95% interval [+4 .9, +6 .5] ) and cuts the flips from 25 .5% to 18 .9% (7,000 objects × 6 views), while clean accuracy stays at 89 .4% against 89 .1% .
+
+Geometry of the effect. Because CIKC reshapes the Ma-halanobis metric of the readout rather than the backbone, its effect can be read directly in the whitened readout coordinates: 
+
+usig along the class signal, with negative values moving towards the rival class, and ubg along the nuisance. Fig. 8(c– f) plots, for all 5,100 counterfactual views of the held-out family, how far each view moves from its factual image. Without CIKC the median nuisance displacement |∆ubg | is 
+
+2.69 ; the readout stage shrinks it to 0.36 and both stages to 
+
+0.23 , a twelvefold contraction, while the signal displacement changes far less ( 4.13 → 3.69 → 2.83 ). The counterfactual views collapse onto the signal axis rather than spread along the nuisance. 
+
+The class signal is left exactly untouched. Proposition 1 predicts two exact invariants of the projected penalty: it puts no energy into the class-signal subspace, and it leaves the Fisher ratio along every signal direction unchanged for all λ ≥ 0
+
+(Eq. (32)). We check both on the shared pathway of CUB-R3. Without projection, 9.74 units of the penalty fall inside the signal subspace and the Fisher ratio drops by 7.4% at λ = 1 ;a projection that keeps 80% of the signal energy still leaves 
+
+7.25 units and a 5.6% drop. With the full-rank projection both vanish to machine precision (below 10 −15 ), and it also gives the best held-out counterfactual accuracy of the three ( 66 .2% ,against 65 .4% and 65 .5% ). The same holds in every one of the 24 routed banks of CUB-R3 and the seven-domain sequence: the penalty energy left in the signal subspace and the Fisher ratio inside the nuisance subspace never exceed 7 × 10 −17 ,16 89.1 
+
+a Readout-chain ablation 
+
+C100-R3  
+
+> +0.6
+
+84.8 C100-R2  
+
+> −0.6
+
+83.8 CUB-R3  
+
+> +2.7
+
+88.8 Seven     
+
+> +Temp. +Cross-bank* experts +OOF gate
+> +0.7
+
+73.2 CUB-SC worst 
+
+0.0 0.5 1.0 
+
+predicted confidence 
+
+0.0 0.5 1.0 
+
+> empirical accuracy
+> raw
+
+b Reliability & pullback 
+
+> C100-R3 C100-R2 CUB-R3 Seven
+
+0 20 40 60 
+
+ECE (%)     
+
+> C100-R3 −90%
+> 25.2
+> C100-R2 −96%
+> 57.7
+> CUB-R3 −78%
+> 21.4
+> Seven −90%
+> 12.9
+
+c ECE collapse 
+
+readout step      
+
+> raw uncalibrated +Temp. calib. +Cross-bank & rel. experts ( α= 1 )deployed CaliPath (+OOF gate)
+
+Fig. 9. Calibrated readout and probabilistic reliability across four streams. (a) Readout chain after temperature calibration, on the four streams and the CUB-SC worst group: cross-bank comparability with reliability fusion ( ∗), the experts injected unguarded ( α = 1 , shaded), and the deployed out-of-fold gate (diamonds); the clean rows share a 4.3 pp span. (b) Reliability diagram (bins with at least 20 queries; band: ±0.05 ); open markers: raw fusion. (c) ECE of raw fusion (open) and of the calibrated readout (filled). Development split. 20 40 60 80 100 
+
+seven-domain accuracy, strict B = 1 (%)   
+
+> L2P CODA-Prompt DualPrompt APT RanPAC
+> LEAR
+> EASE InfLoRA SimpleCIL SEMA SD-LoRA FeCAM
+> RSIAT CaliPath
+> 63.9 78.4
+> 77.6
+
+89.5 
+
+a Strict per-query deployment 
+
+65 75 85 
+
+C100-R3 Acc (%) 
+
+> LEAR
+> SimpleCIL EASE FeCAM L2P RanPAC DualPrompt SEMA CODA-Prompt InfLoRA APT SD-LoRA
+> RSIAT CaliPath
+
+b Multi-metric efficiency profile 
+
+0 1 5 40 
+
+active / trained (M) 
+
+> 00
+
+10 150 
+
+latency (ms)           
+
+> worst domain 7-dom. range mean ( B= 1 )LEAR pooled ( B> 1 )analytic prompt low-rank expansion trained (21.7M)
+
+Fig. 10. Deployment protocol and multi-metric efficiency. (a) Seven-domain sequence, every query answered alone ( B = 1 , no identifiers): per method, the capsule spans the seven domains (dots), with the worst domain (open ring) and the mean (filled marker). In the paired pooling control (development split †), LEAR reaches 81 .6% with test-batch pooling ( B > 1, open diamond) but 66 .2% per query; CaliPath reaches 89 .5% (worst domain 77 .6% ). (b) C100-R3 accuracy (blue: strongest baseline), parameters added at inference beyond the 86M backbone (CaliPath: 3.9M active per query of 21 .7M trained, dashed), and latency per query ( B = 1 , fp32, one RTX 3090; for CaliPath it includes one backbone pass per routed bank). 
+
+while the Fisher ratio inside the signal subspace ranges from 
+
+0.96 to 62 .
+
+F. Calibrated Readout and Probabilistic Reliability 
+
+The readout of CaliPath unifies predictions across a frozen base memory, a continually adapted shared pathway, and up to dozens of routed Gaussian banks whose raw log-determinant offsets differ across stages. Calibrating the head temperatures alone lifts C100-R3 from 74 .7% to 88 .8% and C100-R2 from 
+
+42 .1% to 84 .3% (Fig. 5(b)): without it, banks fitted at different stages answer on different scales and the fusion collapses. Starting from this temperature-calibrated fusion, Fig. 9(a) adds the remaining steps one at a time. Cross-bank comparability (the variant selected on the calibration split) adds a further 
+
+2.7 pp on the seven-domain sequence, where seven banks must be compared, and up to 0.6 pp on C100-R3 and C100-R2. Reliability fusion leaves clean accuracy unchanged, since its weight κ is fixed to zero on streams without confounding; under background shifts it adds 0.3 pp to the CUB-SC worst group and 0.4 pp to held-out counterfactual accuracy on CUB-R3. Injecting the local experts unguarded ( α = 1 ) costs up to 1.7 pp on the clean streams and 10 .7 pp on the CUB-SC worst group. The out-of-fold gate admits expert refinements only when they raise out-of-fold accuracy without worsening its negative log-likelihood (Eq. (50)), selects α = 0 or α ≤ 0.1
+
+on every stream, and returns the worst group to 73 .2% .17 
+
+Beyond top-1 accuracy, the readout produces calibrated posterior probabilities. Fig. 9(b, c) shows the reliability curves and expected calibration error (ECE) across all four streams. Raw uncalibrated fusion places 98% –100% of queries at confidence ≈ 1 and is strongly over-confident, whereas the calibrated readout pulls those predictions back onto the diag-onal over the full confidence range. The ECE falls from 25 .2% 
+
+to 2.4% on C100-R3, from 57 .7% to 2.5% on C100-R2, from 
+
+21 .4% to 4.8% on CUB-R3, and from 12 .9% to 1.3% on the seven-domain sequence, a 78% –96% reduction. The steps of Fig. 9(a) act on calibration as well: temperature calibration alone brings the ECE below 3% on C100-R3, C100-R2 and the seven-domain sequence ( 6.1% on CUB-R3), cross-bank comparability lowers it to 1.3% –5.0% , and unguarded experts would raise the seven-domain ECE from 1.3% to 3.9% .
+
+G. Protocol Analysis: Strict Per-Query Inference 
+
+Some expansion methods select an expert from statistics of a whole test batch. LEAR [35] aggregates prototype distances across an entire single-domain test loader and routes every query of that loader to one expert, which leaks domain identity through the batch ( B > 1). Fig. 10(a) reports every method under the strict per-query protocol ( B = 1 ), with LEAR’s batch-pooled result shown separately. Routed one query at a time, LEAR falls from 81 .6% to 66 .2% on the seven-domain sequence (paired control on the development split). CaliPath answers each query alone by design and reaches 89 .5% on the test split, 11 .1 pp above the strongest per-query baseline (RSIAT) and above LEAR’s batch-pooled result. 
+
+H. Parameter and Computational Efficiency 
+
+All methods share the frozen ViT-B/16 backbone (86M parameters); the counts below exclude it and are measured on C100-R3. CaliPath trains 21 .7M parameters over the stream (4.6M of them in the representation), of which 3.9M take part in the forward pass of a query; the baselines add between 0
+
+(the training-free methods) and 42 .9M (LEAR) at inference (Fig. 10(b)). CaliPath stores 1.4 GB of statistics (class means and factorized covariances) besides its calibration memory. Of these, 0.96 GB belong to the frozen memory L0, which keeps per-class spectral factors of rank at most nc instead of dense covariances, and 0.25 GB to the compacted routed banks. On CUB-R3, with experts and reliability views active, a query uses 35 .2M parameters and 245 ms ( 123 ms without the views), and the readout needs 0.21 GB. V. C ONCLUSION AND LIMITATIONS 
+
+We presented CaliPath, a continual learner that classifies every query alone, over all seen classes and without task, domain or group identifiers. A frozen statistical memory supplies a common reference, a continually shared pathway and isolated routed banks cover class revisits and domain expansion, and local experts refine predictions inside each group. Two-stage CIKC constrains only the class-signal co-ordinates during training and, after each episode, removes intervention-sensitive directions from the statistical classi-fiers; the probability-conserving readout then calibrates and fuses the memories without moving probability mass between groups. With thirteen pre-trained continual learners re-run un-der the same per-query protocol, CaliPath is the most accurate on all seven streams and leads the 790-class seven-domain sequence by 11 .1 pp and the worst group of a background-confounded benchmark by 16 .9 pp. CIKC uses background swaps as its interventions; nuisance factors that do not separate from the object in the image plane, such as viewpoint or illumination, call for intervention families of their own, while the held-out family already shows that the calibrated geometry carries beyond the training views. The statistical memory and the routed banks grow with the number of classes and groups ( 1.4 GB of statistics on C100-R3). Learning intervention families from data and compressing inactive banks are natural next steps. REFERENCES [1] L. Wang, X. Zhang, H. Su, and J. Zhu, “A comprehensive survey of continual learning: Theory, method and application,” IEEE Trans. Pattern Anal. Mach. Intell. , vol. 46, no. 8, pp. 5362–5383, 2024. [2] Z. Wang, Z. Zhang, C.-Y. Lee, H. Zhang, R. Sun, X. Ren, G. Su, V. Perot, J. Dy, and T. Pfister, “Learning to prompt for continual learning,” in                                                   
+
+> Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2022, pp. 139–149. [3] M. D. McDonnell, D. Gong, A. Parvaneh, E. Abbasnejad, and A. Van den Hengel, “RanPAC: Random projections and pre-trained models for continual learning,” in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS) , vol. 36, 2023, pp. 12 022–12 053. [4] D.-W. Zhou, Z.-W. Cai, H.-J. Ye, D.-C. Zhan, and Z. Liu, “Revisiting class-incremental learning with pre-trained models: Generalizability and adaptivity are all you need,” Int. J. Comput. Vis. , vol. 133, no. 3, pp. 1012–1032, 2025. [5] D. Zhou, H. Sun, H. Ye, and D. Zhan, “Expandable subspace ensem-ble for pre-trained model-based class-incremental learning,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2024, pp. 23 554–23 564. [6] H. Wang, H. Lu, L. Yao, and D. Gong, “Self-expansion of pre-trained models with mixture of adapters for continual learning,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2025, pp. 10 087–10 098. [7] Z. Li and D. Hoiem, “Learning without forgetting,” IEEE Trans. Pattern Anal. Mach. Intell. , vol. 40, no. 12, pp. 2935–2947, 2018. [8] G. Hinton, O. Vinyals, and J. Dean, “Distilling the knowledge in a neural network,” arXiv preprint arXiv:1503.02531 , 2015. [9] F. Ye, Y. Zhong, Q. Liu, A. G. Bors, J. Sun, J. Guo, and S. Zhou, “Learn-ing adaptive and expandable mixture model for continual learning,” in
+> Proc. AAAI Conf. Artif. Intell. (AAAI) , 2026, pp. 27 773–27 781. [10] E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang, and W. Chen, “LoRA: Low-rank adaptation of large language models,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2022. [11] F. Ye and A. G. Bors, “Lifelong teacher-student network learning,” IEEE Trans. Pattern Anal. Mach. Intell. , vol. 44, no. 10, pp. 6280–6296, 2022. [12] ——, “Dynamic self-supervised teacher-student network learning,”
+> IEEE Trans. Pattern Anal. Mach. Intell. , vol. 45, no. 5, pp. 5731–5748, 2023. [13] ——, “Learning latent representations across multiple data domains using lifelong VAEGAN,” in Proc. Eur. Conf. Comput. Vis. (ECCV) ,2020, pp. 777–795. [14] ——, “Task-free continual generation and representation learning via dynamic expansionable memory cluster,” in Proc. AAAI Conf. Artif. Intell. (AAAI) , vol. 38, no. 15, 2024, pp. 16 451–16 459. [15] J. Bang, H. Kim, Y. Yoo, J.-W. Ha, and J. Choi, “Rainbow memory: Con-tinual learning with a memory of diverse samples,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2021, pp. 8218–8227. [16] A. Prabhu, P. H. S. Torr, and P. K. Dokania, “GDumb: A simple approach that questions our progress in continual learning,” in Proc. Eur. Conf. Comput. Vis. (ECCV) , 2020, pp. 524–540. [17] E. Arani, F. Sarfraz, and B. Zonooz, “Learning fast, learning slow: A general continual learning method based on complementary learning system,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2022. 18
+
+[18] J. Kirkpatrick, R. Pascanu, N. Rabinowitz, J. Veness, G. Desjardins, A. A. Rusu, K. Milan, J. Quan, T. Ramalho, A. Grabska-Barwinska, D. Hassabis, C. Clopath, D. Kumaran, and R. Hadsell, “Overcoming catastrophic forgetting in neural networks,” Proc. Nat. Acad. Sci. USA ,vol. 114, no. 13, pp. 3521–3526, 2017. [19] A. Chaudhry, P. K. Dokania, T. Ajanthan, and P. H. Torr, “Riemannian walk for incremental learning: Understanding forgetting and intransi-gence,” in Proc. Eur. Conf. Comput. Vis. (ECCV) , 2018, pp. 532–547. [20] S. I. Mirzadeh, M. Farajtabar, R. Pascanu, and H. Ghasemzadeh, “Understanding the role of training regimes in continual learning,” in 
+
+Proc. Adv. Neural Inf. Process. Syst. (NeurIPS) , vol. 33, 2020, pp. 7308– 7320. [21] A. Douillard, A. Ram´ e, G. Couairon, and M. Cord, “DyTox: Trans-formers for continual learning with dynamic token expansion,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2022, pp. 9285–9295. [22] M. Xue, H. Zhang, J. Song, and M. Song, “Meta-attention for ViT-backed continual learning,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2022, pp. 150–159. [23] H. Hemati, A. Cossu, A. Carta, J. Hurtado, L. Pellegrini, D. Bacciu, V. Lomonaco, and D. Borth, “Class-incremental learning with repeti-tion,” in Proc. Conf. Lifelong Learn. Agents (CoLLAs) , 2023. [24] Z. Wang, Z. Zhang, S. Ebrahimi, R. Sun, H. Zhang, C.-Y. Lee, X. Ren, G. Su, V. Perot, J. Dy et al. , “DualPrompt: Complementary prompting for rehearsal-free continual learning,” in Proc. Eur. Conf. Comput. Vis. (ECCV) , 2022, pp. 631–648. [25] D. Jung, D. Han, J. Bang, and H. Song, “Generating instance-level prompts for rehearsal-free continual learning,” in Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV) , 2023, pp. 11 847–11 857. [26] J. S. Smith, L. Karlinsky, V. Gutta, P. Cascante-Bonilla, D. Kim, A. Arbelle, R. Panda, R. Feris, and Z. Kira, “CODA-Prompt: Contin-ual decomposed attention-based prompting for rehearsal-free continual learning,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2023, pp. 11 909–11 919. [27] S. Zhang, Y. Lu, D. Cheng, Y. Xing, N. Wang, P. Wang, and Y. Zhang, “VPT-NSP2++: Importance-aware visual prompt tuning in null space for continual learning,” IEEE Trans. Pattern Anal. Mach. Intell. , vol. 48, no. 4, pp. 4318–4335, 2026. [28] Y.-S. Liang and W.-J. Li, “InfLoRA: Interference-free low-rank adap-tation for continual learning,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2024, pp. 23 638–23 647. [29] J.-R. Liu, Z. Ji, Y.-L. Yu, J.-L. Cao, Y.-W. Pang, J.-G. Han, and X.-L. Li, “Parameter-efficient fine-tuning for continual learning: A neural tangent kernel perspective,” IEEE Trans. Pattern Anal. Mach. Intell. , vol. 48, no. 7, pp. 8297–8314, 2026. [30] D. Goswami, Y. Liu, B. Twardowski, and J. van de Weijer, “FeCAM: Exploiting the heterogeneity of class distributions in exemplar-free continual learning,” in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS) ,vol. 36, 2023, pp. 6582–6595. [31] Z. Zheng, M. Ma, K. Wang, Z. Qin, X. Yue, and Y. You, “Preventing zero-shot transfer degradation in continual learning of vision-language models,” in Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV) , 2023, pp. 19 125–19 136. [32] M. Menabue, E. Frascaroli, M. Boschini, E. Sangineto, L. Bonicelli, A. Porrello, and S. Calderara, “Semantic residual prompts for continual learning,” in Proc. Eur. Conf. Comput. Vis. (ECCV) , 2024, pp. 1–18. [33] J. Yu, Y. Zhuge, L. Zhang, P. Hu, D. Wang, H. Lu, and Y. He, “Boosting continual learning of vision-language models via mixture-of-experts adapters,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2024, pp. 23 219–23 230. [34] D.-W. Zhou, Y. Zhang, Y. Wang, J. Ning, H.-J. Ye, D.-C. Zhan, and Z. Liu, “Learning without forgetting for vision-language models,” IEEE Trans. Pattern Anal. Mach. Intell. , vol. 47, no. 6, pp. 4489–4504, 2025. [35] R. Yu, M. Liu, F. Ye, A. G. Bors, R. Hu, J. Sun, and S. Zhou, “Learning expandable and adaptable representations for continual learning,” in 
+
+Proc. Adv. Neural Inf. Process. Syst. (NeurIPS) , 2025. [36] E. Yang, L. Shen, Z. Wang, S. Liu, G. Guo, X. Wang, and D. Tao, “Revisiting flatness-aware optimization in continual learning with or-thogonal gradient projection,” IEEE Trans. Pattern Anal. Mach. Intell. ,vol. 47, no. 5, pp. 3895–3907, 2025. [37] Q. Wang, R. Wang, Y. Wu, X. Jia, M. Zhou, and D. Meng, “Dual-CBA: Improving online continual learning via dual continual bias adaptors from a bi-level optimization perspective,” IEEE Trans. Pattern Anal. Mach. Intell. , vol. 48, no. 8, pp. 8764–8780, 2026. [38] K. Xiao, L. Engstrom, A. Ilyas, and A. Madry, “Noise or signal: The role of image backgrounds in object recognition,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2021. [39] S. Sagawa, P. W. Koh, T. B. Hashimoto, and P. Liang, “Distributionally robust neural networks for group shifts: On the importance of regulariza-tion for worst-case generalization,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2020. [40] M. Arjovsky, L. Bottou, I. Gulrajani, and D. Lopez-Paz, “Invariant risk minimization,” arXiv preprint arXiv:1907.02893 , 2019. [41] C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger, “On calibration of modern neural networks,” in Proc. Int. Conf. Mach. Learn. (ICML) , ser. Proceedings of Machine Learning Research, vol. 70, 2017, pp. 1321– 1330. [42] A. Dosovitskiy, L. Beyer, A. Kolesnikov, D. Weissenborn, X. Zhai, T. Unterthiner, M. Dehghani, M. Minderer, G. Heigold, S. Gelly et al. ,“An image is worth 16x16 words: Transformers for image recognition at scale,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2021. [43] Y. Chen, A. Wiesel, Y. C. Eldar, and A. O. Hero, “Shrinkage algorithms for MMSE covariance estimation,” IEEE Trans. Signal Process. , vol. 58, no. 10, pp. 5016–5029, 2010. [44] J. H. Friedman, “Regularized discriminant analysis,” J. Amer. Statist. Assoc. , vol. 84, no. 405, pp. 165–175, 1989. [45] S. Chen, C. Ge, Z. Tong, J. Wang, Y. Song, J. Wang, and P. Luo, “Adapt-Former: Adapting vision transformers for scalable visual recognition,” in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS) , vol. 35, 2022, pp. 16 664–16 678. [46] H. Wang, Y. Wang, Z. Zhou, X. Ji, D. Gong, J. Zhou, Z. Li, and W. Liu, “CosFace: Large margin cosine loss for deep face recognition,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2018, pp. 5265–5274. [47] J. Zhao, L. Huang, X. Li, Z. An, C. Yang, Y. Wang, B. Diao, and Y. Xu, “Representation-steered incremental adapter-tuning for class-incremental learning with pre-trained models,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2026. [48] W. W. Hager, “Updating the inverse of a matrix,” SIAM Rev. , vol. 31, no. 2, pp. 221–239, 1989. [49] G. Zhang, L. Wang, G. Kang, L. Chen, and Y. Wei, “SLCA: Slow learner with classifier alignment for continual learning on a pre-trained model,” in Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV) , 2023, pp. 19 148–19 158. [50] C. Genest and J. V. Zidek, “Combining probability distributions: A critique and an annotated bibliography,” Statist. Sci. , vol. 1, no. 1, pp. 114–135, 1986. [51] A. Krizhevsky and G. Hinton, “Learning multiple layers of features from tiny images,” University of Toronto, Tech. Rep., 2009. [52] C. Wah, S. Branson, P. Welinder, P. Perona, and S. Belongie, “The Caltech-UCSD Birds-200-2011 dataset,” California Institute of Technol-ogy, Tech. Rep. CNS-TR-2011-001, 2011. [53] Y. Le and X. Yang, “Tiny ImageNet visual recognition challenge,” Stanford Univ., Tech. Rep., 2015. [54] D. Hendrycks, S. Basart, N. Mu, S. Kadavath, F. Wang, E. Dorundo, R. Desai, T. Zhu, S. Parajuli, M. Guo, D. Song, J. Steinhardt, and J. Gilmer, “The many faces of robustness: A critical analysis of out-of-distribution generalization,” in Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV) , 2021, pp. 8340–8349. [55] S. P. Mohanty, D. P. Hughes, and M. Salath´ e, “Using deep learning for image-based plant disease detection,” Front. Plant Sci. , vol. 7, p. 1419, 2016. [56] G. Cheng, J. Han, and X. Lu, “Remote sensing image scene classifica-tion: Benchmark and state of the art,” Proc. IEEE , vol. 105, no. 10, pp. 1865–1883, 2017. [57] Y. Wu, X. Piao, S. Huang, X. Wang, J. Li, T. Pfister, C. Meng, L. Ma, and J. Wei, “SD-LoRA: Scalable decoupled low-rank adaptation for class incremental learning,” in Proc. Int. Conf. Learn. Represent. (ICLR) ,2025. [58] H. Chen, P. Wang, Z. Zhou, X. Zhang, Z. Wu, and Y.-G. Jiang, “Achieving more with less: Additive prompt tuning for rehearsal-free class-incremental learning,” in Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV) , 2025, pp. 340–349.

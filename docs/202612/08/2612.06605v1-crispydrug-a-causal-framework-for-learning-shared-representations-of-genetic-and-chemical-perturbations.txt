@@ -1,0 +1,741 @@
+Title: CrispyDrug: A Causal Framework for Learning Shared Representations of Genetic and Chemical Perturbations
+
+URL Source: https://arxiv.org/pdf/2612.06605v1
+
+Published Time: Mon, 07 Dec 2026 01:26:35 GMT
+
+Number of Pages: 28
+
+Markdown Content:
+# CrispyDrug: A Causal Framework for Learning Shared Representations of Genetic and Chemical Perturbations 
+
+## Frederic Saab 1,2,3 , Valentyn Melnychuk 4,5 , Jonas Schweisthal 4,5 , Stefan Feuerriegel 4,5 , and Dieter Saur 1,2,3,6,7 
+
+> 1
+
+Institute for Translational Cancer Research (TranslaTUM), School of Medicine and Health, TU Munich, Munich, Germany 
+
+> 2
+
+Division of Translational Cancer Research, German Cancer Research Center (DKFZ) and German Cancer Consortium (DKTK), Heidelberg, Germany 
+
+> 3
+
+Institute of Experimental Cancer Therapy, School of Medicine and Health, TU Munich, Munich, Germany 
+
+> 4
+
+Munich Center for Machine Learning, Munich, Germany 
+
+> 5
+
+LMU, Munich, Germany 
+
+> 6
+
+German Cancer Consortium (DKTK), German Cancer Research Center (DKFZ), Heidelberg, Germany 
+
+> 7
+
+Department of Medicine II, TUM University Hospital, TU Munich, Munich, Germany 
+
+Abstract 
+
+Large-scale single-cell RNA-seq perturbation datasets provide detailed measurements of how inter-ventions alter cellular state. However, existing perturbation models typically focus on either genetic or chemical perturbations, while causal methods for jointly modeling both perturbation types are missing. Here, we introduce CrispyDrug, a novel causal framework for learning joint representations of genetic and chemical perturbations from single-cell transcriptomic data. CrispyDrug treats both perturbation types as interventions on a shared cellular outcome and learns representations through their effects on post-treatment gene expression. Our framework proceeds in two stages. (1) First, it learns perturbation representations by predicting post-treatment expression and, at the same time, balances the representa-tions wrt. to the perturbation type. (2) Second, it trains perturbation-type-specific decoders that map the joint representations back to genetic or chemical perturbations. Across large-scale experiments in the K562 leukemia cell line, we find that CrispyDrug captures heterogeneous transcriptional responses and achieves stronger predictive performance than existing perturbation models. By analyzing the learned latent space and cross-perturbation retrieval, we further find that the joint representation links genetic and chemical perturbations through similarities in their transcriptional effects. To the best of our knowl-edge, CrispyDrug is the first framework to jointly model both genetic and chemical perturbations in single-cell transcriptomics with an explicit causal interpretation. 
+
+# 1 Introduction chemically perturbed genetically perturbed 
+
+Figure 1: Cell lines perturbed by either a chemical or a genetic per-turbagen, and their gene expression has been sequenced post-treatment. Single-cell perturbation transcriptomics measures how cellular state changes in response to controlled interventions [e.g., 1, 2, 3]: (i) ge-netic perturbations , such as CRISPR-based gene perturbations, or (ii) chemical perturbations , such as small-molecule treatments (see Figure 1). Single-cell RNA-sequencing (scRNA-seq) is then per-formed post-treatment. Here, we aim to jointly learn representa-tions of genetic and chemical perturbations to predict their effects on post-treatment gene expression measured by scRNA-seq .Existing methods for this task typically model either genetic perturbations or chemical perturbations (see Section 2). 1 For example, state-of-the-art methods such as GEARS [4] focuses on genetic perturbations, whereas chemCPA, PRnet, and GraphVCI [5, 6, 7] primarily model chemical perturbations. Closest to our setting are BioLORD and CPA [8, 9], which can be applied across both perturbation types, but do not jointly learn a shared representation from genetic and chemical 
+
+> 1
+
+For extensive literature overviews, see Peidli et al. [1], Heumos et al. [2], Dimitrov et al. [3]. 
+
+1arXiv:2612.06605v1 [cs.LG] 3 Dec 2026 perturbations. However, jointly modeling both perturbation types is desirable in practice for several reasons: (1) knowledge sharing , the response patterns learned from one perturbation type can inform the other through the common measured cellular outcome of both perturbation types (post-treatment gene expression); (2) inverse therapeutic queries such as identifying compounds that approximate the cellular effects of targeting gene X in cell type Y (i.e, target-to-drug), thereby offering an efficient way of designing therapies; (3) target validation , by guiding researchers about the potential context-dependent effect of perturbations [10, 11, 12]. A key challenge is that perturbation-response prediction is inherently a causal inference problem. In causal terminology [13, 14, 15], genetic and chemical perturbations are interventions, the post-treatment gene expression is the outcome, and the causal target is the cellular state that would result under a given intervention. However, because scRNA-seq requires cell lysis, each cell is observed under only one treatment condition; responses to alternative interventions therefore are unobserved and remain counterfactual. Sur-prisingly, despite the causal structure of the task, existing perturbation models [e.g., 4, 9, 5, 6] are formulated primarily as predictive or associational learning problems and do not allow for a causal interpretation to their predictions. To this end, a causal machine learning framework for multi-perturbation type analysis is missing. To address this gap, we introduce CrispyDrug , a causal framework for learning joint rep-resentations of genetic and chemical perturbations from single-cell transcriptomic data on a common cell line. CrispyDrug treats genetic and chemical perturbations as different interventions to learn a joint representation that predicts the causal effect on cellular outcomes. A non-trivial challenge is that the two perturbation types are defined in different treatment spaces, such that a shared representation should be aligned by similarity in the causal effects rather than by similarity between the perturbagens themselves. To do so, our CrispyDrug framework consists of two stages: 1 Perturbation-type-specific encoders map genetic and chemical perturbagens into a shared latent space; the representation is learned to be both (i) predictive of cellular outcomes and (ii) non-predictive of the perturbation type to promote outcome prediction and cross-perturbation generalization. 2 Perturbation-type-specific decoders map the learned representations back to the corresponding genetic or chemical perturbation space, thus allowing for rigorous causal interpretation. Our main contributions are three-fold: 2 
+
+> 1
+
+We introduce CrispyDrug , which is, to the best of our knowledge, the first representation learning framework for jointly estimating the causal effect of both genetic and chemical perturbations.  
+
+> 2
+
+We provide an explicit causal formulation based on potential outcomes, where we establish identification at both the perturbation and representation levels, and assign the causal interpretation to interventions in the representation space through natural soft interventions.  
+
+> 3
+
+Using large-scale perturbation datasets of the (1) K562 leukemia cell line as well as (2) multiple cell lines including K562, we show that the predictive performance of our CrispyDrug outperforms existing baselines and that the learned joint representations capture biologically meaningful structure for cross-perturbation insights. 
+
+# 2 Related work Table 1: Comparison of key methods for single-cell perturba-tion modeling. Method Chemical Genetic Joint GEARS [4] ✗ ✓ ✗                   
+
+> CPA [9] ✗✓✗
+> PRnet [6] ✓✗✗
+> GraphVCI [7] ✓✗✗
+> chemCPA [5] ✓✗✗
+> Biolord [8] ✓✓✗
+> CrispyDrug (ours) ✓✓✓
+
+Single-cell perturbation modeling. Single-cell perturbation model-ing aims to predict how cellular gene expressions change in response to a genetic or chemical intervention. Recent approaches have focused on mod-eling genetic and chemical perturbations separately (see Table 1). • For 
+
+genetic perturbations, GEARS [4] uses prior knowledge to embed the perturbed and unperturbed states; and CPA combines disentanglement and contrastive learning [9]. • For chemical perturbations, chemCPA 
+
+relies on disentanglement and contrastive learning to train a perturbation and covariate discriminator [5]; GraphVCI refines a gene relation graph 
+
+> 2Code is available via an anonymized Git repository ( https://anonymous.4open.science/r/crispydrug_iclr-B11F/ ). Upon acceptance, we will move the code to a public GitHub.
+
+2[16] and uses covariate and treatment to predict gene expression post per-turbation; PRnet utilizes DMSO/control-treated cells as input, which provides a learnable perturbation embedding built from the perturbagen molecule and dose to then predict post-perturbation expression [7, 6]; and BioLord [8] learns disentangled representations that can be used across perturbations and cellular contexts. ⇒ However, these methods treat perturbation modeling as a prediction problem within a specific treatment space. Consequently, genetic and chemical perturbations are typically modeled separately and not represented within a common space. In contrast, we learn a joint representation to promote knowledge sharing. 
+
+Joint representation learning across perturbation types. Given the richness of information that each perturbation type can deliver, this motivates an approach that focuses on this. Moreover, recently, works have incorporated both perturbation types through foundation models [17, 18], which seek to generalize across perturbation types and biological contexts. Nevertheless, foundation models tend to optimize at the cost of the richness of each perturbation type, and they do not address coupling chemical and genetic perturbations. Unipert [19], which was published as we write this article, is the only method that addresses the coupling of genetic and chemical perturbations. They do so by using graph-based, contrastive objectives and database annotations to achieve a common space on which the perturbagens would be represented, namely, protein space. Unipert pairs perturbagens of different types independently of cellular outcome, thus ignoring the potential for perturbagen × cell type interactions. ⇒ However, methods from this stream do 
+
+not utilize perturbation transcriptomics. More importantly, existing works do not provide an explicit causal interpretation of the learned perturbation representations and, as we show later, do not address the multiple-versions-of-treatment problem [20] induced by mapping distinct perturbations to the same representation. 
+
+Causal modeling of cellular perturbations. Perturbation transcriptomics is inherently a causal inference problem, where the perturbations act as controlled interventions, and the resulting molecular measurements quantify the effect on the cellular state [3]. Yet, most perturbation models discussed above are formulated primarily as predictive or associative models [9, 6, 4, 5], without an explicit causal estimand or causal identification strategy. Again, as we will show later, by ignoring causal identification, a many-to-one treatment representation can induce a multiple-versions-of-treatment problem. Existing causal approaches in scRNA address two different causal tasks. (1) Causal discovery meth-ods [21, 16, 22] aim to recover the regulatory graph from observational, interventional, or temporal data. However, their primary output is a regulatory graph but not the causal effect of a perturbation. (2) Counter-factual attribution methods [23, 24] address a counterfactual problem by coupling control and perturbed cellular populations to infer how a specific cell observed under one treatment would have behaved under another. In Pearl’s causal hierarchy [25, 26], this is a layer-three counterfactual query (i.e., what would have happened under an alternative treatment? ) but not a layer-two interventional question of estimating treat-ment effects on cellular outcomes (i.e., do( T = t); i.e., what happens to the cellular outcome if we intervene and set the treatment to t?). ⇒ However, despite the interventional nature of perturbation transcriptomics, explicit treatment effect modeling at the interventional level — particularly jointly across genetic and chemical perturbations — is underexplored. 
+
+Reserach gap. Despite the inherently interventional nature of perturbation transcriptomics, there is no method for jointly modeling genetic and chemical perturbations wrt. their treatment effects. 
+
+# 3 Causal framework for learning joint representations 
+
+In the following, we introduce our causal framework for the prediction of the potential gene expressions after cell perturbations and motivate CrispyDrug from a theoretical perspective. 
+
+Input. We consider a fused experimental dataset DN = {(xi, s i, t i, y i)}Ni=1 sampled i.i.d. from a (mixture) distribution P(S, X, T, Y ) where N is the dataset size. The dataset is ‘fused’ in the sense that it contains data from two types of perturbations (i.e., genetic and chemical). The corresponding mixture distribution 
+
+P(X, S, T, Y ) merges two perturbations types and has the following variables: 
+
+• X ∈ X ⊆ Rdx are pre-treatment covariates . In our case, those are average expressions of the unexposed cells (namely, cells under a baseline condition) from the same parent cell line. As we will see later, using such baseline covariates as X is compatible with our causal assumptions. Specifically, the average expressions of the unexposed cells are computed from separately sequenced, unexposed cells and are thus neither affected by nor involved in the assignment of perturbations. 3• S ∈ S = {g, c} is a random perturbation type : g is a genetic perturbation, and c is a chemical perturbation, respectively. 
+
+• T ∈ T = {c} × T c ∪ { g} × T g is a perturbation (treatment) variable that depends on the perturbation type. Here, for S = g genetic perturbations, Tg = Ag × D g is a bundle genetic treatment space consisting of a genetic embedding, A ∈ A g, and a binary dosage indicator, D ∈ D g = {0, 1}. At the same time, for 
+
+S = c chemical perturbations, Tc = Ac × D c is a bundle chemical treatment space consisting of a chemical embedding A ∈ A c, and a continuous dosage on a log-scale, D ∈ D c ∈ R+. For both perturbation type, the control is represented as zero (i.e., (0 , 0) ∈ T s for s ∈ { g, c}). 
+
+• Y ∈ Rdy is an outcome, i.e., a dy -dimensional gene expression after a perturbation T of type S.Prediction modeling often focuses on predicting the expression profiles of treated cells [4, 9, 7, 6]. These approaches typically model only a single perturbation type (at a time). However, our method, apart from predicting gene expression, also incorporates multiple perturbation types and uses causal language to char-acterize the relationship between interventions and outcomes, thereby providing a causal interpretation of the learned representations. 
+
+Causal prediction target. In our work, we adopt the potential outcomes framework [13] to formalize the causal task and thus ensure a causal interpretation. We denote by Y [s, t ] the potential gene-expression outcome that would be observed under perturbation t of type s. For a cell exposed to the observed per-turbation ( S, T ) = ( s, t ), Y [s, t ] coincides with the factual outcome Y , whereas the outcomes Y [s′, t ′] under alternative perturbations ( s′, t ′)̸ = ( s, t ) are counterfactual and are therefore not jointly observed for the same cell (see Figure 2 (a) for an illustration). We aim to learn a low-dimensional representation of both perturbation types Rs(t) : Ts → R ⊆ Rdr ,such that it satisfies the following two conditions. That is, it should be (1) predictive of the potential gene expression Y [s, t ] after a perturbation t of type s (which is called a hard intervention , where the perturbation type and treatment are externally fixed to ( s, t ) rather than generated according to their observational assignment mechanism) and (2) represented in a shared latent space where it is agnostic to the perturbation type S (we therefore refer to the representation space as joint across genetic and chemical perturbations). Both properties are as follows: 
+
+(a) For the fixed representation r = Rs(t), the conditional distribution of the potential gene expression at the representation level (i.e., P(Y [r] | X = x)) should be as close as possible to the analogous distribution in the original high-dimensional treatment space (i.e., P(Y [s, t ] | X = x)):                     
+
+> P(Y[r]|X=x)≈P(Y[s, t ]|X=x) for r=Rs(t),where t∈ T .(1)
+
+(b) Then, the random representation RS (T ) should be independent of the perturbation type S:     
+
+> S⊥⊥RS(T).(2)
+
+Enforcing this independence property is also called a balancing constraint for representations RS (T )[27, 28]. 
+
+Causal assumptions. In order to identify both potential distributions of gene expressions (i.e., P(Y [r] |
+
+X = x) and P(Y [s, t ] | X = x)) from the observed data distribution P(X, S, T, Y ), we rely on the following standard assumptions for causal inference [13, 14, 15]. (i) Consistency : If a cell is exposed to the treatment 
+
+T = t of type S = s, its potential gene expression coincides with the observed one: Y = Y [s, t ]. (ii) Overlap :the probability of receiving any treatment is bounded away from zero: P(T = t, S = s | X = x) > 0. (iii) Full randomization : Treatment assignment is fully randomized (i.e., the data is experimental): (S, T ) ⊥⊥
+
+(Y [s, t ], X ) for every s ∈ S and t ∈ T .3 Under these assumptions, both potential outcome distributions from Eq. (1) are identified. Also, the assumptions (a)–(c) are naturally satisfied in cell experiments and correspond to the causal diagram in Figure 2. 
+
+High-dimensional treatment effects. The distribution of the potential gene expression in the original treatment space is as follows:                                          
+
+> P(Y[s, t ]|X=x)Ass. (iii)
+> =P(Y[s, t ]|X=x, T =t, S =s)Ass. (i)
+> =P(Y|X=x, T =t, S =s),(3)
+> 3Notably, the randomization within each experiment alone does not guarantee full randomization of the fused dataset. For this, cross-study exchangeability must additionally hold. Specifically, (iii) full randomization is equivalent to the conjunction of (iii-i) within-study randomization ,T⊥⊥(Y[s, t ], X )|S, and (iii-ii) cross-study exchangeability ,S⊥⊥(Y[s, t ], X ).
+
+4Perturbed exposed unexposed Control DMSO/ NT-guide scRNA-seq scRNA-seq scRNA-seq    
+
+> ++
+> abCausal diagram
+> Baseline bulk RNA-seq
+> post-treatment gene expression
+
+Figure 2: A causal view on scRNA perturbations . (a) The destructive nature of scRNA sequencing [29, 23] precludes observing the same cell’s response under more than one intervention assignment. Moreover, it also prevents measuring exposed cells’ individual pre-treatment expressions. Consequently, cells derived from a clone of a common parent cell line are assigned to separate samples that are either left unexposed (= baseline condition); exposed to dimethyl sulfoxide (DMSO) in the case of chemical perturbations or non-targeting guides in the case of genetic perturbations (= the control); or exposed to a genetic/chemical perturbagen. Importantly, we use the averaged expression (also known as bulk RNA-seq) of the unexposed cells as a proxy for the unobservable pre-treatment cell expression X. (b) A causal diagram that characterizes the fused experimental data and motivates our CrispyDrug .and Ass. (ii) overlap ensures that the latter conditional distribution is well-defined. Yet, learning the right-hand side of Eq. (3) poses a big challenge, given that both Y and T can be high-dimensional. Hence, our main goal is to learn low-dimensional representations of treatments Rs(t) with a proper causal interpretation. 
+
+Representation-level effects & multiple-versions-of-treatment problem. The representation-level potential gene expressions, on the other hand, require slightly more attention. Since Rs(·) is a deter-ministic and, in general, many-to-one transformation from the original high-dimensional perturbation space into a low-dimensional representation space, setting R to r does not uniquely determine an original perturbation t. We therefore interpret Y [r] as the potential outcome under some soft intervention 4 πr (s, t )[30, 20], namely, a probability distribution supported on the set G(r) := {(s, t ) ∈ S × T : Rs(t) = r} (= pre-image of Rs). Then, under the assumptions (a)–(c), the conditional distribution of Y [r] is identified as 
+
+P(Y [r] | X = x) def. 
+
+=
+
+∑
+
+> (s,t )∈G (r)
+
+P(Y [s, t ] | S = s, T = t, X = x) πr (s, t )
+
+> Ass. (iii),(i)
+
+=
+
+∑
+
+> (s,t )∈G (r)
+
+P(Y | S = s, T = t, X = x) πr (s, t ).
+
+(4) 
+
+We immediately see that different choices of πr generally lead to different potential distributions of gene expressions, 5 P(Y [r] | X = x), even when the representation Rs(t) is kept fixed. It turns out, one particular choice of the soft intervention that is based on the observed data distribution P (S, T, R S (T )), namely, 
+
+πr (s, t ) = P(S = s, T = t | R = r), yields a much simpler identification formula: 
+
+P(Y [r] | X = x) Eq. (4) 
+
+=
+
+∑
+
+> (s,t )∈G (r)
+
+P(Y | S = s, T = t, X = x) P(S = s, T = t | R = r) (5) 
+
+> Ass. (iii)
+
+=
+
+∑
+
+> (s,t )∈G (r)
+
+P(Y | S = s, T = t, X = x, R = r) P(S = s, T = t | R = r, X = x)= P(Y | R = r, X = x),
+
+where the last equality holds by the law of total probability. Therefore, we call this soft intervention 
+
+natural and, from now on, we use it as our main causal interpretation of the representation-level potential gene expression Y [r]. Informally, the natural soft intervention r corresponds to a mixture over all genetic and chemical perturbations that map to the same representation r, weighted according to their prevalence in the observed perturbation distribution.     
+
+> 4Unlike hard interventions, that apply the same genetic or chemical perturbation to every cell; soft interventions, in our setting, assign cells a distribution over perturbations that map to the same representation r.
+> 5Unless the representation Rs(t) is invertible, or the right-hand side of Eq. (4) is invariant wrt. πr.
+
+5gene expression post treatment  
+
+> drug CRISPR
+> Stage 1 Stage 2
+
+Figure 3: CrispyDrug architecture. Stage 1 : We encode cell-line bulk transcriptomics and the per-turbagen to predict post-perturbation gene expression, while aligning genetic and chemical perturbation representations. Stage 2 : We freeze the representations and use perturbation-type-specific decoders to reconstruct the respective gene or molecule embedding from the learned representation. 
+
+How to learn a representation with desired properties? So far, we have shown how an arbitrary 
+
+representation r = Rs(t) can be assigned a causal interpretation from the observed data. However, our initial goal was to learn a representation that is (a) predictive of the potential outcomes Y [s, t ] and (b) agnostic to a perturbation type S. Luckily, both (a) and (b) can be achieved within our causal framework. For example, Eq. (5) suggests a direct strategy for (a) : Since P(Y [r] | X = x) = P(Y | R = r, X = x) = P(Y |
+
+R = Rs(t), X = x), we can learn an ideal representation R∗ 
+
+> s
+
+(t) together with an outcome model P ∗(y | r, x )that estimates the ground truth P(Y [r] | X = x) by jointly maximizing the log-likelihood of the observed gene expression Y :
+
+P ∗, R ∗ 
+
+> s
+
+= arg max 
+
+> P,R s
+
+E[ log P (Y | RS (T ), X )]. (6) 
+
+At the same time, to achieve (b) the independence wrt. the perturbation type, we can minimize some distributional distance dist {· ; ·} between the representations of the genetic perturbations, P(RS | S = g), and the representations of the chemical distributions, P(RS | S = g). Thus, a perfectly balanced representation 
+
+R∗ 
+
+> s
+
+(t) would minimize the following risk: 
+
+R∗ 
+
+> s
+
+= arg min 
+
+> Rs
+
+E[ dist {P(RS (T ) | S = g); P(RS (T ) | S = c) }] . (7) 
+
+Therefore, enforcing both properties (a) and (b) requires combining both risks in Eq. (6)-(7). 
+
+Motivation of our CrispyDrug . Our causal framework naturally motivates a two-stage architecture. In Stage 1 , we learn the representation Rs(t) to be simultaneously (a) predictive of post-perturbation gene expression and (b) balanced across perturbation types, directly operationalizing Eq. (6)-(7). In Stage 2 ,we fix the learned joint representations; and, by using perturbation-type-specific probabilistic decoders, we recover the underlying natural soft interventions mechanism, P(S, T | R = r). Both stages thus enable cross-perturbation-type learning of perturbations with similar transcriptional effects. 
+
+# 4 CrispyDrug: Neural instantiation of the causal framework 
+
+Overview. CrispyDrug proceeds in two stages (see Figure 3). In Stage 1 , perturbation-type-specific encoders map genetic and chemical perturbagens into a common latent space. These representations are learned such that they are simultaneously predictive of post-perturbation gene expression and balanced across perturbation types, thereby encouraging perturbations with similar cellular effects to be represented similarly. In Stage 2 , the Stage 1 encoders are frozen, and the learned perturbation representations are used as fixed inputs to perturbation-type-specific decoders, which reconstruct the corresponding genetic or chemical perturbagen embeddings. We provide pseudocode in Algorithm 1 in the appendix. 
+
+## 4.1 Stage 1 : Perturbed expression prediction 
+
+The goal of Stage 1 is to learn a perturbation representation RS that satisfies the two properties introduced in Sec. 3: it should be (a) predictive of the post-perturbation cellular outcome while being (b) independent 
+
+6of the perturbation type. To achieve this, we jointly encode the perturbation and the cellular covariates, predict the post-perturbation gene-expression distribution, and regularize the perturbation representations to align across genetic and chemical interventions. 
+
+How to model the multidimensional outcome Y . To predict the distribution of multidimensional post-perturbation expression profiles, we first define the observed outcome Y as the vector of gene-expression counts measured by scRNA-seq after applying perturbation T of type S to cells with covariates X. Given that the observed outcomes are single-cell gene expression counts, we model the corresponding conditional distribution using a zero-inflated negative binomial (ZINB) distribution [31, 32]: 
+
+Y ∼ P(Y | X = x, T = t, S = s) = ZINB( μ, θ, z | X = x, T = t, S = s), (8) where μ, θ, z are the parameters of the conditional ZINB distribution. Here, μ is the expected negative binomial mean, θ is the log dispersion parameter and z are the dropout logits. 
+
+Encoding perturbations and cellular covariates. To learn the parameters of the conditional ZINB distribution, we use (i) a treatment encoder, (ii) a covariate encoder, and (iii) a decoder as follows: (i) The treatment is represented by the perturbagen embedding A and its dose D, while S ∈ g, c indicates whether the perturbation is genetic or chemical. Hence, the treatment encoder outputs the representation 
+
+RS ∈ Rdr := RS (T ) = Enc S (A) + Enc dose (D) (9) where Enc S denotes a perturbation-type-specific encoder, with separate parameter sets for genetic and chemical perturbations. (ii) The covariate encoder maps the pre-treatment covariates X into the same-dimensional latent space: 
+
+RX ∈ Rdr := RX (X) = Enc( X), (10) (iii) Then, the decoder concatenates the representation of covariates RX and the representation of a per-turbagen RS and predicts the parameters of the conditional ZINB distribution: ˆμ, ˆθ, ˆz := Dec( RX , R S ). (11) 
+
+Learning the representations. To train two encoders and the decoder, we jointly minimize a composite loss that consists of four components. The first three objectives encourage RS to retain information that is predictive of the cellular response, while the fourth encourages RS to be independent of the perturbation type by aligning the genetic and chemical representation distributions. 
+
+(1) First, to properly learn conditional distributions, we minimize the negative log-likelihood loss wrt. the ground-truth samples Y , namely 
+
+LZINB = − 1
+
+N
+
+> N
+
+∑
+
+> i=1
+
+log[ P (yi; ˆ μi, ˆθi, ˆzi)] , (12) where P (·) is the probability mass function of the ZINB distribution (whose explicit formulation is provided in Appendix B.2.2) and ˆ μi is the predicted mean of the negative binomial distribution, ˆθi is the predicted dispersion parameter, ˆ zi is the predicted probability of an excess zero. 
+
+(2) To increase the quality of the average predictions, we also compute a normalized mean squared error (nMSE) loss between the predicted gene expressions and the observed mean gene expression profiles: 
+
+LnMSE =
+
+∑dy
+
+> j=1
+
+([ˆ ¯μ]j − [¯ μ]j )2
+
+∑dy
+
+> j=1
+
+([¯ μ]j − ∑dy
+
+> j=1
+
+[¯ μ]j )2 , (13) where [ ·]j is a j-th coordinate of the vector, ˆ ¯μ = 1 /N ∑Ni=1 ˆμi and ¯ μ = 1 /N ∑Ni=1 yi are the average predicted and observed gene expressions, respectively. 
+
+(3) In addition to the biological response, the observed count distribution depends on library size, i.e., the total number of observed counts, reads, or unique molecular identifiers (UMIs) assigned to an individual cell. Library size primarily reflects sequencing depth and capture efficiency rather than the biological effect of the perturbation, but it determines the scale at which the expression signal is observed [31, 32]. We 7therefore use both RX and RS to predict the library size. For this, we introduce an auxiliary loss based on the Huber loss (see Appendix B.2.1): 
+
+Llibrary = HuberLoss(library pred , library target ). (14) 
+
+(4) To make the representations of the treatment RS independent of the perturbation types, we adopt an idea from balancing representations [27] and enforce a Wasserstein distance: 
+
+Lbal = ˆW 2{P(RS | S = g); P(RS | S = c) }, (15) where ˆW 2 is the empirical Wasserstein distance. Minimizing this loss discourages the representation from encoding perturbation type and promotes alignment between the genetic and chemical latent distributions. 
+
+Combined Stage 1 loss: Together, the components (1) –(3) are responsible for (a) making the representations RS predictive of post-perturbation gene expression; while (4) makes the same representation 
+
+(b) independent of the perturbation type (see Sec. 3). We then optimize the combined loss 
+
+Ltotal = LZINB + γ · L nMSE + ω · L bal + Ω · L library , (16) where γ ≥ 0 , ω ≥ 0 and Ω ≥ 0 are the coefficients of corresponding losses from above. At the end of Stage 1 , the perturbation encoders therefore provide a shared, outcome-informed representation RS for 
+
+both genetic and chemical interventions. By jointly optimizing the predictive and balancing objectives, Stage 1 directly operationalizes the causal framework introduced in Sec. 3. Then, to recover the underlying natural soft interventions (and, thus, causal interpretations) from learned representations RS , we proceed with the following. 
+
+## 4.2 Stage 2 : Perturbagen reconstruction 
+
+In Stage 2 , we keep the perturbation encoders fixed and use these learned representations to map pertur-bations back into their original modality-specific embedding spaces. This allows us to examine how pertur-bations represented through similar cellular effects relate across genetic and chemical treatment spaces. 
+
+Perturbation-type-specific reconstruction. We train two perturbation-type-specific decoders and one dosage decoder that reconstruct the corresponding perturbagen embedding: ̂
+
+Ag = Dec g (R),̂ Ac = Dec c(R),̂ D = Dec dose (R), (17) where Dec g maps the shared representation back to the genetic perturbation space and Dec c maps it back to the chemical perturbation space. In this way, the decoders immediately allow for modelling a natural soft intervention, defined in Eq. (5), via a conditional normal distribution: ˆπr (S, T ) = ˆP(S, T | R) = N (Dec S (R); σ2 = 1) . (18) 
+
+Cross-perturbation knowledge sharing. Once trained, both decoders can be applied to the repre-sentation obtained from either a genetic or a chemical perturbation. For example, a representation obtained from a genetic perturbation can be decoded into the chemical embedding space, and vice versa. The recon-structed embedding can then be compared with perturbagens in the respective treatment space, allowing information learned from one perturbation type to be transferred to the other. 
+
+Interpreting the shared representation. Stage 2 therefore provides an operational way to examine whether perturbations with similar representations (and, hence, similar predicted cellular effects) have mean-ingful structure across treatment spaces. If genetic and chemical perturbations with similar representations are mapped to corresponding perturbagens across the two treatment spaces, this suggests that the shared representation captures cross-perturbation structure associated with their predicted cellular responses. 
+
+Reconstruction objective. To train the perturbation-type-specific decoders and the dosage decoders, we minimize the sum of the following two reconstruction errors: 
+
+Lrec = Lpert + λd Ldose = 1
+
+N
+
+> N
+
+∑
+
+> i=1
+
+|| Ai −̂ ASi || 22 + λd
+
+1
+
+N
+
+> N
+
+∑
+
+> i=1
+
+|| Di −̂ Di|| 22, (19) where ||·|| 2 is an L2 norm. Each decoder is optimized only using the corresponding perturbation types/dosages, while the Stage 1 encoders remain fixed. 85 Experiments 
+
+Table 2: K562 datasets results , mean ± standard error over 5 random seeds for all models after hyperparameter tuning. Re-ported: mean absolute error (MAE), mean squared error (MSE), 
+
+R2-score, and Pearson correlation ( r). Results in the table are di-vided between those from drug models, genetic models and joint models based on the heldout set evaluated on and perturbation type(s) trained on. CrispyDrug c and CrispyDrug g denote Crispy-Drug trained on either only chemical data or only genetic data, respectively.                                                                                                                                                                                                                                                                         
+
+> K562 cell line: 2 datasets: 1 Chemical [33], 1 Genetic [34] Chemical models Method MAE ( ↓)MSE ( ↓)R2(↑)r(↑)ρ(↑)Perturb Mean 0.0320 ±0.0000 0.0057 ±0.0000 0.9267 ±0.0000 0.9876 ±0.0000 0.9845 ±0.0000 Linear 0.0313 ±0.0000 0.0056 ±0.0000 0.9293 ±0.0000 0.9883 ±0.0000 0.9849 ±0.0000
+> Biolord 0.0380 ±0.0001 0.0079 ±0.0001 0.8976 ±0.0015 0.9845 ±0.0004 0.9816 ±0.0004 ChemCPA 0.1793 ±0.0000 0.0958 ±0.0000 -0.4128 ±0.0000 0.0068 ±0.0000 0.0301 ±0.0000 PRnet 0.0717 ±0.0002 0.0353 ±0.0001 0.1716 ±0.0031 0.4833 ±0.0047 0.8216 ±0.0023 CrispyDrug c0.0424 ±0.0014 0.0094 ±0.0004 0.8775 ±0.0056 0.9855 ±0.0004 0.9826 ±0.0003
+> CrispyDrug 0.0502 ±0.0022 0.0132 ±0.0008 0.8296 ±0.0108 0.9854 ±0.0004 0.9821 ±0.0005
+> Genetic models Method MAE ( ↓)MSE( ↓)R2(↑)r(↑)ρ(↑)Perturb Mean 0.0729 ±0.0000 0.0962 ±0.0000 0.9986 ±0.0000 0.9998 ±0.0000 0.9775 ±0.0000 Linear 0.0488 ±0.0000 0.0405 ±0.0000 0.9994 ±0.0000 0.9999 ±0.0000 0.9893 ±0.0000
+> CPA 1.4056 ±0.0004 66.6028 ±0.0062 0.0002 ±0.0001 0.0166 ±0.0045 0.0048 ±0.0090 GEARS 0.1069 ±0.0015 0.1962 ±0.0207 0.9971 ±0.0003 0.9996 ±0.0000 0.9498 ±0.0007 CrispyDrug g0.0767 ±0.0021 0.1251 ±0.0218 0.9982 ±0.0003 0.9998 ±0.0000 0.9762 ±0.0003
+> CrispyDrug 0.0960 ±0.0062 0.4108 ±0.0920 0.9940 ±0.0014 0.9997 ±0.0000 0.9753 ±0.0005
+> joint models Method MAE ( ↓)MSE ( ↓)R2(↑)r(↑)ρ(↑)Perturb Mean 0.4787 ±0.0000 12.8612 ±0.0000 -63.9321 ±0.0000 0.8391 ±0.0000 0.8019 ±0.0000 Linear 0.5843 ±0.0000 19.9894 ±0.0000 -52.4515 ±0.0000 0.6258 ±0.0000 0.6643 ±0.0000
+> CrispyDrug 0.0883 ±0.0054 0.3446 ±0.0767 0.9666 ±0.0021 0.9974 ±0.0001 0.9765 ±0.0005
+
+Setup. We evaluate both stages of 
+
+CrispyDrug . For Stage 1 , we evaluate how accurately the model predicts post-perturbation gene expression for held-out perturbations on one cell line and, hence, we use the baseline expression ( X) for only that cell line. For Stage 2 , we (i) analyze the learned joint representation space and (ii) perform cross-perturbation retrieval between genetic and chemical perturbations. To test for the generaliza-tion to useen perturbations for the same cell line, we test on an equal number of held-out perturbations per dataset and across methods. 
+
+Baselines . For Stage 1 , we compare using the applicable baselines for each perturbation type against the perturbation-response prediction meth-ods summarized in Table 1 as well as two baselines found to outperform deep learn-ing models: (1) linear baseline, and (2) perturbed mean [35]. In Stage 2 , since existing methods do not provide a direct counterpart to our joint representation and cross-perturbation retrieval, we eval-uate this stage with simple baselines: random retrieval and nearest neighbors. 
+
+Data. All K562 datasets were obtained through the pertpy package [2]. For genetic perturbations, we use the K562 Replogle dataset [34], which contains 1,089 perturbations. For chemical perturbations, we use the K562 sci-Plex 3 dataset [33], comprising 289 drugs. Genetic perturbations were preprocessed following the procedure used in GEARS to retain strong perturbations. Across datasets, we restricted the features to their common set and harmonized observations across perturbation types. In the fused dataset, the total number of cells is N = 432 , 448. For further details on data preprocessing, we refer to Appendix E. 
+
+Stage 1 results . Table 2 reports post-perturbation gene-expression prediction performance for chemi-cal and genetic perturbations, using identical perturbation-level held-out splits and datasets across methods and tuned parameters of each method prior to training with multiple seeds. For further details on the hyper-parameters, we refer to Appendix D. Linear and baselines outperform all models in predicting post-treatment outcome expression separate individual perturbation types which has already been shown [35]. However, on the joint task, CrispyDrug displays an added benefit in learning a representation predictive of post-treatment expression. Furthermore, in Appendix E, we show that the joint predictions of our CrispyDrug are well-calibrated. 
+
+Stage 2 results: (i) Representation space. Figure 4 shows substantial overlap between genetic and chemical perturbations in the learned representation space. This indicates that balancing reduces perturbation-type-specific structure while preserving outcome-predictive representations (see Table 2). Over-all, these results confirm the effectiveness of CrispyDrug in learning a shared representation across pertur-bation types. 
+
+Stage 2 results: (ii) Perturbagen retrieval. Stage 2 enables cross-retrieval between perturbation types. Figure 5 shows drug-to-gene retrieval, where retrieved genes are retrieved given the representation of a drug. First, we define that cross-modal retrieval should retrieve similar perturbations across perturbation types. Therefore, to evaluate the effectiveness of the cross-modal retrieval CrispyDrug , we follow the approach of analyzing retrieved perturbations to annotated target’s pathway: are the genes retrieved belonging to the same pathway? Furthermore, we compare the retrieval in CrispyDrug against two baseline methods: random retrieval and nearest neighbors. To do so, we perform an over-representation analysis (ORA) on the genes 91.300 1.305 1.310 1.315 1.320 1.325 
+
+> Latent dimension 1
+> 0.345 0.350 0.355 0.360 0.365 0.370 0.375
+> Latent dimension 2
+> Chemical Genetic
+
+Figure 4: Joint perturbation representations. 
+
+The latent dimensions of learned CrispyDrug repre-sentations, which show substantial overlap between genetic and chemical perturbations. 
+
+Figure 5: Drug-to-gene cross-retrieval. ORA on ranked genes vs the drug target’s. retrieved by the either CrispyDrug Stage 2 decoder or from baselines: random and nearest neighbors. Then, we compare the over-represented pathway(s) with the drug target’s. Given the importance of gene ranks for ORA, random tends to have a very low agreement in the pathways over-represented vs target pathway, whereas, for CrispyDrug stage 2 decoder, this demonstrates the importance of the k (in this case 10) retrieved genes and their scores (Figure 5). 
+
+# 6 Outlook 
+
+Randomization of fused data . Our work rests on an important assumption. That is, in general, combin-ing data from separate randomized experiments can only preserve a causal interpretation under a cross-study exchangeability assumption : Namely, when the experimental populations are comparable and potential out-comes are not systematically affected by study-specific factors. Notably, the randomization within each experiment alone does not guarantee this property. Still, our work operates under this cross-study exchange-ability assumption: It can be shown that our assumption of (iii) the full randomization is equivalent to both (iii-i) within-study randomization and (iii-ii) cross-study exchangeability . Hence, all the fused datasets in our work are treated as good as randomized . Importantly, if the required identification assumptions are violated, predictions of our CrispyDrug no longer necessarily admit a causal interpretation, yet retain their predictive power. 
+
+Cross-study heterogeneity and confounding. Importantly, in our CrispyDrug , we do not aim to address unmeasured sources of cross-study heterogeneity or confounding (e.g., differences in pre-treatment cellular states, culture conditions, or technical batch effects [36]), and, hence, our method should not be interpreted as an explicit correction for such differences . Still, CrispyDrug incorporates several measures that may reduce specific sources of nuisance variation. Namely, control observations use a common perturbation embedding, providing a shared control input representation (given the same covariate input representation, i.e., the same cell line); the library-size loss can account for sequencing-depth variation. 
+
+Interpretable mechanistic understanding. We want to note the the term “causal” generally en-compasses several research directions that differ in their objectives and interpretations. For example, causal discovery aims to recover causal relationships among variables (e.g., gene regulatory networks), while causal effect estimation aims to determine how an outcome would change under an intervention [e.g., 13, 15, 37]. Our work follows the latter tradition of causal machine learning, where machine learning methods are used to estimate potential outcomes and treatment effects. Specifically, or CrispyDrug models the effects of genetic and chemical interventions on post-treatment gene expression. We do not aim to recover gene regulatory graphs or identify the molecular mechanisms mediating these effects. Rather, we model the intervention-to-outcome relationship ( S, T ) → Y (conditional on X). 
+
+Conclusion. We introduced CrispyDrug , a causal framework for learning joint representations of genetic and chemical perturbations through their effects on cellular state. Thus, allowing to create a shared latent space for associating perturbagens from chemical and genetic perturbation types. 
+
+# References 
+
+[1] Stefan Peidli, Tessa D. Green, Ciyue Shen, Torsten Gross, Joseph Min, Samuele Garda, Bo Yuan, Linus J. Schumacher, Jake P. Taylor-King, Debora S. Marks, Augustin Luna, Nils Blüthgen, and Chris 10 Sander. scPerturb: Harmonized single-cell perturbation data. Nature Methods , 21(3):531–540, March 2024. ISSN 1548-7091, 1548-7105. doi: 10.1038/s41592-023-02144-y. [2] Lukas Heumos, Yuge Ji, Lilly May, Tessa D. Green, Stefan Peidli, Xinyue Zhang, Xichen Wu, Johannes Ostner, Antonia Schumacher, Karin Hrovatin, Michaela Müller, Faye Chong, Gregor Sturm, Alejandro Tejada, Emma Dann, Mingze Dong, Gonçalo Pinto, Mojtaba Bahrami, Ilan Gold, Sergei Rybakov, Altana Namsaraeva, Amir Ali Moinfar, Zihe Zheng, Eljas Roellin, Isra Mekki, Chris Sander, Mohammad Lotfollahi, Herbert B. Schiller, and Fabian J. Theis. Pertpy: An end-to-end framework for perturbation analysis. Nature Methods , 23(2):350–359, February 2026. ISSN 1548-7091, 1548-7105. doi: 10.1038/ s41592-025-02909-7. [3] Daniel Dimitrov, Stefan Schrod, Martin Rohbeck, and Oliver Stegle. Interpretation, extrapolation and perturbation of single cells. Nature Reviews Genetics , 27(5):349–370, May 2026. ISSN 1471-0056, 1471-0064. doi: 10.1038/s41576-025-00920-4. [4] Yusuf Roohani, Kexin Huang, and Jure Leskovec. Predicting transcriptional outcomes of novel multigene perturbations with GEARS. Nature Biotechnology , 42(6):927–935, June 2024. ISSN 1087-0156, 1546-1696. doi: 10.1038/s41587-023-01905-6. [5] Mohammad Lotfollahi, Anna Klimovskaia Susmelj, Carlo De Donno, Leon Hetzel, Yuge Ji, Ignacio L Ibarra, Sanjay R Srivatsan, Mohsen Naghipourfar, Riza M Daza, Beth Martin, Jay Shendure, Jose L McFaline-Figueroa, Pierre Boyeau, F Alexander Wolf, Nafissa Yakubova, Stephan Günnemann, Cole Trapnell, David Lopez-Paz, and Fabian J Theis. Predicting cellular responses to complex perturbations in high-throughput screens. Molecular Systems Biology , 19(6):MSB202211517, June 2023. ISSN 1744-4292. doi: 10.15252/msb.202211517. [6] Xiaoning Qi, Lianhe Zhao, Chenyu Tian, Yueyue Li, Zhen-Lin Chen, Peipei Huo, Runsheng Chen, Xiaodong Liu, Baoping Wan, Shengyong Yang, and Yi Zhao. Predicting transcriptional responses to novel chemical perturbations using deep generative model for drug discovery. Nature Communications ,15(1):9256, October 2024. ISSN 2041-1723. doi: 10.1038/s41467-024-53457-1. [7] Yulun Wu, Rob Barton, Zichen Wang, Vassilis N. Ioannidis, Carlo De Donno, Layne C Price, Luis F. Voloch, and George Karypis. Predicting cellular responses with variational causal inference and refined relational information. In International Conference on Learning Representations , 2023. [8] Zoe Piran, Niv Cohen, Yedid Hoshen, and Mor Nitzan. Disentanglement of single-cell data with biolord. 
+
+Nature Biotechnology , 42(11):1678–1683, November 2024. ISSN 1087-0156, 1546-1696. doi: 10.1038/ s41587-023-02079-x. [9] Leon Hetzel, Simon Boehm, Niki Kilbertus, Stephan Günnemann, Mohammad Lotfollahi, and Fabian J Theis. Predicting cellular responses to novel drug perturbations at a single-cell resolution. In Advances in Neural Information Processing Systems , 2022. [10] Justin Lamb, Emily D. Crawford, David Peck, Joshua W. Modell, Irene C. Blat, Matthew J. Wrobel, Jim Lerner, Jean-Philippe Brunet, Aravind Subramanian, Kenneth N. Ross, Michael Reich, Haley Hieronymus, Guo Wei, Scott A. Armstrong, Stephen J. Haggarty, Paul A. Clemons, Ru Wei, Steven A. Carr, Eric S. Lander, and Todd R. Golub. The Connectivity Map: Using Gene-Expression Signatures to Connect Small Molecules, Genes, and Disease. Science , 313(5795):1929–1935, September 2006. ISSN 0036-8075, 1095-9203. doi: 10.1126/science.1132939. [11] J. Michael Krill-Burger, Joshua M. Dempster, Ashir A. Borah, Brenton R. Paolella, David E. Root, Todd R. Golub, Jesse S. Boehm, William C. Hahn, James M. McFarland, Francisca Vazquez, and Aviad Tsherniak. Partial gene suppression improves identification of cancer vulnerabilities when CRISPR-Cas9 knockout is pan-lethal. Genome Biology , 24(1):192, August 2023. ISSN 1474-760X. doi: 10.1186/ s13059-023-03020-w. [12] Jason Moffat, Alexis C. Komor, and Lawrence Lum. Impact of CRISPR in cancer drug discovery. 
+
+Science , 386(6720):378–379, October 2024. ISSN 0036-8075, 1095-9203. doi: 10.1126/science.adi6884. 11 [13] Donald B. Rubin. Estimating causal effects of treatments in randomized and nonrandomized studies. 
+
+Journal of Educational Psychology , 66(5):688, 1974. [14] Paul R. Rosenbaum and Donald B. Rubin. The central role of the propensity score in observational studies for causal effects. Biometrika , 70(1):41–55, 1983. [15] Guido W. Imbens and Donald B. Rubin. Causal Inference for Statistics, Social, and Biomedical Sciences: An Introduction . Cambridge University Press, New York, 2015. ISBN 9780521885881. [16] Kenji Kamimoto, Blerta Stringa, Christy M. Hoffmann, Kunal Jindal, Lilianna Solnica-Krezel, and Samantha A. Morris. Dissecting cell identity via network inference and in silico gene perturbation. Na-ture , 614(7949):742–751, February 2023. ISSN 0028-0836, 1476-4687. doi: 10.1038/s41586-022-05688-9. [17] Abhinav K. Adduri, Dhruv Gautam, Beatrice Bevilacqua, Mohsen Naghipourfar, Alishba Imran, Rohan Shah, Noam Teyssier, Rishi Verma, Christopher Carpenter, Basak Eraslan, Francis Chalissery, Rajesh Ilango, Vishvak Subramanyam, Chiara Ricci-Tam, Sanjay Nagaraj, Aidan Winters, Mingze Dong, Ste-fanie Fellinger, Adam Krejci, Tilmann Burckstummer, Sravya Tirukkovular, Jeremy Sullivan, Brian S. Plosky, Nicholas D. Youngblut, Jure Leskovec, Luke A. Gilbert, Silvana Konermann, Patrick D. Hsu, Alexander Dobin, Dave P. Burke, Hani Goodarzi, and Yusuf H. Roohani. Predicting cellular responses to perturbation across diverse contexts with State. Cell , 189(19):5914–5931.e20, September 2026. ISSN 00928674. doi: 10.1016/j.cell.2026.07.052. [18] Farzan Taj and Lincoln D Stein. OmniPert: A Deep Learning Foundation Model for Predicting Re-sponses to Genetic and Chemical Perturbations in Single Cancer Cells, July 2025. [19] Yiming Li, Min Zeng, Jun Zhu, Linjing Liu, Fang Wang, Longkai Huang, Fan Yang, Min Li, and Jianhua Yao. UniPert-G2CP bridges genetic and chemical screens from molecular representation to phenotype modeling. Cell , 189(16):4946–4963.e8, August 2026. ISSN 00928674. doi: 10.1016/j.cell.2026.06.005. [20] Tyler J. VanderWeele and Miguel A. Hernan. Causal inference under multiple versions of treatment. 
+
+Journal of causal inference , 1(1):1–20, 2013. [21] Martin Rohbeck, Brian Clarke, Katharina Mikulik, Alexandra Pettet, Oliver Stegle, and Kai Ueltzhöf-fer. Bicycle: Intervention-based causal discovery with cycles. In Conference on Causal Learning and Reasoning , 2024. [22] Yujian Wen, Jielong Huang, Shuhui Guo, Yehezqel Elyahu, Alon Monsonego, Hai Zhang, Yanqing Ding, and Hao Zhu. Applying causal discovery to single-cell analyses using CausalCell. eLife , 12:e81464, May 2023. ISSN 2050-084X. doi: 10.7554/eLife.81464. [23] Mingze Dong, Bao Wang, Jessica Wei, Antonio H. De O. Fonseca, Curtis J. Perry, Alexander Frey, Feriel Ouerghi, Ellen F. Foxman, Jeffrey J. Ishizuka, Rahul M. Dhodapkar, and David Van Dijk. Causal identification of single-cell experimental perturbation effects with CINEMA-OT. Nature Methods , 20 (11):1769–1779, November 2023. ISSN 1548-7091, 1548-7105. doi: 10.1038/s41592-023-02040-5. [24] Charlotte Bunne, Stefan G. Stark, Gabriele Gut, Jacobo Sarabia Del Castillo, Mitch Levesque, Kjong-Van Lehmann, Lucas Pelkmans, Andreas Krause, and Gunnar Rätsch. Learning single-cell perturbation responses using neural optimal transport. Nature Methods , 20(11):1759–1768, November 2023. ISSN 1548-7091, 1548-7105. doi: 10.1038/s41592-023-01969-x. [25] Judea Pearl. Causality . Cambridge University Press, 2009. [26] Elias Bareinboim, Juan D. Correa, Duligur Ibeling, and Thomas Icard. On Pearl’s hierarchy and the foundations of causal inference. In Probabilistic and Causal Inference: The Works of Judea Pearl , pages 507–556. Association for Computing Machinery, 2022. [27] Fredrik Johansson, Uri Shalit, and David Sontag. Learning representations for counterfactual inference. In International Conference on Machine Learning , 2016. 12 [28] Yaroslav Ganin, Evgeniya Ustinova, Hana Ajakan, Pascal Germain, Hugo Larochelle, François Lavio-lette, Mario March, and Victor Lempitsky. Domain-adversarial training of neural networks. Journal of Machine Learning Research , 17(59):1–35, 2016. [29] Changxi Chi, Jun Xia, Yufei Huang, Zhuoli Ouyang, Cheng Tan, Yunfan Liu, Jingbo Zhou, Chang Yu, Liangyu Yuan, Siyuan Li, et al. Doloris: Dual conditional diffusion implicit bridges with sparsity masking strategy for unpaired single-cell perturbation estimation. In International Conference on Learning Representations , 2026. [30] Iván Díaz Muñoz and Mark van der Laan. Population intervention causal effects based on stochastic interventions. Biometrics , 68(2):541–549, 2012. [31] Adam Gayoso, Romain Lopez, Galen Xing, Pierre Boyeau, Valeh Valiollah Pour Amiri, Justin Hong, Katherine Wu, Michael Jayasuriya, Edouard Mehlman, Maxime Langevin, Yining Liu, Jules Samaran, Gabriel Misrachi, Achille Nazaret, Oscar Clivio, Chenling Xu, Tal Ashuach, Mariano Gabitto, Mo-hammad Lotfollahi, Valentine Svensson, Eduardo Da Veiga Beltrame, Vitalii Kleshchevnikov, Carlos Talavera-López, Lior Pachter, Fabian J. Theis, Aaron Streets, Michael I. Jordan, Jeffrey Regier, and Nir Yosef. A Python library for probabilistic analysis of single-cell omics data. Nature Biotechnology ,40(2):163–166, February 2022. ISSN 1087-0156, 1546-1696. doi: 10.1038/s41587-021-01206-w. [32] Romain Lopez, Jeffrey Regier, Michael B. Cole, Michael I. Jordan, and Nir Yosef. Deep generative modeling for single-cell transcriptomics. Nature Methods , 15(12):1053–1058, December 2018. ISSN 1548-7105. doi: 10.1038/s41592-018-0229-2. [33] Sanjay R. Srivatsan, José L. McFaline-Figueroa, Vijay Ramani, Lauren Saunders, Junyue Cao, Jonathan Packer, Hannah A. Pliner, Dana L. Jackson, Riza M. Daza, Lena Christiansen, Fan Zhang, Frank Steemers, Jay Shendure, and Cole Trapnell. Massively multiplex chemical transcriptomics at single-cell resolution. Science , 367(6473):45–51, January 2020. ISSN 0036-8075, 1095-9203. doi: 10.1126/science. aax6234. [34] Joseph M. Replogle, Reuben A. Saunders, Angela N. Pogson, Jeffrey A. Hussmann, Alexander Lenail, Alina Guna, Lauren Mascibroda, Eric J. Wagner, Karen Adelman, Gila Lithwick-Yanai, Nika Iremadze, Florian Oberstrass, Doron Lipson, Jessica L. Bonnar, Marco Jost, Thomas M. Norman, and Jonathan S. Weissman. Mapping information-rich genotype-phenotype landscapes with genome-scale Perturb-seq. 
+
+Cell , 185(14):2559–2575.e28, July 2022. ISSN 00928674. doi: 10.1016/j.cell.2022.05.013. [35] Constantin Ahlmann-Eltze, Wolfgang Huber, and Simon Anders. Deep-learning-based gene perturbation effect prediction does not yet outperform simple linear baselines. Nature Methods , 22(8):1657–1661, August 2025. ISSN 1548-7091, 1548-7105. doi: 10.1038/s41592-025-02772-6. [36] Malte D. Luecken, M. Büttner, K. Chaichoompu, A. Danese, M. Interlandi, M. F. Mueller, D. C. Strobl, L. Zappia, M. Dugas, M. Colomé-Tatché, and Fabian J. Theis. Benchmarking atlas-level data integration in single-cell genomics. Nature Methods , 19(1):41–50, January 2022. ISSN 1548-7091, 1548-7105. doi: 10.1038/s41592-021-01336-8. [37] Victor Chernozhukov, Christian Hansen, Nathan Kallus, Martin Spindler, and Vasilis Syrgkanis. Applied causal inference powered by ML and AI. arXiv preprint arXiv:2403.02467 , 2026. [38] James M Robins, Miguel Angel Hernan, and Babette Brumback. Marginal structural models and causal inference in epidemiology, 2000. [39] Miguel A Hernán, Babette Brumback, and James M Robins. Marginal structural models to estimate the joint causal effect of nonrandomized treatments. Journal of the American Statistical Association ,96(454):440–448, 2001. [40] Jonas Schweisthal, Dennis Frauen, Valentyn Melnychuk, and Stefan Feuerriegel. Reliable off-policy learning for dosage combinations. In Advances in Neural Information Processing Systems , 2023. 13 [41] Shonosuke Harada and Hisashi Kashima. GraphITE: Estimating individual effects of graph-structured treatments. In International Conference on Information & Knowledge Management , 2021. [42] Jean Kaddour, Yuchen Zhu, Qi Liu, Matt J. Kusner, and Ricardo Silva. Causal effect inference for structured treatments. Advances in Neural Information Processing Systems , 2021. [43] Lei Shi, David Arbour, Raghavendra Addanki, Ritwik Sinha, and Avi Feller. Leveraging semantic similarity for experimentation with ai-generated treatments. Advances in Neural Information Processing Systems , 2026. [44] Kosuke Imai and Kentaro Nakamura. Leveraging generative AI for causal inference with unstructured data. Proceedings of the National Academy of Sciences , 123(36):e2530532123, 2026. [45] Kentaro Nakamura, Adam Breuer, Michael H Crespin, Bryce J. Dietrich, and Kosuke Imai. Causal inference with video features as treatments. arXiv preprint arXiv:2607.06126 , 2026. [46] Akira Tanimoto, Tomoya Sakai, Takashi Takenouchi, and Hisashi Kashima. Regret minimization for causal inference on large treatment space. In International Conference on Artificial Intelligence and Statistics , 2021. [47] Jonas Schweisthal, Dennis Frauen, Maresa Schröder, Konstantin Hess, Niki Kilbertus, and Stefan Feuer-riegel. Learning representations of instruments for partial identification of treatment effects. In Inter-national Conference on Machine Learning , 2025. [48] Shiangyi Lin, Hui Lan, and Vasilis Syrgkanis. Learning treatment representations for downstream instrumental variable regression. In International Conference on Machine Learning , 2026. [49] Patrick Kramer, Edward H. Kennedy, and Isaac M. Opper. Causal inference with high-dimensional treatments. arXiv preprint arXiv:2602.21423 , 2026. [50] Max Goplerud, Kosuke Imai, and Nicole E. Pashley. Estimating heterogeneous causal effects of high-dimensional treatments: Application to conjoint analysis. The Annals of Applied Statistics , 19(2): 866–888, 2025. [51] Ankit Sharma, Garima Gupta, Ranjitha Prasad, Arnab Chatterjee, Lovekesh Vig, and Gautam Shroff. Hi-ci: Deep causal inference in high dimensions. In KDD Workshop on Causal Discovery , 2020. [52] Hao Zou, Peng Cui, Bo Li, Zheyan Shen, Jianxin Ma, Hongxia Yang, and Yue He. Counterfactual prediction for bundle treatment. Advances in Neural Information Processing Systems , 2020. [53] Sonali Parbhoo, Stefan Bauer, and Patrick Schwab. NCoRE: Neural counterfactual representation learning for combinations of treatments. arXiv preprint arXiv:2103.11175 , 2021. [54] Qi Xu, Haoda Fu, and Annie Qu. Optimal individualized treatment rule for combination treatments under budget constraints. Journal of the Royal Statistical Society Series B: Statistical Methodology , 86 (3):714–741, 2024. [55] Oriol Corcoll, Athanasios Vlontzos, Michael O’Riordan, and Ciarán M Gilligan-Lee. Contrastive repre-sentations of structured treatments. npj Artificial Intelligence , 2(1):49, 2026. [56] Jean Feydy, Thibault Séjourné, François-Xavier Vialard, Shun-ichi Amari, Alain Trouvé, and Gabriel Peyré. Interpolating between optimal transport and mmd using sinkhorn divergences. In International Conference on Artificial Intelligence and Statistics , 2019. [57] Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. In International Conference on Learning Representations , 2019. [58] Longda Jiang, Carol Dalgarno, Efthymia Papalexi, Isabella Mascio, Hans-Hermann Wessels, Huiyoung Yun, Nika Iremadze, Gila Lithwick-Yanai, Doron Lipson, and Rahul Satija. Systematic reconstruction of molecular pathway signatures using scalable single-cell perturbation screens. Nature Cell Biology , 27 (3):505–517, March 2025. ISSN 1465-7392, 1476-4679. doi: 10.1038/s41556-025-01622-z. 14 [59] Zeming Lin, Halil Akin, Roshan Rao, Brian Hie, Zhongkai Zhu, Wenting Lu, Nikita Smetanin, Robert Verkuil, Ori Kabeli, Yaniv Shmueli, Allan Dos Santos Costa, Maryam Fazel-Zarandi, Tom Sercu, Sal-vatore Candido, and Alexander Rives. Evolutionary-scale prediction of atomic-level protein structure with a language model. Science , 379(6637):1123–1130, March 2023. ISSN 0036-8075, 1095-9203. doi: 10.1126/science.ade2574. [60] Jerret Ross, Brian Belgodere, Vijil Chenthamarakshan, Inkit Padhi, Youssef Mroueh, and Payel Das. Large-scale chemical language representations capture molecular structure and properties. Nature Ma-chine Intelligence , 4(12):1256–1264, December 2022. ISSN 2522-5839. doi: 10.1038/s42256-022-00580-7. 15 A Extended Related Work 
+
+High-dimensional treatments in the potential outcomes framework. From the point of view of the potential outcomes framework [13] (which we adopt in our work), comparatively little attention has been dedicated to the high-dimensional treatments setting. Some notable (and mostly recent) exceptions focus on time-varying treatment effect estimation [38, 39]; off-policy learning [40]; treatment effects with structured treatments (e.g., graphs, images, text) [41, 42, 43, 44, 45]; and high-dimensional instrumental variables [46, 47, 48]. We refer to Kramer et al. [49] for a more detailed overview of the topic and the formalization of the statistical complexity associated with learning high-dimensional treatment effects. 
+
+Static approaches to high-dimensionality. Given this statistical complexity, existing approaches often impose simplifying structure on the treatment space [42, 43] or restrict it to predefined low-dimensional projections [38, 50]. We, on the other hand, follow a more flexible strategy and learn low-dimensional treatment representations directly from data; and, to the best of our knowledge, we are the first to formalize the causal interpretation of such representations specifically in the context of scRNA prediction .
+
+Learnable representations of treatments. Many works suggested a natural deep learning approach to the high-dimensionality of the treatments: learning low-dimensional representations [51, 52, 41, 46, 53, 54, 55]. The application of deep learning also helps to enforce different constraints over the representations (independence from covariates [41, 46], sparsity or structure of treatment interactions [54], and invariance to causally irrelevant treatment features [55]). In our work however, we apply a completely novel constraint :We aim to balance the representations wrt. two treatment types with different structures (i.e., genetic and chemical perturbations), hence enforcing a joint structure of the representations. 16 B CrispyDrug: Neural instantiation of the causal framework 
+
+## B.1 Algorithm 
+
+In the following Algorithm 1, we describe our CrispyDrug in detail. 
+
+Algorithm 1 CrispyDrug  
+
+> 1:
+
+procedure Stage1 (D) 
+
+> 2:
+
+Initialize Enc g , Enc c, Enc X , Dec Y 
+
+> 3:
+
+for each minibatch B ⊂ D do  
+
+> 4:
+
+for each ( X, S, A, D, Y ) ∈ B do  
+
+> 5:
+
+if S = g then  
+
+> 6:
+
+R ← Enc g (A) + Enc dose (D) 
+
+> 7:
+
+else  
+
+> 8:
+
+R ← Enc c(A) + Enc dose (D) 
+
+> 9:
+
+end if  
+
+> 10:
+
+RX ← Enc X (X) 
+
+> 11:
+
+(ˆ μ, ˆθ, ˆπ, ˆl) ← Dec Y ([ RX ; R])  
+
+> 12:
+
+ˆY ← (1 − ˆπ) ⊙ ˆμ 
+
+> 13:
+
+end for  
+
+> 14:
+
+Ltotal ← L ZINB (Y, ˆμ, ˆθ, ˆπ) + γ LnMSE (Y, ˆY ) + ω Lbal (1{S = g } · R, 1{S = c } · R) 
+
+> 15:
+
++Ω Llibrary (l, ˆl) 
+
+> 16:
+
+Update Enc g , Enc c, Enc X , Dec Y , Enc dose using ∇L total  
+
+> 17:
+
+end for  
+
+> 18:
+
+Freeze encoders and cache all representations R 
+
+> 19:
+
+end procedure  
+
+> 20:
+
+procedure Stage2 ({Ri, S i, A i, D i}) 
+
+> 21:
+
+Initialize Dec g , Dec c, Dec dose  
+
+> 22:
+
+for each minibatch do  
+
+> 23:
+
+for each ( R, S, A, D ) do  
+
+> 24:
+
+if S = g then  
+
+> 25:
+
+ˆA ← Dec g (R) 
+
+> 26:
+
+else  
+
+> 27:
+
+ˆA ← Dec c(R) 
+
+> 28:
+
+end if  
+
+> 29:
+
+ˆD ← Dec dose (R) 
+
+> 30:
+
+end for  
+
+> 31:
+
+Lrec ← L pert (A, ˆA) + λdLdose (D, ˆD) 
+
+> 32:
+
+Update Dec g , Dec c, Dec dose using ∇L rec  
+
+> 33:
+
+end for  
+
+> 34:
+
+end procedure  
+
+> 35:
+
+Stage1 (D) 
+
+> 36:
+
+Stage2 ({Ri, S i, A i, D i})
+
+## B.2 Implementation of losses 
+
+B.2.1 Huber loss 
+
+The Huber loss is as follows: HuberLoss( y, ˆy) = 
+
+{ 12 (y − ˆy)2, if |y − ˆy| ≤ δ, δ (|y − ˆy| − 12 δ) , otherwise . (20) In our experiments, we kept δ = 1 .0. 17 We use the Sinkhorn approximation of the Wasserstein distance as our balancing loss, imple-mented with GeomLoss [56]. Let ˆ α and ˆβ denote the empirical distributions of the genetic and chemical perturbation representations, respectively. We compute 
+
+W 2{ˆα, ˆβ} = Sε(ˆ α, ˆβ) = OT ε(ˆ α, ˆβ) − 12 OT ε(ˆ α, ˆα) − 12 OT ε( ˆβ, ˆβ), (21) where OT ε denotes entropy-regularized optimal transport with regularization strength ε. In our case, Ge-omLoss uses the ground cost C(r, r ′) = 12 ∥r − r′∥22. In our experiments, we kept ε = 0 .5. We used the following weighting hyperparameters for the losses. In Stage 1 , we set γ = 0 .5 and Ω = 0 .4, and we vary ω ∈ (0 .1, 0.3). In Stage 2 , we set λd = 1. 
+
+B.2.2 Zero-Inflated Binomial Distribution 
+
+The zero-inflated binomal distribution (ZINB) is used to model count data exhibiting both overdis-persion and an excess of zero observations. Its probability mass function (PMF) is defined as: 
+
+P (yi; ˆ μi, ˆθi, ˆzi) = 
+
+
+
+ˆzi + (1 − ˆzi)
+
+( ˆθi
+
+> ˆθi+ˆ μi
+
+)ˆθi
+
+, if yi = 0 ,
+
+(1 − ˆzi) Γ( yi+ˆθi)Γ( ˆθi) Γ( yi+1) 
+
+( ˆθi
+
+> ˆθi+ˆ μi
+
+)ˆθi ( ˆμi
+
+> ˆθi+ˆ μi
+
+)yi
+
+, if yi > 0.
+
+(22) where yi denotes the observed count, ˆ μi is the predicted mean, ˆθi is the predicted dispersion parameter, and ˆzi represents the predicted zero-inflation probability. Here, Γ( ·) denotes the Gamma function. 
+
+## B.3 Other implementation details 
+
+All models are trained with a batch size of 64 using the AdamW optimizer [57], with a learning rate of 10 −3
+
+and a weight decay of 10 −4. We apply early stopping with a patience of 5 epochs. All experiments are run on a single NVIDIA A40 GPU. 18 C Biological benchmark 
+
+Table 3: K562 datasets results , mean ± standard error over 5 random seeds for all models after hyperpa-rameter tuning. Reported: differential-expression consistency metrics: Cosine log fold change, cosine rank, DEG recall and weighted MSE. Results in the table are divided between those from drug models, genetic models and joint models based on the heldout set evaluated on and perturbation type(s) trained on. 
+
+K562 cell line: 2 datasets: 1 Chemical [33], 1 Genetic [34] Chemical models Method Cosine logFC ( ↑) Cosine rank ( ↑) DE recall ( ↑) Weighted MSE( ↓)Perturb Mean 0.7092 ± 0.0000 0.8408 ± 0.0000 0.5250 ± 0.0000 0.0030 ± 0.0000 Linear 0.7517 ± 0.0000 0.8587 ± 0.0000 0.5300 ± 0.0000 0.0029 ± 0.0000 
+
+Biolord -0.2518 ± 0.0493 0.8056 ± 0.0095 0.3310 ± 0.0113 0.0040 ± 0.0000 
+
+ChemCPA -0.7474 ± 0.0000 0.8696 ± 0.0000 0.4500 ± 0.0000 0.0544 ± 0.0000 PRnet 0.2416 ± 0.0014 0.8839 ± 0.0005 0.5504 ± 0.0032 0.0103 ± 0.0001 CrispyDrug c -0.5495 ± 0.0649 0.8372 ± 0.0028 0.4170 ± 0.0133 0.0047 ± 0.0002 CrispyDrug -0.6536 ± 0.0216 0.8435 ± 0.0042 0.4800 ± 0.0117 0.0069 ± 0.0004 
+
+Genetic models Method Cosine logFC ( ↑) Cosine rank ( ↑) DE recall ( ↑) Weighted MSE ( ↓)Perturb Mean -0.4010 ± 0.0000 0.8879 ± 0.0000 0.4830 ± 0.0000 0.2088 ± 0.0000 
+
+Linear -0.6120 ± 0.0000 0.8858 ± 0.0000 0.4667 ± 0.0000 0.0709 ± 0.0000 
+
+GEARS 0.0548 ± 0.1114 0.8832 ± 0.0020 0.4382 ± 0.0035 0.1853 ± 0.0256 CPA 0.4460 ± 0.0000 0.9291 ± 0.0001 0.5928 ± 0.0005 190.1336 ± 0.0181 CrispyDrug g 0.2852 ± 0.1405 0.9067 ± 0.0080 0.5362 ± 0.0176 0.4124 ± 0.1055 CrispyDrug 0.4468 ± 0.0037 0.9199 ± 0.0026 0.5744 ± 0.0042 1.4325 ± 0.2985 
+
+Joint models Method Cosine logFC ( ↑) Cosine rank ( ↑) DE recall ( ↑) Weighted MSE ( ↓)Perturb Mean 0.3834 ± 0.0000 0.9089 ± 0.0000 0.5050 ± 0.0000 82.6847 ± 0.0000 Linear 0.4345 ± 0.0000 0.8749 ± 0.0000 0.3580 ± 0.0000 108.2388 ± 0.0000 
+
+CrispyDrug 0.2634 ± 0.0043 0.9072 ± 0.0025 0.5587 ± 0.0030 1.1949 ± 0.2487 
+
+19 D Hyperparameters 
+
+Table 4: Optimized hyperparameters. 
+
+Method Parameter Search space Type 
+
+PRnet batch size {256, 512, 1024} choice hidden layer sizes {64, 128, 256, 512} choice adaptor layer sizes {64, 128, 256, 512} choice z dimension {32, 64, 128} choice comb dimension {32, 64, 128} choice dropout rate [0.0, 0.3] uniform learning rate [1e-4, 3e-3] log-uniform weight decay [1e-10, 1e-4] log-uniform scheduler factor [0.1, 0.8] uniform scheduler patience [3, 15] integer drug dimension {32, 64, 128, 256, 512, 1024} choice BioLOrd n latent {64, 128, 256} choice latent lr [1e-5, 1e-3] log-uniform latent wd [1e-8, 1e-3] log-uniform decoder lr [1e-5, 1e-3] log-uniform decoder wd [1e-8, 1e-3] log-uniform attribute nn lr [1e-4, 1e-2] log-uniform attribute nn wd [1e-8, 1e-3] log-uniform batch size {32, 64, 128} choice GEARS hidden size {32, 64, 128} choice num go gnn layers [1, 3] integer num gene gnn layers [1, 3] integer decoder hidden size {16, 32, 64} choice direction lambda [0.0, 1.0] uniform batch size {32, 64, 128} choice lr [1e-4, 3e-3] log-uniform weight decay [1e-6, 1e-2] log-uniform chemCPA learning rate [1e-5, 1e-2] log-uniform autoencoder wd [1e-8, 1e-5] log-uniform autoencoder width {64, 128, 256} choice autoencoder depth {1, 3, 4} choice adversary width {64, 128, 256} choice adversary depth {1, 3, 4} choice adversary lr [1e-5, 1e-2] log-uniform adversary wd [1e-8, 1e-4] log-uniform adversary steps {1, 2, 4} choice reg adversary [0.1, 30.0] uniform penalty adversary [0.01, 10.0] uniform batch size {64, 128, 256} choice dropout [1e-1, 4e-1] log dosers lr [1e-5, 1e-2] log-uniform dosers_wd [1e-8, 1e-4] log-uniform graphVCI latent dim {32, 64, 128, 256} choice outcome_emb dim {32, 64, 128, 256} choice treatment emb dim {16, 32, 64, 128, 256} choice covariate emb dim {16, 64, 128, 256} choice encoder width {32, 64, 128, 256} choice decoder_width {16, 32, 64, 128, 256} choice autoencoder lr [3e-4, 1e-3] log-uniform 
+
+Continued on next page 
+
+20 Method Parameter Search space Type 
+
+discriminator lr [3e-4, 1e-3] log-uniform autoencoder wd [4e-7, 1e-4] log-uniform discriminator wd [4e-7, 1e-4] log-uniform encoder depth {1, 2, 3} choice decoder depth {1, 2, 3} choice discriminator width {32, 64, 128} choice discriminator depth {2, 4, 5} choice discriminator steps {1, 3, 5} choice step size lr {20, 45, 60} choice batch size {32, 64, 128} choice CPA n latent {32, 64, 128, 256} choice doser type {logsigm} choice n hidden encoder {128, 256, 512, 1024} choice n layers encoder {1, 2, 3, 4, 5} choice n hidden decoder {128, 256, 512, 1024} choice n layers decoder {1, 2, 3, 4, 5} choice use batch norm encoder {True, False} choice use layer norm encoder {True, False} choice use batch norm decoder {True, False} choice use layer norm decoder {True, False} choice dropout_rate encoder {0.0, 0.1, 0.2, 0.25} choice dropout_rate decoder {0.0, 0.1, 0.2, 0.25} choice CrispyDrug: Stage 1 learning rate [1e-5, 1e-3] log-uniform weight decay [1e-6, 1e-2] log-uniform hidden dim {16, 32, 64, 128} choice dropout [0.0, 0.5] uniform batch size {64, 128, 256} choice representation dist. loss coefficient [0.02, 1.0] uniform library loss weight [0.1, 0.8] uniform CrispyDrug: Stage 2 phase 2 gene learning rate [1e-5, 1e-3] log-uniform phase 2 drug learning rate [1e-5, 1e-3] log-uniform phase 2 gene weight decay [1e-6, 1e-2] log-uniform phase 2 drug weight decay [1e-6, 1e-2] log-uniform phase 2 hidden dim {16, 32, 64, 128} choice phase 2 dose weight [0.0, 2.0] uniform batch size {32, 64, 128, 256} choice drug decoder hidden dim {64, 128, 256, 512} choice drug decoder depth {1, 2, 3, 4} choice drug decoder dropout [0.0, 0.3] uniform 
+
+Continued on next page 
+
+21 Method Parameter Search space Type 
+
+drug decoder minimum scale {0.0001, 0.001, 0.01} choice drug decoder maximum scale {1.0, 5.0, 10.0} choice gene decoder hidden dim {64, 128, 256, 512} choice gene decoder depth {1, 2, 3, 4} choice gene decoder dropout [0.0, 0.3] uniform gene decoder minimum scale {0.0001, 0.001, 0.01} choice gene decoder maximum scale {1.0, 5.0, 10.0} choice Table 5: Fixed hyperparameters. 
+
+Method Parameter Search space Type 
+
+GEARS num similar genes go graph 20 fixed num similar genes co-express graph 20 fixed coexpress threshold 0.4 fixed graphVCI omega0 1.0 fixed omega1 50 fixed omega2 0.1 fixed encode aggr ’sum’ fixed decode aggr ’dot’ fixed graph mode ’sparse’ fixed outcome dist ’normal’ fixed dist mode ’match’ fixed 22 E Additional experiments 
+
+## E.1 Data preprocessing 
+
+Datasets. We distinguish between the two large datasets we use in our experiments: K562 cell line dataset and the multi-cell line dataset .
+
+K562 cell line dataset. This dataset contains single-cell data from genetically perturbed cells with 1089 perturbations [34], and chemically perturbed cells with 189 small molecules [33]. 
+
+The multi-cell line dataset. This dataset pertains to 3 different cell lines: K562, A549 and MCF-7. Therefore, the dataset is fused using three large datasets [34, 33, 58] amounting to x cells, from the same parental cell lines perturbed with chemical and genetic perturbagens. 
+
+Cellular covariates. Stage 1 takes as input the cellular covariates X together with the perturbation 
+
+T . Because scRNA-seq is destructive, the pre-treatment expression profile of an individual perturbed cell cannot be observed. We therefore use the average RNA expression of unexposed cells from the corresponding parent cell line as a proxy for the pre-treatment covariates X. The output of Stage 1 is the predicted post-perturbation gene-expression distribution Y together with the learned perturbation representation RS (T ). 
+
+Genetic perturbation representation. For genetic perturbations, we use protein-based embeddings derived from the genes being perturbed. Specifically, we obtain the corresponding protein sequences and encode them using the pretrained evolutionary-scale protein language model ESM2 [59]. This provides the genetic perturbagen embedding Ag used by the genetic perturbation encoder. 
+
+Chemical perturbation representation. For chemical perturbations, we represent the perturbagen directly based on the molecular structure using MolFormer embeddings [60]. We deliberately avoid relying exclusively on annotated protein targets because compounds may act on multiple proteins or protein families, exhibit polypharmacology, and may lack complete target annotations. Molecular embeddings additionally allow the model to represent compounds for which such target information is unavailable. 
+
+Heldout sets. We have chosen identical sets as BioLord [8] for chemical perturbations and CPA [9] for genetic perturbations see Table 6. Table 6: Heldout sets per perturbation type.         
+
+> Type Source dataset Perturbations Chemical [33] Dacinostat, Givinostat, Belinostat, Hesperadin, Quisinostat, Alvespimycin,Tanespimycin, TAK-901, Flavopiridol, Trametinib Genetic [34] MRPL24, MMS22L, GTF2H1, CDC73, IPO9, RPL6, AARS, NUMA1, KANSL3, TCERG1 Genetic [58] TSC1,FOS,JUN,SMAD9,RELA,TRAFD1,PARP12,BRD9,UBA7,TRAF3,JUNB
+
+23 E.2 Additional results 
+
+Stage 1 results . To further assess the quality of the joint predictions learned in Stage 1 , we compare predicted and observed gene-expression values on the held-out perturbations in Figure 6. Predictions closely track the observed expression values, yielding an R2 of 0 .841 and a Pearson correlation of 0 .918. Although some large expression values tend to be underestimated, most predictions lie close to the identity line. This hints at the good predictive capabilities of our CrispyDrug wrt. both perturbation types .
+
+Figure 6: Prediction fidelity on held-out perturbations. Observed versus predicted gene-expression values for the joint CrispyDrug model on the K562 cell line dataset. The dashed line denotes perfect agreement. 
+
+Ablation study . To illustrate the effect of the balancing objective, Figure 7 compares the learned represen-tation spaces with ω = 0 and ω = 0 .25. Without balancing ( ω = 0), genetic and chemical perturbations are almost perfectly separated along the first principal component. In contrast, with ω = 0 .25, the two pertur-bation types substantially overlap, showing that the balancing objective removes perturbation-type-specific separation and promotes a shared representation space. 24 Figure 7: Effect of the balancing weight on the learned representation space. PCA projections of the learned perturbation representations on the K562 cell line dataset without balancing ( ω = 0, left) and with balancing ( ω = 0 .25, right), colored by perturbation type. 
+
+Stage 2 results: Balancing weight loss experiment . In order to assess the biological gain from varying the balancing weight loss, we compared a range of values of ω with respect to stage 2 metrics. We find that increasing the coefficient can best improve metrics when lying within a range of values (0.3-0.5) Figure 8. 
+
+Figure 8: Balancing weight loss experiment. We compare stage 2 metric relating to pathway overlap of genes retrieved vs the target’s. 
+
+Multi cell line results . In order to demonstrate the general framework of CrispyDrug, we increased 25 (a) (b) 
+
+Figure 9: Distribution objective experiment We compare stage 1 and 2 metrics with respect to the objective distribution that the model is trained with. Conditional Flow Probabilistic 010 20 30 40 50 60 
+
+> FDR-signi fi cant pathways (q  ≤ 0.05)
+
+Figure 10: Balancing weight loss experiment. We compare stage 2 metric relating to pathway overlap of genes retrieved vs the target’s. the dataset size specifically around the cell lines - adding more datasets of perturbations where the same cell line is involved [58, 33, 34]. To do so, we have also added the baseline expressions ( X) of the respective cell lines. 26 Table 7: Multi cell line results, reported as mean ± standard error across seeds: Per-perturbation metrics. 
+
+K562, A549, MCF-7 cell lines (3 datasets): 1 Chemical [33], 2 Genetic [34, 58] Chemical models Method MAE ( ↓) MSE( ↓) R2 (↑) r (↑) ρ (↑)Perturb Mean 0.0408 ± 0.0000 0.0169 ± 0.0000 0.9832 ± 0.0000 0.9952 ± 0.0000 0.9804 ± 0.0000 Linear 0.0387 ± 0.0000 0.0144 ± 0.0000 0.9855 ± 0.0000 0.9953 ± 0.0000 0.9820 ± 0.0000 
+
+Biolord 0.1395 ± 0.0004 0.1599 ± 0.0030 0.8357 ± 0.0029 0.9180 ± 0.0016 0.8002 ± 0.0005 ChemCPA 0.2881 ± 0.0000 1.1803 ± 0.0000 -0.0982 ± 0.0000 -0.0020 ± 0.0000 0.0196 ± 0.0000 PRnet 0.1855 ± 0.0035 0.9455 ± 0.0339 0.0843 ± 0.0251 0.3602 ± 0.0499 0.7681 ± 0.0065 CrispyDrug 0.0935 ± 0.0190 0.3026 ± 0.0768 0.6880 ± 0.1079 0.8792 ± 0.0723 0.9009 ± 0.0408 
+
+Genetic models Method MAE ( ↓) MSE( ↓) R2 (↑) r (↑) ρ (↑)Perturb Mean 0.5017 ± 0.0000 5.3083 ± 0.0000 0.9755 ± 0.0000 0.9996 ± 0.0000 0.9119 ± 0.0000 
+
+Linear 0.9496 ± 0.0000 18.5405 ± 0.0000 0.9174 ± 0.0000 0.9990 ± 0.0000 0.8498 ± 0.0000 GEARS 1.2238 ± 0.0362 44.9513 ± 2.0618 -11.9209 ± 0.9170 0.7176 ± 0.0090 0.6016 ± 0.0079 CPA 0.1579 ± 0.0064 0.4145 ± 0.0940 0.9980 ± 0.0004 0.9994 ± 0.0001 0.9775 ± 0.0005 
+
+CrispyDrug 0.2800 ± 0.0573 1.9646 ± 1.0020 0.9905 ± 0.0048 0.9991 ± 0.0001 0.9707 ± 0.0057 
+
+joint models Method MAE ( ↓) MSE( ↓) R2 (↑) r (↑) ρ (↑)Perturb Mean 1.4640 ± 0.0000 49.5144 ± 0.0000 -10.5904 ± 0.0000 0.8378 ± 0.0000 0.7615 ± 0.0000 Linear 1.8259 ± 0.0000 101.6376 ± 0.0000 -1.9405 ± 0.0000 0.6883 ± 0.0000 0.6237 ± 0.0000 
+
+CrispyDrug 0.2100 ± 0.0428 1.3414 ± 0.6544 0.8771 ± 0.0435 0.9541 ± 0.0272 0.9445 ± 0.0189 
+
+27 Table 8: Multi cell line results, reported as mean ± standard error across seeds: DE-subset and differential-expression consistency metrics. 
+
+K562, A549, MCF-7 cell lines (3 datasets): 1 Chemical [33], 2 Genetic [34, 58] Chemical models Method Cosine rank ( ↑) DEG recall ( ↑) Weighted MSE ( ↓)Perturb Mean 0.9070 ± 0.0000 0.5550 ± 0.0000 0.0176 ± 0.0000 Linear 0.9067 ± 0.0000 0.5700 ± 0.0000 0.0159 ± 0.0000 
+
+Biolord 0.8568 ± 0.0016 0.5030 ± 0.0020 0.1417 ± 0.0009 
+
+ChemCPA 0.9154 ± 0.0000 0.6100 ± 0.0000 0.5216 ± 0.0000 PRnet 0.9011 ± 0.0015 0.6030 ± 0.0198 0.3375 ± 0.0271 CrispyDrug 0.8767 ± 0.0041 0.5210 ± 0.0270 0.1419 ± 0.0747 
+
+Genetic models Method Cosine rank ( ↑) DEG recall ( ↑) Weighted MSE ( ↓)Perturb Mean 0.9903 ± 0.0000 0.9550 ± 0.0000 10.7684 ± 0.0000 Linear 0.9790 ± 0.0000 0.9333 ± 0.0000 37.7063 ± 0.0000 CPA 0.9780 ± 0.0015 0.9530 ± 0.0048 0.5469 ± 0.1523 
+
+GEARS 0.9644 ± 0.0029 0.8386 ± 0.0172 628.2247 ± 21.5571 CrispyDrug 0.9904 ± 0.0002 0.9506 ± 0.0031 24.1113 ± 5.8128 
+
+Joint models Method Cosine rank ( ↑) DEG recall ( ↑) Weighted MSE ( ↓)Perturb Mean 0.9681 ± 0.0000 0.7850 ± 0.0000 105.7495 ± 0.0000 Linear 0.9371 ± 0.0000 0.5780 ± 0.0000 171.1724 ± 0.0000 
+
+CrispyDrug 0.9477 ± 0.0016 0.7895 ± 0.0085 15.1228 ± 3.6607 
+
+28

@@ -1,0 +1,1641 @@
+Title: MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping
+
+URL Source: https://arxiv.org/pdf/2612.00998v1
+
+Published Time: Wed, 02 Dec 2026 02:40:26 GMT
+
+Number of Pages: 18
+
+Markdown Content:
+# MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping 
+
+Yuling Yang 
+
+Department of Mechanical and Industrial Engineering Northeastern University, Boston, USA 
+
+yang.yulin@northeastern.edu 
+
+Wei Xie ∗
+
+Department of Mechanical and Industrial Engineering Northeastern University, Boston, USA 
+
+w.xie@northeastern.edu 
+
+Paul C. Whitford 
+
+Department of Physics Northeastern University, Boston, USA 
+
+p.whitford@neu.edu 
+
+## Abstract 
+
+Molecular dynamics (MD) simulations often employ coarse-grained (CG) models to access larger spatial and temporal scales. However, recovering all-atom (AA) structures from CG representations, commonly referred to as backmapping, remains critical for accurate energetic, thermodynamic, and kinetic analyses. Existing generative backmapping methods struggle to simultaneously satisfy CG constraints, generalize across CG resolutions, and preserve physical realism. We introduce MRes-PIFM, a physics-informed, SE(3)-equivariant flow-matching framework for molecular backmapping that generates AA structures directly on the CG constraint manifold induced by a null-space decomposition of the CG mapping operator. By decoupling resolution-specific CG mappings from a shared full-space velocity field, MRes-PIFM rigorously enforces CG constraints throughout the generative process while naturally enabling transfer across diverse CG resolutions. We further derive manifold-conditioned probability densities and score functions that yield both supervised and unsupervised physics-informed learning objectives for aligning flow dynamics with molecular energetics. Experiments on fast-folding proteins and DNA-protein complexes demonstrate state-of-the-art backmapping performance. MRes-PIFM substantially reduces steric clashes, improves recovery of DNA base-pair geometries, and generates structures with enhanced geometric accuracy and physical plausibility relative to existing methods. Collectively, these results establish MRes-PIFM as a unified, physically grounded, and transferable framework for molecular backmapping across heterogeneous coarse-grained resolutions. 
+
+Keywords Molecular Backmapping · Coarse-Grained Molecular Dynamics · Flow Matching · Physics-Informed Generative Modeling · SE(3)-Equivariant Learning · Multi-Resolution Modeling 
+
+## 1 Introduction 
+
+Molecular dynamics (MD) simulations are a fundamental tool for investigating biomolecular structure, dynamics, and interactions. While all-atom (AA) models provide detailed molecular representations, their high computational cost limits simulations of large systems and long timescales. Coarse-grained (CG) models address this limitation by grouping multiple atoms into simplified interaction sites or beads, enabling simulations at substantially larger spatial and temporal scales while reducing computational expense (Whitford and Onuchic 2025). However, this simplification sacrifices atomistic detail required for downstream analyses such as structural characterization, binding free-energy estimation, and mechanistic interpretation. Recovering AA structures from CG representations, known as backmapping , is therefore a critical component of multiscale modeling, enabling the integration of CG efficiency with AA-level accuracy. 
+
+> ∗
+
+Corresponding author. Email: w.xie@northeastern.edu arXiv:2612.00998v1 [q-bio.BM] 1 Dec 2026 MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+Traditional backmapping approaches reconstruct atomistic coordinates using geometric rules or fragment libraries followed by energy minimization or molecular dynamics relaxation to resolve steric clashes and local inconsisten-cies (Wassenaar et al. 2014, Rotkiewicz and Skolnick 2008, Shimizu and Takada 2018, Heath et al. 2007). While effective, these methods are computationally expensive and often difficult to generalize across molecular systems and CG representations. Recent machine learning (ML) approaches bypass costly relaxation by directly learning the backmapping distribution with generative models, including variational autoencoders (VAEs) (Yang and Gomez-Bombarelli 2023, Wang et al. 2022a), diffusion models (Jones et al. 2023, Waltmann et al. 2025, Ugarte La Torre and Sugita 2025), and flow matching (Jones et al. 2025, Berlaga et al. 2025). Despite notable progress, four fundamental challenges remain. 
+
+(C1) Geometric Consistency. For atom-selection CG schemes such as 𝐶 𝛼 representations, selected atoms coincide with CG bead positions, allowing generation to focus only on unresolved atoms. In contrast, center-of-mass (COM) mappings widely used for nucleic acids impose global linear constraints on AA coordinates (Hinckley et al. 2013, Chakraborty et al. 2018). Existing generative models operate largely in unconstrained Euclidean spaces and therefore cannot guarantee exact satisfaction of these constraints. 
+
+(C2) Multi-Resolution Transferability. Different biological questions often require different CG resolutions. Existing methods typically encode the chosen CG protocol implicitly through model inputs, forcing the network to repeatedly learn known coarse-grained information rather than focusing on unresolved atomistic degrees of freedom. This limits both training efficiency and transfer across resolutions. 
+
+(C3) Statistical Consistency. An ideal backmapping model should recover the conditional Boltzmann distribution of AA structures given CG coordinates. In practice, finite training data and model approximation errors can produce discrepancies between the learned and true conditional distributions. Consequently, generated samples may fail to capture the structural heterogeneity and uncertainty of the underlying AA ensemble. 
+
+(C4) Physical Plausibility. Generated structures should reflect not only geometric compatibility with the target CG configuration but also the underlying molecular energy landscape. Without energetic guidance, generative models may produce structures that are geometrically reasonable yet physically unrealistic (Arts et al. 2023, Plainer et al. 2025). To address these challenges, we propose Multi-Resolution Physics-Informed Flow Matching (MRes-PIFM), an SE(3)-equivariant flow matching framework defined directly on CG constraint manifolds via a null-space decomposition. MRes-PIFM generates trajectories that remain on the constraint manifold throughout training and sampling, guaranteeing exact satisfaction of CG constraints and addressing (C1). By decoupling the CG mapping operator from a shared atomistic velocity field, a single generator can be reused across resolutions by simply changing the mapping matrix, addressing (C2). Furthermore, we derive closed-form conditional densities and score functions on the manifold, enabling supervised force-alignment and unsupervised flow matching continuity regularization. These physics-informed constraints improve approximation of the conditional Boltzmann distribution while steering generation toward physically realistic configurations, thereby addressing (C3) and (C4). Our main contributions are summarized as follows: 1. We develop an SE(3)-equivariant flow-matching framework on linear constraint manifolds based on null-space decomposition. We derive closed-form conditional densities and establish theoretical guarantees of constraint preservation during both training and sampling. Consequently, generated structures satisfy CG constraints exactly while reducing the effective dimensionality of the learning problem. 2. We introduce a multi-resolution backmapping formulation that decouples CG mapping operators from a shared atomistic velocity field. Because resolution is specified solely through the mapping matrix, a single generator can transfer across multiple CG protocols, enabling efficient hierarchical learning of molecular structure. 3. We develop physics-informed regularization objectives derived from manifold densities and score functions. In particular, a force-alignment objective improves approximation of the conditional Boltzmann distribution and enhances the physical realism of generated structures. 4. We demonstrate strong performance on protein and DNA–protein backmapping benchmarks, substantially reducing steric clashes, improving bond geometry, and enhancing DNA base-pair recovery while maintaining competitive reconstruction accuracy. 
+
+## 2 Preliminaries 
+
+2.1 Molecular Trajectory Backmapping 
+
+Molecular dynamics (MD) simulates molecular motion by numerically integrating the equations of motion, generating trajectories that sample an equilibrium distribution. For a system with 𝑛 atoms, let (𝑥 𝑥 𝑥 𝑝 (𝑠 ), 𝑥 𝑥 𝑥 𝑣 (𝑠 )) ∈ R𝑛 ×6 denote the 
+
+2MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint All-Atom Mapping       
+
+> All-Atom 𝑥 CG beads 𝑦
+> 𝑦 = 𝑀𝑥
+> Coarse-grain Backmap S1 S2 S4 Geometric consistency (𝑀 !𝒙 ' = 𝒚 !)Multi-resolution transferability (𝑀 "𝒙 ' = 𝒚 ", 𝑀 #𝒙 ' = 𝒚 #)Physics plausibility (∇𝒙 log 𝑝 %&(𝒙 ∣ 𝒚 !) = − ∇𝒙 ((𝒙∣𝒚 ")-#.)
+
+Null-Space Flow Matching Energy Regularization                                          
+
+> 𝑡 = 0 𝑡 ∈ (0,1) 𝑡 = 1
+> Interpolation: 𝒙 %!=1 − 𝑡 𝑀 !/𝒚 !+𝐼 − 𝑀 !/𝑀 !𝒙 90!+ 𝑡𝒙 "stays on
+> ℳ𝒚 "= {𝒙: 𝑀 !𝒙 = 𝒚 !}for all 𝑡 ∈ [0,1] .
+> SE(3)- equivariant: 1𝒙 $"
+> 1% =𝐼 − 𝑀 !/𝑀 !𝑣 %𝒙 %!∣ 𝒚 !∈ Null M !
+> 𝒙 %!
+> 𝜏 𝒙 %!
+> Supervised force field alignment Continuity regularization
+> ∇log 𝑝 %&𝒙 %!∣ 𝒚 !≈ −∇𝑈 𝒙 %!∣ 𝒚 !/𝑘 2𝑇 𝜕 %𝑝 %&𝒙 %!∣ 𝒚 != −div 𝑝 %&𝑣 %
+> S3 Statistical consistency (𝒙 ' ∣ 𝒚 !∼ 𝑝(⋅∣ 𝒚 !))Physics-Informed Training Manifold invariance Null-space projection Generative modeling
+> 𝜏 = 𝑄, 𝑔 ∈ 𝑆𝐸 3 𝐼 − 𝑀 /𝑀 𝑣 %𝒙 %!∣ 𝒙 ", 𝒚 !
+> ODE solver 𝒙 𝟏
+> 𝜏 𝜏(𝒙 ")𝐼 − 𝑀 /𝑀 𝑣 %𝒙 %!∣ 𝒙 ", 𝒚 !𝑄
+> ODE solver
+
+Figure 1: Overview of MRes-PIFM. (Left) Given coarse-grained coordinates, MRes-PIFM reconstructs all-atom structures while exactly preserving CG constraints. (Top Right) Null-space flow matching generates SE(3)-equivariant trajectories on the constraint manifold. (Bottom Right) Physics-informed regularization combines supervised force-field alignment and unsupervised continuity losses. Arrows indicate how each component enforces requirements S1–S4. atomic positions and velocities at time 𝑠 . Under equilibrium conditions, their joint distribution follows the Boltzmann distribution, 
+
+𝜇 (𝑥 𝑥 𝑥 𝑝 (𝑠 ), 𝑥 𝑥 𝑥 𝑣 (𝑠 )) ∝ exp 
+
+
+
+− 1
+
+𝑘 𝐵 𝑇 (𝑈 (𝑥 𝑥 𝑥 𝑝 ) + 𝐾 (𝑥 𝑥 𝑥 𝑣 )) 
+
+
+
+,𝜇 (𝑥 𝑥 𝑥 𝑝 ) =
+
+∫
+
+𝜇 (𝑥 𝑥 𝑥 𝑝 , 𝑥 𝑥 𝑥 𝑣 )𝑑𝑥 𝑥 𝑥 𝑣 ∝ exp 
+
+
+
+−𝑈 (𝑥 𝑥 𝑥 𝑝 )
+
+𝑘 𝐵 𝑇 
+
+
+
+, (1) where 𝑈 and 𝐾 denote the potential and kinetic energies, respectively, 𝑘 𝐵 is the Boltzmann constant, and 𝑇 is the temperature. Molecular trajectories are commonly generated using Langevin dynamics: 
+
+𝑚 𝑗 𝑑𝑥 𝑥 𝑥 𝑣 𝑗 = −∇ 𝑥 𝑥 𝑥 𝑝 𝑗 𝑈𝑑𝑡 − 𝛾𝑚 𝑗 𝑥 𝑥 𝑥 𝑣 𝑗 𝑑𝑡 +√︁ 2𝑚 𝑗 𝛾𝑘 𝐵 𝑇 𝑑𝐵 𝑡 ,
+
+with 𝑑𝑥 𝑥 𝑥 𝑝 = 𝑥 𝑥 𝑥 𝑣 𝑑𝑡 , where 𝑗 = 1, 2, . . . , 𝑛 indexes atoms, 𝑚 𝑗 is the mass of atom 𝑗 , 𝛾 is the friction coefficient, and 𝐵 𝑡 is standard Brownian motion. Since backmapping concerns molecular configurations, we focus exclusively on atomic positions and denote the all-atom coordinates by 𝑥 𝑥 𝑥 = 𝑥 𝑥 𝑥 𝑝 .
+
+2.1.1 Coarse-Grained Representations. 
+
+Coarse-graining reduces the dimensionality of a molecular system by mapping groups of atoms to a smaller set of beads. Given all-atom coordinates 𝑥 𝑥 𝑥 ∈ R𝑛 ×3, the corresponding CG representation is 𝑦 𝑦 𝑦 = 𝑀𝑥 𝑥 𝑥 ∈ R𝑁 ×3, where 𝑁 is the number of CG beads and 𝑀 ∈ R𝑁 ×𝑛 is the CG mapping matrix. For bead 𝐽 , associated with atom set 𝐶 𝐽 , the mapping weights are 𝑀 𝐽 , 𝑗 = 𝑤 𝑗    
+
+> Í𝑘 ∈𝐶 𝐽 𝑤 𝑘
+
+if atom 𝑗 ∈ 𝐶 𝐽 , where 𝑤 𝑗 is the projection weight of atom 𝑗 (Wang et al. 2022a). Let G denote a molecular graph comprising residue and atom identities together with the underlying bond topology. The set of admissible CG mapping operators for G is denoted by 𝜓 (G) = {𝑀 1, 𝑀 2, . . . , 𝑀 𝑚 G }. Examples include 
+
+𝐶 𝛼 -only repesentations, 𝐶 𝛼 +side-chain center-of-mass (COM) mappings used in MARTINI (Souza et al. 2021) and AWSEM (Lu et al. 2021), and 𝐶 𝛼 +N+side-chain COM mappings employed by UNRES (Liwo et al. 2014) (see Figure 3 in Appendix D). Given an equilibrium AA distribution 𝜇 (𝑥 𝑥 𝑥 ), the CG distribution induced by the 𝑖 -th mapping operator, 
+
+𝑖 = 1, . . . , 𝑚 G , is defined as (Noid et al. 2008) 
+
+𝑝 (𝑦 𝑦 𝑦 𝑖 ) =
+
+∫
+
+> 𝑥 𝑥 𝑥
+
+𝜇 (𝑥 𝑥 𝑥 )𝛿 (𝑀 𝑖 𝑥 𝑥 𝑥 − 𝑦 𝑦 𝑦 𝑖 )𝑑𝑥 𝑥 𝑥. (2) 
+
+3MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+2.2 Conditional Flow Matching 
+
+During training, let 𝑝 0 (𝑥 𝑥 𝑥 0 |𝑦 𝑦 𝑦 ) be a known conditional prior distribution and 𝑝 1 (𝑥 𝑥 𝑥 1 |𝑦 𝑦 𝑦 ) the target conditional distribution. Conditional flow matching (CFM) (Lipman et al. 2024, Fan et al. 2025) learns a continuous transport from 𝑝 0 to 𝑝 1 by estimating a time-dependent velocity field. The transport trajectory 𝑥 𝑥 𝑥 𝑡 evolves according to 
+
+𝑑 𝑑𝑡 𝑥 𝑥 𝑥 𝑡 = 𝑣 𝑣 𝑣 target (𝑥 𝑥 𝑥 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 ), 𝑡 ∈ [ 0, 1],
+
+where 𝑣 𝑣 𝑣 target (· | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 ) denotes the conditional target velocity field as a function of structure 𝑥 𝑥 𝑥 𝑡 . Here, 𝑡 represents the flow time of the generative process, from known prior to target distribution, and should not be confused with the physical time of a molecular dynamics trajectory. Conditional flow matching learns a parameterized velocity field 𝑣 𝑣 𝑣 𝜃 𝑡 (𝑥 𝑥 𝑥 𝑡 , 𝑦 𝑦 𝑦 ) by minimizing 
+
+LCFM (𝜃 ) = E   
+
+> 𝑡 , (𝑥 𝑥 𝑥 0,𝑥 𝑥 𝑥 1,𝑦 𝑦 𝑦 )
+
+
+
+𝑣 𝑣 𝑣 𝜃 𝑡 (𝑥 𝑥 𝑥 𝑡 |𝑦 𝑦 𝑦 ) − 𝑣 𝑣 𝑣 target (𝑥 𝑥 𝑥 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 ) 2
+
+,
+
+where 𝑡 ∼ U [ 0, 1], 𝑥 𝑥 𝑥 0 ∼ 𝑝 0 (· | 𝑦 𝑦 𝑦 ), and (𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 ) ∼ 𝑝 1. At inference, a sample is initialized from the conditional prior, 
+
+𝑥 𝑥 𝑥 0 ∼ 𝑝 0 (· | 𝑦 𝑦 𝑦 ), and evolved according to 𝑑 𝑑𝑡 ˆ𝑥 𝑥 𝑥 𝑡 = 𝑣 𝑣 𝑣 𝜃 𝑡 ( ˆ𝑥 𝑥 𝑥 𝑡 | 𝑦 𝑦 𝑦 ).
+
+Integrating the ODE from 𝑡 = 0 to 𝑡 = 1 transports samples from the prior distribution 𝑝 0 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 ) toward the target distribution 𝑝 1 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 ), with the terminal state ˆ 𝑥 𝑥 𝑥 1 providing an approximate sample from 𝑝 1 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 ).For molecular backmapping, the learned flow should reconstruct only atomistic degrees of freedom unresolved by the CG representation while preserving the prescribed CG coordinates. In addition, the velocity field should remain consistent with the underlying molecular energy landscape so that the generated structures are both statistically faithful to the conditional Boltzmann distribution and physically plausible. These requirements motivate the following problem formulation. 
+
+## 3 Problem Formulation 
+
+Given a CG observation 𝑦 𝑦 𝑦 𝑖 generated by mapping operator 𝑀 𝑖 , the goal of backmapping is to learn a conditional generative model 𝑝 𝜃 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 𝑖 ) that approximates the corresponding AA equilibrium distribution. A desirable backmapping model should satisfy the following properties. 
+
+(S1) Geometric Consistency. Generated structures must satisfy the prescribed CG constraints: 𝑀 𝑖 ˆ𝑥 𝑥 𝑥 = 𝑦 𝑦 𝑦 𝑖 and ˆ𝑥 𝑥 𝑥 ∼ 𝑝 𝜃 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 𝑖 ). In addition, the model should be SE(3)-equivariant. Specifically, for any rotation 𝑄 ∈ R3×3 and translation 𝑔 𝑔 𝑔 ∈ R1×3,
+
+𝑝 𝜃 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 𝑖 ) = 𝑝 𝜃 (𝑥 𝑥 𝑥𝑄 + 𝑔 𝑔 𝑔 | 𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔 𝑔 𝑔 ),
+
+where +𝑔 𝑔 𝑔 denotes row-wise addition. 
+
+(S2) Multi-Resolution Transferability. Let 𝜓 (G) = {𝑀 1, 𝑀 2, . . . , 𝑀 𝑚 G } denote the set of admissible CG mappings for molecular graph G. A single generative model should support all mappings in 𝜓 (G) , enabling transfer across CG resolutions without training a separate model for each protocol. 
+
+(S3) Statistical Consistency. Backmapped structures should reproduce the atomistic equilibrium distribution conditioned on the observed CG configuration. Since 𝑝 (𝑦 𝑦 𝑦 𝑖 | 𝑥 𝑥 𝑥 ) = 𝛿 (𝑀 𝑖 𝑥 𝑥 𝑥 − 𝑦 𝑦 𝑦 𝑖 ), the corresponding conditional equilibrium distribution is 
+
+𝑝 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 𝑖 ) = 𝜇 (𝑥 𝑥 𝑥 ) 𝛿 (𝑀 𝑖 𝑥 𝑥 𝑥 − 𝑦 𝑦 𝑦 𝑖 )
+
+𝑝 (𝑦 𝑦 𝑦 𝑖 ) .
+
+A statistically consistent model should accurately approximate this distribution. 
+
+(S4) Physical Plausibility. Beyond matching the equilibrium distribution in Eq. (1), the learned score function should remain consistent with the constrained energy landscape, ensuring that generated structures correspond to physically realizable molecular states. At the flow endpoint 𝑡 = 1, the score should satisfy 
+
+∇𝑥 𝑥 𝑥 log 𝑝 𝜃 𝑡 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 𝑖 ) = −∇ 𝑥 𝑥 𝑥 
+
+𝑈 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 𝑖 )
+
+𝑘 𝐵 𝑇 , (3) 
+
+4MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+thereby matching the Boltzmann score associated with the constrained equilibrium ensemble. Collectively, these requirements motivate a backmapping generative framework that is constraint-preserving, transferable across CG resolutions, statistically consistent, and physically informed. To this end, we introduce Multi-Resolution Physics-Informed Flow Matching (MRes-PIFM) , an SE(3)-equivariant generative framework that operates directly on linear CG constraint manifolds and satisfies these properties by design. 
+
+## 4 Multi-Resolution Physics-Informed Flow Matching 
+
+We introduce MRes-PIFM , a multi-resolution, physics-informed flow-matching framework for molecular backmapping. In specific, we first formulate flow matching on CG constraint manifolds through a null-space decomposition, establish SE(3)-equivariance, and then introduce physics-informed regularization. An overview of the framework is shown in Figure 1. The training and inference procedures are described in Algorithm 1 (Appendix C). 
+
+4.1 Multi-Resolution Flow Matching on Constraint Manifolds 
+
+Motivated by null-space formulations developed for inverse problems and image generation (Wang et al. 2022b), we introduce a range–null-space decomposition that enforces CG constraints exactly by restricting generation to the null space of the CG mapping. Given a CG mapping matrix 𝑀 𝑖 ∈ R𝑁 𝑖 ×𝑛 , let 𝑀 † 
+
+> 𝑖
+
+∈ R𝑛 × 𝑁 𝑖 denote its Moore–Penrose pseudoinverse, satisfying 𝑀 𝑖 𝑀 † 
+
+> 𝑖
+
+𝑀 𝑖 = 𝑀 𝑖 . Define the null-space projector 𝑃 𝑖 = 𝐼 𝑛 − 𝑀 † 
+
+> 𝑖
+
+𝑀 𝑖 , where 𝐼 𝑛 is the 𝑛 × 𝑛 
+
+identity matrix. Here, 𝑃 𝑖 satisfies that 𝑃 2 
+
+> 𝑖
+
+= 𝑃 𝑖 . Any all-atom structure 𝑥 𝑥 𝑥 can be decomposed as 
+
+𝑥 𝑥 𝑥 = 𝑀 † 
+
+> 𝑖
+
+𝑀 𝑖 𝑥 𝑥 𝑥 + 𝑃 𝑖 𝑥 𝑥 𝑥, 
+
+where the first term lies in the range space of 𝑀 𝑖 and the second lies in its null space. Given CG coordinates 𝑦 𝑦 𝑦 𝑖 , we reconstruct the AA structure as ˆ 𝑥 𝑥 𝑥 𝜃 = 𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 ¯𝑥 𝑥 𝑥 𝜃 , where ¯ 𝑥 𝑥 𝑥 𝜃 is generated by a learned model. Since 𝑀 𝑖 𝑃 𝑖 = 0, every sample satisfies 𝑀 𝑖 ˆ𝑥 𝑥 𝑥 𝜃 = 𝑦 𝑦 𝑦 𝑖 , guaranteeing exact satisfaction of the CG constraint in (S1). Based on this decomposition, we formulate a unified multi-resolution flow-matching framework. Let M𝑦 𝑦 𝑦 𝑖 = {𝑥 𝑥 𝑥 ∈
+
+R𝑛 ×3 : 𝑀 𝑖 𝑥 𝑥 𝑥 = 𝑦 𝑦 𝑦 𝑖 } denote the constraint manifold associated with 𝑦 𝑦 𝑦 𝑖 . Both flow endpoints lie on M𝑦 𝑦 𝑦 𝑖 : the initial state 
+
+𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+= 𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 ¯𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+by construction, and the target AA structure 𝑥 𝑥 𝑥 1 which satisfies 𝑀 𝑖 𝑥 𝑥 𝑥 1 = 𝑦 𝑦 𝑦 𝑖 . Here, ¯ 𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+∈ R𝑛 ×3 is an auxiliary source configuration specified in Eq. (5). The target 𝑥 𝑥 𝑥 1 is available only during training, where 𝑦 𝑦 𝑦 𝑖 = 𝑀 𝑖 𝑥 𝑥 𝑥 1 is computed from a reference AA structure. At inference, 𝑥 𝑥 𝑥 1 is unknown, and samples are generated from 𝑦 𝑦 𝑦 𝑖 alone using the learned velocity field. Since M𝑦 𝑦 𝑦 𝑖 is affine, linear interpolation preserves the constraint, yielding the conditional flow path 
+
+𝑥 𝑥 𝑥 𝑖 𝑡 = (1 − 𝑡 )𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
++ 𝑡𝑥 𝑥 𝑥 1 = (1 − 𝑡 )( 𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 ¯𝑥 𝑥 𝑥 𝑖 
+
+> 0
+
+) + 𝑡𝑥 𝑥 𝑥 1. (4) This construction has a natural physical interpretation. For atom-selection CG mappings (e.g., 𝐶 𝛼 ), the selected atoms remain fixed while the unresolved atoms are transported toward their equilibrium configurations. For COM-based mappings, bead centroids remain fixed while constituent atoms expand from a coarse initialization to recover the correct internal geometry. To initialize the flow, we construct a CG-informed broadcast representation 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) = 𝑆 𝑖 𝑦 𝑦 𝑦 𝑖 ∈ R𝑛 ×3, where 𝑆 𝑖 assigns each atom the coordinates of its corresponding CG bead. This atom-to-bead broadcasting strategy is widely used in classical and learning-based backmapping methods (Souza et al. 2021, Wang et al. 2022a, Jones et al. 2025, Ugarte La Torre and Sugita 2025), as it preserves coarse molecular geometry while providing a common atomistic representation across CG resolutions. Unlike white-noise initialization used in prior null-space methods (Wang et al. 2022b, Zhao et al. 2026), it provides a more informative starting point for generation. We then add Gaussian noise 𝜖 𝑛 to model unresolved atomistic variability and define the initial state as 
+
+𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+= 𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 ¯𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+= 𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 
+
+ 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) + 𝜖 𝑛 
+
+. (5) Differentiating Eq. (4) yields the target velocity 
+
+𝑑𝑥 𝑥 𝑥 𝑖 𝑡 
+
+𝑑𝑡 = 𝑣 𝑣 𝑣 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = 𝑃 𝑖 
+
+𝑥 𝑥 𝑥 1 − ( 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) + 𝜖 𝑛 ) . (6) Eq. (6) decomposes the velocity field into a mapping-dependent null-space projector 𝑃 𝑖 and a mapping-independent full-space atomistic displacement field 𝑥 𝑥 𝑥 1 −  𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) + 𝜖 𝑛 
+
+. MRes-PIFM restricts all trajectories to the CG constraint manifold, and thus geometric consistency is guaranteed. Moreover, transferring across CG resolutions is achieved by simply replacing the mapping matrix 𝑀 𝑖 .
+
+5MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint C𝜶 +side-chain COM Residue COM 
+
+Figure 2: Comparison of MRes-PIFM and isotropic flow matching on the alanine-dipeptide Ramachandran free-energy landscape under two CG protocols: 𝐶 𝛼 +side-chain COM and residue COM. Columns show the transported distribution from 𝑡 = 0 to 𝑡 = 1 (reference AA distribution). 
+
+4.2 Multi-Resolution Velocity Estimator 
+
+Existing approaches typically use null-space projections as post-hoc corrections during inference (Wang et al. 2022b, Wickremasinghe et al. 2025, Zhao et al. 2026). In contrast, MRes-PIFM trains a single velocity network shared across multiple CG resolutions. Given a flow state 𝑥 𝑥 𝑥 𝑖 𝑡 , the network predicts an unconstrained atomistic velocity 
+
+𝑣 𝑣 𝑣 𝜃 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) , G) , which is projected onto the null space of the 𝑖 -th mapping: 
+
+𝑑 𝑑𝑡 ˆ𝑥 𝑥 𝑥 𝑖 𝑡 = 𝑃 𝑖 𝑣 𝑣 𝑣 𝜃 𝑡 
+
+ ˆ𝑥 𝑥 𝑥 𝑖 𝑡 | 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) , G. (7) The null-space projector 𝑃 𝑖 removes velocity components that modify the prescribed CG coordinates, ensuring the dynamics remain tangent to the constraint manifold M𝑦 𝑦 𝑦 𝑖 . As a result, 𝑀 𝑖 ˆ𝑥 𝑥 𝑥 𝑖 𝑡 = 𝑦 𝑦 𝑦 𝑖 for any 𝑡 ∈ [ 0, 1].
+
+During training, the projected velocity field is learned by minimizing the null-space flow-matching objective 
+
+L𝑖 𝑣 (𝜃 ) = ∥𝑃 𝑖 𝑣 𝑣 𝑣 𝜃 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) , G) − 𝑣 𝑣 𝑣 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 )∥ , (8) which matches the projected model velocity to the target velocity on the constraint manifold. Because 𝑃 𝑖 eliminates all components that alter the prescribed CG coordinates, optimization is restricted to the unresolved atomistic degrees of freedom. Figure 2 compares null-space and isotropic flows on the alanine-dipeptide Ramachandran landscape, represented by the free-energy surface over backbone dihedral angles (𝜙, 𝜓 ) under different CG mappings. Throughout the diffusion learning process ( 𝑡 = 0 → 1), null-space flow modifies only unconstrained atomistic degrees of freedom, thereby preserving the CG representation exactly. As a result, trajectories remain concentrated within physically relevant free-energy basins and stay closer to the target equilibrium landscape than isotropic flow, which perturbs both constrained and unconstrained coordinates. 
+
+4.3 SE(3)-Equivariance 
+
+The null-space formulation yields closed-form manifold densities and score functions, which provide the foundation for both theoretical analysis and physics-informed regularization. We derive these quantities for MRes-PIFM and establish their SE(3)-equivariance. For each CG mapping 𝑀 𝑖 , the initial state in Eq. (5) follows a degenerate Gaussian distribution, 
+
+𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+∼ N 
+
+
+
+𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 + 𝑃 𝑖 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) , 𝑃 𝑖 𝜎 20 𝐼 
+
+
+
+,
+
+6MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+where 𝜎 20 is the initial noise variance. Although this distribution is singular in the ambient space, all trajectories remain on the constraint manifold M𝑦 𝑦 𝑦 𝑖 , enabling closed-form characterization of the corresponding manifold density and score. For brevity, we omit the dependence on G. The proofs of Lemma 1, Proposition 2, and Theorem 3 are given in Appendix A. 
+
+Lemma 1 (Manifold Density) . Assuming that 𝑀 𝑖 has full row rank, let 𝑈 𝑖 be an orthonormal basis of Null (𝑀 𝑖 ) such that 𝑈 𝑖 𝑈 ⊤ 
+
+> 𝑖
+
+= 𝑃 𝑖 . For the MRes-PIFM trajectory on the constraint manifold M𝑦 𝑦 𝑦 𝑖 , the conditional density of 𝑥 𝑥 𝑥 𝑖 𝑡 with respect to the manifold volume measure is 
+
+1
+
+(1 − 𝑡 )3(𝑛 − 𝑁 𝑖 ) 𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+
+
+𝑈 ⊤
+
+> 𝑖
+
+𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+
+
+𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 
+
+
+
+.
+
+Proposition 2 (Manifold Score) . Under the assumptions of Lemma 1, the corresponding manifold score is 
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = − 1
+
+(1 − 𝑡 )𝜎 20
+
+𝑈 𝑖 𝑈 ⊤
+
+> 𝑖
+
+𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+
+
+. (9) The closed-form density and score fully characterize the flow on the constraint manifold. We further show that they preserve molecular symmetries. 
+
+Theorem 3 (SE(3)-Equivariance) . For any rigid transformation (𝑄, 𝑔 ) ∈ SE (3), the manifold density is invariant and the manifold score is equivariant: 
+
+𝑝 M𝑦 𝑦 𝑦 𝑖 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖  = 𝑝 M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 + 𝑔 | 𝑥 𝑥 𝑥 1𝑄 + 𝑔, 𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔 
+
+and 
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 +𝑔 log 𝑝 M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 + 𝑔 | 𝑥 𝑥 𝑥 1𝑄 + 𝑔, 𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔  =
+
+h
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 i
+
+𝑄. 
+
+Together, these results establish closed-form densities and score functions on CG constraint manifolds while preserving SE(3) symmetry, forming the basis for the physics-informed regularization introduced next. 
+
+4.4 Physics-Informed Regularization 
+
+Geometric consistency alone does not guarantee physical plausibility. To generate physically realistic backmapped structures, we regularize MRes-PIFM by aligning its learned manifold score with the force-field score, −∇ 𝑥 𝑥 𝑥 𝑈 (𝑥 𝑥 𝑥 | 𝑦 𝑦 𝑦 𝑖 )/ 𝑘 𝐵 𝑇 ,induced by the restrained non-bonded energy landscape in Eq. (3). Since many MD datasets do not provide force or energy annotations, we develop both supervised and unsupervised physics-informed regularization objectives. 
+
+4.4.1 Supervised Force-Field Alignment 
+
+When force-field information is available, we encourage the learned flow to remain consistent with the underlying energy landscape. Because the manifold score in Eq. (9) depends on the unknown terminal state 𝑥 𝑥 𝑥 1, by transforming 
+
+𝑥 𝑥 𝑥 𝑖 𝑡 = (1 − 𝑡 )𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
++ 𝑡𝑥 𝑥 𝑥 1 to 
+
+𝑥 𝑥 𝑥 1 = 𝑥 𝑥 𝑥 𝑖 𝑡 + ( 1 − 𝑡 )( 𝑥 𝑥 𝑥 1 − 𝑥 𝑥 𝑥 𝑖 
+
+> 0
+
+) = 𝑥 𝑥 𝑥 𝑖 𝑡 + ( 1 − 𝑡 )𝑣 𝑣 𝑣 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ),
+
+we estimate 𝑥 𝑥 𝑥 1 using the predicted velocity field: ˆ𝑥 𝑥 𝑥 𝜃  
+
+> 1
+
+= 𝑥 𝑥 𝑥 𝑖 𝑡 + ( 1 − 𝑡 )𝑃 𝑖 𝑣 𝑣 𝑣 𝜃 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 , G) . (10) For brevity, we write 𝑣 𝑣 𝑣 𝜃 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 |𝑦 𝑦 𝑦 𝑖 , G) as 𝑣 𝑣 𝑣 𝜃 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 |𝑦 𝑦 𝑦 𝑖 ). Substituting Eq. (10) into Eq. (9) gives the approximate manifold score 
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 ; 𝜃 ) ≈ − 1
+
+(1 − 𝑡 )𝜎 20
+
+
+
+𝑃 𝑖 
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 ) − 𝑡𝑃 𝑖 𝑣 𝑣 𝑣 𝜃 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 )
+
+
+
+, (11) where the substitution avoids direct score matching, which becomes numerically unstable as 𝑡 → 1. Imposing the thermodynamic consistency condition 
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 ; 𝜃 ) ≈ −∇ 𝑥 𝑥 𝑥 𝑖 𝑡 𝑈 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 )/ 𝑘 𝐵 𝑇, 
+
+and solving Eq. (11) for the velocity yields the force-induced target velocity 𝑣 𝑣 𝑣 score  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 |𝑦 𝑦 𝑦 𝑖 ), which approximates the learned velocity 𝑣 𝑣 𝑣 𝜃 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 ):
+
+𝑃 𝑖 𝑣 𝑣 𝑣 score  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 |𝑦 𝑦 𝑦 𝑖 ) = 𝑃 𝑖 
+
+𝑥 𝑥 𝑥 𝑖 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+𝑡 − 𝑃 𝑖 
+
+(1 − 𝑡 )𝜎 20 ∇𝑥 𝑥 𝑥 𝑖 𝑡 𝑈 (𝑥 𝑥 𝑥 𝑖 𝑡 |𝑦 𝑦 𝑦 𝑖 )
+
+𝑡𝑘 𝐵 𝑇 .
+
+7MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+We then define the force-field alignment loss 
+
+L𝑖  
+
+> FF
+
+(𝜃 ; 𝑡 𝜂 ) = 𝑃 𝑖 
+
+
+
+𝑣 𝑣 𝑣 score  
+
+> 𝑡 𝜂
+
+(𝑥 𝑥 𝑥 𝑖  
+
+> 1
+
+|𝑦 𝑦 𝑦 𝑖 ) − 𝑣 𝑣 𝑣 𝜃 𝑡 𝜂 (𝑥 𝑥 𝑥 𝑖  
+
+> 1
+
+|𝑦 𝑦 𝑦 𝑖 , G) 
+
+
+
+, (12) where 𝑡 𝜂 ∼ U [ 1 − 𝜂, 1] for a small 𝜂 > 0. This loss aligns the learned velocity field with force-field directions on the constraint manifold, promoting physically consistent dynamics. 
+
+4.4.2 Unsupervised Continuity Regularization 
+
+When force-field information is unavailable, we enforce physical plausibility through the continuity equation, which expresses conservation of probability mass under the learned flow (Lipman et al. 2022). For MRes-PIFM, the manifold density evolves according to the projected continuity equation 
+
+𝜕 𝑡 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 ) = −div ( 𝑝 𝑡 𝑃 𝑖 𝑣 𝑣 𝑣 𝑡 )( 𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 ),
+
+where 𝑣 𝑣 𝑣 𝑡 (𝑥 𝑥 𝑥 𝑡 | 𝑦 𝑦 𝑦 𝑖 ) = ∫ 𝑣 𝑣 𝑣 𝑡 (𝑥 𝑥 𝑥 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) 𝑝 1 (𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 )𝑑𝑥 𝑥 𝑥 1 is the marginal velocity field in the full space. This equation yields 
+
+𝜕 𝑡 log 𝑝 M𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 ) = −div (𝑃 𝑖 𝑣 𝑣 𝑣 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 )) − tr 
+
+h
+
+𝑣 𝑣 𝑣 𝑡 (𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 )⊤ 𝑃 𝑖 ∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 )
+
+i
+
+.
+
+Therefore, we define the score differentiation regularization Lai et al. (2023) as, 
+
+Lcont (𝜃 ) = ∥𝜕 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 |𝑦 𝑦 𝑦 𝑖 ; 𝜃 ) − ∇ 𝑥 𝑥 𝑥 𝑖 𝑡 𝑅 𝜃 (𝑥 𝑥 𝑥 𝑖 𝑡 , 𝑡 |𝑦 𝑦 𝑦 𝑖 )∥ , (13) where log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 |𝑦 𝑦 𝑦 𝑖 ; 𝜃 ) is approximated with (11) and 𝑅 𝜃 is the differential residual induced by the learned velocity field 
+
+𝑅 𝜃 = −div 
+
+
+
+𝑃 𝑖 𝑣 𝑣 𝑣 𝜃 𝑡 
+
+
+
+− tr 
+
+
+
+𝑣 𝑣 𝑣 𝜃 𝑡 
+
+⊤
+
+𝑃 𝑖 ∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑦 𝑦 𝑦 𝑖 ; 𝜃 )
+
+
+
+.
+
+Minimizing Lcont encourages consistency between the learned dynamics and the probability flow, thereby reducing deviations from the target equilibrium distribution. Combining Eqs. (8), (12), and (13), the training objective for mapping 𝑀 𝑖 is 
+
+L𝑖 (𝜃 ) = E𝑡 ,𝑡 𝜂 , (𝑥 𝑥 𝑥 1 ,𝑦 𝑦 𝑦 𝑖 ),𝑥 𝑥 𝑥 𝑖 𝑡 L𝑣 (𝜃 ) + 𝑞 1L𝑖  
+
+> FF
+
+(𝜃 ; 𝑡 𝜂 ) + 𝑞 2Lcont (𝜃 ).
+
+When force-field annotations are unavailable, we set 𝑞 1 = 0. 
+
+4.5 Architecture 
+
+We implement the velocity predictor using an Equivariant Graph Neural Network (EGNN) (Satorras et al. 2021). For protein and DNA–protein systems, we initialize the model with the pretrained FlowBack checkpoints of Jones et al. (2025), trained on 65,360 protein structures and 1,577 DNA–protein complexes from the Protein Data Bank using a flow-matching objective. More model architecture details are specified in Appendix B. 
+
+## 5 Experiments 
+
+5.1 Benchmarks 5.1.1 Datasets 
+
+We evaluate MRes-PIFM on both protein and DNA–protein molecular dynamics trajectories. For proteins, we use the preprocessed D.E. Shaw (DES) dataset (Lindorff-Larsen et al. 2011) and train/test splits from Jones et al. (2023). The training set contains four proteins with fewer than 50 residues (2JOF, 2WAV, CLN025, and NTL9), each with 8,000 frames. Evaluation is performed on three held-out proteins (A3D, BBA, and PRB) with 2,000 frames each. We use 200 validation frames from the training split. For DNA–protein complexes, we use two NAFlex trajectories from the BigNASim database (Hospital et al. 2016): NAFlex-2DGC (PDB: 2DGC, one 28-bp DNA and two 49-residue proteins) and NAFlex-1P71 (PDB: 1P71, one 19-bp DNA, a 93-residue protein and a 88-residue protein) (Tarrés-Solé et al. 2023). Both datasets have 5000 frames. We assess cross-complex generalization by training on one complex and testing on the other. In each direction, 50 frames from the target complex are used for validation, and the test set consists of 500 frames uniformly sampled from the remaining frames. Because protein trajectory datasets lack force-field profiles, we apply only the unsupervised continuity regularization to the protein systems. Force field calculations of DNA–protein complexes are specified in Appendix F. 
+
+8MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint                                                                                                                                                                                          
+
+> Dataset Method Bond quality ( ↑)Clash score (%) ( ↓)RMSD ( ↓)DNA F1 ( ↑)Infer time (ms/sample) ( ↓)
+> A3D DiAMoNDBack 0.975 ±0.00.565 ±0.011 0.178 ±0.001 –326 .34 ±2.24 FlowBack 0.993 ±0.00.134 ±0.021 0.178 ±0.0–45 .18 ±0.07
+> MRes-PIFM 0.996 ±0.00.036 ±0.007 0.177 ±0.0–46 .76 ±2.65 BBA DiAMoNDBack 0.955 ±0.00.701 ±0.014 0.217 ±0.001 –88 .97 ±1.45 FlowBack 0.985 ±0.00.229 ±0.010 0.234 ±0.001 –16 .32 ±0.07
+> MRes-PIFM 0.994 ±0.00.052 ±0.010 0.232 ±0.001 –16 .14 ±0.0PRB DiAMoNDBack 0.982 ±0.00.159 ±0.007 0.154 ±0.0–174 .57 ±0.08 FlowBack 0.998 ±0.00.030 ±0.002 0.153 ±0.0–25 .68 ±0.06
+> MRes-PIFM 0.999 ±0.00.013 ±0.006 0.153 ±0.0–25 .29 ±0.04 1P71 FlowBack 0.967 ±0.00.002 ±0.002 0.152 ±0.00.589 ±0.003 285 .52 ±0.12
+> MRes-PIFM 0.968 ±0.00.001 ±0.002 0.149 ±0.00.672 ±0.005 267 .29 ±0.09 2DGC FlowBack 0.985 ±0.00.006 ±0.002 0.151 ±0.00.741 ±0.002 177 .17 ±0.0
+> MRes-PIFM 0.989 ±0.00.0±0.00.151 ±0.00.803 ±0.0159 .9±0.1
+
+Table 1: Performance comparison across datasets. Best results are shown in bold. Standard deviations below 0 .0005 are shown as 0 .0. 
+
+5.1.2 Baselines 
+
+For protein backmapping, we compare against: (1) DiAMoNDBack (Jones et al. 2023), a diffusion-based model that reconstructs all-atom structures from 𝐶 𝛼 -only inputs. We evaluate the publicly available DES-FT checkpoint, fine-tuned on a more complete DES dataset of 11 proteins. (2) FlowBack (Jones et al. 2025), a flow-matching framework for protein and DNA–protein backmapping. We fine-tune FlowBack using the same training data as MRes-PIFM. For DNA–protein backmapping, FlowBack is the only existing end-to-end learning baseline. 
+
+5.1.3 Coarse-Graining Protocols 
+
+Proteins are represented using a 𝐶 𝛼 coarse-grained model, where each residue is reduced to its 𝐶 𝛼 coordinate. Backmapping reconstructs all remaining heavy atoms while preserving the input 𝐶 𝛼 trace. For DNA–protein complexes, proteins remain at 𝐶 𝛼 resolution, whereas DNA is represented by the 3-site-per-nucleotide (3SPN) model (Hinckley et al. 2013), which maps DNA atoms to phosphate, sugar, and base beads by their centers of mass or geometry. The backmapping model jointly reconstructs all-atom protein and DNA structures from these coarse-grained coordinates. 
+
+5.1.4 Metrics 
+
+For each trajectory containing 𝐾 frames, we generate 𝐺 = 3 independent samples per frame and report metrics averaged across all frames and samples. We evaluate backmapped structures using four metrics (see Appendix E for details): 1) Bond quality score (↑) (Jones et al. 2023). The fraction of covalent bonds whose predicted lengths are within 10% of the reference values. Scores range from 0 to 1, with higher values indicating better agreement. 2) Clash score (%, ↓) (Jones et al. 2023). The percentage of residues involved in steric clashes. Lower values are better, with 0% being optimal. For DNA–protein complexes, clashes are evaluated only for the protein component. 3) RMSD 
+
+(nm, ↓) (McGibbon et al. 2015). The root-mean-square deviation from the all-atom reference structure, measuring overall reconstruction error. Lower values indicate higher accuracy. 4) DNA base-pair F1 (↑) (Wang and Shi 2025, Kretsch et al. 2026). Measures recovery of Watson–Crick base pairs. Base pairs are identified in both reference and generated structures using the same geometry-based hydrogen-bond criterion. A predicted pair is counted as correct if the corresponding nucleotide pair exists in the reference structure. 
+
+5.1.5 Results 
+
+Table 1 shows that MRes-PIFM consistently improves physically meaningful reconstruction metrics across all benchmarks. The largest gains are observed in clash score. Compared with FlowBack, MRes-PIFM substantially reduces steric clashes on every dataset and achieves zero clashes on 2DGC, indicating improved physical plausibility. Since RMSD remains comparable, these improvements reflect better local atomic geometry rather than improved global alignment alone. MRes-PIFM also significantly improves DNA base-pair reconstruction, increasing DNA F1 from 0 .589 to 0.672 on 1P71 and from 0 .741 to 0 .803 on 2DGC. Because Watson–Crick pairing depends on precise donor–acceptor distances and orientations that are not explicitly encoded in the 3SPN representation, these gains indicate recovery of chemically meaningful geometry beyond coordinate reconstruction. 
+
+9MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint                                                
+
+> CG Training Bond quality (↑)RMSD (↓)
+> 𝐶 𝛼
+> w/ 25% 𝐶 𝛼 0.996 ±0.00.162 ±0.001 w/ 10% 𝐶 𝛼 0.988 ±0.00.171 ±0.001 w/o 𝐶 𝛼 0.784 ±0.001 0.225 ±0.0
+> 𝐶 𝛼 +COM w/ 25% 𝐶 𝛼 0.993 ±0.00.071 ±0.0w/ 10% 𝐶 𝛼 0.995 ±0.00.070 ±0.001 w/o 𝐶 𝛼 0.996 ±0.00.069 ±0.0
+
+Table 2: Multi-resolution adaptation on PRB. A 𝐶 𝛼 -pretrained model is fine-tuned on 𝐶 𝛼 +COM data with varying fractions of replayed 𝐶 𝛼 samples and evaluated on both resolutions.                               
+
+> Method Bond quality DNA F1 RMSD
+> Base 0.963 ±0.00.663 ±0.001 0.151 ±0.0+ Score 0.969 ±0.00.671 ±0.003 0.150 ±0.0+ Continuity 0.967 ±0.00.673 ±0.01 0.149 ±0.0
+
+Table 3: Ablation of physics-informed regularization on 1P71. Improvements in bond quality are smaller because existing methods already operate near saturation. Even modest gains are important because bond distortions incur some of the strongest force-field penalties. For example, on BBA, MRes-PIFM increases bond quality from 0 .985 to 0 .994. These results are consistent with the design of MRes-PIFM. By restricting velocities to the null space of the coarse-grained mapping, the model focuses on unresolved atomistic degrees of freedom. The force-alignment and continuity regularizers further guide generation toward statistically consistent and physically plausible structures. 
+
+5.2 Multi-Resolution Adaptation 
+
+We next test whether a 𝐶 𝛼 -pretrained backmapping model can adapt to a different CG representation ( 𝐶 𝛼 +side-chain COM) without losing its original capability—the central hypothesis of our framework, that multiple resolutions share one atomistic generator. From a 𝐶 𝛼 -pretrained checkpoint, we fine-tune on the 𝐶 𝛼 +COM backmapping task, with 0%, 10%, or 25% of training examples replayed from the 𝐶 𝛼 backmapping task, and evaluate at both resolutions (Table 2); see Appendix D for additional results. Adaptation to the new resolution is largely insensitive to replay: 𝐶 𝛼 +COM performance remains nearly unchanged across all settings. In contrast, retention of the original 𝐶 𝛼 capability strongly depends on replay. Without replay, bond quality drops to 0 .784. This is expected: the COM directly fixes each side chain relative to the backbone, which the 
+
+𝐶 𝛼 -only task must infer. Without replay, fine-tuning never exercises that inference, so the model degrades. Only little replay reverses this: 10% replay restores most of the performance (0 .988) and 25% replay is 0 .996. Because a single generator is near-optimal at both resolutions at 25% replay, the two resolutions do not compete for model capacity. More broadly, they support the multi-resolution design of MRes-PIFM: resolution-specific information is encoded through the CG mapping, while the atomistic generator remains reusable. 
+
+5.3 Ablation Study of Physics-Informed Regularization 
+
+We evaluate the contributions of the supervised score-alignment loss and the unsupervised continuity regularization on the DNA–protein complex 1P71. Each regularizer is compared against the base multi-resolution flow-matching model. Table 3 shows that both regularizers improve reconstruction quality, but in different ways. The score-alignment loss provides the largest improvement bond quality, consistent with its role in improving physical plausibility. In contrast, the continuity regularizer instead achieves the best DNA base-pair recovery (DNA F1: 0 .663 → 0.673) and RMSD (0 .149), consistent with its effect of producing more consistent integration trajectories. Since base pairing is governed by hydrogen-bond interactions, it particularly benefits from this consistency. 
+
+## 6 Conclusion 
+
+We introduced MRes-PIFM, a multi-resolution physics-informed flow-matching framework for molecular backmapping. Across protein and DNA–protein benchmarks, MRes-PIFM consistently improved physically meaningful reconstruction 
+
+10 MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+quality, substantially reducing steric clashes while maintaining strong structural accuracy and bond geometry. For DNA–protein complexes, it also improved base-pair recovery. Multi-resolution adaptation experiments showed that a shared atomistic generator can be efficiently transferred across coarse-grained protocols with modest replay, supporting multiple resolutions within a single model. Ablation studies further demonstrated that the score-alignment and continuity regularizers provide complementary gains in structural fidelity and physical plausibility. Overall, MRes-PIFM provides an accurate, flexible, and physically grounded framework for multi-resolution molecular backmapping. 
+
+## Funding Statement 
+
+The authors acknowledge support from the National Institute of Standards and Technology (Grants 70NANB24H293, 70NANB21H086) and the National Science Foundation (CMMI-2442970). 
+
+## References 
+
+Marloes Arts, Victor Garcia Satorras, Chin-Wei Huang, Daniel Zügner, Marco Federici, Cecilia Clementi, Frank Noé, Robert Pinsler, and Rianne van den Berg. Two for One: Diffusion Models and Force Fields for Coarse-Grained Molecular Dynamics. Journal of Chemical Theory and Computation , 19(18):6151–6159, September 2023. doi: 10.1021/acs.jctc.3c00702. Alex Berlaga, Michael S Jones, and Andrew L Ferguson. Flowback-adjoint: Physics-aware and energy-guided conditional flow-matching for all-atom protein backmapping. arXiv preprint arXiv:2508.03619 , 2025. Debayan Chakraborty, Naoto Hori, and Dave Thirumalai. Sequence-dependent three interaction site model for single-and double-stranded dna. Journal of chemical theory and computation , 14(7):3763–3779, 2018. Peter Eastman, Raimondas Galvelis, Raúl P. Peláez, Charlles R. A. Abreu, Stephen E. Farr, Emilio Gallicchio, Anton Gorenko, Michael M. Henry, Frank Hu, Jing Huang, Andreas Krämer, Julien Michel, Joshua A. Mitchell, Vijay S. Pande, João PGLM Rodrigues, Jaime Rodriguez-Guerra, Andrew C. Simmonett, Sukrit Singh, Jason Swails, Philip Turner, Yuanqing Wang, Ivy Zhang, John D. Chodera, Gianni De Fabritiis, and Thomas E. Markland. OpenMM 8: Molecular Dynamics Simulation with Machine Learning Potentials. The Journal of Physical Chemistry B , 128(1):109–116, January 2024. ISSN 1520-6106. doi: 10.1021/acs.jpcb.3c06662. Weichen Fan, Amber Yijia Zheng, Raymond A Yeh, and Ziwei Liu. Cfg-zero*: Improved classifier-free guidance for flow matching models. arXiv preprint arXiv:2503.18886 , 2025. Allison P Heath, Lydia E Kavraki, and Cecilia Clementi. From coarse-grain to all-atom: toward multiscale analysis of protein landscapes. Proteins: Structure, Function, and Bioinformatics , 68(3):646–661, 2007. Daniel M. Hinckley, Gordon S. Freeman, Jonathan K. Whitmer, and Juan J. de Pablo. An experimentally-informed coarse-grained 3-site-per-nucleotide model of DNA: Structure, thermodynamics, and dynamics of hybridization. The Journal of Chemical Physics , 139(14):144903, October 2013. doi: 10.1063/1.4822042. Adam Hospital, Pau Andrio, Cesare Cugnasco, Laia Codo, Yolanda Becerra, Pablo D. Dans, Federica Battistini, Jordi Torres, Ramón Goñi, Modesto Orozco, and Josep Ll. Gelpí. BIGNASim: a NoSQL database structure and analysis portal for nucleic acids simulation data. Nucleic Acids Research , 44(D1):D272–D278, January 2016. doi: 10.1093/nar/gkv1301. Michael S Jones, Kirill Shmilovich, and Andrew L Ferguson. Diamondback: Diffusion-denoising autoregressive model for non-deterministic backmapping of c 𝛼 protein traces. Journal of Chemical Theory and Computation , 19(21):7908–7923, 2023. Michael S Jones, Smayan Khanna, and Andrew L Ferguson. Flowback: A generalized flow-matching approach for biomolecular backmapping. Journal of Chemical Information and Modeling , 65(2):672–692, 2025. Rachael C. Kretsch, Alissa M. Hummer, Shujun He, Rongqing Yuan, Jing Zhang, Thomas Karagianes, Qian Cong, Andriy Kryshtafovych, and Rhiju Das. Assessment of Nucleic Acid Structure Prediction in CASP16. Proteins: Structure, Function, and Bioinformatics , 94(1):192–217, 2026. ISSN 1097-0134. doi: 10.1002/prot.70072. Chieh-Hsin Lai, Yuhta Takida, Naoki Murata, Toshimitsu Uesaka, Yuki Mitsufuji, and Stefano Ermon. Fp-diffusion: Improving score-based diffusion models by enforcing the underlying score fokker-planck equation. In International Conference on Machine Learning , pages 18365–18398. PMLR, 2023. Kresten Lindorff-Larsen, Stefano Piana, Ron O. Dror, and David E. Shaw. How Fast-Folding Proteins Fold. Science , 334(6055): 517–520, October 2011. doi: 10.1126/science.1208351. Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching for generative modeling. arXiv preprint arXiv:2210.02747 , 2022. Yaron Lipman, Marton Havasi, Peter Holderrieth, Neta Shaul, Matt Le, Brian Karrer, Ricky TQ Chen, David Lopez-Paz, Heli Ben-Hamu, and Itai Gat. Flow matching guide and code. arXiv preprint arXiv:2412.06264 , 2024. Adam Liwo, Maciej Baranowski, Cezary Czaplewski, Ewa Gołaś, Yi He, Dawid Jagieła, Paweł Krupa, Maciej Maciejczyk, Mariusz Makowski, Magdalena A. Mozolewska, Andrei Niadzvedtski, Stanisław Ołdziej, Harold A. Scheraga, Adam K. Sieradzan, Rafał Ślusarz, Tomasz Wirecki, Yanping Yin, and Bartłomiej Zaborowski. A unified coarse-grained model of biological macromolecules based on mean-field multipole–multipole interactions. Journal of Molecular Modeling , 20(8):2306, July 2014. doi: 10.1007/s00894-014-2306-5. 
+
+11 MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint Wei Lu, Carlos Bueno, Nicholas P Schafer, Joshua Moller, Shikai Jin, Xun Chen, Mingchen Chen, Xinyu Gu, Aram Davtyan, Juan J de Pablo, et al. Openawsem with open3spn2: A fast, flexible, and accessible framework for large-scale coarse-grained biomolecular simulations. PLoS computational biology , 17(2):e1008308, 2021. Robert T. McGibbon, Kyle A. Beauchamp, Matthew P. Harrigan, Christoph Klein, Jason M. Swails, Carlos X. Hernández, Christian R. Schwantes, Lee-Ping Wang, Thomas J. Lane, and Vijay S. Pande. Mdtraj: A modern open library for the analysis of molecular dynamics trajectories. Biophysical Journal , 109(8):1528 – 1532, 2015. doi: 10.1016/j.bpj.2015.08.015. W. G. Noid, Jhih-Wei Chu, Gary S. Ayton, Vinod Krishna, Sergei Izvekov, Gregory A. Voth, Avisek Das, and Hans C. Andersen. The multiscale coarse-graining method. I. A rigorous bridge between atomistic and coarse-grained models. The Journal of Chemical Physics , 128(24):244114, June 2008. doi: 10.1063/1.2938860. Alexey Onufriev, Donald Bashford, and David A. Case. Exploring protein native states and large-scale conformational changes with a modified generalized born model. Proteins , 55(2):383–394, May 2004. ISSN 1097-0134. doi: 10.1002/prot.20033. Michael Plainer, Hao Wu, Leon Klein, Stephan Günnemann, and Frank Noé. Consistent sampling and simulation: Molecular dynamics with energy-based diffusion models. arXiv preprint arXiv:2506.17139 , 2025. Piotr Rotkiewicz and Jeffrey Skolnick. Fast procedure for reconstruction of full-atom protein models from reduced representations. 
+
+Journal of Computational Chemistry , 29(9):1460–1465, 2008. doi: 10.1002/jcc.20906. Victor Garcia Satorras, Emiel Hoogeboom, and Max Welling. E(n) Equivariant Graph Neural Networks. In Proceedings of the 38th International Conference on Machine Learning , pages 9323–9332. PMLR, July 2021. Masahiro Shimizu and Shoji Takada. Reconstruction of Atomistic Structures from Coarse-Grained Models for Protein–DNA Complexes. Journal of Chemical Theory and Computation , 14(3):1682–1694, March 2018. doi: 10.1021/acs.jctc.7b00954. Paulo CT Souza, Riccardo Alessandri, Jonathan Barnoud, Sebastian Thallmair, Ignacio Faustino, Fabian Grünewald, Ilias Patmanidis, Haleh Abdizadeh, Bart MH Bruininks, Tsjerk A Wassenaar, et al. Martini 3: a general purpose force field for coarse-grained molecular dynamics. Nature methods , 18(4):382–388, 2021. Aleix Tarrés-Solé, Federica Battistini, Joachim M Gerhold, Olivier Piétrement, Belén Martínez-García, Elena Ruiz-López, Sébastien Lyonnais, Pau Bernadó, Joaquim Roca, Modesto Orozco, Eric Le Cam, Juhan Sedman, and Maria Solà. Structural analysis of the Candida albicans mitochondrial DNA maintenance factor Gcf1p reveals a dynamic DNA-bridging mechanism. Nucleic Acids Research , 51(11):5864–5882, June 2023. doi: 10.1093/nar/gkad397. Diego Ugarte La Torre and Yuji Sugita. CGBack: Diffusion Model for Backmapping Large-Scale and Complex Coarse-Grained Molecular Systems. Journal of Chemical Information and Modeling , 65(19):9974–9986, October 2025. doi: 10.1021/acs.jcim.5c01281. Curt Waltmann, Yihang Wang, Chengxi Yang, Siyoung Kim, and Gregory A. Voth. MSBack: Multiscale Backmapping of Highly Coarse-Grained Proteins Using Constrained Diffusion. Journal of Chemical Theory and Computation , 21(12):6184–6193, June 2025. doi: 10.1021/acs.jctc.5c00459. Wujie Wang, Minkai Xu, Chen Cai, Benjamin K. Miller, Tess Smidt, Yusu Wang, Jian Tang, and Rafael Gomez-Bombarelli. Generative Coarse-Graining of Molecular Conformations. In Proceedings of the 39th International Conference on Machine Learning , pages 23213–23236. PMLR, June 2022a. Xunxun Wang and Ya-Zhou Shi. 3D structure and stability prediction of DNA with multi-way junctions in ionic solutions. PLOS Computational Biology , 21(8):e1013346, August 2025. ISSN 1553-7358. doi: 10.1371/journal.pcbi.1013346. Yinhuai Wang, Jiwen Yu, and Jian Zhang. Zero-shot image restoration using denoising diffusion null-space model. arXiv preprint arXiv:2212.00490 , 2022b. Tsjerk A. Wassenaar, Kristyna Pluhackova, Rainer A. Böckmann, Siewert J. Marrink, and D. Peter Tieleman. Going Backward: A Flexible Geometric Approach to Reverse Transformation from Coarse Grained to Atomistic Models. Journal of Chemical Theory and Computation , 10(2):676–690, February 2014. doi: 10.1021/ct400617g. Paul C Whitford and José N Onuchic. Simulating biomolecules for physiological timescales. Current Opinion in Structural Biology ,92:103039, 2025. Tharindu Wickremasinghe, Chenyang Qi, Harshana Weligampola, Zhengzhong Tu, and Stanley H Chan. Flowsteer: Conditioning flow field for consistent image restoration. arXiv preprint arXiv:2512.08125 , 2025. Minkai Xu, Lantao Yu, Yang Song, Chence Shi, Stefano Ermon, and Jian Tang. GeoDiff: A Geometric Diffusion Model for Molecular Conformation Generation. October 2021. Soojung Yang and Rafael Gomez-Bombarelli. Chemically transferable generative backmapping of coarse-grained proteins. In 
+
+International Conference on Machine Learning , pages 39277–39298. PMLR, 2023. Junjie Zhao, Guangming Liang, Dongzhu Liu, and Xiaonan Liu. Null-space flow matching for mimo channel estimation in latency-constrained systems. arXiv preprint arXiv:2604.22005 , 2026. 
+
+12 MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+# Appendices 
+
+## Appendix A Theoretical Results 
+
+For notational simplicity, we omit the dependence on G throughout. 
+
+Lemma 1 (Manifold Density) . Assuming that 𝑀 𝑖 has full row rank, let 𝑈 𝑖 be an orthonormal basis of Null (𝑀 𝑖 ) such that 𝑈 𝑖 𝑈 ⊤ 
+
+> 𝑖
+
+= 𝑃 𝑖 . For the MRes-PIFM trajectory on the constraint manifold M𝑦 𝑦 𝑦 𝑖 , the conditional density of 𝑥 𝑥 𝑥 𝑖 𝑡 with respect to the manifold volume measure is 
+
+𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = 1
+
+(1 − 𝑡 )3(𝑛 − 𝑁 𝑖 ) 𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+
+
+𝑈 ⊤
+
+> 𝑖
+
+𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+
+
+𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 
+
+
+
+,
+
+for all 𝑡 ∈ [ 0, 1).Proof. The initial state 𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+∼ N 
+
+
+
+𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 + 𝑃 𝑖 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) , 𝑃 𝑖 𝜎 20 𝐼 
+
+
+
+can be represented as 
+
+𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+= 𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 ¯𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+= 𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) + 𝑈 𝑖 𝜖 𝑛 − 𝑁 𝑖 , (14) where 𝜖 𝑛 − 𝑁 𝑖 ∈ R(𝑛 − 𝑁 𝑖 ) × 3 consists of i.i.d Gaussian noise with expectation 0 and variance 𝜎 20 . Since 𝑈 𝑖 𝑈 ⊤ 
+
+> 𝑖
+
+= 𝑃 𝑖 ,
+
+𝑈 ⊤ 
+
+> 𝑖
+
+𝑈 𝑖 = 𝐼 𝑛 − 𝑁 𝑖 and 𝑥 𝑥 𝑥 𝑖 𝑡 = (1 − 𝑡 )𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
++ 𝑡𝑥 𝑥 𝑥 1, the flow can be written as 
+
+𝑥 𝑥 𝑥 𝑖 𝑡 = (1 − 𝑡 )
+
+h
+
+𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 𝜙 (𝑦 𝑦 𝑦 𝑖 ) + 𝑈 𝑖 𝜖 𝑛 − 𝑁 𝑖 
+
+i
+
++ 𝑡𝑥 𝑥 𝑥 1. (15) Define 
+
+Ψ(𝜖 𝑛 − 𝑁 𝑖 ) = 𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 𝜙 (𝑦 𝑦 𝑦 𝑖 ) + 𝑈 𝑖 𝜖 𝑛 − 𝑁 𝑖 = 𝑥 𝑥 𝑥 𝑖 
+
+> 0
+
+. (16) Since 𝑈 𝑖 is an orthonormal basis of Null (𝑀 𝑖 ), the affine map Ψ is a bijection from R(𝑛 − 𝑁 𝑖 ) × 3 onto M𝑦 𝑦 𝑦 𝑖 . Multiplying Eq. (16) by 𝑈 ⊤ 
+
+> 𝑖
+
+and using 𝑈 ⊤ 
+
+> 𝑖
+
+𝑀 † 
+
+> 𝑖
+
+= 0, 𝑈 ⊤ 
+
+> 𝑖
+
+𝑃 𝑖 = 𝑈 ⊤ 
+
+> 𝑖
+
+, and 𝑈 ⊤ 
+
+> 𝑖
+
+𝑈 𝑖 = 𝐼 𝑛 − 𝑁 𝑖 , we obtain 
+
+𝑈 ⊤ 
+
+> 𝑖
+
+Ψ(𝜖 𝑛 − 𝑁 𝑖 ) = 𝑈 ⊤ 
+
+> 𝑖
+
+𝜙 (𝑦 𝑦 𝑦 𝑖 ) + 𝜖 𝑛 − 𝑁 𝑖 . (17) Therefore, by combining (16) and (17), the inverse map is 
+
+𝜖 𝑛 − 𝑁 𝑖 = Ψ −1 (𝑥 𝑥 𝑥 𝑖 
+
+> 0
+
+) = 𝑈 ⊤
+
+> 𝑖
+
+ 𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+− 𝜙 (𝑦 𝑦 𝑦 𝑖 ).
+
+Next, we compute the induced volume form on M𝑦 𝑦 𝑦 𝑖 :
+
+𝑑𝜎 M𝑦 𝑦 𝑦 𝑖 (𝑥 𝑥 𝑥 𝑖 
+
+> 0
+
+) = 𝑑𝜎 M𝑦 𝑦 𝑦 𝑖 (𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 𝜙 (𝑦 𝑦 𝑦 𝑖 ) + 𝑈 𝑖 𝜖 𝑛 − 𝑁 𝑖 )
+
+=√︃ |det (𝐽 𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+(𝜖 𝑛 − 𝑁 𝑖 )⊤ 𝐽 𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+(𝜖 𝑛 − 𝑁 𝑖 ))| 𝑑𝜖 𝑛 − 𝑁 𝑖 
+
+=√︃ |det 𝑈 ⊤ 
+
+> 𝑖
+
+𝑈 𝑖 |𝑑𝜖 𝑛 − 𝑁 𝑖 = 𝑑𝜖 𝑛 − 𝑁 𝑖 .
+
+Hence, the manifold volume measure coincides with the Euclidean measure in the 𝜖 𝑛 − 𝑁 𝑖 -coordinates. For any measurable set 𝐵 ⊆ M 𝑦 𝑦 𝑦 𝑖 ,
+
+P  𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+∈ 𝐵 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖  = P
+
+
+
+𝜖 𝑛 − 𝑁 𝑖 ∈ Ψ−1 (𝐵 ) | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 
+
+=
+
+∫ 
+
+> Ψ−1(𝐵 )
+
+𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+ 𝜖 𝑛 − 𝑁 𝑖 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖  𝑑𝜖 𝑛 − 𝑁 𝑖 
+
+=
+
+∫
+
+> 𝐵
+
+𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+
+
+𝑈 ⊤
+
+> 𝑖
+
+ 𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+− 𝜙 (𝑦 𝑦 𝑦 𝑖 ) 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 
+
+𝑑𝜎 M𝑦 𝑦 𝑦 𝑖 (𝑥 𝑥 𝑥 𝑖 
+
+> 0
+
+),
+
+where the last step follows from the change of variables 𝜖 𝑛 − 𝑁 𝑖 = Ψ −1 (𝑥 𝑥 𝑥 𝑖 
+
+> 0
+
+) together with the volume-form identity 
+
+𝑑𝜎 M𝑦 𝑦 𝑦 𝑖 = 𝑑𝜖 𝑛 − 𝑁 𝑖 established above. Therefore, 
+
+𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 0
+
+(𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+| 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = 𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+
+
+𝑈 ⊤
+
+> 𝑖
+
+ 𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+− 𝜙 (𝑦 𝑦 𝑦 𝑖 ) 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 
+
+.
+
+13 MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+Since 𝑀 𝑖 𝑥 𝑥 𝑥 1 = 𝑦 𝑦 𝑦 𝑖 , the interpolation 𝑥 𝑥 𝑥 𝑖 𝑡 = (1 − 𝑡 )𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
++ 𝑡𝑥 𝑥 𝑥 1 remains on M𝑦 𝑦 𝑦 𝑖 . Using Eq. (15), 
+
+𝜖 𝑡 := Ψ −1 (𝑥 𝑥 𝑥 𝑖 𝑡 ) = 𝑈 ⊤
+
+> 𝑖
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+= 𝑈 ⊤
+
+> 𝑖
+
+
+
+(1 − 𝑡 )( 𝑀 † 
+
+> 𝑖
+
+𝑦 𝑦 𝑦 𝑖 + 𝑃 𝑖 𝜙 (𝑦 𝑦 𝑦 𝑖 ) + 𝑈 𝑖 𝜖 𝑛 − 𝑁 𝑖 ) + 𝑡𝑥 𝑥 𝑥 1 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+
+
+> (★)
+
+= (1 − 𝑡 )( 𝑈 ⊤ 
+
+> 𝑖
+
+𝜙 (𝑦 𝑦 𝑦 𝑖 ) + 𝜖 𝑛 − 𝑁 𝑖 ) + 𝑡𝑈 ⊤ 
+
+> 𝑖
+
+𝑥 𝑥 𝑥 1 − 𝑈 ⊤ 
+
+> 𝑖
+
+𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+= (1 − 𝑡 ) 𝜖 𝑛 − 𝑁 𝑖 + 𝑡 𝑈 ⊤
+
+> 𝑖
+
+ 𝑥 𝑥 𝑥 1 − 𝜙 (𝑦 𝑦 𝑦 𝑖 ),
+
+where Step ( ★) holds by applying 𝑈 ⊤ 
+
+> 𝑖
+
+𝑈 𝑖 = 𝐼 𝑛 − 𝑁 𝑖 , 𝑈 ⊤ 
+
+> 𝑖
+
+𝑀 † 
+
+> 𝑖
+
+𝑀 𝑖 = 0, and 𝑈 ⊤ 
+
+> 𝑖
+
+𝑃 𝑖 = 𝑈 ⊤ 
+
+> 𝑖
+
+.For fixed 𝑥 𝑥 𝑥 1 and 𝑡 ∈ [ 0, 1), this is an invertible affine map 𝜖 𝑛 − 𝑁 𝑖 ↦ → 𝜖 𝑡 on R(𝑛 − 𝑁 𝑖 ) × 3 that scales each of the 3 (𝑛 − 𝑁 𝑖 )
+
+coordinates by (1 − 𝑡 ). Its inverse is 𝜖 𝑛 − 𝑁 𝑖 = 11−𝑡 
+
+ 𝜖 𝑡 − 𝑡 𝑈 ⊤ 
+
+> 𝑖
+
+(𝑥 𝑥 𝑥 1 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )) , with Jacobian determinant (1 − 𝑡 )−3(𝑛 − 𝑁 𝑖 ) .Applying the change-of-variables formula yields 
+
+𝑝 (𝜖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = 1
+
+(1 − 𝑡 )3(𝑛 − 𝑁 𝑖 ) 𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+𝜖 𝑡 − 𝑡 𝑈 ⊤ 
+
+> 𝑖
+
+(𝑥 𝑥 𝑥 1 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )) 
+
+1 − 𝑡 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 
+
+!
+
+.
+
+Finally, substituting 𝜖 𝑡 = 𝑈 ⊤ 
+
+> 𝑖
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )) gives 
+
+𝜖 𝑡 − 𝑡 𝑈 ⊤ 
+
+> 𝑖
+
+(𝑥 𝑥 𝑥 1 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )) 
+
+1 − 𝑡 = 𝑈 ⊤
+
+> 𝑖
+
+𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+
+
+,
+
+and therefore 
+
+𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = 1
+
+(1 − 𝑡 )3(𝑛 − 𝑁 𝑖 ) 𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+
+
+𝑈 ⊤
+
+> 𝑖
+
+𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+
+
+𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 
+
+
+
+. (18) 
+
+□
+
+Proposition 2 (Manifold Score) . Under the assumptions of Lemma 1, the corresponding manifold score is 
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = − 1
+
+(1 − 𝑡 )𝜎 20
+
+𝑈 𝑖 𝑈 ⊤
+
+> 𝑖
+
+𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+
+
+. (9) 
+
+Proof. By Lemma 1, for 𝑡 ∈ [ 0, 1), we can rewrite Eq. (18) as 
+
+𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = 1
+
+(1 − 𝑡 )3(𝑛 − 𝑁 𝑖 ) 𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+ 𝑈 ⊤ 
+
+> 𝑖
+
+𝑧 𝑧 𝑧 𝑡 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 , 𝑧 𝑧 𝑧 𝑡 := 𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 ).
+
+Since the entries of 𝜖 𝑛 − 𝑁 𝑖 ∈ R(𝑛 − 𝑁 𝑖 ) × 3 are i.i.d. N ( 0, 𝜎 20 ) and independent of (𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ), its conditional density is 
+
+𝑝 𝜖 𝑛 − 𝑁 𝑖 (𝝐 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = 1
+
+(2𝜋𝜎 20 )3(𝑛 − 𝑁 𝑖 )/ 2 exp − ∥𝝐 ∥2
+
+> 𝐹
+
+2𝜎 20
+
+!
+
+,
+
+where ∥ · ∥ 𝐹 denotes the Frobenius norm. Substituting 𝝐 = 𝑈 ⊤ 
+
+> 𝑖
+
+𝑧 𝑧 𝑧 𝑡 and taking logarithms yields log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = 𝐶 (𝑡 ) − 12𝜎 20
+
+𝑈 ⊤ 
+
+> 𝑖
+
+𝑧 𝑧 𝑧 𝑡 2 
+
+> 𝐹
+
+,
+
+where 𝐶 (𝑡 ) := −3(𝑛 − 𝑁 𝑖 ) log (1 − 𝑡 ) − 3(𝑛 − 𝑁 𝑖 ) 
+
+> 2
+
+log (2𝜋𝜎 20 ) collects all terms that are independent of 𝑥 𝑥 𝑥 𝑖 𝑡 .Define 𝑔 (𝑥 𝑥 𝑥 𝑖 𝑡 ) := 12 ∥𝑈 ⊤ 
+
+> 𝑖
+
+𝑧 𝑧 𝑧 𝑡 ∥2 
+
+> 𝐹
+
+= 12 tr  𝑧 𝑧 𝑧 ⊤ 
+
+> 𝑡
+
+𝑈 𝑖 𝑈 ⊤ 
+
+> 𝑖
+
+𝑧 𝑧 𝑧 𝑡 
+
+. Because 𝑧 𝑧 𝑧 𝑡 depends affinely on 𝑥 𝑥 𝑥 𝑖 𝑡 , we have 𝜕𝑧 𝑧 𝑧 𝑡 /𝜕𝑥 𝑥 𝑥 𝑖 𝑡 = 11−𝑡 𝐼 . Applying the chain rule gives 
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 𝑔 = 11 − 𝑡 𝑈 𝑖 𝑈 ⊤ 
+
+> 𝑖
+
+𝑧 𝑧 𝑧 𝑡 ,
+
+where we have used the idempotence of the orthogonal projector 𝑈 𝑖 𝑈 ⊤ 
+
+> 𝑖
+
+, namely (𝑈 𝑖 𝑈 ⊤ 
+
+> 𝑖
+
+)2 = 𝑈 𝑖 𝑈 ⊤ 
+
+> 𝑖
+
+, which follows from 
+
+𝑈 ⊤ 
+
+> 𝑖
+
+𝑈 𝑖 = 𝐼 𝑛 − 𝑁 𝑖 . Consequently, 
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) = − 1
+
+𝜎 20
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 𝑔 = − 1
+
+(1 − 𝑡 )𝜎 20
+
+𝑈 𝑖 𝑈 ⊤
+
+> 𝑖
+
+𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 )
+
+
+
+,
+
+which is precisely (9). □
+
+14 MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+Theorem 3 (SE(3)-Equivariance) . For any rigid transformation (𝑄, 𝑔 ) ∈ SE (3), the manifold density is invariant and the manifold score is equivariant: 
+
+𝑝 M𝑦 𝑦 𝑦 𝑖 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖  = 𝑝 M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 + 𝑔 | 𝑥 𝑥 𝑥 1𝑄 + 𝑔, 𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔 
+
+and 
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 +𝑔 log 𝑝 M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 + 𝑔 | 𝑥 𝑥 𝑥 1𝑄 + 𝑔, 𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔  =
+
+h
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 i
+
+𝑄. 
+
+Proof. Throughout the proof, let 𝑇 (𝑥 𝑥 𝑥 ) := 𝑥 𝑥 𝑥𝑄 + 1𝑛 𝑔 ⊤ for 𝑥 𝑥 𝑥 ∈ R𝑛 ×3 denote the action of (𝑄, 𝑔 ) ∈ SE (3), and analogously on R𝑁 𝑖 ×3. We repeatedly use the fact that the rows of 𝑀 𝑖 sum to one, 𝑀 𝑖 1𝑛 = 1𝑁 𝑖 , where 1𝑛 denotes the all-ones vector of length 𝑛 .Since 𝑀 𝑖 (𝑥 𝑥 𝑥𝑄 + 𝑔 ) = (𝑀 𝑖 𝑥 𝑥 𝑥 )𝑄 + 𝑔 (Wang et al. 2022a), the mapping 𝑇 is a Euclidean isometry of R𝑛 ×3 carrying M𝑦 𝑦 𝑦 𝑖 
+
+bijectively onto M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 . In particular, 𝑥 𝑥 𝑥 1𝑄 + 𝑔 ∈ M 𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 . Moreover, both manifolds share the same CG matrix 𝑀 𝑖 
+
+and consequently share the same null space, the same orthonormal basis 𝑈 𝑖 , and the same dimension 3 (𝑛 − 𝑁 𝑖 ). Since 
+
+𝑇 is an isometry, it preserves the induced surface measure, 𝑇 #𝜎 M𝑦 𝑦 𝑦 𝑖 = 𝜎 M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 , so the densities appearing below are defined with respect to compatible reference measures. 
+
+A. Invariance of the density. Define 
+
+𝑧 𝑧 𝑧 𝑡 := 𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 ), 𝑧 𝑧 𝑧 ′ 
+
+> 𝑡
+
+:= (𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 + 𝑔 ) − 𝑡 (𝑥 𝑥 𝑥 1𝑄 + 𝑔 )
+
+1 − 𝑡 − 𝜙 (𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔 ).
+
+Using (𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 + 𝑔 ) − 𝑡 (𝑥 𝑥 𝑥 1𝑄 + 𝑔 ) = (𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1)𝑄 + ( 1 − 𝑡 )𝑔 together with the SE(3)-equivariance of 𝜙 , we obtain 
+
+𝑧 𝑧 𝑧 ′ 
+
+> 𝑡
+
+= 𝑥 𝑥 𝑥 𝑖 𝑡 − 𝑡𝑥 𝑥 𝑥 1
+
+1 − 𝑡 𝑄 + 𝑔 −  𝜙 (𝑦 𝑦 𝑦 𝑖 )𝑄 + 𝑔  = 𝑧 𝑧 𝑧 𝑡 𝑄. 
+
+Hence the translational component cancels, and only the rotation acts on the noise coordinates. Because the isotropic Gaussian distribution is invariant under rotations (Xu et al. 2021), we have 𝑝 𝜖 𝑛 − 𝑁 𝑖 ( 𝐴𝑄 ) = 𝑝 𝜖 𝑛 − 𝑁 𝑖 ( 𝐴 )
+
+for any 𝐴 ∈ R(𝑛 − 𝑁 𝑖 ) × 3 and 𝑄 ∈ SO (3).Applying Lemma 1 on M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 , yields 
+
+𝑝 M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 + 𝑔 | 𝑥 𝑥 𝑥 1𝑄 + 𝑔, 𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔  = 1
+
+(1 − 𝑡 )3(𝑛 − 𝑁 𝑖 ) 𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+ 𝑈 ⊤ 
+
+> 𝑖
+
+𝑧 𝑧 𝑧 ′ 
+
+> 𝑡
+
+| 𝑥 𝑥 𝑥 1𝑄 + 𝑔, 𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔 
+
+= 1
+
+(1 − 𝑡 )3(𝑛 − 𝑁 𝑖 ) 𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+ 𝑈 ⊤ 
+
+> 𝑖
+
+𝑧 𝑧 𝑧 𝑡 𝑄 
+
+= 1
+
+(1 − 𝑡 )3(𝑛 − 𝑁 𝑖 ) 𝑝 𝜖 𝑛 − 𝑁 𝑖 
+
+ 𝑈 ⊤ 
+
+> 𝑖
+
+𝑧 𝑧 𝑧 𝑡 
+
+
+
+= 𝑝 M𝑦 𝑦 𝑦 𝑖 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ,
+
+where the last equality follows from Lemma 1 and the fact that 𝜖 𝑛 − 𝑁 𝑖 is independent of the conditioning variables. 
+
+B. Equivariance of the score. Fix (𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) and define 𝐹 (𝑥 𝑥 𝑥 ) := log 𝑝 M𝑦 𝑦 𝑦 𝑖  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 ) and 𝐺 (𝑥 𝑥 𝑥 ) := log 𝑝 M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔  
+
+> 𝑡
+
+(𝑥 𝑥 𝑥 |
+
+𝑥 𝑥 𝑥 1𝑄 + 𝑔, 𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔 ). Part A implies that 𝐹 (𝑥 𝑥 𝑥 ) = 𝐺 (𝑥 𝑥 𝑥𝑄 + 1𝑛 𝑔 ⊤) for all 𝑥 𝑥 𝑥 . Differentiating both sides with respect to 𝑥 𝑥 𝑥 : for any perturbation 𝜹 ∈ R𝑛 ×3, we obtain 
+
+⟨∇ 𝑥 𝑥 𝑥 𝐹 (𝑥 𝑥 𝑥 ), 𝜹 ⟩ = ⟨∇ 𝑥 𝑥 𝑥𝑄 +𝑔 𝐺 (𝑥 𝑥 𝑥𝑄 + 𝑔 ) 𝑄 ⊤, 𝜹 ⟩,
+
+so ∇𝑥 𝑥 𝑥 𝐹 (𝑥 𝑥 𝑥 ) = ∇𝑥 𝑥 𝑥𝑄 +𝑔 𝐺 (𝑥 𝑥 𝑥𝑄 + 𝑔 ) 𝑄 ⊤, and since 𝑄 ⊤ = 𝑄 −1, we have 
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 +𝑔 log 𝑝 M𝑦 𝑦 𝑦 𝑖 𝑄 +𝑔 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 𝑄 + 𝑔 | 𝑥 𝑥 𝑥 1𝑄 + 𝑔, 𝑦 𝑦 𝑦 𝑖 𝑄 + 𝑔  =
+
+h
+
+∇𝑥 𝑥 𝑥 𝑖 𝑡 log 𝑝 M𝑦 𝑦 𝑦 𝑖 
+
+> 𝑡
+
+ 𝑥 𝑥 𝑥 𝑖 𝑡 | 𝑥 𝑥 𝑥 1, 𝑦 𝑦 𝑦 𝑖 i
+
+𝑄. 
+
+□
+
+## Appendix B Model Architecture and Hyperparameters 
+
+We adopt the equivariant graph neural network (EGNN) architecture used in FlowBack (Jones et al. 2025), which builds upon the E( 𝑛 )-equivariant framework introduced by Satorras et al. (2021). EGNN is equivariant to translations, rotations, 
+
+15 MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+reflections, and node permutations. Residue type, atom type, and flow time are encoded as node features, while edge features are encoded using Fourier representations. To further improve robustness and generalization, random rotations are applied during training. Node features are constructed by summing a trainable atom-type embedding 𝐸 𝑎 (𝑎 ) and a trainable residue/bead-type embedding 𝐸 𝑟 (𝑟 ) component-wise, and then adding the scalar flow time to feature dimension: 
+
+h = 𝐸 𝑎 (𝑎 ) + 𝐸 𝑟 (𝑟 ) + 𝑡. 
+
+Both embedding layers produce 32-dimensional feature vectors. For the protein-only setting, the one-hot encodings have dimensions 37 for atom types and 20 for residue types. For the DNA–protein setting, these dimensions are changed to 24 and 68, respectively. The model consists of 6 message-passing layers with hidden dimension 32. Graph edges connect each node to its 15 nearest neighbors in Euclidean space. Edge features are formed by concatenating the incident node features, a Fourier encoding 𝑓 𝑥 of the interatomic distance, and a Fourier encoding 𝑓 𝑠 of the relative sequence index. Both encodings use 𝑛 = 4 frequencies, and the decay constant is 𝑑 = 10. For protein model training, each batch consists of approximatly 60,000 atoms, the learning rate is 3 × 10 −3, and training is performed for 150 epochs. For DNA-protein complex models, the batch size is 28 structures for 2DGC training and 12 structures for 1P71 training. For both DNA–protein models, the initial noise level is set to 𝜎 0 = 0.003 and training is performed for 60 epochs. All training and evaluation experiments are conducted on four NVIDIA H100 GPUs. Model selection is based on the bond quality score, with the checkpoint achieving the best bond quality retained for testing. 
+
+## Appendix C MRes-PIFM Training and Inference Algorithm 
+
+The training and inference procedures of MRes-PIFM are summarized in Algorithm 1. 
+
+Algorithm 1 Training and Inference of MRes-PIFM 
+
+Require: Dataset D = {(G 𝑚 , {𝑥 𝑥 𝑥 𝑚  
+
+> 1,ℓ
+
+}𝐿 𝑚 
+
+> ℓ=1
+
+)} 𝑀 𝑚 =1, mapping set {𝜓 (G 𝑚 )} 𝑀 𝑚 =1, broadcasting map 𝜙 , noise level 𝜎 0, and loss weights (𝑞 1, 𝑞 2) 
+
+> 1:
+
+Training:  
+
+> 2:
+
+while not converged do  
+
+> 3:
+
+Sample (G , 𝑥 𝑥 𝑥 1) ∼ D , 𝑀 ∼ 𝜓 (G) , 𝑡 ∼ U [ 0, 1], and 𝑡 𝜂 ∼ U [ 1 − 𝜂, 1] 
+
+> 4:
+
+Set 𝑦 𝑦 𝑦 = 𝑀𝑥 𝑥 𝑥 1, and sample i.i.d noise 𝜖 with expectation 0 and variance 𝜎 20 
+
+> 5:
+
+Construct 𝑥 𝑥 𝑥 0 using Eq. (5)  
+
+> 6:
+
+Generate flow 𝑥 𝑥 𝑥 𝑡 using 𝑥 𝑥 𝑥 𝑡 = (1 − 𝑡 )𝑥 𝑥 𝑥 0 + 𝑡𝑥 𝑥 𝑥 1 
+
+> 7:
+
+Update 𝜃 by minimizing L( 𝜃 ) 
+
+> 8:
+
+end while  
+
+> 9:
+
+Inference:  
+
+> 10:
+
+Given (𝑦 𝑦 𝑦 𝑖 , 𝑀 𝑖 , G) , initialize ˆ 𝑥 𝑥 𝑥 𝑖  
+
+> 0
+
+using Eq. (5)  
+
+> 11:
+
+for ℎ = 0, . . . , 𝐻 − 1 do  
+
+> 12:
+
+Set 𝑡 ℎ = ℎ/𝐻 and Δ𝑡 = 1/𝐻  
+
+> 13:
+
+Update ˆ 𝑥 𝑥 𝑥 𝑖 𝑡 ℎ+1 = ˆ𝑥 𝑥 𝑥 𝑖 𝑡 ℎ + Δ𝑡𝑃 𝑖 𝑣 𝑣 𝑣 𝜃 𝑡 ℎ
+
+ ˆ𝑥 𝑥 𝑥 𝑖 𝑡 ℎ | 𝜙 (𝑦 𝑦 𝑦 𝑖 ; G) , G. 
+
+> 14:
+
+end for  
+
+> 15:
+
+return ˆ𝑥 𝑥 𝑥 𝑖 
+
+> 1
+
+## Appendix D Transferability Across Resolutions 
+
+Starting from a pretrained 𝐶 𝛼 checkpoint, we fine-tune the model on the 𝐶 𝛼 +COM backmapping task while replaying 0%, 10%, or 25% of the original 𝐶 𝛼 training examples, and evaluate performance at both resolutions. Quantitative results are reported in Table 4, and representative backmapped structures are shown in Figure 3. On the target 𝐶 𝛼 +COM task, all three replay configurations achieve comparable performance across A3D, BBA, and PRB, indicating that knowledge learned at the 𝐶 𝛼 resolution transfers effectively to the higher-resolution 𝐶 𝛼 +COM representation. In contrast, fine-tuning without replay results in substantial forgetting of the original 𝐶 𝛼 task. This effect is largely mitigated by replaying a small fraction of 𝐶 𝛼 training examples. Specifically, 10% replay restores the 𝐶 𝛼 bond fraction to 0.96–0.99 across all datasets, while 25% replay nearly recovers the original performance (0.987–0.995). Overall, these results demonstrate strong cross-resolution transferability and show that replay is an effective strategy for mitigating catastrophic forgetting. 
+
+16 MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+𝐶 𝛼 𝐶 𝛼 +COM Bond Fraction RMSD Bond Fraction RMSD A3D w 25% 𝐶 𝛼 training 0.987 ± 0.000 0.198 ± 0.000 0.975 ± 0.000 0.079 ± 0.000 w 10% 𝐶 𝛼 training 0.973 ± 0.000 0.205 ± 0.000 0.977 ± 0.000 0.079 ± 0.000 w/o 𝐶 𝛼 training 0.732 ± 0.001 0.269 ± 0.000 0.987 ± 0.000 0.075 ± 0.000 BBA w 25% 𝐶 𝛼 training 0.987 ± 0.000 0.260 ± 0.001 0.975 ± 0.000 0.092 ± 0.000 w 10% 𝐶 𝛼 training 0.963 ± 0.001 0.262 ± 0.000 0.974 ± 0.0020 0.092 ± 0.000 w/o 𝐶 𝛼 training 0.732 ± 0.001 0.308 ± 0.001 0.989 ± 0.000 0.091 ± 0.001 PRB w 25% 𝐶 𝛼 training 0.993 ± 0.000 0.162 ± 0.001 0.993 ± 0.000 0.071 ± 0.000 w 10% 𝐶 𝛼 training 0.988 ± 0.000 0.171 ± 0.001 0.995 ± 0.000 0.070 ± 0.001 w/o 𝐶 𝛼 training 0.784 ± 0.001 0.225 ± 0.000 0.996 ± 0.000 0.069 ± 0.000 Table 4: Multi-resolution adaptation on A3D, BBA, and PRB. A model pretrained on 𝐶 𝛼 data is fine-tuned on the 
+
+𝐶 𝛼 +COM task with varying fractions of replayed 𝐶 𝛼 samples and evaluated at both resolutions. PRB reference 
+
+C𝜶 
+
+C𝜶 + side-chain COM 
+
+> Backmapping Backmapping CG Beads CG Beads
+
+Figure 3: Illustration of multi-resolution backmapping (rendered by pymol). The model is trained with 25% 𝐶 𝛼 data and 75% 𝐶 𝛼 +side-chain COM data. Red, green, blue, and pink spheres denote 𝐶 𝛼 atoms, side-chain COM beads, backbone heavy atoms, and side-chain heavy atoms, respectively. 
+
+## Appendix E Evaluation Metrics 
+
+For each trajectory containing 𝐾 frames, we generate 𝐺 = 3 independent samples per frame report metrics averaged over all frames and samples. Here, 𝑘 indexes frames and 𝑔 indexes samples. 
+
+1) Bond quality score ↑ (Jones et al. 2023). Bond quality measures the fraction of covalent bonds whose predicted lengths are within 10% of the reference values: Bond = 1
+
+𝐺𝐾 ∑︁ 𝑔,𝑘 
+
+1
+
+|B 𝑘 |∑︁ (𝑖, 𝑗 ) ∈ B 𝑘 
+
+1
+
+
+
+𝛿 (𝑘,𝑔 ) 
+
+> 𝑖 𝑗
+
+≤ 0.1
+
+
+
+,
+
+where 𝛿 (𝑘,𝑔 ) 
+
+> 𝑖 𝑗
+
+is the relative bond-length error of bond (𝑖 𝑗 ), and B𝑘 denotes the set of bonded atom pairs in frame 𝑘 .Higher values indicate better prediction, with 1 being optimal. 
+
+17 MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping A Preprint 
+
+2) Clash score (%) ↓ (Jones et al. 2023). Clash score quantifies the percentage of residues involved in steric overlaps: Clash = 100 
+
+𝐺𝐾 
+
+> 𝐺
+
+∑︁ 
+
+> 𝑔 =1
+> 𝐾
+
+∑︁ 
+
+> 𝑘 =1
+
+1
+
+𝑁 𝑘 𝑁 𝑘 ∑︁ 
+
+> 𝑟 =1
+
+1©«
+
+min   
+
+> 𝑖 ∈ A 𝑘,𝑟 , 𝑗 ∈ A 𝑘,𝑠
+> 𝑠 ≠𝑟
+
+ˆx(𝑘,𝑔 ) 
+
+> 𝑖
+
+− ˆx(𝑘,𝑔 )  
+
+> 𝑗 2
+
+< 0.12 nm ª®¬
+
+,
+
+where 𝑁 𝑘 is the number of residues and A𝑘,𝑟 denotes the atoms in residue 𝑟 . Lower values are better, with 0% being optimal. For DNA–protein complexes, clash scores are computed only for the protein component. 
+
+3) RMSD ↓ (McGibbon et al. 2015). Root-mean-square deviation (RMSD) measures the average structural error relative to the all-atom reference: RMSD = 1
+
+𝐺𝐾 
+
+> 𝐺
+
+∑︁ 
+
+> 𝑔 =1
+> 𝐾
+
+∑︁ 
+
+> 𝑘 =1
+
+√︄ 
+
+1
+
+|A 𝑘 |∑︁ 𝑖 ∈ A 𝑘 
+
+ˆx(𝑘,𝑔 ) 
+
+> 𝑖
+
+− x(𝑘, AA )
+
+> 𝑖
+> 22
+
+.
+
+Here, A𝑘 denotes the set of evaluated atoms in frame 𝑘 , and x(𝑘, 𝐴𝐴 ) denotes the reference coordinates. Lower values indicate more accurate reconstruction. 
+
+4) DNA base-pair F1 ( ↑) (Wang and Shi 2025, Kretsch et al. 2026). DNA F1 evaluates the recovery of Watson–Crick base pairs. Base pairs are identified in both reference and generated structures using the same geometry-based hydrogen-bond criterion. A predicted pair is considered correct if the corresponding nucleotide pair is present in the reference structure. The score is defined as 
+
+𝐹 1 = 2𝑇 𝑃 
+
+2𝑇 𝑃 + 𝐹𝑃 + 𝐹 𝑁 ,
+
+where 𝑇 𝑃 , 𝐹𝑃 , and 𝐹 𝑁 denote the numbers of true positives, false positives, and false negatives, respectively. 
+
+## Appendix F DNA-Protein Force-Field Computations 
+
+The supervised force-field alignment objective uses per-atom electrostatic forces as training targets. Each DNA–protein complex trajectory is accompanied by a fully atomistic AMBER topology file, which specifies the parameterized force field for both the protein (ff14SB family) and DNA (bsc1 family) components of the system. The saved trajectories and topologies are solute-only: explicit water and ions are stripped in the data. We therefore apply a Generalized Born correction (the OBC1 variant (Onufriev et al. 2004)) to approximate the explicit water force-field, using the mbondi 
+
+atomic radii already encoded in the prmtop file, as a screening term added to the bare Coulomb interaction. Systems are parameterized and forces are evaluated with OpenMM (Eastman et al. 2024). 
+
+18
