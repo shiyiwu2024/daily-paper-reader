@@ -1,0 +1,3364 @@
+Learning Transferable Representations Across
+Distributional Shifts via Koopman Operator and
+Optimal Transport
+Abdel Djalil Sad Saoud
+Université Paris Saclay
+CEA-LIST, F-91120, Palaiseau, France
+Abdel-Djalil.SADSAOUD@cea.fr
+Fred Maurice Ngolè Mboula
+Université Paris Saclay
+CEA-LIST, F-91120, Palaiseau, France
+fred.ngole-mboula@cea.fr
+Cédric Gouy-Pailler
+Université Paris Saclay
+CEA-LIST, F-91120, Palaiseau, France
+cedric.gouy-pailler@cea.fr
+Abstract
+In this paper, we propose a domain adaptation method that learns cross domain
+representations by connecting optimal transport and transfer operators theory. We
+model the source and target distributions as Gaussian mixtures and solve an en-
+tropic optimal transport problem between their components, providing a discrete
+backbone that captures cross-domain correspondences. We then leverage the com-
+ponent densities to lift this backbone into a continuous artificial dynamics designed
+to preserve semantic class structure, and characterize this dynamics through its
+Koopman operator. We motivate how, under favorable connectivity conditions,
+the slow eigenmodes provide a representation that is stable across domains and
+naturally defined throughout the ambient space, thereby enabling out-of-sample
+mapping. Moreover, our operator construction confines the dynamics to an explicit
+finite-dimensional function space, so that the representation is structurally pre-
+scribed by the probabilistic model rather than learned within a generic hypothesis
+class. Our approach achieves a better performance compared to shallow OT, deep
+domain adaptation and neural OT baselines on benchmarks spanning audio, signal
+processing and visual adaptation modalities.
+1
+Introduction
+Statistical learning theory relies in the assumption that training and test samples are independent and
+identically distributed. In practice, however, once a model is trained and deployed, the conditions
+under which inference-time data is acquired often diverge from those of the training set, inducing
+distributional shifts that alter the statistical structure of the data. For instance, in computer vision,
+the same visual content may have different appearances due to changes in illumination, camera
+hardware, or capture conditions. In speech and signal processing, the same underlying phenomenon
+is represented differently due to differences in sensor characteristics, recording environments, or
+background noise. Such shifts may cause a model that does well on the source domain to degrade
+unpredictably on the target domain, not because the model failed or even overfit the training data but
+because the statistical structure it relied on no longer holds. This problem is at the center of domain
+adaptation [27], the problem of finding a learning paradigm that is robust to distributional shift by
+leveraging knowledge transferred from the domain where it was initially acquired [32]. A common
+40th Conference on Neural Information Processing Systems (NeurIPS 2026). Workshop: Geometric Distributional Deep
+Learning.
+arXiv:2611.40883v1  [cs.LG]  30 Nov 2026
+
+
+assumption in this setting is covariate shift [38, 4] where the marginal distributions of inputs are
+different across domains i.e., Ps(x)̸ = Pt(x), but the conditional distribution of labels given inputs
+is the same, Ps(y | x) = Pt(y | x) i.e., the task is preserved. To this end, Optimal Transport (OT)
+[48, 4] provides a theoretically grounded way to compare and align probability distributions. OT
+aims to find the minimum effort strategy to transport samples from one distribution to another and
+computes a transport plan that can be used to map the source samples toward the target distribution,
+where [4] proposed an approximation of the Monge mapping by using the so-called barycentric
+mapping to do so. However, the OT plan is sensitive to regularization [5], and mapping source
+samples to the target domain this way may produce biased domain alignment [34]. Moreover, most
+shallow OT methods do not provide out-of-sample mapping [37], in the sense that the transport plan
+is computed exclusively between the discrete measures [26]. Hence, any newly observed point not
+considered in the original OT problem cannot be mapped without recomputing the OT plan from
+scratch, which leaves no guaranty that the classifier will correctly predict such points at inference.
+Contributions. Our contributions are threefold. First, we reinterpret domain shift as an artificial
+dynamics between the source and target domains, whose transitions are designed to preserve the
+semantic class structure. We construct its continuous transition law from Gaussian mixture models
+and entropic OT, and characterize the resulting dynamics through its Koopman operator. Second,
+we provide conditions under which its slow eigenmodes are stable across domains within classes,
+enabling classifier training from labeled source data alone. Being defined throughout the input space,
+they also naturally provide out-of-sample mapping for unseen source or target points. Third, we show
+that, despite the continuous state space, the spectral dynamics of the Koopman operator lies in a
+finite-dimensional function space explicitly determined by the mixture model, reducing eigenmode
+computation to a finite-dimensional fixed-point problem. We jointly learn the slow eigenmodes
+end-to-end with a shallow classifier, outperforming shallow OT, deep domain adaptation, and neural
+OT baselines across benchmarks spanning multiple modalities.
+Notation. Scalars, vectors, and matrices are denoted by lowercase a, boldface lowercase a, and
+boldface uppercase A respectively. For a matrix A, A⊤denotes its transpose and A−1 its inverse
+when A is invertible. The canonical inner product between two vectors is ⟨u, v⟩= P
+i uivi, with the
+Frobenius inner product ⟨U, V⟩F = Tr(U⊤V) for matrices. We denote by ∥·∥2 the Euclidean norm
+and ∥·∥F the Frobenius norm. The identity matrix of size n is In. We write 1n = (1, 1, . . . , 1)⊤∈Rn
+for the vector of all ones, so that for A ∈Rn×m, A1m ∈Rn and A⊤1n ∈Rm denote its row and
+column sums respectively. δx denotes the Dirac measure at point x, s.t. a discrete measure µ can be
+written as µ = Pn
+i=1 aiδxi with ai ≥0 and Pn
+i=1 ai = 1. M1
++(X) denotes the set of probability
+distributions over a metric space X. We use Pr(·) to denote probabilities and E[·] for expectations.
+2
+Related Work
+Deep Domain Adaptation. Deep domain adaptation methods learn domain-invariant representations
+either by minimizing a statistical discrepancy between source and target features in a shared latent
+space via MMD-based adaptation layer and domain confusion loss [47], multi-kernel MMD across all
+task-specific layers embedded in a reproducing kernel Hilbert space [20], and second-order statistic
+alignment [42], or via adversarial training methods, where a gradient reversal layer [12], conditional
+domain discriminator and classifier predictions [21], or two-classifier discrepancy maximization and
+a near support feature generator [35] are used to produce domain-invariant features.
+Optimal Transport. Optimal transport has been used both to design domain adaptation algorithms
+and to theoretically analyze the problem [4, 31]. The foundational approach of [4] uses the Kan-
+torovich relaxation to compute a regularized transport plan between source and target empirical
+distributions, and defines the barycentric mapping of source samples toward the target domain. In
+[29], the coupling and an approximation of the transport map are jointly learned through a convex for-
+mulation, enabling out-of-sample generalization of the mapping. Linear Monge mapping estimation,
+together with concentration limits and generalization guarantees for OT-based domain adaptation,
+were studied in [11]. JDOT [3] and DeepJDOT [6] extended the framework by simultaneously
+optimizing the transport coupling and a prediction function f to align the full joint distribution
+P(X, f(X)). Beyond empirical distributions, a Wasserstein-type distance on the space of Gaus-
+sian mixture models was introduced in [8] by restricting the OT coupling to Gaussian mixtures,
+showing that this continuous formulation reduces to an efficient discrete problem between mixture
+components. Building on this, two unsupervised domain adaptation strategies were proposed in [26]
+2
+
+
+based on label propagation via the GMMOT plan, and sample mapping between domains. However,
+as acknowledged by the authors, this approach rely on a sufficiently well-separated multi-modal
+structure, which may be difficult to satisfy in high dimensions. Beyond discrete solvers, a related
+OT literature addresses the limitation of transport plan being defined only between finite empirical
+measures by learning continuous transport maps. As in [37], a two-step approach was proposed, by
+first learning a stochastic dual OT plan then estimating a Monge map as a neural network approxi-
+mating its barycentric projection, providing out-of-sample extension. In [22], the optimal transport
+map is parametrized as the gradient of a convex function, and the optimal Kantorovich potential is
+learned via minimax optimization over input-convex neural networks (ICNNs), which are also used in
+[43, 17]. A unified framework for learning continuous OT maps and plans was proposed in [18], for
+both strong and weak transport costs, with universal approximation guarantees. The latter methods
+provide out-of-sample mapping, but are primarily designed for generative modeling and unpaired
+image-to-image translation rather than domain adaptation.
+Spectral Domain Adaptation. A related line of work exploits spectral structures for domain
+adaptation, either via Laplacian-based spectral regularizer [49] or label propagation [10]. Closer
+to our work, SeOT [34] constructs a weighted adjacency matrix from OT plans between discrete
+measures and extracts domain-invariant representations via spectral embedding with Arnoldi solver,
+but remains limited to a discrete formulation with no out-of-sample extension. To the best of our
+knowledge, no existing work combines Koopman operator theory with optimal transport to derive a
+continuous domain adaptation formulation that supports out-of-sample extension.
+3
+Background
+3.1
+Optimal Transport
+Optimal transport (OT) originates from the problem first posed by Monge [23] of displacing mass at
+minimum total effort. Its modern measure-theoretic formulation, due to Kantorovich [14], formulates
+this as an optimization problem over joint probability distributions, and has since then become a
+powerful tool in machine learning [48, 30, 25].
+Definition 1 (Kantorovich Relaxation). Let µ and ν be two probability distributions over a metric
+space X, and let c : X × X →R+ be a ground cost function measuring the effort of transporting a
+unit of mass from x to x′. The Kantorovich optimal transport problem seeks the coupling of minimum
+transport cost:
+π∗= arg inf
+π∈Π(µ,ν)
+Z
+X×X
+c(x, x′) dπ(x, x′),
+(1)
+where Π(µ, ν) =
+
+π ∈M1
++(X × X)
+ R
+X π(·, x′) dx′ = µ,
+R
+X π(x, ·) dx = ν
+	
+is the set of joint
+distributions over X × X whose marginals are µ and ν respectively.
+In the domain adaptation setting, µ and ν are referred to as the source and target measures µs and
+µt respectively, both supported on a shared feature space Xs = Xt = X ⊆Rd (homogeneous
+domain adaptation), and we adopt this notation throughout. The formulation in (1) is an infinite-
+dimensional problem [30, 26]. In practice, one only has access to finite sets of source and target
+observations Xs = {xsi}ns
+i=1 and Xt = {xtj}nt
+j=1, respectively. A natural way to represent these
+observations as probability distributions is through the empirical measures µs = Pns
+i=1 ai δxsi and
+µt = Pnt
+j=1 bj δxtj, with weights ai, bj ≥0 satisfying Pns
+i=1 ai = Pnt
+j=1 bj = 1, supported on Xs
+and Xt respectively. Under this discretization, (1) reduces to the following finite linear program:
+π∗= arg min
+π∈Π(µs,µt)
+⟨π, C⟩F = arg min
+π∈Π(µs,µt)
+ns
+X
+i=1
+nt
+X
+j=1
+πij Cij,
+(2)
+where C ∈Rns×nt is the cost matrix with entries Cij = c(xsi, xtj) = ∥xsi −xtj∥2
+2 i.e., here,
+we consider the squared Euclidean distance, and Π(µs, µt) = {π ∈Rns×nt
++
+| Pnt
+j=1 πij =
+ai ∀i, Pns
+i=1 πij = bj ∀j}. This problem is convex in π and admits at least one solution, yet
+solving it exactly via linear programming [7] scales in O(n3 log n) when ns = nt = n, which is
+computationally expensive at the scales of machine learning applications [30]. To alleviate this
+computational burden, adding an entropic regularization term was proposed in [5]. In its continuous
+3
+
+
+form, it reads:
+π∗
+ε =
+arg inf
+π∈Π(µs,µt)
+Z
+X×X
+c(x, x′) dπ(x, x′) + ε
+Z
+X×X
+log
+
+dπ(x, x′)
+d(µs ⊗µt)(x, x′)
+
+dπ(x, x′)
+|
+{z
+}
+KL(π ||µs⊗µt)
+, (3)
+where ε > 0 controls the regularization strength, and KL(π || µs ⊗µt) is the Kullback-Leibler
+divergence between the candidate coupling π and the product measure µs ⊗µt. The discrete entropic
+optimal transport problem reads:
+π∗
+ε =
+arg min
+π∈Π(µs,µt)
+⟨π, C⟩F + ε KL(π || µs⊗µt),
+KL(π || µs⊗µt)
+def.
+=
+X
+i,j
+πij log
+  πij
+aibj
+
+. (4)
+The appeal of (4) is that the KL term makes the objective strictly convex in π, ensuring a unique
+minimizer that can be obtained through the iterative matrix-scaling procedure of [40], where each
+iteration reduces to matrix-vector products, bringing the cost to O(n2) [30]. Note that Entropic OT
+induces a smoothing in the transport plan as ε grows. One recovers a maximum-entropy solution
+of (2) as ε →0, and recovers the independent coupling π∗
+ε →a ⊗b = ab⊤as ε →+∞[30].
+Gaussian Mixture Optimal Transport. When both µs and µt are Gaussian, i.e., µs = N(ms, Σs)
+and µt = N(mt, Σt), the OT problem (1) admits a closed-form solution, the Bures distance [44]:
+W2
+2(µs, µt) = ∥ms −mt∥2
+2 + tr
+
+Σs + Σt −2
+ (Σs)1/2 Σt (Σs)1/21/2
+.
+(5)
+Furthermore, provided Σs is non-singular, the corresponding optimal transport map takes the affine
+form [8]:
+∀x ∈Rd, T(x) = mt + (Σs)−1 Σs Σt1/2(x −ms).
+(6)
+This setup was extended in [2] and [8] to Gaussian mixtures denoted by PS = PKS
+k1=1 αSk1 PSk1
+and PT = PKT
+k2=1 αT k2 PT k2, where PSk1 = N(mSk1, ΣSk1), PSk1 = N(mT k2, ΣT k2), and
+αS ∈∆KS, αT ∈∆KT s.t. ∆K = {α ∈RK
++ | PK
+k=1 αk = 1}. Since the optimal coupling
+between two mixtures is generally not itself a mixture, the feasible set is restricted to couplings in
+GMM2d, and the problem reduces exactly to discrete OT between mixture components:
+MW2
+2 =
+min
+π∈Π(αS,αT )
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 W2
+2(PSk1, PT k2),
+(7)
+with Π(αS, αT ) = {π ∈RKS×KT
++
+| π1KT = αS, π⊤1KS = αT } and each cost entry given by
+the Bures distance (5). This collapses an infinite-dimensional problem into a discrete OT of size
+KS × KT , far smaller than the empirical ns × nt problem (2), while retaining the full mixture
+structure and yielding an analytically tractable coupling [8, 26]. The optimal GMMOT coupling is
+then defined as γ∗
+GMMOT(x, y) = P
+k1,k2 πk1k2PSk1(x)δy=Tk1k2(x), where Tk1,k2 is the W2-optimal
+map between source component PSk1 and target component PT k2.
+3.2
+Koopman Operator and Spectral Embedding
+Spectral embedding is a technique that represents the vertices of a graph in a low-dimensional
+Euclidean space where geometric proximity reflects the connectivity structure of the graph. In its
+discrete formulation, given a finite weighted undirected graph G = (V, E, A) with adjacency matrix
+A ∈Rn×n and degree matrix D = diag(A1n), one constructs the random-walk normalized Lapla-
+cian Lrw = I −D−1A and takes the eigenvectors associated with its smallest nonzero eigenvalues as
+coordinates, which encode the cluster structure of the graph. For a complete treatment of the discrete
+formulation, we refer the reader to [1]. Since our framework relies on a continuous formulation, we
+adopt an equivalent viewpoint based on transfer operators, which extends spectral embedding to
+random-walk processes on continuous state spaces and studies their long-time behavior [16].
+Definition 2 (Koopman Operator). Let f : Rd →R be an observable and let p(x, y) be the
+transition kernel of a Markov process on Rd. The Koopman operator K is the linear operator
+K : L2(Rd) −→L2(Rd) defined by:
+(Kf)(x) =
+Z
+Rd p(x, y) f(y) dy.
+(8)
+4
+
+
+The operator K describes the evolution of observables under the underlying stochastic dynamics,
+equivalently along the random walk on the associated graph G.
+Lemma 1 (Spectral properties under reversibility). Let p(x, y) be the transition kernel of a
+Markov process on Rd that is reversible with respect to an invariant density µ, i.e., µ(x) p(x, y) =
+µ(y) p(y, x) for almost every (x, y) ∈Rd × Rd. Then the Koopman operator K : L2(Rd, µ) →
+L2(Rd, µ) defined in (8) is self-adjoint with real-valued spectrum contained in [−1, 1] [16,
+Lemma 2.17 and Proposition A.1]. The eigenvalue λ = 1 is always attained with the constant
+function 1 as eigenfunction, and its multiplicity equals the number of connected components of the
+graph induced by p [19].
+Under Lemma 1, the eigenfunctions of K encode the long-term behavior of the random walk, where
+the subdominant eigenvalues λℓ≲1 correspond to the eigenfunctions fℓthat are nearly invariant
+under the dynamics, i.e., Kfℓ≈fℓ. These near-invariant eigenfunctions identify metastable sets
+of the walk, i.e., regions of the state space within which a random walker remains for long periods
+before transitioning out, which are the continuous analogue of clusters in the discrete case. The
+number of dominant eigenvalues close to 1, separated from the rest of the spectrum by a clear spectral
+gap, indicates the number of such metastable sets, and their associated eigenfunctions serve as the
+spectral embedding of the underlying process [16].
+4
+Domain Dynamics
+In this section, we present our method, Domain Dynamics (DoDyn), for learning representations of
+samples that are stable across distributional shifts via Koopman operator and Gaussian mixture OT.
+4.1
+Lifting Empirical Distributions to Gaussian Mixtures
+The starting point is the discrete spectral embedding induced by the optimal-transport bipartite
+graph in [34], where its transport weights can be normalized into transition probabilities between
+source and target samples. This discrete construction, however, only specifies connectivity between
+a finite set of source and target samples, which leaves unseen points outside this structure. What
+we want instead is to spread this discrete connectivity over the ambient space, in a way that keeps it
+concentrated within each sematic class. For this purpose, instead of the discrete empirical measures,
+we model source and target samples as Gaussian Mixtures. Let PSk1 = N(mSk1, ΣSk1), k1 =
+1, . . . , KS, and PT k2 = N(mT k2, ΣT k2), k2 = 1, . . . , KT , be the source and target mixture
+components, with means m and covariances Σ. The resulting source and target densities are then the
+Gaussian mixtures PS(xs) = PKS
+k1=1 αSk1 PSk1(xs) and PT (xt) = PKT
+k2=1 αT k2 PT k2(xt). Using
+this representation, we solve an entropy-regularized optimal transport problem between the mixtures
+components, resulting in a transport plan which serves as the discrete cross-domain connectivity
+backbone. We define the continuous coupling to be:
+π∗
+ε(xs, xt)
+def.
+=
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PSk1(xs) PT k2(xt).
+(9)
+Lemma 2 (Marginals of the continuous coupling). π∗
+ε(xs, xt) is a valid continuous joint dis-
+tribution whose marginals recover exactly PS and PT , which guarantees that the lifted GMM
+representations are preserved through the coupling (proof in Appendix A.1).
+One might question the choice of independent-product lifting rather than the γ∗
+GMMOT(x, y) of [8].
+The reason is that, for a fixed x, γ∗
+GMMOT is supported on finitely many deterministic points, so from
+any x0 the reachable set is at most countable and thus has Lebesgue measure zero. Therefore, it
+does not provide the volumetric within-class mixing required by the present metastable dynamics.
+The independent-product lifting (9) instead spreads each active component connection over the
+Cartesian product of the two component densities, so that whenever πk1k2 > 0 the connection
+induces a continuous interaction between the regions carrying mass under PSk1 and PT k2 rather than
+a deterministic map. We defer the detailed explanation and proof to Appendix A.4.
+5
+
+
+4.2
+Markov Dynamics and Koopman Eigenfunctions
+We adapt the graph formulation in [34] to the continuous setting using π∗
+ε(x, y) to define a continuous
+analogue of a weighted undirected graph. The adjacency and degree functions are given by:
+A(x, y) = 1
+2[π∗
+ε(x, y) + π∗
+ε(y, x)],
+d(x) =
+Z
+Rd A(x, y) dy = 1
+2
+h Z
+Rd π∗
+ε(x, y) dy
+|
+{z
+}
+PS(x)
++
+Z
+Rd π∗
+ε(y, x) dy
+|
+{z
+}
+PT (x)
+i
+,
+(10)
+where the marginal identities follow from Lemma 2. This formulation defines an artificial Markov
+chain on Rd, with the probability of transitioning from x to y given by the transition kernel p(x, y) =
+A(x, y)/d(x). The symmetrization in (10) removes the need to assign an arbitrary domain label to
+an intermediate state and makes the component-level cross-domain connectivity bidirectional, which
+is a continuous analogue of an undirected affinity graph. By Lemma 1 it follows that λ = 1 is a
+simple eigenvalue of the associated Koopman operator attained only by the constant eigenfunction 1.
+However, our interest is in metastable, class-discriminative coordinates that are therefore not carried
+by this trivial eigenpair, but by the subdominant eigenpairs (λℓ, fℓ), s.t. λℓ≲1. Hence, substituting
+p(x, y) into (8), the eigenproblem Kfℓ= λℓfℓtakes the form:
+Kfℓ(x) =
+Z
+Rd fℓ(y) A(x, y)
+d(x)
+dy
+(11a)
+=
+1
+PS(x) + PT (x)
+Z
+Rd fℓ(y)
+h
+π∗
+ε(x, y) + π∗
+ε(y, x)
+i
+dy = λℓfℓ(x).
+(11b)
+Proposition 1 (Expansion using component expectations). Let θSk1 =
+R
+Rd fℓ(y) PSk1(y) dy and
+θT k2 =
+R
+Rd fℓ(y) PT k2(y) dy be the component expectations of fℓunder the source and target
+Gaussian components respectively, and gSk1(x) =
+PSk1(x)
+PS(x)+PT (x), gT k2(x) =
+PT k2(x)
+PS(x)+PT (x). Then,
+for λℓ̸ = 0, equation (11b) admits the following closed-form fixed-point equation:
+ˆfℓ(x) = λℓfℓ(x) =
+" Ks
+X
+k1=1
+gSk1(x) (πθT )k1 +
+Kt
+X
+k2=1
+gT k2(x) (π⊤θS)k2
+#
+.
+(12)
+According to Proposition 1, the infinite-dimensional eigenproblem in (11) admits an exact finite-
+dimensional reduction. It is not necessary to find f in the whole L2(Rd) space, but it suffices to find
+the KS + KT component expectations {θSk1}KS
+k1=1 and {θT k2}KT
+k2=1, from which f is reconstructed
+pointwise through (12). The proof is given in Appendix A.2.
+A Finite-Dimensional Fixed-Point Formulation. While Proposition 1 expresses f in closed
+form, the component expectations θS and θT are themselves defined as integrals of f. We now
+show that this circularity resolves into an explicit finite-dimensional fixed-point system. For i ∈
+{1, . . . , KS} (resp. j ∈{1, . . . , KT }), by substituting (12) into θSi =
+R
+Rd PSi(x)f(x) dx (resp.
+θT j =
+R
+Rd PT j(x)f(x) dx) and collecting terms, we introduce the overlap matrices MSS, MST,
+MTS, and MTT, corresponding respectively to the source-source, source-target, target-source, and
+target-target interactions, defined as:
+MSS[i, k1] =
+Z
+Rd
+PSi(x)PSk1(x)
+PS(x) + PT (x) dx,
+MST [i, k2] =
+Z
+Rd
+PSi(x)PT k2(x)
+PS(x) + PT (x) dx,
+(13a)
+MT S[j, k1] =
+Z
+Rd
+PT j(x)PSk1(x)
+PS(x) + PT (x) dx,
+MT T [j, k2] =
+Z
+Rd
+PT j(x)PT k2(x)
+PS(x) + PT (x) dx.
+(13b)
+In terms of these matrices, the fixed-point equations for θSi and θT j written in vector form gives the
+following finite-dimensional fixed point system:
+λℓθS = MSS π θT + MST π⊤θS,
+λℓθT = MT S π θT + MT T π⊤θS,
+Θ = [θ⊤
+S , θ⊤
+T ]⊤,
+λℓΘ =
+
+MST π⊤
+MSSπ
+MT T π⊤
+MT Sπ
+
+Θ. (14)
+Thus Θ is an eigenvector of the block operator in (14) associated with a subdominant eigenvalue
+λℓ≲1. Once θS and θT are known, the Koopman eigenfunction is reconstructed pointwise according
+to 12. See Appendix A.3 for the complete derivation of (14).
+6
+
+
+0
+20
+40
+60
+80
+100
+Source-only
+OTDASink
+OTDALap
+DeepJDOT
+DANN
+Seguy et al.
+GMM-OTDA
+NeuralSPOT
+DoDyn
+85.25%
+91.60%
+91.23%
+89.48%
+89.65%
+89.01%
+94.11%
+94.96%
+94.73%
+(a) MSD - A(T )
+0
+20
+40
+60
+80
+100
+Source-only
+DANN
+Seguy et al.
+GMM-OTDA
+NeuralSPOT
+DoDyn
+85.25%
+90.17%
+88.68%
+93.72%
+92.57%
+94.63%
+(b) MSD - A(OOS)
+0
+20
+40
+60
+80
+Source-only
+OTDASink
+OTDALap
+DeepJDOT
+DANN
+NeuralSPOT
+DoDyn
+47.24%
+45.95%
+30.89%
+41.07%
+59.69%
+52.95%
+74.04%
+(c) MGR - A(T )
+0
+20
+40
+60
+Source-only
+DANN
+NeuralSPOT
+DoDyn
+47.24%
+59.82%
+33.62%
+62.89%
+(d) MGR - A(OOS)
+Figure 1: Average adaptation performance (classification accuracy) across all domain pairs on the
+MSD and MGR benchmarks. Values correspond to the mean accuracy averaged over multiple seeds.
+Proposition 2 (Approximate Domain Invariance of Slow Modes). Fix a semantic class cl and let
+ξ > 0 be a density threshold, PS,cl, PT,cl be the source and target class-conditional densities, with
+high-density regions ΩS,cl,ξ = {x : PS,cl(x) ≥ξ} and ΩT,cl,ξ = {x : PT,cl(x) ≥ξ}, joint core
+Ucl = ΩS,cl,ξ ∪ΩT,cl,ξ, and V min
+cl
+= min{|ΩS,cl,ξ|, |ΩT,cl,ξ|}. Let mcl = αS,cl = αT,cl be the
+balanced class mass, ∆Ccl the spread of transport costs within the class, and ℓOT
+S,cl, ℓOT
+T,cl < 1 the
+worst-case source and target transport leakages. Let fλ ∈L2(ν) be an eigenfunction of K with
+eigenvalue λ. For V min
+cl
+> 0, the variance VUcl (fλ) of fλ over Ucl satisfies:
+VUcl (fλ) ≤
+4(1 −λ) e2∆Ccl/ε
+V min
+cl
+mcl ξ2 1 −ℓOT
+S,cl
+ 1 −ℓOT
+T,cl
+ ∥fλ∥2
+L2(ν).
+(15)
+The bound is obtained in two stages. First, one shows that the affinity A(x, y) is uniformly lower-
+bounded on the two high-density regions of the class, by 1
+2( mcl ξ2 e−2∆Ccl/ε(1 −ℓOT
+S,cl)(1 −ℓOT
+T,cl)),
+which states that, in the favorable regime, any source and target point of the same class that remain
+inside their high-density regions stay strongly connected under the dynamics, precisely when the
+class densities are concentrated, the intra-class transport costs are homogeneous, and the cross-class
+transport cost is negligible. Second, an eigenfunction whose eigenvalue is close to one carries little
+Dirichlet energy, so it can only change slowly across the space, and together with the connectivity
+bound it is forced to stay nearly flat between the source and target cores, which is exactly what
+bounds its variance over Ucl. The bound itself reads intuitively, for a favorable stability regime s.t.
+1 −λ ≪V min
+cl
+mclξ2e−2∆Ccl/ε(1 −ℓOT
+S,cl)(1 −ℓOT
+T,cl), a slow mode stays close to constant over the
+whole class core. Hence, the value taken by such a mode on source and target points belonging to the
+same high-density class region becomes approximately independent of the domain of origin. This is
+what lets us read the slow spectral modes as approximately domain-invariant coordinates. We provide
+the detailed proof of Proposition 2 in Appendix A.5.
+4.3
+Learning Procedure
+Given source and target samples lifted to Gaussian mixtures and the entropic coupling as described in
+Section 4.1, we initialize θS ∈RKS×k and θT ∈RKT ×k as learnable parameters, where k is the
+embeddings dimension. We then estimate the overlap matrices c
+MSS, c
+MST, c
+MTS, c
+MTT once via
+Monte Carlo and keep them fixed throughout training. In addition, to introduce a class discriminative
+structure, we introduce a classifier Cϕ : Rk →RNc, parameterized as a multi-layer perceptron
+Cϕ = CϕL ◦· · · ◦Cϕ1, where Nc is the number of classes. At each iteration, ˆfΘ(xi
+s) is computed
+via (12), all together producing ˆfΘ(Xs) that are fed forward to Cϕ. Writing Mπ for the block
+operator in (14), and for a normalized eigenvector Θλℓassociated with the eigenvalue λℓ, one obtains
+∥Θλℓ−MπΘλℓ∥2
+F = (1 −λℓ)2, which is small when λℓ≲1. Therefore Θλℓlies in the ellipsoid
+{Θ ∈Rk(KS+KT ), ∥Θ −MπΘ∥2
+F ≤ϵ}, for some small ϵ. The classifier here contributes as well
+by selecting, among functions that lie in this ellipsoid those that also separate classes, producing a
+classifier-regularized approximation of the slow Koopman embeddings. This motivates the following
+joint learning optimization problem:
+argmin
+Θ, ϕ
+
+∥Θ −MπΘ∥2
+F + η LCE
+ Cϕ( ˆfΘ(Xs)), Ys
+
+	
+(16)
+7
+
+
+Table 1: Classification results on the CS-RT benchmark. Each row shows results for a "source →
+target" case, reporting accuracy on the target domain (A(T ) ↑) and, for the concerned methods,
+on out-of-sample data (A(oos) ↑). Colored values in the average row indicate the performance
+improvement/drop w.r.t source-only.
+Domains
+Source-only
+OTDASink
+OTDALap
+DeepJDOT
+DANN
+Seguy’18 [37]
+GMM-OTDA
+NeuralSPOT
+DoDyn
+A(T ) ↑
+A(T ) ↑
+A(T ) ↑
+A(T ) ↑
+A(T ) ↑
+A(oos) ↑
+A(T ) ↑
+A(oos) ↑
+A(T ) ↑
+A(oos) ↑
+A(T ) ↑
+A(oos) ↑
+A(T ) ↑
+A(oos) ↑
+F16 →F4
+43.60±0.42
+42.41±0.00
+56.10±0.84
+43.67±2.05
+54.67±2.62
+56.33±3.27
+28.17±1.70
+26.17±5.44
+63.67±0.62
+56.83±0.94
+72.00±0.71
+61.50±2.27
+75.50±0.41
+79.00±0.82
+F16 →F2
+43.75±0.73
+38.54±0.56
+54.02±0.36
+37.17±7.96
+61.33±0.85
+62.00±1.78
+26.50±3.89
+20.67±4.09
+60.33±0.24
+58.50±0.41
+57.83±1.31
+50.67±3.66
+65.67±0.85
+75.83±0.85
+F16 →Ph
+48.51±2.20
+27.83±2.10
+29.46±0.36
+39.83±3.42
+46.67±4.92
+47.00±3.63
+25.33±4.84
+24.50±4.02
+36.67±0.24
+47.17±4.52
+24.50±0.00
+23.00±1.78
+42.00±3.08
+57.33±5.57
+F4 →F16
+25.89±0.00
+25.45±0.00
+68.60±0.21
+39.83±5.54
+56.83±7.19
+58.33±3.79
+25.00±8.78
+22.00±3.94
+46.50±1.08
+26.50±0.00
+73.17±1.55
+69.17±6.64
+73.50±0.41
+76.00±1.63
+F4 →F2
+29.76±0.21
+28.72±0.76
+30.80±6.65
+39.17±4.87
+56.33±3.79
+52.67±3.12
+17.67±2.09
+24.83±10.07
+55.33±1.18
+48.67±0.62
+52.00±4.08
+55.33±6.33
+59.50±0.71
+63.17±1.31
+F4 →Ph
+36.61±0.73
+18.75±0.00
+30.36±0.36
+32.50±2.68
+33.17±3.27
+34.67±0.47
+27.00±8.20
+25.33±8.59
+38.83±1.55
+40.67±0.62
+31.67±6.33
+32.83±7.15
+38.83±5.72
+54.50±3.34
+F2 →F16
+26.79±0.00
+40.18±0.00
+27.98±0.76
+37.00±8.15
+54.50±7.76
+54.33±6.79
+23.00±6.48
+30.17±3.52
+34.83±0.47
+26.00±0.00
+58.67±0.62
+61.17±7.00
+63.17±0.94
+67.00±0.00
+F2 →F4
+27.38±0.21
+25.45±0.00
+37.05±0.00
+36.00±7.22
+52.17±6.51
+48.67±6.51
+30.00±4.71
+31.50±4.71
+42.17±0.24
+45.33±0.62
+54.17±1.31
+60.33±1.84
+56.33±0.94
+64.50±1.08
+F2 →Ph
+66.52±1.89
+38.10±0.84
+72.02±0.42
+57.50±9.90
+76.33±5.39
+82.83±1.93
+62.67±3.57
+54.33±5.91
+57.00±0.82
+62.00±0.71
+60.33±3.70
+55.33±6.33
+61.83±6.25
+77.33±2.90
+Ph →F16
+26.34±0.00
+21.13±0.42
+30.06±0.21
+36.67±7.77
+46.50±5.10
+45.00±3.19
+29.17±2.39
+27.33±10.27
+33.83±0.24
+25.67±0.24
+34.50±4.26
+29.17±7.58
+55.83±1.55
+48.67±3.06
+Ph →F4
+26.34±0.00
+20.98±0.34
+43.30±0.96
+37.17±1.65
+40.17±3.06
+38.33±2.46
+23.00±3.34
+22.17±8.25
+38.00±0.71
+43.67±0.24
+26.83±9.57
+30.67±10.07
+43.00±0.71
+46.67±2.25
+Ph →F2
+46.73±0.76
+50.74±0.42
+61.31±0.92
+48.50±7.78
+63.17±2.01
+58.50±0.41
+50.67±11.83
+39.83±13.12
+62.83±0.47
+56.50±0.82
+61.50±2.12
+51.17±3.70
+66.67±2.09
+66.50±1.87
+Avg.
+37.35
+33.11 (4.24 ↓) 45.09 (7.74 ↑) 40.42 (3.07 ↑) 53.49 (16.14 ↑) 53.22 (15.56 ↑) 30.68 (6.67 ↓) 29.07 (8.59 ↓) 47.50 (10.15 ↑) 44.79 (7.44 ↑) 50.60 (12.26 ↑) 48.36 (10.70 ↑) 58.49 (21.14 ↑) 64.71 (27.05 ↑)
+where the second term is the classification loss, which depends on all the training variables, while
+the first term acts as a regularizer on the eigenmodes mixing parameters Θ, with a balancing
+hyperparameter η > 0. The full parameter set {θS, θT , ϕ} is then optimized jointly by gradient
+descent [33, 15]. This end-to-end training procedure allows the slow modes to be optimized for
+discriminability while remaining close to the estimated spectral dynamics, thereby accommodating
+both transport mapping errors and Monte Carlo approximation errors in Mπ. At inference, no
+fine-tuning is required. For any new test point x, the corresponding ˆf(x) is reconstructed via (12)
+using the learned {θS, θT }, and classification is performed directly via Cϕ( ˆf(x)).
+5
+Experiments
+In this section, we evaluate DoDyn alongside domain adaptation methods on different UDA tasks.
+Benchmarks. We evaluate DoDyn on five benchmarks spanning audio, signals and visual modalities.
+Music Genre Recognition (MGR) [46] and Music and Speech Detection (MSD) [45] are audio
+classification datasets where domain shifts arise from five noise conditions. Compressed Sensing
+Reflectometry (CS-RT) [41] is a cable fault diagnosis benchmark based on time domain reflectometry
+and compressive sensing, where shifts arise from different signal compression factors and cable
+characteristics. CMU Pose, Illumination and Expression (CMU-PIE) [39] is a face recognition
+benchmark with four camera viewpoints as domains. Finally, VisDA [28] is a large-scale synthetic-
+to-real visual adaptation dataset, pairing 152K synthetic images with 55K real images, which
+evaluates adaptation at a scale far beyond other benchmarks. Since we are interested in out-of-sample
+generalization, a portion of each target domain is withheld and used exclusively for OOS evaluation.
+Baselines. We compare DoDyn against the following methods: Source-only represents the no adap-
+tation baseline. OTDASink, OTDALap [4] , DeepJDOT [6], DANN [12], Seguy’18 [37] for which
+we implement their Monge map estimation procedure (Algorithm 1+2 with entropic regularization),
+GMM-OTDA [26], and NeuralSPOT, a baseline we propose that solves a discrete OT problem
+and approximates a spectral embedding through a neural network. This comparison covers shallow
+OT, deep domain adaptation, and neural OT-based methods. Note that not all methods provide
+out-of-sample extension (A(OOS)), those that do not are evaluated only on the target domain (A(T )).
+Table 2: Classification results on the CMU-PIE
+benchmark, averaged over multiple seeds.
+Domains Source-only
+OTDASink
+DANN
+GMM-OTDA
+DoDyn
+A(T ) ↑
+A(T ) ↑
+A(T ) ↑
+A(oos) ↑
+A(T ) ↑
+A(oos) ↑
+A(T ) ↑
+A(oos) ↑
+c07 →c29
+25.83
+36.40±0.79
+26.32±3.23
+24.20±2.12
+61.21±1.10
+55.88±2.29
+57.26±0.87
+58.96±0.92
+c07 →c05
+34.10
+34.41±1.93
+25.45±2.21
+26.47±2.19
+34.81±0.29
+28.14±3.36
+44.00±1.29
+39.31±1.91
+c07 →c09
+37.41
+40.75±1.17
+34.56±1.28
+32.17±0.79
+72.36±1.91
+65.59±1.10
+67.86±0.97
+70.24±0.78
+c29 →c07
+22.62
+14.24±3.21
+36.37±1.24
+36.96±1.94
+59.87±0.72
+53.92±2.80
+58.50±0.64
+58.87±1.11
+c29 →c05
+27.02
+27.85±1.01
+28.84±0.12
+27.97±0.70
+26.21±0.99
+20.98±2.07
+31.25±1.02
+27.88±2.15
+c29 →c09
+29.60
+38.20±0.87
+30.82±2.95
+30.09±2.00
+59.75±0.99
+57.55±2.57
+59.74±0.26
+59.74±1.43
+c05 →c07
+24.82
+14.78±4.51
+37.08±2.05
+35.73±0.91
+38.43±0.86
+33.24±3.00
+43.12±0.77
+44.63±1.74
+c05 →c29
+19.30
+10.88±2.45
+29.69±0.20
+28.49±2.33
+30.26±0.71
+26.86±1.70
+31.83±0.34
+33.70±1.74
+c05 →c09
+20.68
+9.38±2.48
+27.94±4.37
+30.09±3.69
+37.93±1.37
+33.53±2.29
+44.49±0.78
+46.69±0.78
+c09 →c07
+28.23
+18.58±0.69
+34.81±0.92
+34.25±0.60
+71.01±0.96
+59.80±3.40
+67.03±0.99
+67.40±1.30
+c09 →c29
+33.09
+35.72±1.06
+30.12±1.81
+30.76±3.70
+62.56±0.54
+57.06±3.23
+59.50±0.49
+60.42±0.96
+c09 →c05
+32.26
+30.06±0.57
+27.96±1.74
+29.05±1.39
+33.64±1.04
+57.06±3.23
+42.13±0.53
+37.56±0.09
+Avg.
+27.91
+25.94 (1.97 ↓) 30.83 (2.92 ↑) 30.52 (2.61 ↑) 49.00 (21.09 ↑) 43.08 (15.17 ↑) 50.56 (22.65 ↑) 50.45 (22.54 ↑)
+Main Results. For MGR, MSD, CSRT, and
+CMU-PIE, we use each sample as a gaus-
+sian mixture component’s mean (which im-
+plies KS = ns and KT = nt in this setup),
+with isotropic covariance matrixe σ2I.
+Fig-
+ure 1 reports average adaptation performance
+on MSD and MGR. On MSD (Fig. 1a and 1b),
+all methods improve over source-only, shallow
+OT methods, DeepJDOT, [37] and DANN per-
+form reasonably well alongside GMM-OTDA,
+NeuralSPOT and DoDyn which achieves the
+best (and comparable) performance, with Do-
+Dyn’s advantage on out-of-sample generalization. MGR (Fig. 1c and 1d) is a harder setting, since
+transport plan becomes more sensitive to mismatches as class complexity grows [24, 34]. Shallow OT
+8
+
+
+10−4
+10−2
+100
+ε
+50
+60
+70
+80
+90
+100
+Accuracy (%)
+Target
+Out-of-sample
+10−4
+10−2
+100
+σ
+50
+60
+70
+80
+90
+100
+Accuracy (%)
+Target
+Out-of-sample
+0
+50
+100
+Number of eigenfunctions k
+40
+60
+80
+Accuracy (%)
+k = Nc
+k = Nc
+Target
+Out-of-sample
+Figure 2: Sensitivity of DoDyn to the entropic regularization parameter ε, the standard deviation σ,
+and the number of eigenfunctions k.
+methods and DeepJDOT now fall slightly below source-only, DANN remains competitive. Here the
+gap compared to DoDyn increases, especially on out-of-sample evaluation. On CS-RT benchmark,
+Table 1 shows that OTDAsink and [37] are below source-only, while OTDALap, DeepJDOT, DANN,
+GMM-OTDA and NeuralSPOT are improving, while DoDyn gets the best performance on both and
+DANN achieves the second best performance. On CMU-PIE (Table 2) OTDASink under-performs
+source-only and DANN gains are modest. Here, GMM-OTDA achieves the second best average
+performance while DoDyn leads on target and OOS. Finally, since VisDA is a large scale benchmark,
+we run our algorithm using GMMs with 48 component on each domain (under the same setup of
+[26]). Fig.3 shows that DANN, GMM-OTDA and DoDyn improve the adaptation performance by
+nearly 15% and achieve a comparable performance on both target and out-of-sample settings.
+Ablation. Figure 2 illustrates DoDyn’s sensitivity to its main hyperparameters and design choices
+on the MSD benchmark. Varying the entropic regularization parameter ε over {10−5, . . . , 10}
+(Fig. 2a) illustrates a stable, near-optimal accuracy for ε ∈[10−4, 10−2] on both target and OOS
+evaluation, while as ε →0, the entropic OT converges to exact OT, where each source point is mapped
+0
+20
+40
+60
+80
+Source-only
+DANN
+GMM-OTDA
+DoDyn
+54.69%
+68.25%
+69.40%
+69.71%
+0
+20
+40
+60
+80
+Source-only
+DANN
+GMM-OTDA
+DoDyn
+55.14%
+68.55%
+69.55%
+69.81%
+Figure 3:
+Adaptation performance on VisDA
+benchmark.
+to a single target point. In graph terms, this
+gives isolated point pairs as connected compo-
+nents. At the other extreme, large ε enforces a
+near-uniform mass distribution across all points,
+collapsing the entire source-target graph into
+a single component, the resulting embedding
+carries no discriminative structure, and perfor-
+mance drops sharply. In the setup of isotropic
+lifting, varying σ (Fig. 2b) follows a similar pat-
+tern, stable for σ ∈[10−4, 1] and degrading at
+both extremes, where small σ collapses the mix-
+tures into Diracs, and the reconstruction weights
+gSk1, gT k2 in (12) become ill-defined for unseen points, while large σ causes excessive overlap
+between components and washes out those weights. Finally, we evaluate the effect of the number of
+eigenfunctions k (embedding dimensions). Ideally, one would set k = Nc where Nc is the number
+of classes, as we are looking for Nc metastable sets [36, 13]. We consider the MGR dataset for the
+domain pair (F16 →D), we vary k ∈{1, 2, 5, 10, 20, 50, 100} and report AT and Aoos in Fig. 2c. As
+shown, performance is poor for k < Nc = 10. As k grows, performance starts improving, reaching
+its best at k = Nc. Beyond this point, performance plateaus and remains stable regardless of how
+many additional eigenfunctions are computed. The relevant spectral information is captured by the
+first Nc eigenfunctions, and adding more does not degrade nor improve the representation. This also
+gives a simple and intuitive rule where k is simply set to the number of classes without any tuning.
+6
+Conclusion
+We introduced DoDyn, a domain adaptation method that learns cross-domain representations as
+closed-form eigenfunctions of a Koopman operator defined on a random walk induced by an optimal
+transport coupled graph, and allows accurate out-of-sample embedding without recomputing the
+transport plan at inference. Empirical validation on several benchmarks for acoustic, real-world signal
+processing and visual adaptation tasks shows DoDyn achieves a good performance compared to
+shallow OT, deep domain adaptation and neural OT baselines, with an out-of-sample generalization.
+9
+
+
+Acknowledgments and Disclosure of Funding
+CGP has benefited from French State aid managed by the Agence Nationale de la Recherche (ANR)
+under France 2030 program with the reference ANR-23-PEIA-005 (REDEEM project).
+References
+[1] Charu C Aggarwal and Chandan K Reddy. Data clustering. Algorithms and applications.
+Chapman&Hall/CRC Data mining and Knowledge Discovery series, Londra, 2014.
+[2] Yongxin Chen, Tryphon T Georgiou, and Allen Tannenbaum. Optimal transport for gaussian
+mixture models. IEEE Access, 7:6269–6278, 2018.
+[3] Nicolas Courty, Rémi Flamary, Amaury Habrard, and Alain Rakotomamonjy. Joint distribution
+optimal transportation for domain adaptation. Advances in neural information processing
+systems, 30, 2017.
+[4] Nicolas Courty, Rémi Flamary, Devis Tuia, and Alain Rakotomamonjy. Optimal transport for do-
+main adaptation. IEEE Transactions on Pattern Analysis and Machine Intelligence, 39(9):1853–
+1865, 2017.
+[5] Marco Cuturi. Sinkhorn distances: Lightspeed computation of optimal transport. Advances in
+neural information processing systems, 26, 2013.
+[6] Bharath Bhushan Damodaran, Benjamin Kellenberger, Rémi Flamary, Devis Tuia, and Nicolas
+Courty. Deepjdot: Deep joint distribution optimal transport for unsupervised domain adaptation.
+In Proceedings of the European conference on computer vision (ECCV), pages 447–463, 2018.
+[7] George B Dantzig. Linear programming and extensions. 2016.
+[8] Julie Delon and Agnes Desolneux. A wasserstein-type distance in the space of gaussian mixture
+models. SIAM Journal on Imaging Sciences, 13(2):936–970, 2020.
+[9] Arthur P Dempster, Nan M Laird, and Donald B Rubin. Maximum likelihood from incomplete
+data via the em algorithm. Journal of the royal statistical society: series B (methodological),
+39(1):1–22, 1977.
+[10] Mourad El Hamri, Younès Bennani, and Issam Falih. Label propagation through optimal
+transport. In 2021 International Joint Conference on Neural Networks (IJCNN), pages 1–8.
+IEEE, 2021.
+[11] Rémi Flamary, Karim Lounici, and André Ferrari. Concentration bounds for linear monge
+mapping estimation and optimal transport domain adaptation. arXiv preprint arXiv:1905.10155,
+2019.
+[12] Yaroslav Ganin, Evgeniya Ustinova, Hana Ajakan, Pascal Germain, Hugo Larochelle, François
+Laviolette, Mario March, and Victor Lempitsky. Domain-adversarial training of neural networks.
+Journal of machine learning research, 17(59):1–35, 2016.
+[13] Wilhelm Huisinga and Bernd Schmidt. Metastability and Dominant Eigenvalues of Transfer
+Operators, pages 167–182. Springer Berlin Heidelberg, Berlin, Heidelberg, 2006.
+[14] Leonid V Kantorovich. On the translocation of masses. In Dokl. Akad. Nauk. USSR (NS),
+volume 37, pages 199–201, 1942.
+[15] Diederik P Kingma and Jimmy Ba. Adam: A method for stochastic optimization. arXiv preprint
+arXiv:1412.6980, 2014.
+[16] Stefan Klus and Maia Trower. Transfer operators on graphs: spectral clustering and beyond.
+Journal of Physics: Complexity, 5(1):015014, 2024.
+[17] Alexander Korotin, Vage Egiazarian, Arip Asadulaev, Alexander Safin, and Evgeny Burnaev.
+Wasserstein-2 generative networks. In International Conference on Learning Representations,
+2021.
+10
+
+
+[18] Alexander Korotin, Daniil Selikhanovych, and Evgeny Burnaev. Neural optimal transport. In
+The Eleventh International Conference on Learning Representations, 2023.
+[19] David A Levin and Yuval Peres. Markov chains and mixing times, volume 107. American
+Mathematical Soc., 2017.
+[20] Mingsheng Long, Yue Cao, Jianmin Wang, and Michael Jordan. Learning transferable features
+with deep adaptation networks. In International conference on machine learning, pages 97–105.
+PMLR, 2015.
+[21] Mingsheng Long, Zhangjie Cao, Jianmin Wang, and Michael I Jordan. Conditional adversarial
+domain adaptation. Advances in neural information processing systems, 31, 2018.
+[22] Ashok Makkuva, Amirhossein Taghvaei, Sewoong Oh, and Jason Lee. Optimal transport
+mapping via input convex neural networks. In International Conference on Machine Learning,
+pages 6672–6681. PMLR, 2020.
+[23] Gaspard Monge. Mémoire sur la théorie des déblais et des remblais. Mem. Math. Phys. Acad.
+Royale Sci., pages 666–704, 1781.
+[24] Eduardo Fernandes Montesuma and Fred Maurice Ngole Mboula. Wasserstein barycenter for
+multi-source domain adaptation. In Proceedings of the IEEE/CVF conference on computer
+vision and pattern recognition, pages 16785–16793, 2021.
+[25] Eduardo Fernandes Montesuma, Fred Maurice Ngole Mboula, and Antoine Souloumiac. Recent
+advances in optimal transport for machine learning. IEEE Transactions on Pattern Analysis and
+Machine Intelligence, 47(2):1161–1180, 2024.
+[26] Eduardo Fernandes Montesuma, Fred Maurice NGOLE MBOULA, and Antoine Souloumiac.
+Optimal transport for domain adaptation through gaussian mixture models. Transactions on
+Machine Learning Research, 2025.
+[27] Sinno Jialin Pan and Qiang Yang. A survey on transfer learning. IEEE Transactions on
+Knowledge and Data Engineering, 22(10):1345–1359, 2010.
+[28] Xingchao Peng, Ben Usman, Neela Kaushik, Judy Hoffman, Dequan Wang, and Kate Saenko.
+Visda: The visual domain adaptation challenge. arXiv preprint arXiv:1710.06924, 2017.
+[29] Michaël Perrot, Nicolas Courty, Rémi Flamary, and Amaury Habrard. Mapping estimation for
+discrete optimal transport. In D. Lee, M. Sugiyama, U. Luxburg, I. Guyon, and R. Garnett,
+editors, Advances in Neural Information Processing Systems, volume 29. Curran Associates,
+Inc., 2016.
+[30] Gabriel Peyré and Marco Cuturi. Computational optimal transport: With applications to data
+science. Now Foundations and Trends, 2019.
+[31] Ievgen Redko, Amaury Habrard, and Marc Sebban. Theoretical analysis of domain adaptation
+with optimal transport. In Joint European Conference on Machine Learning and Knowledge
+Discovery in Databases, pages 737–753. Springer, 2017.
+[32] Ievgen Redko, Emilie Morvant, Amaury Habrard, Marc Sebban, and Younès Bennani. A
+survey on domain adaptation theory: learning bounds and theoretical guarantees. arXiv preprint
+arXiv:2004.11829, 2020.
+[33] David E Rumelhart, Geoffrey E Hinton, and Ronald J Williams. Learning representations by
+back-propagating errors. nature, 323(6088):533–536, 1986.
+[34] Abdel Djalil Sad Saoud, Fred Maurice Ngolè Mboula, and Hanane Slimani. Beyond map-
+ping: Domain-invariant representations via spectral embedding of optimal transport plans.
+In ICASSP 2026 - 2026 IEEE International Conference on Acoustics, Speech and Signal
+Processing (ICASSP), pages 4556–4560, 2026.
+[35] Kuniaki Saito, Kohei Watanabe, Yoshitaka Ushiku, and Tatsuya Harada. Maximum classifier
+discrepancy for unsupervised domain adaptation. In Proceedings of the IEEE conference on
+computer vision and pattern recognition, pages 3723–3732, 2018.
+11
+
+
+[36] Christof Schütte, Ralf Forster, Eike Meerbach, and Alexander Fischer. Uncoupling-coupling
+techniques for metastable dynamical systems. In Domain Decomposition Methods in Science
+and Engineering, pages 115–129. Springer, 2005.
+[37] Vivien Seguy, Bharath Bhushan Damodaran, Remi Flamary, Nicolas Courty, Antoine Rolet,
+and Mathieu Blondel. Large scale optimal transport and mapping estimation. In International
+Conference on Learning Representations, 2018.
+[38] Hidetoshi Shimodaira. Improving predictive inference under covariate shift by weighting the
+log-likelihood function. Journal of Statistical Planning and Inference, 90(2):227–244, 2000.
+[39] T. Sim, S. Baker, and M. Bsat. The cmu pose, illumination, and expression (pie) database. In
+Proceedings of Fifth IEEE International Conference on Automatic Face Gesture Recognition,
+pages 53–58, 2002.
+[40] Richard Sinkhorn and Paul Knopp. Concerning nonnegative matrices and doubly stochastic
+matrices. Pacific Journal of Mathematics, 21(2):343–348, 1967.
+[41] Hanane Slimani, Yosra Gargouri, Fred Maurice Ngole Mboula, and Nicolas Ravot. Detection,
+localization and characterization of fault in cable via machine learning approach based on
+compressed sensing time-domain reflectometry. In 2024 IEEE AUTOTESTCON, pages 1–9,
+2024.
+[42] Baochen Sun, Jiashi Feng, and Kate Saenko. Return of frustratingly easy domain adaptation. In
+Proceedings of the AAAI conference on artificial intelligence, volume 30, 2016.
+[43] Amirhossein Taghvaei and Amin Jalali. 2-wasserstein approximation via restricted convex
+potentials with application to improved training for gans. arXiv preprint arXiv:1902.07197,
+2019.
+[44] Asuka Takatsu. Wasserstein geometry of gaussian measures. 2011.
+[45] George Tzanetakis. Automatic musical genre classification of audio signals. In International
+Society for Music Information Retrieval Conference, 2001.
+[46] George Tzanetakis and Perry Cook. Musical genre classification of audio signals. IEEE
+Transactions on speech and audio processing, 10(5):293–302, 2002.
+[47] Eric Tzeng, Judy Hoffman, Ning Zhang, Kate Saenko, and Trevor Darrell. Deep domain
+confusion: Maximizing for domain invariance. arXiv preprint arXiv:1412.3474, 2014.
+[48] Cédric Villani et al. Optimal transport: old and new, volume 338. Springer, 2009.
+[49] Zhiqing Xiao, Haobo Wang, Ying Jin, Lei Feng, Gang Chen, Fei Huang, and Junbo Zhao. Spa:
+A graph spectral alignment perspective for domain adaptation. Advances in Neural Information
+Processing Systems, 36:37252–37272, 2023.
+12
+
+
+A
+Proofs of Theoretical Results
+A.1
+Proof of Lemma 2
+The marginals of πε(xs, xt) are obtained by integrating Eq. 9 with respect to xt, and using that each
+PT k2 integrates to one:
+Z
+Rd πε(xs, xt) dxt =
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PSk1(xs)
+Z
+Rd PT k2(xt) dxt
+(17a)
+=
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PSk1(xs)
+(17b)
+=
+KS
+X
+k1=1
+αsk1 PSk1(xs)
+|
+{z
+}
+PS(xs)
+,
+(17c)
+where the last equality uses the marginal constraint PKT
+k2=1 πk1,k2 = αsk1. The analogous computa-
+tion for
+R
+Rd πε(xt, xs) dxt yields PT (xs).
+A.2
+Proof of Proposition 1
+Let the component expectations be defined as:
+θSk1 =
+Z
+Rd fℓ(y) PSk1(y) dy,
+θT k2 =
+Z
+Rd fℓ(y) PT k2(y) dy.
+(18)
+Replacing the first term integral in Eq.11b using Eqs.9 and 18 gives:
+Z
+Rd π(x, y)fℓ(y) dy =
+Z " KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PSk1(x) PT k2(y)
+#
+fℓ(y) dy
+(19a)
+=
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PSk1(x)
+Z
+Rd PT k2(y)fℓ(y) dy
+(19b)
+=
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PSk1(x) θT k2.
+(19c)
+Similarly for the second integral term,
+Z
+Rd π(y, x)fℓ(y) dy =
+Z " KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PSk1(y) PT k2(x)
+#
+fℓ(y) dy
+(20a)
+=
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PT k2(x)
+Z
+Rd PSk1(y)fℓ(y) dy
+(20b)
+=
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PT k2(x) θSk1.
+(20c)
+Plugging both expansions (19c), (20c) into Eq.11b, we obtain:
+λℓfℓ(x) =
+1
+PS(x) + PT (x)
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PSk1(x) θT k2 +
+KS
+X
+k1=1
+KT
+X
+k2=1
+πk1,k2 PT k2(x) θSk1. (21)
+Moreover, it is convenient to define
+gSk1(x) =
+PSk1(x)
+PS(x) + PT (x),
+gT k2(x) =
+PT k2(x)
+PS(x) + PT (x).
+(22)
+13
+
+
+Then Eq.21 rewrites as:
+λℓfℓ(x) =
+" KS
+X
+k1=1
+gSk1(x)
+KT
+X
+k2=1
+πk1,k2θT k2 +
+KT
+X
+k2=1
+gT k2(x)
+KS
+X
+k1=1
+πk1,k2θSk1
+#
+.
+(23)
+A.3
+Derivation of Fixed-Point System 14
+Source component expectations. For a fixed i ∈{1, . . . , KS}, by definition:
+θSi =
+Z
+Rd PSi(x) fℓ(x) dx.
+(24)
+Substituting the fixed-point expansion of Eq. 23 into the above gives:
+θSi =
+Z
+Rd PSi(x)
+"
+1
+λℓ
+KS
+X
+k1=1
+gSk1(x)
+KT
+X
+k2=1
+πk1,k2θT k2 + 1
+λℓ
+KT
+X
+k2=1
+gT k2(x)
+KS
+X
+k1=1
+πk1,k2θSk1
+#
+dx
+= 1
+λℓ
+" KS
+X
+k1=1
+KT
+X
+k2=1
+Z
+Rd PSi(x) gSk1(x) dx
+
+πk1,k2θT k2 +
+KT
+X
+k2=1
+KS
+X
+k1=1
+Z
+Rd PSi(x) gT k2(x) dx
+
+πk1,k2θSk1
+# (25)
+where we exchanged the integral and the sums by linearity of integration, and factored out
+1
+λℓ.
+Expanding gSk1(x) and gT k2(x) using their definitions (22), the integrals in 25 become:
+Z
+Rd PSi(x) gSk1(x) dx =
+Z
+Rd
+PSi(x) PSk1(x)
+PS(x) + PT (x) dx = MSS[i, k1],
+(26)
+Z
+Rd PSi(x) gT k2(x) dx =
+Z
+Rd
+PSi(x) PT k2(x)
+PS(x) + PT (x) dx = MST [i, k2],
+(27)
+which are exactly the overlap matrices defined in (13a). Substituting them back yields:
+λℓθSi =
+KS
+X
+k1=1
+MSS[i, k1]
+KT
+X
+k2=1
+πk1,k2θT k2 +
+KT
+X
+k2=1
+MST [i, k2]
+KS
+X
+k1=1
+πk1,k2θSk1.
+(28)
+Target component expectations. Similarly, for a fixed j ∈{1, . . . , KT }, by definition:
+θT j =
+Z
+Rd PT j(x) fℓ(x) dx.
+(29)
+Substituting Eq. 23 and exchanging integral and sums by linearity gives:
+θT j =
+Z
+Rd PT j(x)
+"
+1
+λℓ
+KS
+X
+k1=1
+gSk1(x)
+KT
+X
+k2=1
+πk1,k2θT k2 + 1
+λℓ
+KT
+X
+k2=1
+gT k2(x)
+KS
+X
+k1=1
+πk1,k2θSk1
+#
+dx
+= 1
+λℓ
+" KS
+X
+k1=1
+KT
+X
+k2=1
+Z
+Rd PT j(x) gSk1(x) dx
+
+πk1,k2θT k2 +
+KT
+X
+k2=1
+KS
+X
+k1=1
+Z
+Rd PT j(x) gT k2(x) dx
+
+πk1,k2θSk1
+# (30)
+Expanding gSk1(x) and gT k2(x) using (22) yields:
+Z
+Rd PT j(x) gSk1(x) dx =
+Z
+Rd
+PT j(x) PSk1(x)
+PS(x) + PT (x) dx = MT S[j, k1],
+(31)
+Z
+Rd PT j(x) gT k2(x) dx =
+Z
+Rd
+PT j(x) PT k2(x)
+PS(x) + PT (x) dx = MT T [j, k2],
+(32)
+which are exactly the overlap matrices defined in (13b). Substituting back and multiplying both sides
+by λℓyields:
+λℓθT j =
+KS
+X
+k1=1
+MT S[j, k1]
+KT
+X
+k2=1
+πk1,k2θT k2 +
+KT
+X
+k2=1
+MT T [j, k2]
+KS
+X
+k1=1
+πk1,k2θSk1.
+(33)
+Collecting Eqs. 28–33 in vector form gives:
+λℓθS = MSS π θT + MST π⊤θS,
+λℓθT = MT S π θT + MT T π⊤θS,
+Θ = [θ⊤
+S , θ⊤
+T ]⊤,
+λℓΘ =
+
+MST π⊤
+MSSπ
+MT T π⊤
+MT Sπ
+
+Θ. (34)
+14
+
+
+A.4
+Countable Reachability of GMM-OT coupling
+Consider the source and target Gaussian mixtures with plan π
+= (πk1,k2) ∈Π(αs, αt),
+P
+k2 πk1,k2 = αsk1, P
+k1 πk1,k2 = αtk2. For non-degenerate covariances, the optimal transport from
+PSk1 to PT k2 under the quadratic cost is the affine Monge map Tk1k2(x), and the GMM-OT coupling
+is defined as:
+γ∗
+GMM(x, y) =
+X
+k1,k2
+πk1,k2 PSk1(x) δTk1k2(x)(y).
+Its corresponding source marginal is
+R
+Rd γ∗
+GMM(x, y) dy = P
+k1 αsk1PSk1(x) = PS(x). So for
+PS(x) > 0, the source-to-target conditional transition law is:
+P GMMOT
+S→T (x, dy) =
+X
+k1,k2
+wk1k2(x) δTk1k2(x)(dy),
+where,
+wk1k2(x) = πk1,k2PSk1(x)
+PS(x)
+,
+s.t.
+X
+k1,k2
+wk1k2(x) = 1,
+Despite the continuity of the mixture densities, P GMMOT
+S→T (x, ·) is therefore supported on finitely many
+points. Let E = {(k1, k2) : πk1,k2 > 0} be the set of active pairs, which is finite since the mixtures
+have finitely many components. For any fixed x,
+supp P GMMOT
+S→T (x, ·) ⊆{Tk1k2(x) : (k1, k2) ∈E},
+| supp P GMMOT
+S→T (x, ·)| ≤|E| < ∞.
+The reverse target-to-source transition is identical: the non-degenerate covariances make each Tk1k2
+invertible, so that reverse step is supported on the inverse images T −1
+k1k2(y). Thus in both directions
+every state has at most M = |E| successors. For an initial state x0, we use Rn(x0) to denote the states
+reachable in exactly n alternating transitions and R(x0) = S
+n≥0 Rn(x0). Since R0(x0) = {x0}
+and every state has at most M successors, an induction gives:
+|Rn(x0)| ≤M n < ∞.
+Hence R(x0) is a countable union of finite sets, therefore at most countable, and since every countable
+subset of Rd has zero Lebesgue measure, Leb(R(x0)) = 0.
+A.5
+Proof of Approximate Domain-Invariance
+In this section, we provide the proofs and derivations to the theoretical guarantees presented in
+Proposition 2.
+A.5.1
+Notation and semantic reference structure
+The theoretical analysis relies on a semantic organization of the mixture components into classes.
+Let ZS ∈{1, . . . , KS} and ZT ∈{1, . . . , KT } be the latent component variables of the source and
+target GMMs. For each class Ccl with cl ∈{1, . . . , Nc}, the index sets IS,cl and IT,cl collect its
+source and target components. (A1) We assume every component belongs to exactly one class,
+so the indices split as {1, . . . , KS} = F
+cl IS,cl and {1, . . . , KT } = F
+cl IT,cl. The class masses
+are αS,cl = P
+i∈IS,cl αSi and αT,cl = P
+j∈IT,cl αT j, with PNc
+cl=1 αS,cl = PNc
+cl=1 αT,cl = 1.
+What matters here is that this assignment is fixed independently of the transport plan π, so a
+component’s class is one thing and where its mass ends up is another. Moreover, conditioning
+the latent variable on the components associated with class cl gives the class conditional densities
+PS,cl(x) =
+1
+αS,cl
+P
+i∈IS,cl αSiPSi(x) and PT,cl(x) =
+1
+αT,cl
+P
+j∈IT,cl αT jPT j(x).
+High density regions.
+For a density threshold ξ > 0 we look at the high density regions ΩS,cl,ξ =
+{x : PS,cl(x) ≥ξ} and ΩT,cl,ξ = {x : PT,cl(x) ≥ξ}. (A2) Throughout we assume there is some
+ξ > 0 for which these cores are pairwise disjoint inside each domain, meaning ΩS,cl,ξ ∩ΩS,c′
+l,ξ = ∅
+and ΩT,cl,ξ ∩ΩT,c′
+l,ξ = ∅whenever cl̸ = c′
+l. Notice this only separates the high density regions
+and does not ask the full supports to be disjoint. Finally we define the cross domain core Ωcl,ξ =
+ΩS,cl,ξ ∪ΩT,cl,ξ, which is just an ordinary union since the source and target pieces live in the same
+space and may well overlap.
+15
+
+
+Transport Mismatches.
+Taking into consideration that the OT problem is blind to class labels, it
+does not prevent assigning mass between source and target components that are associated to different
+classes, this introduces an error at the level of the OT plan that is denoted by:
+ℓOT
+S,cl,i =
+1
+αSi
+X
+j /∈IT,cl
+πij,
+ℓOT
+T,cl,j =
+1
+αT j
+X
+i/∈IS,cl
+πij,
+(35)
+for a source component i ∈IS,cl and a target component j ∈IT,cl. These quantities measure
+the fraction of the marginal mass of an individual mixture component that is transported toward
+components associated with other classes. By the marginal constraints, this fixes the complementary
+mass that stays inside the class block,
+X
+j∈IT,cl
+πij = αSi
+ 1 −ℓOT
+S,cl,i
+
+,
+X
+i∈IS,cl
+πij = αT j
+ 1 −ℓOT
+T,cl,j
+
+.
+(36)
+Note that if we aggregate over a class we obtain the class level mismatches:
+LS,cl =
+X
+i∈IS,cl
+αSiℓOT
+S,cl,i =
+X
+i∈IS,cl
+j /∈IT,cl
+πij,
+LT,cl =
+X
+j∈IT,cl
+αT jℓOT
+T,cl,j =
+X
+i/∈IS,cl
+j∈IT,cl
+πij.
+A.5.2
+Bound on the intra-class transport plan and continuous coupling
+In this part we derive a pointwise lower bound on every intra-class transport coefficient. We start
+from the Entropic OT problem discussed in Section 3.1.
+Proposition 3 (Lower bound on intra-class transport coefficients). Under the Sinkhorn factorization
+πij = uiKijvj with Kij = e−Cij/ε and ui, vj > 0, worst-case leakages ℓOT
+S,cl, ℓOT
+T,cl < 1, and
+balanced masses mcl = αS,cl = αT,cl, every i ∈IS,cl, j ∈IT,cl satisfies:
+πij ≥κ2
+cl
+mcl
+ 1 −ℓOT
+S,cl
+ 1 −ℓOT
+T,cl
+
+αSiαT j,
+(37)
+equivalently
+πij
+αSiαT j
+≥e−2∆Ccl/ε
+mcl
+ 1 −ℓOT
+S,cl
+ 1 −ℓOT
+T,cl
+
+.
+(38)
+Proof. We fix a semantic class cl and denote, for simplicity, I = IS,cl,
+J = IT,cl. Throughout
+we use the Sinkhorn factorization πij = uiKijvj with positive scaling factors ui, vj and Kij =
+exp(−Cij/ε). We denote the transport mass retained by row i ∈I and by column j ∈J inside
+the class block according to 36. Let Kmax
+cl
+= maxi∈I
+j∈J Kij and Kmin
+cl
+= mini∈I
+j∈J Kij. Since
+Kij = exp(−Cij/ε), we have:
+Kmin
+cl
+Kmax
+cl
+= exp
+
+−
+Cmax
+cl
+−Cmin
+cl
+ε
+
+= exp
+
+−
+∆Ccl
+ε
+
+= κcl =⇒Kmin
+cl
+= κcl Kmax
+cl
+.
+(39)
+Lower bounds on the Sinkhorn scaling factors.
+We define Ucl = P
+i∈I ui and Vcl = P
+j∈J vj.
+Using factorization P
+j∈IT,cl πij = P
+j∈J uiKijvj = ui
+P
+j∈J Kijvj, and since Kij ≤Kmax
+cl
+within the class block, we have the following:
+X
+j∈IT,cl
+πij ≤uiKmax
+cl
+Vcl =⇒ui ≥
+P
+j∈IT,cl πij
+Kmax
+cl
+Vcl
+.
+(40)
+Similarly,
+X
+i∈IS,cl
+πij =
+X
+i∈I
+uiKijvj = vj
+X
+i∈I
+uiKij ≤vjKmax
+cl
+Ucl,
+=⇒vj ≥
+P
+i∈IS,cl πij
+Kmax
+cl
+Ucl
+.
+(41)
+16
+
+
+Control of the total scaling inside the class block.
+Let Γcl = P
+i∈I
+P
+j∈J πij denote the total
+transport mass retained inside the cl-th class block. Using again the factorization, one obtains:
+Γcl =
+X
+i∈I
+X
+j∈J
+uiKijvj ≥Kmin
+cl
+X
+i∈I
+ui
+X
+j∈J
+vj
+
+= Kmin
+cl
+UclVcl.
+Using (39), Γcl ≥κclKmax
+cl
+UclVcl, therefore:
+Kmax
+cl
+UclVcl ≤Γcl
+κcl
+.
+(42)
+Under the balanced class-mass assumption P
+i∈I αSi = P
+j∈J αT j = mcl, and since Γcl is only the
+part of the class marginal mass that remains inside the block,
+Γcl =
+X
+i∈I
+X
+j∈J
+πij ≤mcl.
+(43)
+Pointwise lower bound on the OT coupling.
+For any i ∈I and j ∈J, one has:
+πij = uiKijvj
+(a)
+≥
+ P
+j∈IT,cl πij
+ P
+i∈IS,cl πij
+
+Kij
+(Kmax
+cl
+)2UclVcl
+(b)
+≥
+κcl
+ P
+j∈IT,cl πij
+ P
+i∈IS,cl πij
+
+Kmax
+cl
+UclVcl
+(c)
+≥
+κ2
+cl
+ P
+j∈IT,cl πij
+ P
+i∈IS,cl πij
+
+Γcl
+(d)
+≥κ2
+cl
+mcl
+  X
+j∈IT,cl
+πij
+  X
+i∈IS,cl
+πij
+
+(e)= κ2
+cl
+mcl
+αSiαT j
+ 1 −ℓOT
+S,cl,i
+ 1 −ℓOT
+S,cl,i
+
+(f)
+≥κ2
+cl
+mcl
+ 1 −ℓOT
+S,cl
+ 1 −ℓOT
+T,cl
+
+αSiαT j,
+(44)
+where (a) inserts the scaling lower bounds (40) and (41) into the factorization, (b) uses Kij ≥
+Kmin
+cl
+= κclKmax
+cl
+from (39), (c) applies the total-scaling bound (42), (d) uses Γcl ≤mcl from (43),
+(e) substitutes the retained masses (36), and (f) bounds each local leakage by its worst-case value,
+ℓOT
+S,cl,i ≤ℓOT
+S,cl and ℓOT
+T,cl,j ≤ℓOT
+T,cl.
+A.5.3
+Continuous coupling and affinity kernel
+Here, we use the result on Proposition 3 to move from the discrete component coupling to the
+continuous dynamics. For a class cl, we define the intra-class contribution as:
+πcl(x, y) =
+X
+i∈IS,cl
+X
+j∈IT,cl
+πijPsi(x)Ptj(y).
+(45)
+Applying the bound of πij in 44, we obtain:
+πcl(x, y) ≥κ2
+cl
+mcl
+ 1 −ℓOT
+S,cl
+  1 −ℓOT
+T,cl
+
+×
+
+X
+i∈IS,cl
+αSiPSi(x)
+
+
+
+X
+j∈IT,cl
+αT jPT j(y)
+
+
+(46)
+Since π(x, y) ≥πcl(x, y) (because all terms of the full coupling are nonnegative), and using that
+PS,cl(x) =
+1
+αS,cl
+P
+i∈IS,cl αSiPSi(x) and PT,cl(x) =
+1
+αT,cl
+P
+j∈IT,cl αT jPT j(x) together with the
+definition of high density regions for which pS,cl(x) ≥ξ andpT,cl(y) ≥ξ, gives:
+π(x, y) ≥mclξ2e−2∆Ccl/ε  1 −ℓOT
+S,cl
+  1 −ℓOT
+T,cl
+
+.
+(47)
+Propagating this bound to the symmetric affinity kernel such that A(x, y) = 1
+2 [π(x, y) + π(y, x)],
+given that both terms are nonnegative, one obtains:
+A(x, y) ≥βcl,ξ
+s.t.,
+βcl,ξ = 1
+2mclξ2e−2∆Ccl/ε  1 −ℓOT
+S,cl
+  1 −ℓOT
+T,cl
+
+,
+∀(x, y) ∈ΩS,cl,ξ × ΩT,cl,ξ
+(48)
+17
+
+
+A.5.4
+Slow-mode stability over cross-domain class cores
+We now establish the main connection between the metastable interpretation of the cross-domain
+dynamics and domain invariance of its slow spectral modes. Let fℓbe an eigenfunction of K
+associated with an eigenvalue λℓs.t. Kfℓ= λℓfℓ. The Dirichlet form associated with K is E(f, h) =
+⟨(I −K)f, h⟩d. Therefore:
+E(fℓ, fℓ) = (1 −λℓ)∥fℓ∥2
+d.
+(49)
+On the other hand, and using the symmetry of A(x, y), we have:
+E(fℓ, fℓ) =
+Z
+Rd
+ fℓ(x) −K[fℓ](x)
+
+fℓ(x) d(x) dx
+=
+Z
+Rd
+
+fℓ(x) −
+Z
+Rd p(x, y)fℓ(y) dy
+
+fℓ(x) d(x) dx
+=
+Z
+Rd
+Z
+Rd fℓ(x)p(x, y) dy −
+Z
+Rd p(x, y)fℓ(y) dy
+
+fℓ(x) d(x) dx
+=
+Z
+Rd
+ Z
+Rd p(x, y)
+ fℓ(x) −fℓ(y)
+
+dy
+
+fℓ(x) d(x) dx
+=
+ZZ
+Rd×Rd d(x) p(x, y)
+ fℓ(x)2 −fℓ(x)fℓ(y)
+
+dy dx
+=
+ZZ
+Rd×Rd A(x, y)
+ fℓ(x)2 −fℓ(x)fℓ(y)
+
+dy dx
+= 1
+2
+ZZ
+Rd×Rd A(x, y)
+ f 2
+ℓ(x) −fℓ(x)fℓ(y)
+
++ A(y, x)
+ f 2
+ℓ(y) −fℓ(y)fℓ(x)
+
+dy dx
+= 1
+2
+ZZ
+Rd×Rd A(x, y)
+ f 2
+ℓ(x) −2fℓ(x)fℓ(y) + f 2
+ℓ(y)
+
+dy dx
+= 1
+2
+ZZ
+Rd×Rd A(x, y)
+ fℓ(x) −fℓ(y)
+2 dy dx
+(50)
+Combining this identity with (49) yields:
+ZZ
+A(x, y)
+ fℓ(x) −fℓ(y)
+2 dx dy = 2(1 −λℓ)∥fℓ∥2
+d.
+(51)
+Thus, for λℓclose to one, fℓhas small quadratic variation along transitions carrying a large affinity.
+The key observation here is that the Dirichlet energy of an eigenfunction associated with an
+eigenvalue close to one is small. We now combine this with the uniform lower bound on the affinity
+kernel established in Section A.5.3. For a class cl, let Scl = ΩS,cl,ξ and Tcl = ΩT,cl,ξ and denote
+their Lebesgue volumes by VS,cl = |Scl| and VT,cl = |Tcl| respectively. Restricting the Dirichlet
+integral in Eq. (50) to Scl × Tcl yields:
+E(fλ, fλ) ≥1
+2
+Z
+Scl
+Z
+Tcl
+A(x, y) (fλ(x) −fλ(y))2 dy dx.
+(52)
+Using (48), one gets:
+E(fλ, fλ) ≥βcl,ξ
+2
+Z
+Scl
+Z
+Tcl
+(fλ(x) −fλ(y))2 dy dx.
+(53)
+Z
+Scl
+Z
+Tcl
+(fλ(x) −fλ(y))2 dy dx ≤2(1 −λ)
+βcl,ξ
+∥fλ∥2
+L2(ν).
+(54)
+A.5.5
+Variance bound over the union of cores
+We now relate the cross-domain variation in Eq. (54) directly to the variability of fλ over the
+unionUcl = Scl ∪Tcl. Importantly, no disjointness assumption is made between Scl and Tcl. We
+define V min
+cl
+= min {VS,cl, VT,cl}. Let the uniform average of fλ over the target core be defined as:
+˜fT,cl =
+1
+VT,cl
+Z
+Tcl
+fλ(y) dy.
+(55)
+18
+
+
+For any fixed x ∈Scl, expanding around ˜fT,cl gives:
+Z
+Tcl
+(fλ(x) −fλ(y))2 dy =
+Z
+Tcl
+h
+fλ(x) −˜fT,cl
+
++
+
+˜fT,cl −fλ(y)
+i2
+dy.
+(56)
+=
+ VT,cl
+
+fλ(x) −˜fT,cl
+2
++
+Z
+Tcl
+
+fλ(y) −˜fT,cl
+2
+dy + 2
+
+fλ(x) −˜fT,cl
+ Z
+Tcl
+
+˜fT,cl −fλ(y)
+
+dy
+
+.
+(57)
+By definition of ˜fT,cl,
+Z
+Tcl
+
+˜fT,cl −fλ(y)
+
+dy = 0.
+(58)
+Therefore,
+Z
+Tcl
+(fλ(x) −fλ(y))2 dy = VT,cl
+
+fλ(x) −˜fT,cl
+2
++
+Z
+Tcl
+
+fλ(y) −˜fT,cl
+2
+dy.
+(59)
+Integrating Eq. (59) over x ∈Scl gives the exact identity
+Z
+Scl
+Z
+Tcl
+(fλ(x) −fλ(y))2 dy dx =VT,cl
+Z
+Scl
+
+fλ(x) −˜fT,cl
+2
+dx
++ VS,cl
+Z
+Tcl
+
+fλ(y) −˜fT,cl
+2
+dy.
+(60)
+Using the definition of V min
+cl
+, Eq. (60) implies:
+Z
+Scl
+Z
+Tcl
+(fλ(x) −fλ(y))2 dy dx ≥V min
+cl
+"Z
+Scl
+
+fλ(x) −˜fT,cl
+2
+dx +
+Z
+Tcl
+
+fλ(y) −˜fT,cl
+2
+dy
+#
+. (61)
+Because the integrand is nonnegative and Ucl = Scl ∪Tcl, the sum of the two integrals on the
+right-hand side counts points in Scl ∩Tcl twice and therefore satisfies:
+Z
+Scl
+
+fλ −˜fT,cl
+2
++
+Z
+Tcl
+
+fλ −˜fT,cl
+2
+≥
+Z
+Ucl
+
+fλ(z) −˜fT,cl
+2
+dz.
+(62)
+We now define the uniform mean of fλ over the actual union Ucl as:
+˜fU,cl =
+1
+|Ucl|
+Z
+Ucl
+fλ(z) dz.
+(63)
+The mean ˜fU,cl minimizes the quadratic deviation over Ucl. Hence, for any constant c,
+Z
+Ucl
+
+fλ(z) −˜fU,cl
+2
+dz ≤
+Z
+Ucl
+(fλ(z) −c)2 dz.
+(64)
+Choosing c = ˜fT,cl gives
+Z
+Ucl
+
+fλ(z) −˜fT,cl
+2
+dz ≥
+Z
+Ucl
+
+fλ(z) −˜fU,cl
+2
+dz.
+(65)
+Define the integrated variance over the union by:
+VUcl (fλ) =
+Z
+Ucl
+
+fλ(z) −˜fU,cl
+2
+dz.
+(66)
+Combining Eqs. (61), (62), and (65), we obtain:
+Z
+Scl
+Z
+Tcl
+(fλ(x) −fλ(y))2 dy dx ≥V min
+cl
+VUcl (fλ).
+(67)
+Equivalently,
+VUcl (fλ) ≤
+1
+V min
+cl
+Z
+Scl
+Z
+Tcl
+(fλ(x) −fλ(y))2 dy dx.
+(68)
+Combining Eq. (68) with Eq. (54) yields the slow-mode stability bound.
+19
+
+
+A.6
+On the Estimation of The Overlap matrices
+Proposition 4 (Monte Carlo estimation of overlap matrices). Each entry of the overlap matrices
+admits an unbiased Monte Carlo estimator. For x(n)
+s
+∼PSi and x(n)
+t
+∼PT j, drawn independently
+for n = 1, . . . , N,
+c
+MSS[i, k1] = 1
+N
+N
+X
+n=1
+PSk1(x(n)
+s )
+PS(x(n)
+s ) + PT (x(n)
+s )
+,
+c
+MST [i, k2] = 1
+N
+N
+X
+n=1
+PT k2(x(n)
+s )
+PS(x(n)
+s ) + PT (x(n)
+s )
+,
+(69)
+c
+MT S[j, k1] = 1
+N
+N
+X
+n=1
+PSk1(x(n)
+t
+)
+PS(x(n)
+t
+) + PT (x(n)
+t
+)
+,
+c
+MT T [j, k2] = 1
+N
+N
+X
+n=1
+PT k2(x(n)
+t
+)
+PS(x(n)
+t
+) + PT (x(n)
+t
+)
+,
+(70)
+all converging almost surely as N →∞to their population counterparts MSS[i, k1] =
+Ex∼PSi[gSk1(x)], MST [i, k2]
+=
+Ex∼PSi[gT k2(x)], MT S[j, k1]
+=
+Ex∼PT j[gSk1(x)], and
+MT T [j, k2] = Ex∼PT j[gT k2(x)].
+In the isotropic lifting special case, since each Gaussian component reads PSi = N(xSi, σ2I) and
+PT j = N(xT j, σ2I), sampling from them reduces to the reparameterization x(n)
+s
+= xSi + σ ϵ(n)
+and x(n)
+t
+= xT j + σ ϵ(n) with ϵ(n) ∼N(0, Id). The normalized weights gSk1(x(n)
+s ) and gT k2(x(n)
+s )
+appearing in the estimators are then evaluated in log-space for numerical stability. All four matrices
+are estimated once and kept fixed throughout, since they depend only on the lifted distributions PS
+and PT and not on the learnable parameters θS and θT .
+A.7
+NeuralSPOT Baseline
+Let Xs = {xsi}ns
+i=1 and Xt = {xtj}nt
+j=1 be two empirical distributions supported on source and
+target probability measures µs and µt, respectively, with ns̸ = nt. Given an entropic optimal transport
+plan πε between these empirical measures, we follow the formulation of [34], where source and
+target samples are represented as nodes of a bipartite graph whose adjacency matrix is:
+A =
+ 0
+πε
+πε⊤
+0
+
+∈R(ns+nt)×(ns+nt),
+(71)
+and the corresponding degree matrix is:
+D =
+
+Ds
+0
+0
+Dt
+
+,
+(Ds)ii =
+nt
+X
+j=1
+πεij,
+(Dt)jj =
+ns
+X
+i=1
+πεij.
+(72)
+The corresponding random-walk Laplacian is defined as Lrw = D−1L = Ins+nt −D−1A.
+Lemma 3. Let A and D be defined as above. The matrix P = D−1A is row-stochastic
+and defines the transition operator of a discrete-time Markov chain on the bipartite graph with
+adjacency A:
+P = D−1A =
+ 
+0
+D−1
+s
+πε
+D−1
+t
+πε
+⊤
+0
+!
+,
+Lrw = Ins+nt −P .
+(73)
+The spectral embedding Z ∈R(ns+nt)×k of source and target samples reads for each column z of Z,
+Lrwz = 0 ⇐⇒P z = z,
+(74)
+so z is invariant under one transition step of P , equivalently it lies in the stationary subspace of the
+Markov chain. Decomposing Z into source and target blocks Zs and Zt,
+ 
+0
+D−1
+s
+πε
+D−1
+t
+πε
+⊤
+0
+! 
+Zs
+Zt
+
+=
+
+Zs
+Zt
+
+,
+(75)
+20
+
+
+which yields the coupled eigen-problem
+D−1
+s
+πε Zt = Zs,
+D−1
+t
+πε⊤Zs = Zt.
+(76)
+Proposition 5. Let Φ : Rd →Rk, fΦ = fΦl ◦· · · ◦fΦ1, be a neural network with learnable
+parameters Φ = {Φ1, . . . , Φl}, where k is the number of eigenvectors. The coupled eigen-
+problem (76) can be solved by learning a shared embedding Zs[i] = fΦ(xs
+i ) and Zt[j] = fΦ(xt
+j)
+that minimizes
+Lspec(Φ) =
+D−1
+s πε FΦ(Xt) −FΦ(Xs)
+2
+F +
+D−1
+t πε⊤FΦ(Xs) −FΦ(Xt)
+2
+F ,
+(77)
+where FΦ(Xs) = [fΦ(xs
+1); . . . ; fΦ(xs
+ns)] ∈Rns×k and FΦ(Xt) is defined analogously, i.e.,
+Lspec(Φ) =
+ns
+X
+i=1
+
+nt
+X
+j=1
+(D−1
+s πε)ij fΦ(xt
+j)−fΦ(xs
+i )
+
+2
+2+
+nt
+X
+j=1
+
+ns
+X
+i=1
+(D−1
+t πε⊤)ji fΦ(xs
+i )−fΦ(xt
+j)
+
+2
+2.
+(78)
+To enforce class-discriminative structure, we attach a classifier Cϕ : Rk →RNc on top of the learned
+embedding and train it jointly with fΦ using the total objective
+min
+Φ,ϕ ∥nπ∗
+ε FΦ(Xt) −FΦ(Xs)∥2
+F +
+nπ∗⊤
+ε FΦ(Xs) −FΦ(Xt)
+2
+F
+|
+{z
+}
+spectral loss
++η 1
+ns
+X
+i
+LCE
+ ϕ(fΦ(xi
+s)), ysi
+
+|
+{z
+}
+classification loss
+(79)
+where Φ and ϕ are optimized jointly via gradient descent, under the same setup as DoDyn.
+B
+Additional Experiments
+In this section, we present an additional study on the choice of different components of our method.
+B.1
+On Learning the Eigenvalues λ
+A natural question is what happens when λℓis learned jointly with the other parameters, rather than
+fixed. To answer this, we parametrize the eigenvalue as λ(φ) = 1 −τ × sigmoid(φ), where φ is a
+trainable parameter added alongside Θ and ϕ, and τ controls how far below 1 the eigenvalue can
+move, which we set to τ = 0.2 w.r.t λ ≲1 throughout training. Under this setting, the objective (16)
+then becomes:
+argmin
+Θ, ϕ, φ
+nΘ diag
+ λ(φ)
+
+−MπΘ
+2
+F + η LCE
+ Cϕ( ˆfΘ(Xs)), Ys
+
+o
+(80)
+Table 3: Comparison with learned eigen-
+value λℓextension of DoDyn across
+benchmarks.
+MSD
+CSRT
+VisDA
+Algorithm
+AT
+AOOS
+AT
+AOOS
+AT
+AOOS
+Source-only
+85.25
+85.25
+37.35
+37.66
+54.69
+55.14
+DoDynλ
+92.68
+91.45
+53.04
+61.61
+69.16
+69.37
+DoDyn
+94.73
+94.63
+58.49
+64.74
+69.71
+69.81
+We refer to this extension as DoDynλ. The learned eigen-
+value is a vector of dimension k, so that each eigenfunction
+fℓis paired with its own eigenvalue λℓ. We compare Do-
+Dyn against DoDynλ on MSD (k = 2), CSRT (k = 4),
+and VisDA (k = 12), reporting both the target accuracy
+AT and the out-of-sample accuracy AOOS in Table 3,
+showing that both variants improve clearly over the source-
+only baseline across all three benchmarks, while DoDyn
+(with fixed λ) stays ahead of DoDynλ, by a slight margin
+on some benchmarks. We also track how the learned eigen-
+values λ evolve during training, for every domain pair and across multiple seeds. These trajectories
+are shown in Figure 4 for MSD, Figure 6 for CSRT, and Figure 5 for VisDA.
+B.2
+Monte Carlo sample budget and computational cost
+We examine the effect of the number of Monte Carlo samples N on the adaptation performance
+and the associated computational cost of the overlap matrices.
+In Fig. 7a, we vary N over
+21
+
+
+0
+10000
+20000
+Iter
+0.85
+0.86
+0.87
+0.88
+0.89
+0.90
+λℓ
+λ1
+λ2
+(a) N →B
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(b) N →D
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(c) N →F16
+0
+10000
+20000
+Iter
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(d) N →F
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(e) B →N
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(f) B →D
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(g) B →F16
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(h) B →F
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(i) D →N
+0
+10000
+20000
+Iter
+0.86
+0.88
+0.90
+0.92
+0.94
+λℓ
+λ1
+λ2
+(j) D →B
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(k) D →F16
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+0.92
+λℓ
+λ1
+λ2
+(l) D →F
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(m) F16 →N
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+0.92
+0.94
+λℓ
+λ1
+λ2
+(n) F16 →B
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(o) F16 →D
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(p) F16 →F
+0
+10000
+20000
+Iter
+0.86
+0.88
+0.90
+0.92
+λℓ
+λ1
+λ2
+(q) F →N
+0
+10000
+20000
+Iter
+0.86
+0.87
+0.88
+0.89
+0.90
+λℓ
+λ1
+λ2
+(r) F →B
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(s) F →D
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+(t) F →F16
+Figure 4: Learned λℓupdates on MSD across all source→target domain pairs.
+0
+10000
+20000
+Iter
+0.80
+0.85
+0.90
+0.95
+λℓ
+λ1
+λ2
+λ3
+λ4
+λ5
+λ6
+λ7
+λ8
+λ9
+λ10
+λ11
+λ12
+Figure 5: Learned λℓupdates on VisDA (synthetic →real).
+{25, 50, 100, 200, 800, 1600} on the MSD benchmark (N →B) and report target and out-of-
+sample accuracies, with all other hyperparameters fixed to their default values. In Fig. 7b, we report
+the wall-clock time required to compute the four overlap matrices on synthetic data of increasing
+size n ∈{100, 200, 500, 1000, 3000, 5000, 10000}, where source and target samples are drawn
+from Gaussian distributions, for five values of N ∈{25, 100, 200, 300, 500, 700}. As shown in
+Fig. 7a, both target and out-of-sample accuracy remain almost stable across the full range of N,
+which indicates that the Monte Carlo estimators of the overlap matrices converge rapidly and that a
+modest N suffices in practice. Concerning the runtime in Fig. 7b, it grows with n for all values of N,
+consistent with the O(n2Nd) complexity of the estimation step.
+22
+
+
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(a) TH →CF2
+0
+10000
+20000
+Iter
+0.82
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(b) TH →CF4
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(c) TH →CF16
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(d) CF2 →TH
+0
+10000
+20000
+Iter
+0.86
+0.88
+0.90
+0.92
+λℓ
+λ1
+λ2
+λ3
+λ4
+(e) CF2 →CF4
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(f) CF2 →CF16
+0
+10000
+20000
+Iter
+0.82
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(g) CF4 →TH
+0
+10000
+20000
+Iter
+0.86
+0.87
+0.88
+0.89
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(h) CF4 →CF2
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(i) CF4 →CF16
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(j) CF16 →TH
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(k) CF16 →CF2
+0
+10000
+20000
+Iter
+0.84
+0.86
+0.88
+0.90
+λℓ
+λ1
+λ2
+λ3
+λ4
+(l) CF16 →CF4
+Figure 6: Learned λℓupdates on CSRT across all source→target domain pairs.
+0
+500
+1000
+1500
+N
+90
+92
+94
+96
+98
+100
+Accuracy (%)
+Target
+Out-of-sample
+(a)
+0
+5000
+10000
+n
+0
+100
+200
+300
+400
+Running time (s)
+N = 25
+N = 100
+N = 200
+N = 300
+N = 500
+N = 700
+(b)
+Figure 7: (a) Sensitivity of DoDyn to the Monte Carlo sample budget N used to estimate the
+overlap matrices, evaluated on the MSD benchmark (Noiseless →Buccaneer). (b) Running time for
+computing the four overlap matrices as a function of the number of samples n, for varying N, on
+synthetic data.
+B.3
+DoDyn’s Components Contribution
+To study the contribution of each component of DODYN, we compare three configurations on the
+MSD benchmark using the adaptation task Noiseless →buccaneer2, with all hyperparameters fixed
+to their default values (isotropic lifting, σ = 0.1, ε = 0.001, N = 200, k = 2), and report both target
+and out-of-sample accuracies. The configurations are: (i) Clf., a classifier trained on source samples
+and evaluated at target domain with no adaptation. (ii) Oper., a learned Θ via ∥Θλℓ−MπΘλℓ∥2
+F
+only without the classification term, once Θ is obtained, a post-hoc classifier is trained on the source
+embeddings and evaluated on target/OOS ones. (iii) Oper. + Clf., which implements the proposed
+23
+
+
+Clf.
+Oper.
+Oper. + Clf.
+80
+85
+90
+95
+100
+Accuracy (%)
+Target
+Out-of-sample
+0
+5000
+10000
+15000
+20000
+Iteration
+10−4
+10−3
+10−2
+10−1
+100
+101
+102
+Gradient norm
+∥∇Θ LKoop∥
+∥∇Θ LCE∥, η = 0.001
+∥∇Θ LCE∥, η = 0.01
+∥∇Θ LCE∥, η = 0.1
+∥∇Θ LCE∥, η = 1.0
+Figure 8: Ablation on DoDyn’s structural components. (Left) Accuracy of five configurations. (Right)
+Gradient norms throughout training for varying η.
+DODYN objective. Fig. 8 shows that the proposed DODYN objective (Oper. + Clf.) achieves the
+best performance, with Oper. and Clf. performing almost comparably, confirming the importance
+of the combination in (16) with the classifier contribution. The gradient analysis in Fig. 8 (right)
+further supports the design of (16), where ∥∇Θ LKoop∥dominates ∥∇Θ LCE∥by one to two orders of
+magnitude throughout training, meaning the classifier helps learning the class-discriminative spectral
+embedding rather than distorting it. This also provides a practical guideline to select η in a way
+that offers a good balance, as larger values risk pushing the CE gradient too close to the Koopman
+gradient and perturbing the solution.
+B.4
+Experimental setup and hyperparameters
+For each dataset we keep 80% of the target domain to compute the transport plan and reserve the
+remaining 20% for out-of-sample evaluation, except for CSRT where we instead generate 200 samples
+independent from the target set for out-of-sample evaluation.
+We model each domain as a Gaussian mixture following the protocol of [26], with all parameters
+estimated by Expectation-Maximization (EM) [9]. The labeled source is fit class-conditionally, while
+the unlabeled target is fit by standard EM. The isotropic lifting used elsewhere is the special case in
+which every sample is lifted to represent its own component, i.e. means fixed at the samples with a
+shared fixed covariance σ2I, so that no EM step is required.
+The algorithm is run on the full source and target domains for niter = 20000 iterations, the optimal
+values of the hyperparameters ε, σ, N, and η are discussed in the ablation study, and the number of
+eigenfunctions k is always set equal to the number of classes Nc.
+For MSD, MGR, CSRT, and CMU-PIE no feature extraction procedure is applied, and the classifier
+is a multilayer perceptron with a hidden layer of size 1024 followed by a ReLU activation and a
+linear output layer, trained with Adam at a learning rate of 10−3 for 100 epochs in the other baselines
+using minibatches of size 128, whereas in DoDyn it is trained end to end jointly with the spectral
+coordinates for the same number of niter, with no fine-tuning afterward. For VisDA we follow the
+same feature extraction procedure as [26], using a ViT backbone whose details we refer the reader to
+therein, and the classifier is a single linear layer trained with batch size 128 (for compared baselines),
+SGD at a learning rate of 10−4 and a momentum = 0.9.
+24

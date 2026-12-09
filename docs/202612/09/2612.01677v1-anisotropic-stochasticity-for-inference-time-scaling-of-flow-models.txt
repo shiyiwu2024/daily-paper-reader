@@ -1,0 +1,1877 @@
+Preprint.
+ANISOTROPIC STOCHASTICITY FOR INFERENCE-TIME
+SCALING OF FLOW MODELS
+Yeonwoo Cha
+Yunseo Park
+Seunghoon Hong
+KAIST
+{ckdusdn03, yunseopark, seunghoon.hong}@kaist.ac.kr
+ABSTRACT
+Inference-time reward alignment explores multiple candidates during generation
+and favors those with higher intermediate rewards. Since flow models generate
+samples deterministically, such exploration relies on marginal-preserving stochas-
+tic differential equations (SDEs), which let duplicated candidates branch from a
+shared intermediate state into distinct trajectories. Prior works add Gaussian noise
+with equal variance across all dimensions, but much of this isotropic noise falls
+on directions that barely change the final generated sample. We analyze how such
+perturbations translate into variation among the predicted endpoints, explaining
+why isotropic noise can lead to inefficient exploration. Building on this analysis,
+we propose an anisotropic stochastic transition framework formulated as an SDE
+that preserves the original flow marginals. Our framework shapes the noise with
+the posterior covariance of the current state, allocating more noise to directions
+where perturbations change the final generated sample more. We further show that
+the drift adjustment required to preserve the original marginals reduces to an ac-
+celeration of the flow. Experiments on text-to-image reward alignment and offline-
+RL demonstrate improved reward–compute trade-offs, even after accounting for
+the additional computational overhead. The official implementation is available at
+https://github.com/yeonwoo378/aniso-sde-scaling.
+1
+INTRODUCTION
+Flow models (Lipman et al., 2023; Esser et al., 2024) have become a powerful framework for high-
+fidelity generation across diverse modalities. Beyond generating realistic samples, these models
+often need to be steered toward human preferences or task-specific objectives. Inference-time re-
+ward alignment (Uehara et al., 2025; Jain et al., 2025) achieves it by using additional test-time
+computation to guide generation toward higher-reward outputs, without updating model parameters.
+A widely used framework to spend this additional computation is Sequential Monte Carlo
+(SMC) (Singhal et al., 2025; Kim et al., 2025b; Pani et al., 2025). SMC evolves multiple candidate
+samples, called particles, in parallel and evaluates their rewards at intermediate steps. Since this re-
+quires only reward evaluations, SMC can be applied to non-differentiable, black-box rewards (Sing-
+hal et al., 2025). As generation proceeds, SMC duplicates high-reward particles and discards less
+promising ones, directing more computation toward promising candidates.
+For these copies to explore different outcomes, the transition must be stochastic, allowing them
+to follow different paths from the same intermediate state. In flow-based models, however, the
+dynamics are formulated by a deterministic ODE, which defines a unique trajectory from each state.
+As a result, copies of the same particle evolve identically. To enable branching, the ODE can be
+replaced with a marginal-preserving SDE (Albergo et al., 2025; Kim et al., 2025a), allowing copies
+of the same particle to explore different trajectories. The resulting dynamics generate stochastic
+proposals from a shared state while preserving the original flow marginals.
+A common choice for this stochasticity is adding isotropic noise, implemented by simply adding
+scaled standard Gaussian noise. However, not every direction of perturbation matters equally: per-
+turbing an intermediate state along some directions noticeably changes the final sample, while per-
+turbing it along others leaves the final sample nearly unchanged as illustrated in Fig. 1. We find that
+isotropic noise ignores this directional dependence and allocates much of its perturbation variance
+1
+arXiv:2612.01677v1  [cs.LG]  1 Dec 2026
+
+
+Preprint.
+Perturbations with the
+Same Scale
+Endpoint
+Ineffective
+Perturbation
+Effective
+Perturbation
+High-Reward
+Region
+Figure 1: Perturbation direction matters for endpoint exploration in flow models. At an in-
+termediate generation step, some perturbations substantially change the predicted endpoint (green),
+while other perturbations with the same scale barely change it (orange). For reward alignment, the
+green ones are more useful since they yield distinct candidates and let the search explore a wider
+range of outcomes. We therefore allocate more noise to directions that strongly affect the endpoint.
+to the latter directions. Consequently, perturbed copies of the same particle can still lead to nearly
+identical final samples, limiting exploration of potentially higher-reward regions. This raises a ques-
+tion that remains comparatively less explored: under a fixed noise scale, how should stochasticity
+be allocated across directions so that the copies lead to more diverse final samples effectively?
+We address this question by introducing covariance-shaped stochastic transition kernel. In lin-
+ear flow matching with Gaussian prior, the posterior covariance is proportional to the endpoint-
+prediction Jacobian, motivating noise allocation according to endpoint sensitivity. We show that this
+allocation increases the leading order term of endpoint prediction variance substantially relative to
+isotropic noise, under a matched perturbation scale. We further derive a marginal-preserving SDE
+whose drift correction simplifies to a flow acceleration term, develop a practical sampler using the
+pretrained velocity field, and apply it to inference-time search for reward alignment.
+In summary, our main contributions are as follows: (1) We analyze how stochastic perturbations
+affect endpoint predictions, explaining why isotropic noise can lead to inefficient exploration. (2)
+We propose an anisotropic stochastic kernel shaped by the posterior covariance to address this in-
+efficiency. This kernel increases endpoint variance while preserving the original flow marginals.
+(3) We implement these transitions within an SMC procedure and demonstrate improved empirical
+reward–compute trade-offs on the evaluated text-to-image generation and offline-RL tasks.
+2
+PRELIMINARIES
+2.1
+MARGINAL-PRESERVING SDES IN FLOW MODELS
+Flow matching (Lipman et al., 2023) learns a time-dependent velocity field that transports a simple
+prior p0 = N(0, I) to the data distribution p1 = pdata. We consider the linear interpolant
+xt = (1 −t)x0 + tx1,
+x0 ∼p0,
+x1 ∼p1.
+(1)
+Let pt denote its marginal density. The corresponding marginal velocity ut(xt) = E [x1 −x0 | xt],
+generates the marginals through the deterministic ODE
+dxt = ut(xt) dt.
+(2)
+SDE sampling (Song et al., 2021; Albergo et al., 2025) aims to preserve the same marginals as the
+ODE in Eq. 2 while allowing individual trajectories to vary. For a positive semidefinite matrix At(·)
+and a scalar noise schedule gt ≥0, a marginal-preserving SDE is
+dxt =
+
+ut(xt) + g2
+t
+2 (∇· At(xt) + At(xt)∇log pt(xt))
+|
+{z
+}
+drift correction
+
+dt + gtAt(xt)1/2 dWt
+|
+{z
+}
+stochasticity
+.
+(3)
+Here, Wt is standard Brownian motion. The stochasticity term lets trajectories from the same state
+follow different paths, while the drift correction compensates for the resulting change in probability
+density. Together, they preserve the ODE marginals pt under suitable regularity.
+A common choice is At(·) := I, yielding isotropic noise and the drift correction g2
+t
+2 ∇log pt (Kim
+et al., 2025a). For the Gaussian linear interpolant, the score is directly computable from the marginal
+velocity field by ∇xt log pt(xt) = (tut(xt) −xt)/(1 −t).
+2
+
+
+Preprint.
+2.2
+POSTERIOR MEAN AND COVARIANCE IN FLOW MATCHING
+For a given intermediate state xt, the linear interpolant defines a posterior distribution over data
+endpoints x1. Its posterior mean serves as an endpoint prediction:
+m1|t(xt) := E[x1 | xt] = xt + (1 −t)ut(xt).
+(4)
+The posterior covariance describes the uncertainty around this prediction and how it varies across
+directions:
+Σ1|t(xt) := Cov(x1 | xt) = E
+
+(x1 −m1|t(xt))(x1 −m1|t(xt))⊤| xt
+
+.
+(5)
+For an independent standard Gaussian source x0 ∼N(0, I) and t ∈(0, 1), this covariance is related
+to the end-point prediction Jacobian by (Cha et al., 2026; Schioppa & Salimans, 2026)
+Σ1|t(xt) = (1 −t)2
+t
+Jm(xt) = (1 −t)2
+t
+[I + (1 −t)Jxtut(xt)] .
+(6)
+where Jm(xt) := Jxtm1|t(xt) is the endpoint-prediction Jacobian and Jxt denotes the Jacobian
+with respect to the state xt. The second equality follows by differentiating Eq. 4. Although these
+identities (Eq. 4 and 6) hold for the exact marginal velocity ut, in practice we can substitute this
+with the learned velocity uθ ≈ut, yielding estimates of both posterior moments at inference-time.
+2.3
+SMC-BASED INFERENCE-TIME REWARD ALIGNMENT
+Inference-time reward alignment (Uehara et al., 2025; Singhal et al., 2025) steers generation toward
+high-reward outputs without updating model parameters. For a reward function r : Rd →R and
+alignment strength β ≥0, the common objective is to sample from the reward-tilted distribution
+πβ(x) = Z−1
+β p1(x) exp(βr(x)) ,
+Zβ :=
+Z
+Rd p1(x) exp(βr(x)) dx,
+(7)
+where we assume Zβ < ∞(Kim et al., 2025b).
+Sequential Monte Carlo (SMC) (Singhal et al., 2025; Pani et al., 2025) approximates this target using
+N weighted particles {x(i)
+t }N
+i=1. At an intermediate time t, the reward r(m1|t(xt)) of each particle’s
+predicted endpoint (Eq. 4) serves as a proxy for its terminal reward and informs the weight updates.
+When the weights concentrate, adaptive resampling draws parents with replacement according to
+their weights. Higher-weight particles are more likely to have multiple offspring, directing the fixed
+particle budget toward promising candidates.
+Copies of the same parent would follow identical trajectories under the ODE in Eq. 2. We therefore
+use stochastic transitions to generate different continuations, a step called branching. Applying
+Euler–Maruyama discretization (Higham, 2001) to the marginal-preserving SDE in Eq. 3 gives
+xt+h = xt + hut(xt) + hg2
+t
+2
+(∇· At(xt) + At(xt)∇log pt(xt)) + gt
+√
+h At(xt)1/2ϵ,
+(8)
+where h is the step size in Eq. 3. Each offspring uses an independent draw of ϵ ∼N(0, I) to
+generate a candidate branch from its parent (Li et al., 2025; Kim et al., 2025b). Together, the base
+SDE preserves the flow marginals, while weighting and resampling favor high-reward candidates.
+For completeness, we leave the full SMC procedure in App. C.
+3
+UNDERSTANDING ISOTROPIC STOCHASTICITY
+SMC-based reward alignment adopts stochastic transitions to generate diverse endpoint candidates
+from the same intermediate state to explore high-reward regions. In this section, we study how
+stochastic perturbations of an intermediate state xt translate into variation in its endpoint predic-
+tions m1|t(xt).
+We first address the empirical limitations of conventional stochastic proposals
+with isotropic noise in Sec. 3.1, then formally analyze the resulting endpoint prediction variance
+in Sec. 3.2 to explain why isotropic stochasticity can be ineffective.
+3.1
+LIMITATION OF ISOTROPIC EXPLORATION
+Effective SMC-based search requires candidates that offer meaningful alternatives for reward-based
+selection, consistent with prior work (Kim et al., 2025a; Holderrieth et al., 2026a) emphasizing the
+value of exploring diverse outcomes. However, even when stochastic transitions from a shared state
+xt produce diverse intermediate states xt+h, their endpoint predictions m1|t+h(xt+h) can remain
+nearly identical, also illustrated in Fig. 1.
+3
+
+
+Preprint.
+(a) Isotropic
+(b) Covariance-shaped
+Figure 2: Candidates branched from a shared
+state. Final samples obtained from the same in-
+termediate state xt using one stochastic transition
+with (a) isotropic or (b) covariance-shaped noise.
+We choose gcov
+t
+to match the isotropic perturba-
+tion norm. Isotropic transitions yield visually sim-
+ilar samples. Prompt: “a photo of a bench.”
+We observe this issue in practice, as shown
+in Fig. 2(a). To isolate the effect of a single
+stochastic transition, we apply one SDE step
+from a shared intermediate state and solve all
+remaining steps with the deterministic ODE.
+Despite independent perturbations, isotropic
+proposals yield visually similar candidates, of-
+fering few distinct candidates for reward-based
+selection.
+This suggests that isotropic noise
+may spend much of its perturbation budget on
+directions that have little effect on the generated
+output. Allocating this budget to more influ-
+ential directions could instead produce greater
+variation among candidates.
+Implementation
+details of candidate generations and results with
+varying perturbation norms are provided in
+App. E.1 and Fig. 10.
+3.2
+ENDPOINT VARIANCE ANALYSIS
+In this section, we theoretically analyze how a single SDE step diversifies endpoint predictions to
+further identify effective perturbation directions. We approach this question by showing how the
+noise-shaping matrix At(·) affects the variance of candidate predictions branching from the same
+state xt. Each state xt+h sampled using Eq. 8 yields an endpoint prediction m1|t+h(xt+h), and we
+quantify the spread of these predictions.
+Definition 1 (Endpoint variance). For a stochastic transition from xt to xt+h, we define the end-
+point variance as
+Vh(xt) := tr Cov
+ m1|t+h(xt+h) | xt
+
+.
+This quantity measures the variation among endpoint predictions induced by branching from the
+same state.
+Our analysis shows that this endpoint variance Vh(xt) can be approximated using the noise-shaping
+matrix At of the SDE and the Jacobian of the endpoint prediction with respect to the current state.
+Theorem 1. Assume that the endpoint predictor m1|t(·) is twice continuously differentiable,
+Vh(xt) = eVh(xt) + o(h),
+eVh(xt) := hg2
+t tr
+ Jm(xt)At(xt)Jm(xt)⊤
+.
+(9)
+The proof and required assumptions are provided in App. A.2.
+0
+1000
+2000
+3000
+Eigenvalue index i   (sorted descending)
+0
+5
+10
+15
+20
+λi
+t = 0.2
+t = 0.5
+t = 0.8
+Figure 3: Eigenvalue spectra of Jm(xt)
+measured across eight different prompts,
+showing its effectively low-rank struc-
+ture (details in App. E.2).
+We use the approximation eVh in Eq. 9 to compare the
+local behavior of different proposals.
+Theorem 1 shows that endpoint variance Vh tends to in-
+crease as the noise allocation At(xt) aligns more closely
+with the directions of Jm(xt) := Jxtm1|t(xt). Intu-
+itively, Jm(xt) describes how strongly perturbations in
+each direction affect the predicted endpoint, so allocat-
+ing a fixed noise budget to more sensitive directions can
+produce larger endpoint variation.
+The spectra in Fig. 3 give further evidence of the ineffi-
+ciency of isotropic perturbations. The spectra show that
+the endpoint-prediction Jacobian Jm(xt) is effectively
+low-rank, so the endpoint prediction is sensitive to only
+a small number of directions. This observation agrees with prior works (Chen et al., 2024; Stanczuk
+et al., 2024; Pi et al., 2026) that high-dimensional data such as images concentrate near lower-
+dimensional structures. Isotropic proposals (At(·) = I), however, assign equal noise variance to
+every direction. Consequently, much of the perturbation budget is spent on directions that barely
+change the endpoint prediction, as also suggested by Fig. 1.
+4
+
+
+Preprint.
+Taken together, these intuitions motivate improving the effectiveness of stochasticity. Can we choose
+At to induce more effective endpoint variation under the same stochasticity scale while preserving
+the marginal? To address this question, we consider the posterior covariance as a choice for At(·)
+in the next section.
+4
+COVARIANCE-SHAPED ANISOTROPIC STOCHASTIC TRANSITIONS
+To address the limitations of isotropic perturbations, we consider anisotropic noise-shaping matrices
+At(xt). However, an arbitrary choice can make the drift correction required for marginal-preserving
+SDE sampling (Eq. 3) expensive or intractable to evaluate. We choose the posterior covariance
+Σ1|t(xt) for both its directional and computational properties. By Eq. 6, it is proportional to the
+endpoint-prediction Jacobian, allocating more noise to directions that more strongly affect the pre-
+dicted endpoint. Its drift correction simplifies to flow acceleration involving only first-order deriva-
+tives of the velocity field, as shown in Sec. 4.2.
+4.1
+EFFECT OF COVARIANCE SHAPING ON ENDPOINT VARIANCE
+We compare isotropic and covariance-shaped proposals at the same state xt using the endpoint
+variance approximation in Eq. 9. To isolate the effect of directional noise allocation, we match their
+total perturbation norms through trace normalization.
+Proposition 1 (Comparison of noise allocations). Fix t ∈(0, 1) and a state xt with tr Σ1|t(xt) > 0.
+For this comparison, use a common scalar gt ≥0, a step size h, and noise-shaping matrices
+¯Acov
+t
+(xt) = dΣ1|t(xt)
+tr Σ1|t(xt),
+Aiso
+t (xt) = I,
+where d is the state dimension. Both stochastic perturbations have expected squared norm hg2
+t d.
+Under Eq. 6 and the assumptions of Theorem 1, the approximations defined in Eq. 9 satisfy
+eVcov
+h
+(xt) ≥eViso
+h (xt).
+The proof is provided in App. A.3.
+Table 1: Endpoint variance
+under matched perturbation
+norms. (details in App. E.2)
+Method
+eVh
+Isotropic
+1.32
+Covariance-shaped. 124.76
+Ratio
+×94.4
+Proposition 1 highlights the importance of how noise is distributed
+across directions. The advantage of covariance shaping stems from
+Eq. 6: because Σ1|t is proportional to the endpoint prediction Jaco-
+bian Jm, it allocates more noise to directions that strongly affect the
+endpoint prediction. The size of this advantage depends on how un-
+evenly this sensitivity is spread across directions. Fig. 3 shows that
+it is concentrated in a small subset of directions, so isotropic noise
+spends most of its budget on directions with little effect on the end-
+point. Covariance shaping exploits this structure, yielding a substan-
+tial empirical gain of approximately 94× in endpoint variance over
+isotropic proposals at the same noise scale as reported in Tab. 1 which is based on measurements
+using eight random prompts from GenEval (Ghosh et al., 2023).
+4.2
+SAMPLING FROM THE COVARIANCE-SHAPED SDE
+Proposition 1 shows that the direction in which noise is allocated matters. Motivated by this, we
+shape the noise in stochastic transitions with the posterior covariance by setting At := Σ1|t.
+Covariance-shaped Marginal-preserving SDE.
+Substituting this choice into Eq. 3 gives
+dxt =
+
+ut(xt) + g2
+t
+2
+ ∇· Σ1|t(xt) + Σ1|t(xt)∇log pt(xt)
+
+dt + gtΣ1|t(xt)1/2dWt.
+(10)
+Directly evaluating the drift correction in Eq. 10 is prohibitively expensive, since the covariance di-
+vergence ∇·Σ1|t(xt) involves second-order derivatives of the velocity field. Our choice of At = Σ1|t
+avoids this cost, using the continuity equation, the entire correction reduces to a flow acceleration
+that involves only first-order derivatives.
+5
+
+
+Preprint.
+Theorem 2 (Covariance-aware marginal-preserving SDE). For linear flow matching with At(xt) =
+Σ1|t(xt), Eq. 10 simplifies to
+dxt =
+
+ut(xt) −g2
+t
+2 (1 −t)2at(xt)
+
+dt + gtΣ1|t(xt)1/2dWt,
+(11)
+where
+at(xt) := Dtut(xt) = ∂tut(xt) + Jxtut(xt)ut(xt).
+We provide the full proof in App. A.4.
+The drift simplification in Theorem 2 makes the marginal-preserving correction tractable through
+the acceleration at, without explicitly evaluating the covariance divergence or the product of the
+covariance with the score.
+We sample from our proposed kernel introduced in Eq. 11. using Euler–Maruyama discretization:
+xt+h = xt + h
+
+ut(xt) −g2
+t
+2 (1 −t)2at(xt)
+
++ gt
+√
+h Σ1|t(xt)1/2ϵ,
+ϵ ∼N(0, I).
+(12)
+Covariance-shaped noise sampling.
+Sampling covariance-shaped noise requires computing
+Σ1|t(xt)1/2ϵ, but explicitly forming the covariance matrix and its square root is prohibitively ex-
+pensive in high dimensions. We therefore adopt the Lanczos sampler (Akhtar et al., 2026), which
+offers a computationally tractable approximation of this quantity using only covariance–vector prod-
+ucts, without explicitly forming either matrix. Under the Jacobian symmetry approximation, Eq. 6
+allows each covariance–vector product to be evaluated with a single VJP. Our default of two Lanczos
+iterations thus requires two VJPs. We examine this choice through an ablation in App. D and Tab. 6.
+Computational overhead.
+Each covariance-shaped transition costs four NFE-equivalents, com-
+pared with one for an isotropic transition, where one NFE is the cost of a single evaluation of
+uθ(x, t). Under our convention, the velocity forward pass and additional derivative pass required for
+a JVP or VJP are each counted as one NFE. We evaluate the forward velocity once while retaining
+the computational graph and caching the intermediate values needed for differentiation. The JVP
+for computing acceleration at reuses these cached values without repeating the forward velocity
+evaluation. Each of the two Lanczos iterations similarly computes a VJP using the retained com-
+putational graph, requiring one additional derivative pass each and no additional velocity forward
+evaluation. Overall, our accounting includes one velocity forward pass and three derivative passes.
+App. B provides measured further implementation details.
+In practice, our covariance-shaped transitions replace isotropic ones only at branching steps. All re-
+ported NFE budgets sum these costs over every evaluated particle and step, irrespective of batching.
+Since this accounting is a proxy for model computation, Tab. 5 provides measured wall-clock time,
+showing a 6.1% overhead in text-to-image generation setup, which we consider small.
+Noise schedules.
+We use giso
+t
+= c(1 −t)2 for isotropic transitions, following Kim et al. (2025a),
+and gcov
+t
+= ct for our covariance-shaped transitions, with c = 3 by default. We choose this schedule
+to account for the time-dependent scaling introduced by Σ1|t in Eq. 6 while keeping the overall
+perturbation magnitudes broadly comparable to those of isotropic perturbations in practice. This
+choice helps us better isolate the effect of directional noise allocation. Sec. 7.2 further analyzes
+these schedules and the sensitivity of performance to c.
+5
+RELATED WORK
+5.1
+INFERENCE-TIME REWARD ALIGNMENT
+Inference-time reward alignment steers pretrained diffusion and flow models toward desired ob-
+jectives without updating model parameters. Gradient-based methods, such as DPS (Chung et al.,
+2023), guide denoising using reward gradient. SMC-based methods (Singhal et al., 2025; Kim et al.,
+2025b; Wu et al., 2023) instead maintain multiple particles, using reward-informed weighting and
+resampling to favor promising trajectories. For particle initialization, ψ-Sampler (Yoon et al., 2025)
+generates reward-aware particles, while PATHS (Oh et al., 2026) uses parallel tempering to explore
+different reward modes.
+6
+
+
+Preprint.
+Figure 4: Reward alignment performance on text-to-image generation. Dashed curves show
+evaluation metrics that are not optimized during search (right axes). Shaded bands indicate standard
+deviation around the mean across five random seeds. Compute is measured in NFEs and includes
+the cost of derivative evaluation and noise sampling.
+Figure 5: Success rate results on Offline-RL tasks. Performance on pointmaze-giant (left)
+and cube-triple (right). Shaded bands indicate standard deviation around the mean across 30
+random seeds. Dashed curves show execution step at inference.
+Our work studies the stochastic transitions applied at branching steps in SMC-based search algo-
+rithms for reward alignment. This transition design complements advances in algorithm design and
+particle selection and can be incorporated into more advanced SMC methods, including those that
+use reward-gradient guidance.
+5.2
+COVARIANCE IN DIFFUSION AND FLOW MODELS
+A growing body of work incorporates covariance information at both training and inference time to
+improve the generation quality of diffusion and flow models. At training time, existing approaches
+learn reverse-process variances (Nichol & Dhariwal, 2021) or introduce covariance matching ob-
+jectives (Ou et al., 2025). At inference time, covariance information can also be extracted from
+pretrained models without additional training. This enables covariance-aware sampling that im-
+proves image generation in the few-step regime (Schioppa & Salimans, 2026), uncertainty quantifi-
+cation (Manor & Michaeli, 2024), and improved posterior modeling for inverse problems (Rissanen
+et al., 2025). These advances highlight the value of covariance information for flow-based generative
+models during both training and inference.
+Our work instead focuses on its role in reward alignment for inference-time scaling, where stochas-
+tic perturbations should produce distinct endpoint predictions from a shared intermediate state. This
+perspective motivates comparing noise allocations and considering the computational cost of sam-
+pling from the corresponding marginal-preserving stochastic transition kernels. Our formulation
+makes posterior-covariance shaping tractable adopting Lanczos sampler (Akhtar et al., 2026).
+6
+EXPERIMENTS
+To show the broad effectiveness of our framework, we validate our covariance-shaped stochastic
+transitions on two distinct domains, reward alignment on text-to-image generation (Sec. 6.1) and
+offline-RL (Sec. 6.2), covering multiple reward objectives.
+We compare against two baselines: Best-of-N (BoN), which generates N samples independently
+from different initial noise and selects the one with the highest reward, and SMC with isotropic
+7
+
+
+Preprint.
+Isotropic (6.84)
+Ours (6.91)
+rabbit
+(a) Aesthetic alignment
+Isotropic (-1)
+Ours (0)
+A photo of four boats
+(b) Text–image alignment
+Isotropic (20%)
+Ours (100%)
+(c) pointmaze-giant navigation
+Figure 6: Qualitative comparison of isotropic and covariance-shaped transitions. Parenthesized
+values report (a) Aesthetic scores, (b) held-out GenEval-based detection scores, and (c) navigation
+success rates on pointmaze-giant task.
+transitions, following FK-Steer (Singhal et al., 2025). Our method uses the same SMC procedure and
+differs only at branching steps, where it replaces the transition with the covariance-shaped transition
+as described in Sec. 4.2. Detailed setups for baselines and our method are described in App. E.3.
+6.1
+REWARD ALIGNMENT ON TEXT-TO-IMAGE GENERATION
+Setup
+We evaluate our method with two distinct rewards. For aesthetic alignment, we follow the
+setup of RBF (Kim et al., 2025a), using the LAION Aesthetic predictor (Schuhmann et al., 2022) as
+the reward model and the same animal prompt set used by Black et al. (2024), which consists of 45
+prompts. For text–image alignment, we use ImageReward (Xu et al., 2023) as the target reward on
+GenEval prompt set, which consists of 553 prompts. All results are averaged over five repeated runs,
+each using a different random seed. Following prior works (Singhal et al., 2025; Holderrieth et al.,
+2026b), we also report held-out metrics as a supplementary metric for assessing potential reward
+hacking. To this end, we choose PickScore (Kirstain et al., 2023) and GenEval (Ghosh et al., 2023),
+respectively, that are not optimized during search.
+Result
+Fig. 4 presents results across different inference budgets, measured in NFEs. As it shows,
+Covariance-shaped anisotropic proposals improve reward–NFE trade-offs accounting for their ad-
+ditional computational cost. For aesthetic alignment, the held-out PickScore remains stable as the
+aesthetic reward increases, suggesting that the gains do not come from exploiting the reward at the
+expense of image quality. For text–image alignment, the held-out GenEval score tends to increase
+alongside ImageReward as inference-time computation scales, suggesting that higher optimization
+rewards are accompanied by improved text–image alignment. The qualitative results in Figs. 6a–6b
+suggest that our propsoed transition kernel can improve both aesthetic quality, including style and
+texture, and semantic alignment, such as number of objects. More qualitative results are provided in
+App. F.
+6.2
+OFFLINE-RL
+Setup
+For offline-RL, we evaluate our method on OGBench (Park et al., 2025) with QGF (Zhou
+et al., 2026) as the flow backbone, covering both navigation and object manipulation.
+In
+pointmaze-giant, an agent should navigate a large maze to reach a specified goal location. In
+cube-triple, a robotic arm should arrange three cubes into a target configuration through pick-
+and-place manipulation. For each environment, we report the mean success rate over five tasks, each
+evaluated with 30 seeds. We also report execution steps, defined as the number of actions the agent
+takes to reach the goal. More implementation details are placed in App. E.3.
+Result
+As shown in Fig. 5, our method extends the empirical Pareto frontier in both environments,
+and in pointmaze-giant the gap widens as compute increases. It also completes the tasks
+in fewer environment steps, suggesting that the selected actions lead to more direct paths to the
+goal. These results suggest that the shape of the perturbations matters substantially, as we analyze
+further in Sec. 7.1: allocating noise where it matters helps particle-based search make better use
+of additional inference-time computation. Together, these results suggest that covariance-shaped
+transitions improve inference-time search across different domains.
+8
+
+
+Preprint.
+(a) Isotropic Noise
+(b) Covariance-shaped Anisotropic Noise
+ODE
+Figure 7: Spatial structure of perturbations. (a) Isotropic and
+(b) covariance-shaped perturbations sampled at the same state xt
+where t=0.4. Our covariance-shaped perturbations exhibit struc-
+ture around the bench and background trees, as highlighted by
+the red boxes.
+Isotropic
+Ours
+Figure
+8:
+Action
+covari-
+ance visualization on maze.
+Our framework allocates more
+noise along navigable direc-
+tions, avoiding walls.
+7
+ANALYSIS
+7.1
+STRUCTURE OF COVARIANCE-AWARE PERTURBATIONS.
+We visualize the perturbations injected by isotropic and covariance-shaped transitions in image gen-
+eration and pointmaze-giant to analyze how noise allocation across regions and directions can
+affect exploration at inference-time.
+Fig. 7 compares the perturbations injected by isotropic and covariance-shaped transitions at the same
+intermediate state xt. Isotropic noise assigns equal variance to every dimension, regardless of xt.
+Our covariance-shaped perturbations, in contrast, concentrate around the bench, the main object, and
+parts of the background trees, suggesting that covariance shaping reflects the structure of the image.
+Because the posterior covariance captures both the magnitude and the directions of uncertainty in
+the endpoint prediction (Sec. 2.2), these structured perturbations explore diverse candidates rather
+than spending the noise on directions that leave the output nearly unchanged.
+In pointmaze-giant, Fig. 8 depicts the injected noise at each agent position as an ellipse aligned
+with its principal direction, showing that the posterior covariance reflects the local navigation ge-
+ometry. Because the backbone generates a chunk of future actions, we first aggregate the horizontal
+and vertical components of the injected noise. We then compute the covariance of this displacement
+at each position, normalizing its overall scale for visibility. Isotropic noise spreads equally in all
+directions, whereas our perturbations concentrate along directions that follow nearby walls. As a
+result, the noise varies the agent’s motion along navigable paths rather than spending it on directions
+that lead into obstacles. Together, these results suggest that covariance-shaped proposals introduce
+variation where it is meaningful, offering a qualitative explanation of our proposed framework.
+7.2
+ABLATIONS AND EXTENSIONS
+We show perturbation norms, sensitivity to noise scale, and compatibility with other advanced SMC
+methods. All ablations and extensions in this section use aesthetic reward alignment with four
+particles with one fixed seed.
+Perturbation norm comparison.
+We use separate noise schedules for the two transitions, setting
+giso
+t
+= c(1 −t)2 for the isotropic baseline, following Kim et al. (2025a), and gcov
+t
+= ct for our
+method, with c = 3 by default. These schedules yield broadly comparable perturbation norms,
+accounting for both gt and the noise-shaping matrix, as shown in Fig. 9. While the norms are
+not identical at every timestep, covariance-shaped transitions are applied only at branching steps
+(Sec. 4.2), with all remaining steps using the same isotropic transition as the baseline.
+To strictly distinguish the effect of noise allocation from that of noise magnitude, we vary the noise
+scale coefficient c and compare our method with two isotropic baselines: the standard baseline
+9
+
+
+Preprint.
+0
+(Noise)
+0.25
+0.5
+0.75
+1
+(Data)
+t
+10
+−1
+10
+0
+10
+1
+10
+2
+Noise norm
+Isotropic
+Ours
+Figure 9: Perturbation norm compar-
+ison under the schedules in Sec. 4.2.
+Table 2: Aesthetic scores across pertur-
+bation scale with varying c. Matched
+iso.
+adjusts gt during denoising to
+match our perturbation norm.
+Method
+c=1
+c=3
+c=5
+Isotropic
+6.533 6.566 6.507
+Matched iso. 6.504 6.572 6.513
+Ours
+6.545 6.614 6.527
+Table 3: Aesthetic reward
+under DAS (Kim et al.,
+2025b), an SMC method
+that
+combines
+reward-
+gradient guidance.
+Method
+Aesthetic (↑)
+Isotropic
+8.607
+Ours
+9.082
+described above and a norm-matched variant. The norm-matched baseline rescales the isotropic
+noise at each state xt using giso,match
+t
+(xt) = gcov
+t
+p
+tr(Σ1|t(xt))/d, where d is the state dimension,
+while adjusting the drift correction accordingly (Eq. 3). This ensures that its total noise variance
+matches that of our method at the same state, while distributing the noise uniformly across directions.
+As shown in Tab. 2, gains from our method are consistent even under all strictly matched noise
+scales. Taken together, these results demonstrate that directional noise allocation is the main source
+of improvement in our method.
+Compatibility with other SMC variants.
+We further verify whether covariance shaping remains
+beneficial when combined with advanced SMC method. We integrate our transitions into DAS (Kim
+et al., 2025b), an SMC method with tempered reward-gradient guidance. We follow the official
+DAS implementation, using a guidance scale of 0.01 and a tempering parameter of λ = 0.008. As
+shown in Tab. 3, replacing the isotropic transitions with our covariance-shaped transitions increases
+the aesthetic reward, suggesting that covariance shaping can also benefit gradient-guided SMC.
+8
+CONCLUSION
+We studied how the shape of the injected stochasticity affects endpoint diversity in marginal-
+preserving SDE sampling. Our analysis shows that isotropic noise spends much of its budget on
+directions that barely change the endpoint prediction. We therefore propose covariance-shaped tran-
+sitions whose marginal-preserving drift correction reduces to a tractable flow acceleration. Applied
+at the SMC, they improve reward–compute trade-offs on text-to-image and offline-RL, suggesting
+that stochastic transition design is a complementary component of inference-time scaling.
+10
+
+
+Preprint.
+REFERENCES
+Md Sahil Akhtar, Aymane El Gadarri, Vivek F Farias, and Adam D Jozefiak. The value of covariance
+matching in gaussian ddpms and the lanczos sampler. arXiv preprint arXiv:2605.22723, 2026.
+Michael Albergo, Nicholas M. Boffi, and Eric Vanden-Eijnden. Stochastic interpolants: A unifying
+framework for flows and diffusions. Journal of Machine Learning Research, 26(209):1–80, 2025.
+Kevin Black, Michael Janner, Yilun Du, Ilya Kostrikov, and Sergey Levine. Training diffusion
+models with reinforcement learning. In The Twelfth International Conference on Learning Rep-
+resentations, 2024.
+Black Forest Labs. Announcing Black Forest Labs. Blog post on Black Forest Labs website, August
+2024. URL https://blackforestlabs.ai/announcing-black-forest-labs/.
+Accessed: 2025-05-14.
+Yeonwoo Cha, Jaehoon Yoo, Semin Kim, Yunseo Park, Jinhyeon Kwon, and Seunghoon Hong.
+Training-free refinement of flow matching with divergence-based sampling.
+arXiv preprint
+arXiv:2604.04646, 2026.
+Siyi Chen, Huijie Zhang, Minzhe Guo, Yifu Lu, Peng Wang, and Qing Qu.
+Exploring low-
+dimensional subspace in diffusion models for controllable image editing. In The Thirty-eighth
+Annual Conference on Neural Information Processing Systems, 2024.
+Hyungjin Chung, Jeongsol Kim, Michael Thompson Mccann, Marc Louis Klasky, and Jong Chul
+Ye. Diffusion posterior sampling for general noisy inverse problems. In The Eleventh Interna-
+tional Conference on Learning Representations, 2023.
+Patrick Esser, Sumith Kulal, Andreas Blattmann, Rahim Entezari, Jonas M¨uller, Harry Saini, Yam
+Levi, Dominik Lorenz, Axel Sauer, Frederic Boesel, Dustin Podell, Tim Dockhorn, Zion English,
+and Robin Rombach. Scaling rectified flow transformers for high-resolution image synthesis. In
+Forty-first International Conference on Machine Learning, 2024.
+Dhruba Ghosh, Hannaneh Hajishirzi, and Ludwig Schmidt. Geneval: An object-focused framework
+for evaluating text-to-image alignment. In Thirty-seventh Conference on Neural Information Pro-
+cessing Systems Datasets and Benchmarks Track, 2023.
+Desmond J. Higham. An algorithmic introduction to numerical simulation of stochastic differential
+equations. SIAM Review, 43(3):525–546, 2001.
+Peter Holderrieth, Douglas Chen, Luca Eyring, Ishin Shah, Giri Anantharaman, Yutong He, Zeynep
+Akata, Tommi Jaakkola, Nicholas Matthew Boffi, and Max Simchowitz. Diamond maps: Efficient
+reward alignment via stochastic flow maps. In Forty-third International Conference on Machine
+Learning, 2026a.
+Peter Holderrieth, Uriel Singer, Tommi Jaakkola, Ricky T. Q. Chen, Yaron Lipman, and Brian Kar-
+rer. GLASS flows: Efficient inference for reward alignment of flow and diffusion models. In The
+Fourteenth International Conference on Learning Representations, 2026b.
+Vineet Jain, Kusha Sareen, Mohammad Pedramfar, and Siamak Ravanbakhsh. Diffusion tree sam-
+pling: Scalable inference-time alignment of diffusion models. In The Thirty-ninth Annual Con-
+ference on Neural Information Processing Systems, 2025.
+Jaihoon Kim, Taehoon Yoon, Jisung Hwang, and Minhyuk Sung. Inference-time scaling for flow
+models via stochastic generation and rollover budget forcing. In Advances in Neural Information
+Processing Systems, volume 38, Main Conference, pp. 30830–30864, 2025a.
+Sunwoo Kim, Minkyu Kim, and Dongmin Park. Test-time alignment of diffusion models without
+reward over-optimization.
+In International Conference on Learning Representations, volume
+2025, pp. 87238–87272, 2025b.
+Yuval Kirstain, Adam Polyak, Uriel Singer, Shahbuland Matiana, Joe Penna, and Omer Levy. Pick-
+a-pic: An open dataset of user preferences for text-to-image generation. In Thirty-seventh Con-
+ference on Neural Information Processing Systems, 2023.
+11
+
+
+Preprint.
+Ilya Kostrikov, Ashvin Nair, and Sergey Levine. Offline reinforcement learning with implicit q-
+learning. In International Conference on Learning Representations, 2022.
+Xiner Li, Yulai Zhao, Chenyu Wang, Gabriele Scalia, G¨okcen Eraslan, Surag Nair, Tommaso Bian-
+calani, Shuiwang Ji, Aviv Regev, Sergey Levine, and Masatoshi Uehara. Derivative-free guidance
+in continuous and discrete diffusion models with soft value-based decoding. In The Thirty-ninth
+Annual Conference on Neural Information Processing Systems, 2025.
+Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le. Flow
+matching for generative modeling. In The Eleventh International Conference on Learning Repre-
+sentations, 2023.
+Hila Manor and Tomer Michaeli. On the posterior distribution in denoising: Application to un-
+certainty quantification. In The Twelfth International Conference on Learning Representations,
+2024.
+Alexander Quinn Nichol and Prafulla Dhariwal. Improved denoising diffusion probabilistic models.
+In Marina Meila and Tong Zhang (eds.), Proceedings of the 38th International Conference on
+Machine Learning, ICML 2021, 18-24 July 2021, Virtual Event, volume 139 of Proceedings of
+Machine Learning Research, pp. 8162–8171, 2021.
+Myeongjun Oh, Gwangho Kim, and Sungyoon Lee. Parallel tempering initial sampling in inference-
+time reward alignment. In ICML 2026 Workshop on Structured Probabilistic Inference & Gener-
+ative Modeling, 2026.
+Zijing Ou, Mingtian Zhang, Andi Zhang, Tim Z. Xiao, Yingzhen Li, and David Barber. Improving
+probabilistic diffusion models with optimal diagonal covariance matching. In The Thirteenth
+International Conference on Learning Representations, 2025.
+Chinmay Pani, Zijing Ou, and Yingzhen Li. Test-time alignment of discrete diffusion models with
+sequential monte carlo. In Second Workshop on Test-Time Adaptation: Putting Updates to the
+Test! at ICML 2025, 2025.
+Seohong Park, Kevin Frans, Benjamin Eysenbach, and Sergey Levine. OGBench: Benchmarking
+offline goal-conditioned RL. In The Thirteenth International Conference on Learning Represen-
+tations, 2025.
+Sophia Pi, Mingcheng Lu, Maojiang Su, Weimin Wu, Jerry Yao-Chieh Hu, and Han Liu. Learning
+manifold data with flow matching. In Forty-third International Conference on Machine Learning,
+2026.
+Severi Rissanen, Markus Heinonen, and Arno Solin. Free hunch: Denoiser covariance estimation
+for diffusion models without extra costs. In The Thirteenth International Conference on Learning
+Representations, 2025.
+Andrea Schioppa and Tim Salimans.
+Covariance-aware sampling for diffusion models.
+arXiv
+preprint arXiv:2605.13910, 2026.
+Christoph Schuhmann, Romain Beaumont, Richard Vencu, Cade W Gordon, Ross Wightman,
+Mehdi Cherti, Theo Coombes, Aarush Katta, Clayton Mullis, Mitchell Wortsman, Patrick
+Schramowski, Srivatsa R Kundurthy, Katherine Crowson, Ludwig Schmidt, Robert Kaczmarczyk,
+and Jenia Jitsev. LAION-5b: An open large-scale dataset for training next generation image-text
+models.
+In Thirty-sixth Conference on Neural Information Processing Systems Datasets and
+Benchmarks Track, 2022.
+Raghav Singhal, Zachary Horvitz, Ryan Teehan, Mengye Ren, Zhou Yu, Kathleen McKeown, and
+Rajesh Ranganath. A general framework for inference-time scaling and steering of diffusion
+models. In Forty-second International Conference on Machine Learning, 2025.
+Yang Song, Jascha Sohl-Dickstein, Diederik P Kingma, Abhishek Kumar, Stefano Ermon, and Ben
+Poole. Score-based generative modeling through stochastic differential equations. In Interna-
+tional Conference on Learning Representations, 2021.
+12
+
+
+Preprint.
+Jan Pawel Stanczuk, Georgios Batzolis, Teo Deveney, and Carola-Bibiane Sch¨onlieb. Diffusion
+models encode the intrinsic dimension of data manifolds. In Forty-first International Conference
+on Machine Learning, 2024.
+Masatoshi Uehara, Yulai Zhao, Chenyu Wang, Xiner Li, Aviv Regev, Sergey Levine, and Tom-
+maso Biancalani. Inference-time alignment in diffusion models with reward-guided generation:
+Tutorial and review. arXiv preprint arXiv:2501.09685, 2025.
+Luhuan Wu, Brian L. Trippe, Christian A Naesseth, John Patrick Cunningham, and David Blei.
+Practical and asymptotically exact conditional sampling in diffusion models. In Thirty-seventh
+Conference on Neural Information Processing Systems, 2023.
+Jiazheng Xu, Xiao Liu, Yuchen Wu, Yuxuan Tong, Qinkai Li, Ming Ding, Jie Tang, and Yuxiao
+Dong. Imagereward: Learning and evaluating human preferences for text-to-image generation.
+In Thirty-seventh Conference on Neural Information Processing Systems, 2023.
+TaeHoon Yoon, Yunhong Min, Kyeongmin Yeo, and Minhyuk Sung. $\psi$-sampler: Initial particle
+sampling for SMC-based inference-time reward alignment in score models. In The Thirty-ninth
+Annual Conference on Neural Information Processing Systems, 2025.
+Zhiyuan Zhou, Andy Peng, Charles Xu, Qiyang Li, Tobias Springenberg, Kevin Frans, and Sergey
+Levine. Test-time gradient guidance of flow policies in reinforcement learning. arXiv preprint
+arXiv:2606.11087, 2026.
+13
+
+
+Preprint.
+A
+PROOFS AND DERIVATIONS
+This section provides proofs and derivations of the theorems and propositions. App. A.1 reviews
+the setup and relevant conditions. We then prove Theorem 1 in App. A.2 by bounding the approxi-
+mation error in the endpoint variance. Using this result, we compare effective endpoint variances in
+App. A.3 to establish Proposition 1. Finally, App. A.4 proves Theorem 2.
+A.1
+DEFINITIONS AND ASSUMPTIONS
+Endpoint prediction.
+Consider a flow ODE from prior distribution x0 ∼p0 = N(0, I) to the
+target data distribution x1 ∼p1 = pdata with linear interpolant
+xt = (1 −t)x0 + tx1,
+ut(xt) = E[x1 −x0 | xt],
+which constructs intermediate marginals xt ∼pt. The endpoint prediction
+m1|t(xt) := xt + (1 −t)ut(xt),
+(13)
+maps intermediate state xt to endpoint prediction m1|t(xt), which also corresponds to the posterior
+mean (Eq. 4). We assume that m1|t(·) is twice continuously differentiable, its Jacobian is jointly
+continuous in t and x, and its second derivatives have at most polynomial growth, uniformly over
+neighboring time. The posterior covariance is written as
+Σ1|t(xt) := Cov(x1 | xt).
+Marginal preserving SDE transitions.
+As introduced in Sec. 2.1, SDEs that preserve the original
+marginal distribution of the flow model are formulated as
+dxt = bt(xt)dt + gtAt(xt)1/2dWt,
+where bt(xt) = ut(xt) + g2
+t
+2 (∇· At(xt) + At(xt)∇log pt(xt)) with a positive semidefinite matrix
+At(xt). Deriving an Euler-Maruyama step,
+xt+h = xt + hbt(xt)
+|
+{z
+}
+=:¯xt+h
++ gt
+√
+hAt(xt)1/2ϵ
+|
+{z
+}
+=:δh
+,
+ϵ ∼N(0, I).
+By defining
+¯xt+h := xt + hbt(xt),
+δh := gt
+√
+hAt(xt)1/2ϵ,
+the single solver step can be written as a sum of the expectation and the stochastic term as
+xt+h = ¯xt+h + δh.
+(14)
+We define the endpoint variance (Definition 1) as
+Vh(xt) := tr Cov
+ m1|t+h(xt+h) | xt
+
+to measure how the final endpoint is expected to vary by this transition.
+A.2
+PROOF OF ENDPOINT VARIANCE APPROXIMATION
+This section justifies the approximation of endpoint variance suggested at Theorem 1, under settings
+and assumptions described in App. A.1. Here, Op(·) and op(·) denote the order in probability, and
+OL2(h) or oL2(h) are used to represent a random vector, whose root mean square is O(h) or o(h),
+respectively.
+Theorem 1. Assume that the endpoint predictor m1|t(·) is twice continuously differentiable,
+Vh(xt) = eVh(xt) + o(h),
+eVh(xt) := hg2
+t tr
+ Jm(xt)At(xt)Jm(xt)⊤
+.
+14
+
+
+Preprint.
+Proof. For fixed xt, conduct first-order Taylor expansion on m1|t+h(xt+h) around ¯xt+h to get
+m1|t+h(xt+h) = m1|t+h(¯xt+h) + Jxt+hm1|t+h(¯xt+h)δh + Rh,
+(15)
+where
+Rh =
+Z 1
+0
+(1 −r)D2
+xt+hm1|t+h(¯xt+h + rδh)[δh, δh]dr
+Since m1|t(·) has second derivative with polynomial bound, there exist a constant C > 0 and q > 0
+such that
+∥D2
+xt+hm1|t+h(xt+h)∥≤C(1 + ∥xt+h∥q),
+xt+h ∈Rd.
+Therefore when ¯xt+h →xt, so that ¯xt+h is bounded at small value h,
+∥Rh∥=
+
+Z 1
+0
+(1 −r)D2
+xt+hm1|t+h(¯xt+h + rδh)[δh, δh]dr
+
+≤
+Z 1
+0
+(1 −r)∥D2
+xt+hm1|t+h(¯xt+h + rδh)[δh, δh]∥dr
+≤
+Z 1
+0
+(1 −r)∥D2
+xt+hm1|t+h(¯xt+h + rδh)∥∥δh∥2dr
+≤C(1 + ∥¯xt+h∥q + ∥δh∥q)∥δh∥2
+≤C(1 + ∥δh∥q)∥δh∥2
+for some constant C. Taking expectation on square of both sides leads to
+E[∥Rh∥2] ≤C E
+
+∥δh∥4 + 2∥δh∥q+4 + ∥δh∥2q+4
+= O(h2).
+(16)
+Since δh =
+√
+h gtAt(xt)1/2ϵ with ϵ ∼N(0, I), we have E∥δh∥r = O(hr/2) for every r > 0.
+Hence E∥Rh∥2 = O(h2), which implies Rh = OL2(h).
+Substituting result from this inequality (Eq. 16) back to Eq. 15 leads to
+m1|t+h(xt+h) = m1|t+h(¯xt+h) + Jxt+hm1|t+h(¯xt+h)δh + OL2(h).
+Since ¯xt+h →xt, joint continuity of endpoint prediction implies
+Jxt+hm1|t+h(¯xt+h) = Jxm1|t(xt) + o(1).
+Therefore
+m1|t+h(xt+h) = m1|t+h(¯xt+h) + Jxtm1|t(xt)δh + o(1)δh + OL2(h).
+Again,
+E[∥δh∥2] = O(h),
+E[∥δh∥2o(1)2] = o(h)
+leads to
+m1|t+h(xt+h) = m1|t+h(¯xt+h) + Jxtm1|t(xt)δh + oL2(
+√
+h).
+Therefore subtracting expectation of both sides yields
+m1|t+h(xt+h) −E[m1|t+h(xt+h)] = Jxtm1|t(xt)δh + oL2(
+√
+h).
+Taking trace of covariance of endpoint predictor to estimate endpoint variance, gives
+Vh(xt) := tr Cov
+ m1|t+h(xt+h) | xt
+
+=E
+hm1|t+h(xt+h) −E[m1|t+h(xt+h)]
+2 | xt
+i
+=E[∥Jxtm1|t(xt)δh + oL2(
+√
+h)∥2 | xt]
+=E[∥Jxtm1|t(xt)δh∥2 | xt] + E[2[Jxtm1|t(xt)δh]⊤oL2(
+√
+h) | xt]
++ E[∥oL2(
+√
+h)∥2 | xt].
+15
+
+
+Preprint.
+Let Lh := Jxtm1|t(xt)δh for simplicity, and denote rh = oL2(
+√
+h). Since Lh = OL2(
+√
+h), the
+Cauchy–Schwarz inequality gives
+E[2L⊤
+h rh | xt]
+ ≤2
+p
+E[∥Lh∥2 | xt]
+p
+E[∥rh∥2 | xt]
+= O(
+√
+h) o(
+√
+h)
+= o(h).
+Hence,
+Vh(xt) =E
+
+∥Jxtm1|t(xt)δh∥2 | xt
+
++ o(h)
+= tr Cov
+
+Jxtm1|t(xt)δh | xt
+
++ o(h)
+=hg2
+t tr(Jxtm1|t(xt)At(xt)Jxtm1|t(xt)⊤) + o(h).
+Therefore, the approximation is justified, with an error of o(h).
+Vh(xt) = hg2
+t tr(Jxtm1|t(xt)At(xt)Jxtm1|t(xt)⊤)
+|
+{z
+}
+=eVh(xt)
++o(h)
+(17)
+A.3
+DERIVATION OF ENDPOINT VARIANCE INEQUALITY
+Based on the endpoint variance approximation shown in App. A.2, this section shows derivation of
+inequality between endpoint variance approximations induced by isotropic and covariance-shaped
+proposal, which is presented at Proposition. 1.
+Proposition 1 (Comparison of noise allocations) Fix t ∈(0, 1) and a state xt with tr Σ1|t(xt) > 0.
+For this comparison, use a common scalar gt ≥0, a step size h, and noise-shaping matrices
+¯Acov
+t
+(xt) = dΣ1|t(xt)
+tr Σ1|t(xt),
+Aiso
+t (xt) = I,
+where d is the state dimension. Both stochastic perturbations have expected squared norm hg2
+t d.
+Under Eq. 6 and the assumptions of Theorem 1, the approximations defined in Eq. 9 satisfy
+eVcov
+h
+(xt) ≥eViso
+h (xt).
+Proof. Fix t ∈(0, 1) and xt ∈Rd. For the isotropic transition and covariance shaped transition, let
+the noise shaping matrices
+Aiso
+t (xt) = I,
+¯Acov
+t
+(xt) = dΣ1|t(xt)
+tr Σ1|t(xt)
+respectively, to match the expected squared norm of perturbation by trace normalization. Assume
+tr Σ1|t(xt)̸ = 0. Recall that from Eq. 6, Jacobian-covariance equality holds as
+Jxtm1|t(xt) =
+t
+(1 −t)2 Σ1|t(xt)
+and from Eq. 17, the endpoint variance can be approximated with
+eVh(xt) = hg2
+t tr(Jxtm1|t(xt)At(xt)Jxtm1|t(xt)⊤).
+The isotropic noise shaping matrix yields endpoint variance approximation as
+eViso
+h (xt) = hg2
+t
+t2
+(1 −t)4 tr
+
+Σ2
+1|t(xt)
+
+= hg2
+t
+t2
+(1 −t)4
+X
+i
+λ2
+i
+where λi is the i-th eigenvalue of Σ1|t(xt). Since the covariance matrix Σ1|t is ideally symmetric,
+we substitute Σ1|t to Σ⊤
+1|t. Similarly, the covariance shaped noise leads to the endpoint variance
+approximation of
+eVcov
+h
+(xt) = hg2
+t
+t2
+(1 −t)4
+d tr
+
+Σ3
+1|t(xt)
+
+tr
+ Σ1|t(xt)
+
+= hg2
+t
+t2
+(1 −t)4
+d P
+i λ3
+i
+P
+i λi
+.
+16
+
+
+Preprint.
+Let the difference between eVcov
+h
+(xt) and eViso
+h (xt) as
+∆eVh(xt) := eVcov
+h
+(xt) −eViso
+h (xt).
+Then
+∆eVh(xt) =hg2
+t
+t2
+(1 −t)4
+"
+d P
+i λ3
+i
+P
+i λi
+−
+X
+i
+λ2
+i
+#
+=hg2
+t
+t2
+(1 −t)4
+"X
+i
+λi
+#−1 "
+d
+X
+i
+λ3
+i −
+X
+i
+λ2
+i
+X
+i
+λi
+#
+=hg2
+t
+t2
+(1 −t)4
+"X
+i
+λi
+#−1 
+d
+X
+i
+λ3
+i −
+X
+i
+λ3
+i −
+X
+i̸=j
+λ2
+i λj
+
+
+=hg2
+t
+t2
+(1 −t)4
+"X
+i
+λi
+#−1 
+(d −1)
+X
+i
+λ3
+i −
+X
+i̸=j
+λ2
+i λj
+
+
+=hg2
+t
+t2
+(1 −t)4
+"X
+i
+λi
+#−1 
+X
+i<j
+(λ3
+i + λ3
+j −λ2
+i λj −λ2
+jλi)
+
+
+=hg2
+t
+t2
+(1 −t)4
+"X
+i
+λi
+#−1 
+X
+i<j
+(λi −λj)2(λi + λj)
+
+≥0.
+It is a nonnegative value since a covariance matrix is positive semidefinite and has nonnegative
+eigenvalues. Therefore
+∆eVh(xt) ≥0
+⇔
+eVcov
+h
+(xt) ≥eViso
+h (xt).
+A.4
+ACCELERATION FORM OF THE DRIFT CORRECTION
+We now prove Theorem 2 by relating the conditional velocity covariance to the acceleration of the
+marginal flow.
+Theorem 2 (Covariance-aware marginal-preserving SDE). For linear flow matching with At(xt) =
+Σ1|t(xt), Eq. 10 simplifies to
+dxt =
+
+ut(xt) −g2
+t
+2 (1 −t)2at(xt)
+
+dt + gtΣ1|t(xt)1/2dWt,
+where
+at(xt) := Dtut(xt) = ∂tut(xt) + Jxtut(xt)ut(xt).
+Proof. Assume finite second moments and sufficient regularity to justify the differentiation and
+integration by parts below. We use the convention
+(∇· M)i =
+X
+j
+∂xjMij
+for a matrix-valued function M.
+Along each linear interpolant path, the sample-wise velocity is
+v := vt = x1 −xt
+1 −t
+= x1 −x0,
+t ∈(0, 1).
+Thus,
+dxt
+dt = v,
+dv
+dt = 0,
+E[v | xt] = ut(xt).
+17
+
+
+Preprint.
+Conditioned on xt, the velocity covariance is therefore
+Cov(v | xt) = Σ1|t(xt)
+(1 −t)2 ,
+and the corresponding second moment is
+E[vv⊤| xt] = ut(xt)ut(xt)⊤+ Σ1|t(xt)
+(1 −t)2 .
+Using ut(xt) = E[v | xt] and differentiating along the interpolant paths, we obtain
+d
+dt
+Z
+ϕ(x)pt(x)ut(x) dx = d
+dtE[ϕ(xt)ut(xt)]
+= d
+dtE[ϕ(xt)v]
+= E[vv⊤∇xϕ(xt)].
+(18)
+Applying the conditional second-moment identity and integrating by parts gives
+E[vv⊤∇xϕ(xt)] =
+Z
+pt(x)
+
+ut(x)ut(x)⊤+ Σ1|t(x)
+(1 −t)2
+
+∇xϕ(x) dx
+= −
+Z
+ϕ(x)∇·
+ pt(x)ut(x)ut(x)⊤
+dx
+−
+1
+(1 −t)2
+Z
+ϕ(x)∇·
+ pt(x)Σ1|t(x)
+
+dx.
+(19)
+The left-hand side of Eq. 18 can also be written as
+d
+dt
+Z
+ϕ(x)pt(x)ut(x) dx =
+Z
+ϕ(x)∂t[pt(x)ut(x)] dx.
+(20)
+Combining Eqs. 18–20 yields
+∂t[pt(x)ut(x)] + ∇·
+ pt(x)ut(x)ut(x)⊤
++
+1
+(1 −t)2 ∇·
+ pt(x)Σ1|t(x)
+
+= 0.
+(21)
+We next express the first two terms in terms of the acceleration at(x). Using the continuity equation
+∂tpt(x) + ∇· (pt(x)ut(x)) = 0,
+the product rule gives
+∂t[pt(x)ut(x)] + ∇·
+ pt(x)ut(x)ut(x)⊤
+= pt(x)
+ ∂tut(x) + Jxut(x)ut(x)
+
++ ut(x)
+ ∂tpt(x) + ∇· (pt(x)ut(x))
+
+= pt(x)at(x).
+Substituting this identity into Eq. 21 and dividing by pt(x) at points where pt(x) > 0, we obtain
+at(x) = −
+1
+pt(x)(1 −t)2 ∇·
+ pt(x)Σ1|t(x)
+
+= −
+1
+(1 −t)2
+
+∇· Σ1|t(x) + Σ1|t(x)∇log pt(x)
+
+.
+Finally, substituting this expression into Eq. 10 with At(xt) = Σ1|t(xt) yields
+dxt =
+
+ut(xt) −g2
+t
+2 (1 −t)2at(xt)
+
+dt + gtΣ1|t(xt)1/2dWt,
+which proves the claim.
+18
+
+
+Preprint.
+Model
+Kernel
+Wall-clock
+time (s)
+Relative
+latency
+Peak memory
+(GiB)
+FLUX.1-dev
+Isotropic
+0.39
+–
+38.6
+(Aesthetic)
+Covariance-shaped
+1.33
+3.41×
+47.6
+QGF
+Isotropic
+0.57
+–
+1.14
+(pointmaze-giant)
+Covariance-shaped
+1.17
+2.05×
+1.72
+Table 4: Computational cost comparison per stochastic transition. Each transition processes the
+indicated particle batch, including velocity evaluation, drift correction, noise sampling, and state
+updates. Memory denotes the maximum peak allocated GPU memory across repetitions.
+Task
+Kernel
+Resampling
+count
+Wall-clock
+time (s)
+Performance
+(↑)
+FLUX.1-dev
+Isotropic
+2.3
+41.72
+6.544
+(Aesthetic)
+Covariance-shaped
+2.4
+44.25
+6.591
+QGF
+Isotropic
+1.0
+13.34
+0.200
+(pointmaze-giant) Covariance-shaped
+1.0
+14.35
+0.267
+Table 5: Runtime and performance under adaptive resampling. Runtime is measured in seconds
+per returned image or action, including search-time reward evaluations and selection. Performance
+denotes Aesthetic score, and success rate for the corresponding tasks.
+B
+COMPUTATIONAL OVERHEAD
+Reusing the velocity computation graph.
+As mentioned in Sec. 4.2, we reuse the velocity com-
+putation graph across acceleration evaluation and covariance-shaped noise sampling to avoid re-
+peated forward evaluations during Lanczos iterations. At a fixed state (xt, t), the flow acceleration
+is
+at(xt) = ∂tut(xt) + Jxut(xt)ut(xt).
+This expression can be evaluated as a Jacobian–vector product of (x, t) 7→ut(x) along the direction
+(ut(xt), 1), with the direction treated as fixed during differentiation. We retain the reverse-mode
+graph of the velocity output for the subsequent noise-sampling step.
+Each Lanczos iteration requires a covariance–vector product. By Eq. 6, for a vector v,
+Σ1|t(xt)v = (1 −t)2
+t
+[v + (1 −t)Jxut(xt)v] .
+(22)
+For the exact flow velocity, the covariance identity implies that Jxut(xt) is symmetric. We therefore
+evaluate these products using vector–Jacobian products,
+Jxut(xt)⊤v = ∇xt ⟨ut(xt), v⟩,
+(23)
+computed by backpropagating through the retained velocity graph, with v treated as fixed. For a
+learned velocity model, this substitution relies on approximate Jacobian symmetry; it is not an exact
+identity for an arbitrary neural network.
+The same graph is reused for all Lanczos vectors at the current state. Thus, each iteration requires
+one additional backward pass but no additional velocity forward pass. For m Lanczos iterations, the
+incremental sampling cost consists of m backward passes and the small-matrix operations within
+Lanczos. Graph reuse reduces repeated computation at the cost of retaining intermediate activations.
+We release the graph after sampling and construct a new one at the next state.
+Measured computational cost.
+To complement the NFE accounting, we report wall-clock time
+and peak GPU memory usage. Tab. 4 compares the latency and memory usage of individual tran-
+sitions, while Tab. 5 reports overall runtime and task performance. Since covariance-shaped transi-
+tions are applied only at resampling steps, their higher per-transition cost results in a modest increase
+in overall runtime. All measurements were performed with four particles on an NVIDIA H200 GPU.
+19
+
+
+Preprint.
+Algorithm 1 SMC reward alignment with ESS-based resampling.
+Require: Prior p0, reward r, endpoint predictor m1|t, alignment strength β, particle count N
+Require: Time grid 0 = t0 < · · · < tT = 1; isotropic and covariance-shaped kernels Kiso
+t,h and
+Kcov
+t,h
+1: Draw x(i) ∼p0 independently for i = 1, . . . , N
+2: Initialize w(i) ←1/N, M (i) ←−∞, and S(i) ←0 for all i
+3: for each consecutive pair (t, t + h) in the time grid do
+4:
+ESS ←
+PN
+i=1(w(i))2−1
+5:
+Kt,h ←Kiso
+t,h
+6:
+if ESS ≤N/2 then
+7:
+Resample N tuples (x(i), M (i), S(i)) with replacement using probabilities w(i)
+8:
+w(i) ←1/N for all i
+9:
+For our method, set Kt,h ←Kcov
+t,h
+▷Baseline retains Kiso
+t,h
+10:
+end if
+11:
+for i = 1, . . . , N do
+12:
+Draw x(i) ∼Kt,h(x(i), ·) using independent noise
+13:
+if t + h < 1 then
+14:
+M (i) ←max{M (i), r(m1|t+h(x(i)))}
+15:
+ℓ←βM (i)
+16:
+else
+17:
+ℓ←βr(x(i)) −S(i)
+▷Terminal correction
+18:
+end if
+19:
+w(i) ←w(i) exp(ℓ)
+20:
+S(i) ←S(i) + ℓ
+21:
+end for
+22:
+Normalize w(i) ←w(i)/ PN
+j=1 w(j) for all i
+23: end for
+24: return {(x(i), w(i))}N
+i=1 and the particle with the highest reward
+C
+SEQUENTIAL MONTE CARLO FOR REWARD ALIGNMENT
+SMC with max potentials.
+To prioritize high-reward samples, we adopt the max potential used
+in the default text-to-image configuration of FK-Steer (Singhal et al., 2025). For each particle i, we
+maintain its current state x(i), normalized weight w(i), maximum intermediate reward M (i), and
+accumulated log potential S(i) along its ancestral trajectory. These quantities are updated in place as
+time advances from 0 to 1. Intermediate rewards are evaluated using m1|t(x) = x + (1 −t)uθ(x, t).
+Resampling jointly copies (x(i), M (i), S(i)) from the selected parent and resets only the particle
+weights. For readability, the algorithm displays weights in probability space; the same updates can
+be evaluated in log space for numerical stability.
+At each step, we compute the effective sample size (ESS) from the normalized particle weights. If
+the ESS falls below N/2, we resample particles according to their weights and reset the weights to
+1/N. The resulting offspring then evolve with independent noise: our method uses the covariance-
+shaped kernel at these branching steps, while the baseline uses the isotropic kernel. Both methods
+use the isotropic kernel when no resampling occurs. Each particle also carries its running maximum
+reward M (i) and accumulated log-potential S(i), which are copied along with its state during re-
+sampling. The terminal correction removes the accumulated intermediate potentials and applies the
+final reward.
+Transition kernels.
+The isotropic baseline uses the same isotropic transition for both kernels. Our
+sampler replaces the branching kernel with the covariance-shaped transition in Sec. 4.2 and retains
+the isotropic kernel otherwise. Offspring receive independent noise, including those copied from the
+same parent.
+20
+
+
+Preprint.
+D
+LANCZOS SAMPLER DETAILS
+In this section, we describe in detail the Lanczos sampler used to build covariance-shaped noise for
+the stochastic transitions in Sec. 4.2.
+Lanczos noise sampling.
+The stochastic transition in Eq. 12 requires computing Σ1|t(xt)1/2ϵ,
+where ϵ ∼N(0, I). We approximate this quantity using the Lanczos sampler (Akhtar et al., 2026),
+which targets the same matrix square-root–vector product and requires only covariance–vector prod-
+ucts. For a fixed state xt and time t ∈(0, 1), write Σ = Σ1|t(xt).
+Starting from q1 = ϵ/∥ϵ∥, Lanczos successively applies Σ and orthogonalizes the resulting vectors
+to construct an orthonormal basis Qm = [q1, . . . , qm] of the Krylov subspace
+Km(Σ, ϵ) = span{ϵ, Σϵ, . . . , Σm−1ϵ}.
+The projected matrix
+Tm = Q⊤
+mΣQm ∈Rm×m
+is symmetric positive semidefinite in exact arithmetic. The approximation is
+zm = ∥ϵ∥QmT 1/2
+m e1 ≈Σ1/2ϵ,
+(24)
+where e1 ∈Rm is the first coordinate vector. We compute the small matrix square root by eigende-
+composition: if Tm = UmΛmU ⊤
+m, then T 1/2
+m
+= UmΛ1/2
+m U ⊤
+m. If the Krylov subspace stops growing
+before m iterations, the construction uses the attained dimension. The resulting stochastic increment
+is gt
+√
+h zm.
+Each iteration requires one covariance–vector product. By Eq. 6, for the exact marginal velocity,
+Σ1|t(xt)v = (1 −t)2
+t
+[v + (1 −t)Jxtut(xt)v] .
+(25)
+In practice, we substitute the learned velocity uθ and, under the Jacobian symmetry approximation
+described in App. B, evaluate the Jacobian–vector product using
+Jxtuθ(xt, t)⊤v = ∇xt⟨uθ(xt, t), v⟩,
+with v held fixed during differentiation. Reusing the velocity computation graph therefore requires
+one additional VJP per iteration. We use m = 2 by default and examine this choice in the ablation
+below.
+Table 6: Aesthetic reward and
+runtime for different Lanczos it-
+eration counts m.
+m
+Aesthetic (↑)
+Runtime (s)
+1
+6.542
+43.79
+2
+6.614
+44.25
+3
+6.622
+46.13
+4
+6.606
+47.85
+5
+6.613
+49.05
+The ideal Lanczos construction assumes a symmetric positive
+semidefinite covariance operator. With a learned velocity and
+finitely many iterations, the resulting noise is an approximation
+to the target Gaussian perturbation.
+Lanczos iteration ablation.
+We vary the number of Lanczos
+iterations m ∈{1, 2, 3, 4, 5} and measure aesthetic reward and
+wall-clock time to assess the efficiency of our default choice,
+m = 2. Reward performance is similar for m ≥2, while runtime
+increases monotonically with m. This suggests that two itera-
+tions capture enough covariance structure for effective reward-
+guided search in our setting, with additional iterations offering
+limited practical benefit. These results support m = 2 as an
+efficient default, although comparable rewards do not establish
+convergence of the Lanczos approximation itself.
+For m=1 in Tab. 6 , the Lanczos approximation reduces to z1 =
+q
+q⊤
+1 Σ1|t(xt)q1 ϵ, where
+q1 = ϵ/∥ϵ∥. Thus, it only rescales the initial Gaussian draw without changing its direction. Addi-
+tional iterations introduce Krylov directions that allow richer covariance shaping. The lower reward
+observed at m = 1 is consistent with this limited flexibility, suggesting that additional directions are
+useful for effective exploration in our setting.
+21
+
+
+Preprint.
+(Crash)
+(a) Isotropic 
+Perturbation
+(b) Covariance
+-shaped
+Anisotropic 
+Perturbation
+Figure 10: Effect of noise scale on branching diversity. Samples are generated from a shared
+intermediate state using one stochastic transition with varying gt, followed by deterministic ODE
+sampling. Covariance-shaped transitions produce greater visual variation at moderate noise scales,
+while excessive noise degrades sample quality for both methods.
+E
+IMPLEMENTATION DETAILS
+E.1
+ENDPOINT DIVERSITY VISUALIZATION
+Details of Figure 2.
+We use FLUX.1-dev with the prompt “a photo of a bench.” Images are gen-
+erated at a resolution of 512 × 512 using 100 sampling steps and a guidance scale of 3.5. Starting
+from a single initial noise sample, we integrate the deterministic flow ODE using the Euler solver
+to obtain a fixed intermediate state xt at t = 0.05. We then branch from this shared state by apply-
+ing one Euler–Maruyama step with either isotropic or covariance-shaped noise, using independent
+Gaussian draws across branches. All subsequent steps use the deterministic Euler solver, so the
+variation among candidates within each method originates from this single stochastic transition.
+For this qualitative comparison, the stochastic increments are
+δiso
+h
+= giso
+t
+√
+h ϵ,
+δcov
+h
+= gcov
+t
+√
+h Σ1|t(xt)1/2ϵ,
+ϵ ∼N(0, I),
+where h is the step size. We set giso
+t
+= 5.0 and choose gcov
+t
+heuristically at this fixed state to obtain
+a comparable perturbation magnitude. This scale choice is specific to the state and branching step
+used in the visualization and does not enforce exact matching of the expected squared perturbation
+norms.
+Scaling the noise schedule.
+Simply increasing gt can increase endpoint variance, but may also
+increase discretization error at a fixed step size. For isotropic noise, the Euler–Maruyama update is
+xt+h = xt + hut(xt) + hg2
+t
+2 ∇log pt(xt)
+|
+{z
+}
+drift correction
++
+gt
+√
+h ϵ
+| {z }
+stochastic perturbation
+,
+ϵ ∼N(0, I).
+Increasing gt amplifies not only the random perturbation but also the drift correction needed to
+preserve the marginals. For example, doubling gt doubles the noise amplitude while quadrupling
+the drift correction. Euler–Maruyama evaluates this correction only at the beginning of the step, so a
+larger displacement can make this local approximation less accurate. Consequently, the discretized
+transition can deviate from the intended marginals even though the continuous-time SDE preserves
+them.
+Maintaining accuracy as gt increases therefore generally requires a smaller step size. Both the
+correction and the noise magnitude are controlled by hg2
+t : reducing h proportionally to g−2
+t
+keeps
+22
+
+
+Preprint.
+their scales unchanged. However, this also keeps the leading-order endpoint variance
+eVh(xt) = hg2
+t ∥Jm(xt)∥2
+F
+unchanged at the same state. Thus, increasing the noise scale alone faces a trade-off between end-
+point diversity and numerical accuracy. Covariance shaping aims to improve the endpoint variance
+obtained from a given perturbation budget by allocating noise to more influential directions.
+E.2
+SPECTRAL AND ENDPOINT-VARIANCE MEASUREMENTS
+We describe the measurements reported in Fig. 3 and Tab. 1. We use FLUX.1-dev Black Forest
+Labs (2024) with the default Euler solver and the eight prompts randomly sampled from GenEval.
+To make full Jacobian computation and storage tractable on limited resources, we use an image
+resolution of 128 × 128, corresponding to a latent dimension of 4096.
+To limit the cost of computing full Jacobians, we evaluate only at t ∈{0.2, 0.5, 0.8} along 50-step
+denoising trajectories. At each selected timestep, we explicitly compute and store the full endpoint-
+prediction Jacobian Jm(xt) for each of 10 initial noise seeds. We use these matrices to obtain the
+eigenvalue spectra and evaluate the leading-order endpoint variance from Theorem 1,
+eVh(xt) = hg2
+t tr
+ Jm(xt)At(xt)Jm(xt)⊤
+.
+Fig. 3 reports spectra averaged over the 10 seeds at each timestep, while Tab. 1 reports endpoint-
+variance estimates averaged over both the seeds and the three timesteps.
+The sampled prompts are:
+• “a photo of a bench”
+• “a photo of a purple parking meter and a red laptop”
+• “a photo of an orange tv”
+• “a photo of two teddy bears”
+• “a photo of a backpack below a cake”
+• “a photo of a vase”
+• “a photo of a person and a bear”
+• “a photo of a cat below a backpack”
+E.3
+REWARD ALIGNMENT
+SMC Hyperparameters.
+We follow FK-Steer with a normalized ESS threshold of 0.5. Particle
+weights are updated using intermediate rewards evaluated on posterior-mean endpoint predictions.
+We select the final particle with the highest optimization reward and evaluate all image metrics on
+that same particle.
+To account for differences in reward scale, we use β = 4.0 for aesthetic alignment and β = 8.0
+for ImageReward alignment and offline-RL tasks. To allow resampling when N = 2, we use a
+normalized ESS threshold of 0.75 for this setting and 0.5 otherwise.
+Text-to-image generation.
+We use FLUX.1-dev as the backbone and generate images at a resolu-
+tion of 512×512 using the Euler solver with 100 denoising steps and a guidance scale of 3.5. We use
+the same random seeds across all methods for a controlled comparison. Fig. 4 reports inference-time
+scaling results for particle counts N ∈{2, 3, 4, 5, 6}.
+Offline RL.
+We reproduce QGF as the flow-policy backbone, largely following its official imple-
+mentation. For each environment, we trained the model for 500k steps using Adam with a constant
+learning rate of 3 × 10−4 and a batch size of 1024. Also following the default QGF setting, we use
+an implicit Q-learning (IQL) critic (Kostrikov et al., 2022) to estimate the Q-function.
+At inference time, we use 20 denoising steps to generate chunks of five future actions. Each action
+has two dimensions in pointmaze-giant and five in cube-triple, yielding chunk dimen-
+sions of 10 and 25, respectively. Fig. 5 reports inference-time scaling results for particle counts
+23
+
+
+Preprint.
+N ∈{3, 4, 5, 6, 7}. The maximum number of execution steps is 500 for pointmaze-giant and
+1,000 for cube-triple.
+F
+MORE QUALITATIVE RESULTS
+In this section, we present more qualitative results on text-to-image reward alignment. Fig. 11 shows
+additional text-to-image samples from BoN, SMC with isotropic transitions, and SMC with our
+covariance-shaped transitions under the same seeds and compute budget. Our method yields higher
+aesthetic scores in (a) and better adherence to the object counts, spatial relations, and attributes
+specified in the GenEval prompts in (b).
+G
+APPROXIMATIONS
+Our theoretical construction preserves the flow marginals in continuous time when the exact
+marginal velocity and posterior covariance are used with the prescribed drift correction. The prac-
+tical implementation introduces approximations to make this construction computationally feasible
+while keeping the additional overhead low.
+On the Validity of the Practical Approximations
+Covariance estimation with learned flow.
+The posterior endpoint covariance satisfies the exact identity as noted in Eq. 6. Since the true
+marginal velocity is unavailable in practice, we estimate the covariance by substituting the pretrained
+velocity model uθ(x, t) into this identity. While the accuracy of this approximation depends on both
+the learned velocity and its derivatives, prior works (Manor & Michaeli, 2024; Schioppa & Salimans,
+2026) have shown it to be effective in practice.
+JVP–VJP substitution. We approximate covariance-shaped perturbations using Lanczos iterations,
+which require covariance–vector products. The covariance identity in Eq. 6 expresses these products
+in terms of Jacobian–vector products (JVPs) of the velocity model. Our default implementation uses
+vector–Jacobian products (VJPs), following the original setup of the Lanczos sampler Akhtar et al.
+(2026). For the true marginal velocity, the covariance identity implies that the Jacobian is symmetric.
+This symmetry is not guaranteed for the learned model that have aprroximaiton error, making the
+substitution an additional approximation.
+To assess its practical effect, we compare our default VJP-based Lanczos implementation with a
+JVP-based variant for aesthetic reward alignment on FLUX.1-dev. Tab. 7 reports the mean aesthetic
+score and runtime. The JVP-based variant achieves a slightly higher mean aesthetic score at the
+cost of an approximately 8.8% increase in runtime. The relatively close scores support VJPs as a
+practical option for reducing computational overhead.
+Table 7: Comparison of VJP- and JVP-based Lanczos implementations. Scores are reported as mean
+± standard deviation.
+Implementation
+Aesthetic score
+Runtime (s)
+VJP
+6.591 ± 0.028
+44.25
+JVP
+6.613 ± 0.017
+48.16
+These evaluations provide empirical support for our implementation choices. Reducing approxi-
+mation errors while keeping the additional computational cost low remains a direction for future
+work.
+24
+
+
+Preprint.
+Isotropic (6.84)
+Ours (6.91)
+rabbit
+BoN (6.75)
+Isotropic (6.78)
+Ours (6.81)
+dolphin
+BoN (6.66)
+Isotropic (7.16)
+Ours (7.44)
+BoN (6.94)
+bear
+deer
+Isotropic (7.09)
+Ours (7.13)
+BoN (6.72)
+(a) Aesthetic alignment.
+Isotropic
+Ours 
+A photo of four giraffes
+BoN
+A photo of four hot dogs
+Isotropic
+Ours 
+BoN
+A photo of a dining table right of an oven
+A photo of a train above a potted plant
+A photo of a green skis and 
+a brown airplane
+A photo of a brown hot dog 
+and a purple pizza
+(b) Text–image alignment.
+Figure 11: Qualitative comparisons for text-to-image generation. Our method produces images
+that better satisfy the respective objectives.
+25

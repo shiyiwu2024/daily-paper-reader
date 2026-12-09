@@ -1,0 +1,765 @@
+Title: CellFluent: Unifying Cell Image Understanding and Generation
+
+URL Source: https://arxiv.org/pdf/2612.05394v1
+
+Published Time: Fri, 04 Dec 2026 02:45:26 GMT
+
+Number of Pages: 26
+
+Markdown Content:
+# CELL FLUENT : U NIFYING CELL IMAGE UNDERSTANDING AND 
+
+# GENERATION 
+
+A P REPRINT 
+
+Mingyu Li 1,2,∗ Dongxia Wu 1,3,∗ Yuhui Zhang 1,∗ Samantha Mutiti 1
+
+Serena Yeung-Levy 1 Emma Lundberg 1,4 Emily B. Fox 1
+
+> 1
+
+Stanford University, Stanford, CA 
+
+> 2
+
+Peking University, Beijing, China 
+
+> 3
+
+Mohamed bin Zayed University of Artificial Intelligence, Abu Dhabi, UAE 
+
+> 4
+
+KTH Royal Institute of Technology, Stockholm, Sweden 
+
+> ∗
+
+Equal contribution 
+
+{mrvlim,dowu,yuhuiz,samutiti,syyeung,emmalu,ebfox}@stanford.edu dongxia.wu@mbzuai.ac.ae 
+
+## ABSTRACT 
+
+Understanding observed cellular phenotypes and generating morphological responses to perturbations are intrinsically linked tasks in microscopy, yet existing models that generate cell images under perturbation map the perturbation identity directly to pixels. This leaves morphological changes en-tangled in model weights and limits generalization to unseen perturbations. We introduce CellFluent, a unified mixture-of-transformers model that integrates microscopy visual question answering (VQA), localization, and perturbation-conditioned generation, enabling understanding to guide generation both implicitly and explicitly . Implicitly , a two-stage adaptation strategy that learns VQA and local-ization before generation empirically improves generation quality. Explicitly , we route generation through a text phenotype —an interpretable description of expected morphological changes. This decouples unseen perturbation prediction into reasoning and rendering : simply retrieving descriptions from similar seen compounds improves unseen generation without retraining. Across benchmarks, CellFluent rivals a dedicated understanding specialist (+11.3 GRIT in localization) while setting a new state of the art in generation, cutting FID by 62% (seen) and 30% (unseen) and raising unseen mechanism-of-action (MoA) macro-F1 by 8.7 points over prior methods. 
+
+## 1 Introduction 
+
+High-content fluorescence microscopy [1] drives biological discovery through two complementary tasks: understanding 
+
+observed cellular phenotypes and generating images that simulate morphological responses to perturbations. Un-derstanding models answer biological questions, classify phenotypes, and localize subcellular structures, such as identifying nuclear enlargement or disrupted cytoskeletal organization [2, 3]. Generative models, in turn, synthesize the cellular morphology expected under chemical or genetic perturbations [4–8]. This capability is a key underpinning of virtual cell models, which can cut down on costly wet-lab experiments [5, 9]. Despite sharing a common foundation that links visual patterns with biological mechanisms [10, 11], these two paradigms have evolved in isolation: understanding models learn such morphological concepts explicitly from text and images, whereas state-of-the-art generators [4, 5] map perturbation identities directly to pixels. Without access to these concepts, the biological transition from a perturbation to its cellular appearance remains entangled within the generator’s weights. This black-box mapping severely bottlenecks generalization: for an unseen perturbation, the generator must extrapolate complex morphological changes from chemical or genetic identity alone. While unified backbones in arXiv:2612.05394v1 [cs.CV] 3 Dec 2026 CellFluent A P REPRINT (a) Understanding: answer, reason, and localize                           
+
+> Visual QA
+> Which blood cell type is shown in this image?
+> ÆD. Basophil
+> Biological reasoning
+> What does the change in lysosomes suggest?
+> ÆLysosomal dysfunction
+> Object localization
+> Locate all foreground instances in this image.
+> Æ15 bounding boxes
+> ÆCellFluent: one model, trained to understand first (Stage 1), then to generate (Stage 2)
+> (b) Text phenotype as an intermediate step
+> Input Intermediate step Output Real
+> control
+> + cytochalasin D
+> Direct generation (e.g., CellFlux) p
+> CellFluent (ours)
+> expected: decreased actin bundles
+> ✓
+> treated
+> (c) Gains on unseen compounds
+> Understanding-first training (implicit)
+> FID o↓−20%
+> CellFlux 32.2 w/o Stage 1 28.2
+> CellFluent 22.6
+> Text phenotype (explicit)
+> MoA macro-F1 (%) ↑+8.9
+> CellFlux 29.8 w/o text 29.5
+> CellFluent 38.4
+
+Figure 1: CellFluent: a unified model for microscopy understanding and generation, in which understanding helps generation implicitly and explicitly. (a) The unified model answers questions, reasons about experiments, and localizes structures, and learns these tasks before generation. (b) Rather than mapping a perturbation directly to an image, CellFluent generates through a text phenotype , a chain-of-thought-like description of the expected morphological change; for an unseen compound, it is retrieved from the most similar seen one. On unseen cytochalasin D, the direct route keeps the control morphology, while CellFluent’s output resembles the real treated sample. (c) On unseen compounds , understanding-first training lowers FID o by 20% (Table 4) and the text phenotype raises MoA macro-F1 by 8.9 points (Table 15); mean ± std over three folds. natural vision [12–16] and other domains [17–20] show that understanding can bolster generation, whether and how understanding can break this barrier in microscopy remains unexplored. To bridge this gap, we introduce CellFluent, a unified mixture-of-transformers (MoT) model built on BAGEL-7B-MoT [16] that jointly performs microscopy visual question answering (VQA), object localization, and perturbation-conditioned generation within a single architecture (Figure 1). Sharing one backbone enables understanding to guide generation both implicitly and explicitly . Implicitly , we adopt an understanding-first curriculum : in Stage 1, we adapt the understanding expert on microscopy VQA and localization; in Stage 2, the generation expert learns to synthesize treated cells while attending to the frozen, understanding-adapted expert via joint attention. Without altering inference inputs, learning to understand images before synthesizing them empirically improves generation. 
+
+Explicitly , CellFluent conditions generation on a text phenotype alongside perturbation identity: a readable description of the expected morphological change ( e.g ., “decreased actin bundles”) that serves as an explicit intermediate step, much as chain-of-thought does for language models [21]. Descriptions of seen perturbations are distilled from observed responses with an expert-defined shared vocabulary, linking distinct perturbations with similar visual effects during training. Crucially, this decouples unseen perturbation prediction into reasoning , inferring the description, and 
+
+rendering , synthesizing the image. For unseen perturbations, CellFluent retrieves the description of the most similar seen compound, a training-free form of reasoning by analogy; better reasoning thus yields better images without retraining the generator. Across benchmarks, CellFluent rivals a fine-tuned Qwen2.5-VL-7B [22] specialist on VQA, surpasses it by 11.3 GRIT points on localization (93.38 vs. 82.08), and sets a new state of the art in generation on BBBC021 [23]. Av-eraged over three held-out compound folds, it cuts FID o [24] by 62% (19.48 → 7.38) over the best prior generator, CellFlux [5], on seen perturbations; on unseen ones, with retrieved descriptions, it cuts FID o by 30% (32.21 → 22.64) and raises mechanism-of-action (MoA) macro-F1 by 8.7 points (29.75% → 38.41%). Ablations verify both routes. Understanding-first training improves all seven FID, KID, and MoA metrics, lowering unseen FID o by 20%. Counter-factual interventions show that the text phenotype is (i) informative : it adds biological signal absent from perturbation identity, raising unseen MoA macro-F1 by 8.9 points over generation without text; (ii) controllable : a different-MoA decoy description raises the share of images classified as the decoy’s MoA from 2.7% to 14.4% (seen) and from 8.5% to 23.4% (unseen); and (iii) fine-grained : a same-MoA donor description shifts images toward that donor (KID −38% )with no significant change in MoA accuracy. In summary, our contributions are threefold: 2CellFluent A P REPRINT 
+
+• A unified model for microscopy understanding and generation. CellFluent answers biological questions, localizes subcellular structures, and synthesizes perturbation responses in a single model, rivaling a fine-tuned VLM specialist in understanding and setting a new state of the art in generation. • Understanding helps generation implicitly. Adapting the shared MoT backbone to microscopy VQA and localization before generation improves generation quality without changing inference inputs. • Understanding helps generation explicitly through text phenotypes. CellFluent guides generation with expert-validated morphological descriptions, which splits unseen perturbation prediction into inferring a description and rendering it. With descriptions retrieved from the nearest seen compound, it outperforms all baselines on unseen compounds. 
+
+## 2 Related Work 
+
+Unified multimodal models. Recent work shows a single backbone can serve both image understanding and generation. Chameleon [12] treats images as discrete tokens and unifies both tasks via next-token prediction. Several architectures further explore this direction: Transfusion [13] combines language modeling with diffusion, Show-o [14] combines autoregressive and discrete-diffusion modeling, and Janus [15] decouples visual encoding for understanding and generation. BAGEL [16] employs Mixture-of-Transformers (MoT) [25] with separate parameter subspaces sharing a single attention computation. This paradigm has been extended to domain-specific settings, including medicine [17], low-level vision [18], weather [19], and time series [20]. We adapt BAGEL’s MoT architecture to microscopy through an understanding-first curriculum, asking whether understanding pretraining improves downstream perturbation-conditioned generation. 
+
+Perturbation-conditioned cell image generation. Existing methods condition on perturbation identity or learned embeddings to predict morphological changes. IMPA [4] extends StarGAN v2 to decompose cell images into content and perturbation style, while CellFlux [5] formulates the task as distribution-to-distribution flow matching from control to perturbed populations. Diffusion-based approaches include MorphoDiff [6], which integrates perturbation embeddings into latent diffusion, and PhenDiff [8], which translates images across treatment conditions. MorphGen [7] generates multi-channel fluorescence images across cell types and perturbations, aligning intermediate diffusion features with OpenPhenom [10], a masked-autoencoder microscopy foundation model, through REPA-style representation alignment. Text has also been used to describe perturbations in microscopy representation learning: CellCLIP [11] aligns Cell Painting images with natural-language perturbation descriptions through contrastive learning, but it learns embeddings for retrieval rather than generating images. CellFluent augments perturbation-identity conditioning with text phenotype descriptions that specify expected morphological changes, linking generation to the visual-linguistic representations learned during understanding pretraining. 
+
+Understanding-guided generation. Recent work shows that explicit reasoning or quality-assessment text can improve generative outputs. TimeOmni-VL [20] and Omni-Weather [19] use chain-of-thought supervision to condition generation on causal reasoning, while UARE [18] conditions image restoration on quality-assessment text. BAGEL [16] supports free-form reasoning before generation, which improves synthesis. CellFluent instead conditions generation on phenotype descriptions that state the expected morphological response; for unseen perturbations, we retrieve them from similar seen perturbations, grounded in observed responses rather than free-form text. 
+
+## 3 Method 
+
+CellFluent lets understanding help generation implicitly through sequential adaptation (Section 3.2) and explicitly through text phenotypes (Section 3.3). 
+
+3.1 Task Formulation 
+
+CellFluent handles three tasks on microscopy images: • Visual question answering (VQA) : select the correct answer to a biological question about an image. • Object localization : predict the normalized bounding-box coordinates ⟨box ⟩(x1, y 1), (x2, y 2)⟨/box ⟩ for a structure named in a text query, testing whether the model grounds biological concepts in image regions. • Perturbation-conditioned generation : sample treated-cell images given a perturbation and unpaired control images, which provide batch context. 3CellFluent A P REPRINT Inputs and encoders MoT transformer block ×L Heads and outputs                 
+
+> Understanding expert Generation expert
+> Text prompt Image Perturbation epert
+> Noisy latent zt
+> Control cells Text tokenizer ViT EViT Connector gψ
+> VAE EVAE Latent proj. Perturbation projector fϕ
+> Latent projection WVAE
+> T
+> hViT
+> hVAE ctrl
+> htgt
+> QKV + LoRA FFN + LoRA QKV + LoRA FFN + LoRA Joint self-attention  Text head Velocity head
+> VQA A. Shape and motility
+> Box (2,617),(12,638), ...
+> Flow sampling
+> t= 1 →0
+> VAE decoder
+> DVAE
+> Trained in Stage 1 (understanding) Trained in Stage 2 (generation) Frozen (pretrained)
+
+Figure 2: Architecture and sequential adaptation of CellFluent. Text and visual tokens interact through joint attention between understanding and generation experts. We first adapt understanding, then train generation with the understanding adapters and connector frozen. All tasks share one format: interleaved visual and text tokens processed by a single backbone (Figure 2, left). A ViT encoder EViT and connector gψ map input images to visual tokens hViT , while task instructions, perturbation identity, and phenotype descriptions become text tokens T . For understanding, the model autoregressively produces a text answer or bounding-box sequence from (hViT , T ); for generation, control images additionally pass through a VAE encoder EVAE to produce tokens hVAE ctrl , and the model outputs denoised image latents decoded by DVAE .
+
+3.2 Unified Architecture and Sequential Adaptation 
+
+We adapt BAGEL-7B-MoT [16] with LoRA [26], keeping pretrained weights frozen (Figure 2). Within each MoT transformer block, the understanding expert processes (hViT , T ) while the generation expert processes hVAE ctrl and the target latents. Joint attention lets the generation expert access the adapted understanding representations. We train both experts sequentially so that generation can build on the visual and linguistic knowledge from understanding. 
+
+Stage 1: Understanding Adaptation. We train the understanding LoRA and gψ by next-token prediction: 
+
+Lund = −
+
+> |y|
+
+X
+
+> i=1
+
+log Pθ (yi | y<i , hViT , C ), (1) where Pθ is the next-token distribution, y the answer or bounding-box sequence, and C the question or instruction. 
+
+Stage 2: Generation Adaptation. We freeze the Stage 1 adapters and connector, and train the generation LoRA adapters and a perturbation projector fϕ. The condition c comprises the encoded control images, perturbation embedding epert , and text tokens T , including the phenotype description in Section 3.3. We follow a flow-matching approach [27]. Let z0 denote treated-image VAE latent patches before noise is added. At noise level t ∈ [0 , 1] , we form 
+
+zt = (1 − t)z0 + tϵ , where ϵ ∼ N (0 , I). The projector adds the same perturbation vector to every target token: 
+
+htgt = WVAE zt + fϕ(epert ), (2) where WVAE projects latent patches to the hidden space; we omit time and position embeddings for simplicity. We train the model to predict the velocity vθ with the objective: 
+
+Lgen = Ez0,c,t,ϵ 
+
+h
+
+∥vθ (zt, t | c) − (ϵ − z0)∥2i
+
+, (3) The target channels form separate token blocks with mutual attention and are denoised jointly. At inference, we integrate from t = 1 to t = 0 and decode with the VAE DVAE . Appendix B gives training and sampling settings. 
+
+3.3 Text Phenotypes as Explicit Understanding Definition. A text phenotype states, in natural language, which morphological attributes change under a perturbation relative to control and in which direction, e.g ., “decreased actin fiber continuity and increased nuclear area.” It enters the condition c as text tokens alongside epert (Section 3.2). We construct descriptions from observed images for seen perturbations and transfer them to unseen ones. 4CellFluent A P REPRINT (a) Grounded phenotype construction                         
+
+> 1Observe 2VLM assessment 3Consensus 4Phenotype
+> Control Treated
+> same batch
+> 6identity hidden
+> Æ
+> How does actin bundle abundance change?
+> Decreased
+> Expert validation
+> ✓agree −unclear preverse
+> ↓↓
+> ↓↓
+> ↓↓
+> ↓–
+> Actin bundles ↓
+> Generation training
+> “Decreased actin bundles”
+> õReference library
+> (b) Transfer to unseen perturbations
+> 1Retrieve & transfer 2Generate
+> cytochalasin B
+> “Decreased actin bundles”
+> cytochalasin D
+> ÆCellFluent
+> control generated
+
+Figure 3: Grounded phenotype construction and transfer to unseen perturbations. (a) For each training perturbation, a vision–language model compares control and treated cells from the same batch along an expert-defined attribute vocabulary, with perturbation identity hidden. Consensus directional changes are rewritten into phenotype descriptions that condition generation training and form a reference library; sampled annotations are reviewed by an expert. (b) For an unseen perturbation, the description of the most similar reference under a perturbation descriptor is transferred from the library and conditions CellFluent’s generation. 
+
+Vocabulary and Construction. With biology experts, we define a vocabulary of visually assessable morphological attributes, each tied to image evidence. For each training perturbation condition, a vision–language model compares control and treated cell montages from the same batch/plate, with perturbation identity withheld, and labels each attribute as increased, decreased, or unchanged. To suppress single-round errors, we repeat the comparison over R = 15 
+
+independently sampled rounds and retain only directional changes on which at least τ = 10 rounds agree. These changes are then rewritten into natural-language phenotype descriptions. In a blinded review of 65 sampled single-round annotations (one per condition), a microscopy specialist judged the displayed images to support the VLM’s cited evidence in 53 cases; of the VLM’s 30 increase/decrease calls, the expert agreed with 20, judged 6 as no clear change or not assessable, and reversed 4 (Figure 3a; Appendix A.5). Appendix A details the vocabulary, annotation protocol, validation, and rewriting procedure. 
+
+Transferring Descriptions to Unseen Perturbations. Unseen perturbations have no treated-cell images to describe. Because descriptions use a perturbation-agnostic morphological vocabulary, CellFluent transfers them from a reference library of seen perturbations (Figure 3b). Since similar perturbations tend to have similar effects [28], descriptor-based retrieval finds the seen perturbation nearest to the query in a descriptor space, such as chemical fingerprints for compounds or pathway annotations for genes, and transfers its description at the closest dose. This is a form of reasoning by analogy [29], akin to retrieval-augmented generation [30]. Changing only the text input, it needs no retraining (Appendix C.1) and can be refined with more knowledge about the query (Section 4.4). 
+
+## 4 Experiments 
+
+4.1 Experimental Setup Datasets. For microscopy understanding , we train on two complementary VQA benchmarks: Micro-Bench [2], which covers coarse- and fine-grained categorization across diverse modalities and object localization; and MicroVQA [3], which tests biological reasoning through perception, hypothesis generation, and experiment proposal. We split each benchmark 90/10 by image (Appendix B.1). For perturbation-conditioned generation , we use the BBBC021 dataset [23], a high-content screening collection of 98K microscopy images at 96 × 96 resolution, imaged in three fluorescence channels. We evaluate on seen perturbations, present during training, and on unseen perturbations from three held-out compound folds (Appendix B.2). 
+
+Evaluation Metrics. For understanding, we report multiple-choice accuracy on Micro-Bench and MicroVQA, and GRIT for localization, measuring Hungarian-matched IoU between predicted and ground-truth boxes. For generation, we report Fréchet Inception Distance (FID) [24] and Kernel Inception Distance (KID) [31] in overall ( o,pooled) and class-averaged ( c, per-perturbation) variants. To assess biological correctness, we classify generated images with a single Mechanism-of-Action (MoA) classifier over 12 MoA classes and the DMSO vehicle control, trained on training-split images of all compounds (Appendix B.5), and report F1 macro-averaged over the MoA classes present in each split (Macro-F1). Macro-F1 serves as our primary fidelity metric since it weights each MoA equally under class imbalance; we also consider accuracy (MoA Acc) and weighted F1 (W-F1, Appendix B.5). Because Inception features 5CellFluent A P REPRINT 
+
+Table 1: Microscopy understanding and localization. Multiple-choice accuracy (%) on Micro-Bench and MicroVQA, and GRIT ( ×100) for localization; per-category results in Appendix Table 8. CellFluent is also a perturbation-conditioned generative model. Best in bold , second underlined.                               
+
+> Model Micro-Bench MicroVQA GRIT
+> Zero-shot
+> Random 18.04 20.29 –GPT-4o 59.30 44.77 32.95 Gemini 2.5 Flash 66.49 46.23 41.89 Qwen2.5-VL-7B 55.13 35.98 4.44 Qwen2.5-VL-72B 58.47 41.63 0.16 LLaVA-Med-7B 47.37 33.26 0.00 BAGEL (base) 64.51 35.77 0.00
+> Finetuned on the same microscopy data
+> Qwen2.5-VL-7B (SFT) 97.32 52.30 82.08
+> CellFluent 97.02 48.54 93.38
+
+are not designed for microscopy, we also measure morphology with CellProfiler features [32, 33] of the segmented nucleus and cell, following prior generators [6, 34]: CP-∆r is the Pearson correlation, over 600 features, between the generated and the real change of a condition’s mean profile from its control inputs, averaged over compound–dose conditions ( ×100 ; Appendix B.5); CP-KID c is the per-compound KID in these features. 
+
+Baselines. No prior model jointly supports microscopy understanding and perturbation-conditioned generation, so we compare against task-specific baselines. For understanding , we evaluate zero-shot vision–language models (GPT-4o [35], Gemini 2.5 Flash [36], Qwen2.5-VL-7B/72B [22], LLaVA-Med-7B [37], BAGEL [16]) and a finetuned Qwen2.5-VL-7B-Instruct trained on the same data, alongside a random baseline. For generation , we compare against DDIB [38], IMPA [4], and CellFlux [5], all evaluated on the same splits and metrics. Baseline and implementation details are in Appendix B. 
+
+4.2 Experimental Results CellFluent achieves competitive microscopy understanding as a unified model. Table 1 shows that zero-shot general-purpose models reach at most 66.49% on Micro-Bench, so microscopy requires domain adaptation. CellFluent nearly matches Qwen2.5-VL-7B finetuned on the same understanding data on Micro-Bench (97.02% vs. 97.32%) and trails it on MicroVQA (48.54% vs. 52.30%), but better localizes structures, surpassing it by over 11 GRIT points (93.38 vs. 82.08) with tighter, more complete boxes (Figure 7). Thus, while also supporting generation, CellFluent rivals this understanding-only specialist. 
+
+CellFluent improves both seen-perturbation simulation and unseen-perturbation prediction. Table 2 compares CellFluent against specialized generation baselines on BBBC021, averaged over three held-out compound folds. For simulation of seen perturbations, CellFluent surpasses all baselines on all eight metrics, reducing FID o from 19.48 (CellFlux) to 7.38 (62% lower) and raising MoA macro-F1 from 53.81% to 59.24% (accuracy: 60.37% to 64.88%). For prediction of unseen perturbations, transferring text phenotypes from the most structurally similar seen perturbation likewise improves all eight metrics over every baseline, reducing FID o from 32.21 to 22.64 (30% below CellFlux) and raising MoA macro-F1 from 29.75% to 38.41% (accuracy: 31.01% to 37.78%). In CellProfiler features, CellFluent best reproduces how each perturbation changes morphology: CP-∆r rises significantly from 78.10 (CellFlux) to 84.96 on seen and from 62.96 to 67.60 on unseen perturbations. Figure 4a shows qualitative examples, where CellFluent captures morphological changes that baselines miss for both seen and unseen perturbations. 
+
+4.3 Ablation Studies 
+
+We ablate the two routes through which understanding helps generation: explicitly, through the text phenotype, and implicitly, through Stage 1 training. 
+
+Text Phenotype as an Intermediate Step. CellFluent generates through a text phenotype, perturba-tion → description → image. Making this step explicit is worthwhile only if (1) the description adds information that perturbation identity lacks, (2) the generator renders what it says, and (3) it captures more than the MoA label. We test each property by changing only the description given to a trained generator at inference, taking it from a chosen 6CellFluent A P REPRINT 
+
+Table 2: Perturbation-conditioned generation on BBBC021. Means over three held-out compound folds (std in Appendix Table 11). Best and second-best generative method in bold and underlined. Cond.: E = perturbation embedding; T = text phenotype, V (VLM-annotated descriptions of seen perturbations) or D (descriptor-based retrieval, Morgan [39] top-1, of seen descriptions for unseen perturbations, using the generator trained with V). KID is scaled by 10 2. MoA accuracy and F1 (%) use one classifier trained on train-split images of all compounds, with macro-F1 averaged over the MoA classes present in each split; Real images report this classifier on real treated test images as a reference. In CellProfiler features, CP-KID c (×10 2) is the KID to each compound’s real images and CP-∆r (×100 )the correlation of the generated with the real change from control; their Real images entries compare real train- and test-split images.                                                                                                                
+
+> Image Quality MoA Classification Morphology Method Cond. FID o↓KID o↓FID c↓KID c↓MoA ↑M-F1 ↑CP-KID c↓CP-∆r↑
+> Seen perturbations
+> DDIB E56.89 4.29 121.12 6.66 38.87 33.00 45.41 63.13 IMPA E25.20 1.88 70.20 3.03 60.07 53.49 10.47 76.59 CellFlux E19.48 1.64 60.69 2.40 60.37 53.81 8.48 78.10
+> CellFluent E + V7.38 0.33 49.78 0.70 64.88 59.24 2.86 84.96
+> Real images –––––72.68 68.47 0.18 93.48
+> Unseen perturbations
+> DDIB E106.31 7.69 164.86 12.41 19.22 18.56 70.69 37.27 IMPA E64.23 4.51 137.53 11.06 21.96 21.75 52.24 50.35 CellFlux E32.21 2.17 91.67 6.00 31.01 29.75 20.09 62.96
+> CellFluent E + D22.64 1.17 80.61 4.23 37.78 38.41 17.67 67.60
+> Real images –––––74.07 74.74 −0.02 93.64
+
+Table 3: Ablation: where the text phenotype is transferred from (a donor). Only the description changes; all other inputs are fixed. Decoy: the nearest donor with a different MoA. → Decoy MoA: images (%) classified as the decoy’s MoA; other rows give the baseline. CP-KID c and CP-∆r as in Table 2. Bottom: 17 seen compounds with a same-MoA donor; CP-KID ( ×10 2) to the real images of the own condition (KID →own) or the donor (KID →donor). Bold/underline: best/second-best. Means over three folds; std and tests in Appendix D.                                           
+
+> Description given MoA ↑→Decoy MoA CP-KID c↓CP-∆r↑
+> Seen compounds
+> No description 62.53 2.90 3.11 84.28 Own ( V, ours) 64.88 2.73 2.86 84.96
+> Decoy (different MoA) 44.88 14.42 8.63 76.70
+> Unseen compounds
+> No description 28.78 7.40 18.56 65.24 Nearest donor ( D, ours) 37.78 8.51 17.67 67.60
+> Decoy (different MoA) 21.53 23.39 27.04 60.33
+> Seen, same-MoA donor MoA ↑KID →own KID →donor Own ( V, ours) 73.96 4.26 19.42 Nearest same-MoA donor 70.09 7.16 12.11
+
+donor compound, so that every difference in the results of Table 3 is caused by the text (protocol and per-compound statistics in Appendix D). 
+
+The text phenotype adds information beyond perturbation identity. Removing the description at inference leaves the generator with only the perturbation embedding. On seen perturbations, whose effects the generator has already learned from their images, MoA accuracy falls by only 2.4 points (64.88% → 62.53%; Table 3). On unseen perturbations, it falls significantly, by 9.0 points (37.78% → 28.78%), and drops in every fold. The description thus helps most where identity alone says least, which is the role of an intermediate step. Figure 4b shows this on single images: from the same control cell and noise, the retrieved description turns a wrong-MoA image of a held-out compound into a correctly classified one that shows the described phenotype. 7CellFluent A P REPRINT PP-2 Demecolcine Nocodazole Emetine Cytochalasin D Simvastatin  
+
+> Seen perturbations Unseen perturbations
+> actin / tubulin / DNA
+
+DDIB IMPA CellFlux Control 
+
+> input
+
+Ours 
+
+GT 
+
+> real
+
+(a) Comparison with baselines (fold 1)                                      
+
+> Unseen perturbations: effect of the text
+> Control w/o text GT w/ text (ours)
+> Latrunculin B, 1 μM (unseen, fold 1). Text retrieved from cytochalasin B: ↑actin granularity, ↓actin fiber continuity, ↓actin bundles, ↑actin aggregates, ↑multiple nuclei per cell
+> merge actin
+> pDNA replication
+> p= 0.00
+> ✓Actin disruptor
+> p= 1.00
+> ✓Actin disruptor
+> p= 0.99
+> Lovastatin, 15 μM (unseen, fold 3). Text retrieved from simvastatin: ↓cell footprint area, ↑cell protrusions, ↓actin bundles,
+> ↑nucleus-to-cell size ratio
+> merge actin
+> pDNA replication
+> p= 0.11
+> ✓Cholesterol-lowering
+> p= 0.98
+> ✓Cholesterol-lowering
+> p= 0.97
+
+(b) Without vs. with the text phenotype 
+
+Figure 4: Qualitative generation results. (a) CellFluent produces images that better reflect perturbation-induced morphological changes than baselines. For seen perturbations (demecolcine, nocodazole), it reproduces clustered, discontinuous DNA staining , whereas baselines retain smoother nuclei; for unseen perturbations, it better captures the compact, rounded cells under cytochalasin D and the contracted cell bodies with thin protrusions under simvastatin. (b) For each unseen compound, the control cell, perturbation embedding, dose and noise are fixed; only the text differs. Without text, the generated cell is assigned a wrong MoA; with the retrieved description, it shows the described phenotype (latrunculin B: actin aggregates, a second nucleus; lovastatin: a contracted cell, thin protrusions) and is classified correctly. Below each image: predicted MoA and probability p of the true MoA. CellFluent uses V
+
+descriptions for seen and D descriptions for unseen perturbations; seen and unseen are defined per held-out compound fold (Appendix Table 9). 
+
+The generator renders what the text phenotype says. A description might merely signal that some change is expected. To test whether the generator uses its content, we give each compound the description of a decoy , the most structurally similar seen compound with a different MoA. If the generator follows the text, its images should shift toward the decoy’s MoA. On seen perturbations, even though the generator has seen each compound’s phenotype during training, replacing its own description with the decoy’s still raises the share of images classified as the decoy’s MoA from 2.7% to 14.4% ( → Decoy MoA in Table 3). The images also depart significantly from the compound’s own morphology (CP-KID c: 2.86 → 8.63). On unseen perturbations, replacing the retrieved description with the decoy’s raises the share of images classified as the decoy’s MoA from 8.5% to 23.4%. MoA accuracy drops even below that with no description (21.53% vs. 28.78%), and the images again depart significantly from the compound’s own morphology (CP-KID c:17.67 → 27.04). 
+
+The text phenotype provides finer-grained information than the MoA label. Compounds that share an MoA can still differ in morphology, and the text phenotype captures these differences. We give a seen condition the description of its nearest same-MoA donor, which keeps the MoA label fixed. The MoA classifier detects no significant difference (Table 3, bottom), yet the images move away from their own condition and toward the donor: CP-KID to their own real images rises from 4.26 to 7.16, and CP-KID to the donor’s falls by 38% (19.42 → 12.11), both significantly. The text phenotype thus carries condition-specific morphology not captured by an MoA label and avoids the need for MoA annotation, which exists for only 38 of the 113 BBBC021 compounds [40]. Together, these results demonstrate the effectiveness of the text phenotype as an intermediate step: it adds what perturbation identity lacks, the generator responds to its content, and it carries information finer-grained than the MoA label. It also transfers: on unseen perturbations, a description retrieved from a similar seen compound raises MoA 8CellFluent A P REPRINT 
+
+Table 4: Training-stage ablation. Means over three folds (std in Appendix Table 12); better value in bold .                                  
+
+> Training FID o↓MoA ↑M-F1 ↑CP-KID c↓CP-∆r↑
+> Seen perturbations
+> Stage 2 only 7.80 63.33 57.13 3.96 84.96 Stage 1 →27.38 64.88 59.24 2.86 84.96
+> Unseen perturbations
+> Stage 2 only 28.17 35.44 36.46 19.54 66.52
+> Stage 1 →222.64 37.78 38.41 17.67 67.60
+
+accuracy from 28.78% to 37.78% (Table 3). Predicting an unseen perturbation thus reduces to inferring its description, a reasoning step that Section 4.4 improves further. 
+
+Stage 1 Understanding Training. To test whether understanding also benefits generation implicitly, we compare CellFluent with a Stage-2-only variant. Stage 1 improves all seven FID, KID and MoA metrics on both splits (Table 4); on unseen perturbations, FID o falls by 20% (28.17 → 22.64), and FID o and MoA accuracy improve in every fold. In CellProfiler features, CP-KID c falls on both splits (3.96 → 2.86 seen, 19.54 → 17.67 unseen), and CP-∆r is equal on seen perturbations (84.96 for both) and higher on unseen ones (66.52 → 67.60). 
+
+4.4 Better Reasoning Yields Better Generation 
+
+Because the generator renders whatever description it receives, a better-inferred description should improve generation without retraining. Structure-only retrieval ( D) fails when similar structures act differently: for 9 of the 24 unseen compounds, the nearest seen compound has a different MoA; for example, epothilone B, a microtubule stabilizer, retrieves the cholesterol-lowering lovastatin (Appendix Table 14). Restricting retrieval to same-MoA donors when the MoA is known replaces exactly these nine descriptions, with the generator unchanged, and lowers FID o from 22.64 to 21.88 and FID c from 80.61 to 78.68; for epothilone B, per-compound FID falls from 98.76 to 55.57 (Appendix C.1). The gain is not uniform, as a shared MoA does not guarantee shared morphology (anisomycin: 58.36 → 82.90), but generation quality follows the quality of the inferred description. 
+
+## 5 Conclusion and Limitations 
+
+We presented CellFluent, a unified model that understands microscopy images and generates perturbation responses. We showed that understanding helps generation in two ways. Implicitly, learning question answering and localization before generation improves all seven FID, KID, and MoA metrics. Explicitly, generating through a text phenotype turns the hidden mapping from perturbation to morphology into a readable description: the generator renders what the description says, at a granularity finer than the MoA label. This splits the prediction of an unseen perturbation into reasoning about its description and rendering it. We demonstrated that even simple retrieval outperforms all baselines on unseen compounds, and better reasoning yields better images without retraining the generator. 
+
+Limitations. Following prior generation benchmarks [4, 5], we evaluate generation on BBBC021; extending CellFlu-ent to more cell types and genetic perturbations is a natural next step. Because the generator renders the description it is given, performance on unseen perturbations is bounded by how well that description is inferred: structure-based retrieval can transfer a mismatched description when similar structures act differently (Section 4.4). Inferring descriptions with stronger reasoning, for example by letting CellFluent reason over the whole reference library, is a promising direction. 
+
+## Acknowledgment 
+
+This work was supported in part by ONR Grant N00014-22-1-2110 and the Stanford Institute for Human-Centered Artificial Intelligence (HAI). This work used Marlowe [41], Stanford University’s GPU-based Computational Instrument, supported by Stanford HAI and Stanford Research Computing. EBF, SY, EL are Biohub, San Francisco, Investigators. EL and SY were supported by the Stanford Institute for Human-Centered AI. DW was supported by a startup grant from the Mohamed bin Zayed University of Artificial Intelligence (MBZUAI) under grant number 11-101-5050-62410-CMS000-BF0111-KD234-00. 9CellFluent A P REPRINT 
+
+## References 
+
+[1] Mark-Anthony Bray, Shantanu Singh, Han Han, Chadwick T Davis, Blake Borgeson, Cathy Hartland, Maria Kost-Alimova, Sigrun M Gustafsdottir, Christopher C Gibson, and Anne E Carpenter. Cell painting, a high-content image-based assay for morphological profiling using multiplexed fluorescent dyes. Nature protocols , 11(9): 1757–1774, 2016. [2] Alejandro Lozano, Jeffrey Nirschl, James Burgess, Sanket Rajan Gupte, Yuhui Zhang, Alyssa Unell, and Serena Yeung-Levy. μ-bench: A vision-language benchmark for microscopy understanding. In Advances in Neural Information Processing Systems , 2024. [3] James Burgess, Jeffrey J Nirschl, Laura Bravo-Sánchez, Alejandro Lozano, Sanket Rajan Gupte, Jesus G Galaz-Montoya, Yuhui Zhang, Yuchang Su, Disha Bhowmik, Zachary Coman, et al. Microvqa: A multimodal reasoning benchmark for microscopy-based scientific research. In 2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 19553–19564. IEEE, 2025. [4] Alessandro Palma, Fabian J. Theis, and Mohammad Lotfollahi. Predicting cell morphological responses to pertur-bations using generative modeling. Nature Communications , 16:638, 2025. doi: 10.1038/s41467-024-55707-8. [5] Yuhui Zhang, Yuchang Su, Chenyu Wang, Tianhong Li, Zoe Wefers, Jeffrey Nirschl, James Burgess, Daisy Ding, Alejandro Lozano, Emma Lundberg, and Serena Yeung-Levy. CellFlux: Simulating cellular morphology changes via flow matching. In International Conference on Machine Learning , 2025. [6] Zeinab Navidi, Jun Ma, Esteban Miglietta, Le Liu, Anne Carpenter, Beth Cimini, Benjamin Haibe-Kains, and Bo Wang. Morphodiff: Cellular morphology painting with diffusion models. In International Conference on Learning Representations , volume 2025, pages 11613–11637, 2025. [7] Berker Demirel, Marco Fumero, Theofanis Karaletsos, and Francesco Locatello. Morphgen: Controllable and morphologically plausible generative cell-imaging. arXiv preprint arXiv:2510.01298 , 2025. [8] Anis Bourou, Thomas Boyer, Marzieh Gheisari, Kévin Daupin, Véronique Dubreuil, Aurélie De Thonel, Valérie Mezger, and Auguste Genovesio. Phendiff: Revealing subtle phenotypes with diffusion models in real images. In International Conference on Medical Image Computing and Computer-Assisted Intervention , pages 358–367. Springer, 2024. [9] Charlotte Bunne, Yusuf Roohani, Yanay Rosen, Ankit Gupta, Xikun Zhang, Marcel Roed, Theo Alexandrov, Mohammed AlQuraishi, Patricia Brennan, Daniel B Burkhardt, et al. How to build the virtual cell with artificial intelligence: Priorities and opportunities. Cell , 187(25):7045–7063, 2024. [10] Oren Kraus, Kian Kenyon-Dean, Saber Saberian, Maryam Fallah, Peter McLean, Jess Leung, Vasudev Sharma, Ayla Khan, Jia Balakrishnan, Safiye Celik, et al. Masked autoencoders for microscopy are scalable learners of cellular biology. In 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 11757–11768. IEEE, 2024. [11] Mingyu Lu, Ethan Weinberger, Chanwoo Kim, and Su-In Lee. Cellclip-learning perturbation effects in cell painting via text-guided contrastive learning. Advances in Neural Information Processing Systems , 38:124505–124537, 2026. [12] Chameleon Team. Chameleon: Mixed-modal early-fusion foundation models. arXiv preprint arXiv:2405.09818 ,2024. [13] Chunting Zhou, Lili Yu, Arun Babu, Kushal Tirumala, Michihiro Yasunaga, Leonid Shamis, Jacob Kahn, Xuezhe Ma, Luke Zettlemoyer, and Omer Levy. Transfusion: Predict the next token and diffuse images with one multi-modal model. In International Conference on Learning Representations , 2025. [14] Jinheng Xie, Weijia Mao, Zechen Bai, David Junhao Zhang, Weihao Wang, Kevin Qinghong Lin, Yuchao Gu, Zhijie Chen, Zhenheng Yang, and Mike Zheng Shou. Show-o: One single transformer to unify multimodal understanding and generation. In International Conference on Learning Representations , 2025. [15] Chengyue Wu, Xiaokang Chen, Zhiyu Wu, Yiyang Ma, Xingchao Liu, Zizheng Pan, Wen Liu, Zhenda Xie, Xingkai Yu, Chong Ruan, et al. Janus: Decoupling visual encoding for unified multimodal understanding and generation. arXiv preprint arXiv:2410.13848 , 2024. [16] Chaorui Deng, Deyao Zhu, Kunchang Li, Chenhui Gou, Feng Li, Zeyu Wang, Shu Zhong, Weihao Yu, Xiaonan Nie, Ziang Song, Guang Shi, and Haoqi Fan. Emerging properties in unified multimodal pretraining. arXiv preprint arXiv:2505.14683 , 2025. [17] Junzhi Ning, Wei Li, Cheng Tang, Jiashi Lin, Chenglong Ma, Chaoyang Zhang, Jiyao Liu, Ying Chen, Shujian Gao, et al. UniMedVL: Unifying medical multimodal understanding and generation through observation-knowledge-analysis. In International Conference on Machine Learning , 2026. 10 CellFluent A P REPRINT 
+
+[18] Weiqi Li, Xuanyu Zhang, Bin Chen, Jingfen Xie, Yan Wang, Kexin Zhang, Junlin Li, Li Zhang, Jian Zhang, and Shijie Zhao. UARE: A unified vision-language model for image quality assessment, restoration, and enhancement. In IEEE/CVF Conference on Computer Vision and Pattern Recognition , 2026. [19] Zhiwang Zhou, Yuandong Pu, Xuming He, Yidi Liu, Yixin Chen, Junchao Gong, Xiang Zhuang, Wanghan Xu, Qinglong Cao, Shixiang Tang, Yihao Liu, Wenlong Zhang, and Lei Bai. Omni-weather: A unified multimodal model for weather radar understanding and generation. In International Conference on Learning Representations ,2026. [20] Tong Guan, Sheng Pan, Johan Barthelemy, Zhao Li, Yujun Cai, Cesare Alippi, Ming Jin, and Shirui Pan. TimeOmni-VL: Unified models for time series understanding and generation. In International Conference on Machine Learning , 2026. [21] Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, Fei Xia, Ed Chi, Quoc V Le, Denny Zhou, et al. Chain-of-thought prompting elicits reasoning in large language models. Advances in neural information processing systems , 35:24824–24837, 2022. [22] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun Tang, Humen Zhong, Yuanzhi Zhu, Mingkun Yang, Zhaohai Li, Jianqiang Wan, Pengfei Wang, Wei Ding, Zheren Fu, Yiheng Xu, Jiabo Ye, Xi Zhang, Tianbao Xie, Zesen Cheng, Hang Zhang, Zhibo Yang, Haiyang Xu, and Junyang Lin. Qwen2.5-vl technical report, 2025. URL https://arxiv.org/abs/2502.13923 .[23] Vebjorn Ljosa, Katherine L. Sokolnicki, and Anne E. Carpenter. Annotated high-throughput microscopy image sets for validation. Nature Methods , 9:637, 2012. doi: 10.1038/nmeth.2083. [24] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner, Bernhard Nessler, and Sepp Hochreiter. GANs trained by a two time-scale update rule converge to a local nash equilibrium. In Advances in Neural Information Processing Systems , 2017. [25] Weixin Liang, Lili Yu, Liang Luo, Srinivasan Iyer, Ning Dong, Chunting Zhou, Gargi Ghosh, Mike Lewis, Wen-tau Yih, Luke Zettlemoyer, and Xi Victoria Lin. Mixture-of-transformers: A sparse and scalable architecture for multi-modal foundation models. Transactions on Machine Learning Research , 2025. [26] Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. LoRA: Low-rank adaptation of large language models. In International Conference on Learning Represen-tations , 2022. [27] Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate and transfer data with rectified flow. In International Conference on Learning Representations , 2023. [28] Yvonne C. Martin, James L. Kofron, and Linda M. Traphagen. Do structurally similar molecules have similar biological activity? Journal of Medicinal Chemistry , 45(19):4350–4358, 2002. doi: 10.1021/jm020155c. [29] Agnar Aamodt and Enric Plaza. Case-based reasoning: Foundational issues, methodological variations, and system approaches. AI Communications , 7(1):39–59, 1994. [30] Patrick Lewis, Ethan Perez, Aleksandra Piktus, Fabio Petroni, Vladimir Karpukhin, Naman Goyal, Heinrich Küttler, Mike Lewis, Wen-tau Yih, Tim Rocktäschel, et al. Retrieval-augmented generation for knowledge-intensive nlp tasks. Advances in neural information processing systems , 33:9459–9474, 2020. [31] Mikołaj Bi´ nkowski, Danica J. Sutherland, Michael Arbel, and Arthur Gretton. Demystifying MMD GANs. In 
+
+International Conference on Learning Representations , 2018. [32] Anne E Carpenter, Thouis R Jones, Michael R Lamprecht, Colin Clarke, In Han Kang, Ola Friman, David A Guertin, Joo Han Chang, Robert A Lindquist, Jason Moffat, Polina Golland, and David M Sabatini. Cellprofiler: image analysis software for identifying and quantifying cell phenotypes. Genome Biology , 7(10):R100, 2006. [33] Alán F Muñoz, Tim Treis, Alexandr A Kalinin, Shatavisha Dasgupta, Fabian Theis, Anne E Carpenter, and Shantanu Singh. cp_measure: Api-first feature extraction for image-based profiling workflows. arXiv preprint arXiv:2507.01163 , 2025. [34] Karren Yang, Samuel Goldman, Wengong Jin, Alex X Lu, Regina Barzilay, Tommi Jaakkola, and Caroline Uhler. Mol2image: improved conditional flow models for molecule to image synthesis. In 2021 IEEE/CVF conference on computer vision and pattern recognition (CVPR) , pages 6684–6694. IEEE, 2021. [35] OpenAI. GPT-4o system card. arXiv preprint arXiv:2410.21276 , 2024. [36] Gheorghe Comanici, Eric Bieber, Mike Schaekermann, Ice Pasupat, Noveen Sachdeva, Inderjit Dhillon, Marcel Blistein, Ori Ram, Dan Zhang, Evan Rosen, et al. Gemini 2.5: Pushing the frontier with advanced reasoning, multimodality, long context, and next generation agentic capabilities. arXiv preprint arXiv:2507.06261 , 2025. 11 CellFluent A P REPRINT 
+
+[37] Chunyuan Li, Cliff Wong, Sheng Zhang, Naoto Usuyama, Haotian Liu, Jianwei Yang, Tristan Naumann, Hoifung Poon, and Jianfeng Gao. LLaVA-Med: Training a large language-and-vision assistant for biomedicine in one day. 
+
+arXiv preprint arXiv:2306.00890 , 2023. [38] Xuan Su, Jiaming Song, Chenlin Meng, and Stefano Ermon. Dual diffusion implicit bridges for image-to-image translation. arXiv preprint arXiv:2203.08382 , 2022. [39] David Rogers and Mathew Hahn. Extended-connectivity fingerprints. Journal of Chemical Information and Modeling , 50(5):742–754, 2010. doi: 10.1021/ci100050t. [40] Vebjorn Ljosa, Peter D. Caie, Rob ter Horst, Katherine L. Sokolnicki, Emma L. Jenkins, Sandeep Daya, Mark E. Roberts, Thouis R. Jones, Shantanu Singh, Auguste Genovesio, Paul A. Clemons, Neil O. Carragher, and Anne E. Carpenter. Comparison of methods for image-based profiling of cellular morphological responses to small-molecule treatment. Journal of Biomolecular Screening , 18(10):1321–1329, 2013. doi: 10.1177/ 1087057113503553. [41] Craig Kapfer, Kurt Stine, Balasubramanian Narasimhan, Christopher Mentzel, and Emmanuel Candès. Marlowe: Stanford’s gpu-based computational instrument, 2025. URL https://doi.org/10.5281/zenodo.14751899 .12 CellFluent A P REPRINT 
+
+## A Text Phenotype Construction 
+
+This appendix details text phenotype construction summarized in Section 3.3. We describe the phenotype vocabulary (A.1), montage construction (A.2), the conservative annotation policy (A.3), multi-round consensus (A.4), expert validation (A.5), text rewriting (A.6), and the reference library from which descriptions are transferred to unseen compounds (A.7). 
+
+Annotating VLM. We use GPT-5.6-sol (API model identifier gpt-5.6-sol ) with reasoning effort high and model seed 42 for all 1,260 visual observations (15 rounds for each of the 84 compound–dose conditions of the 34 compounds, each observed on its training-split images). This is the model whose output is labeled “GPT assessment” in Figure 5. It receives the eight montage images and returns the structured attribute assessments described below. Consensus aggregation and the 20 text paraphrases are produced deterministically. 
+
+A.1 Phenotype Vocabulary 
+
+We engage biology experts to define a vocabulary of visually assessable morphological attributes spanning cell geometry, cytoskeletal organization, nuclear morphology, and staining patterns. The vocabulary is organized by cellular compartment and change type. Each attribute has an operational definition specifying the visual feature to assess and an exclusion clause identifying observations that do not establish that feature. For example, cell footprint area refers to the two-dimensional marker-defined footprint, not three-dimensional volume; fiber continuity refers to a resolved filament network, not bundle abundance or alignment. Table 5 lists the attributes grouped by compartment. Every phenotype is assigned one of three evidence modes that determine which microscopy channels may be used for its assessment: • Channel-isolated . Assessed from a single fluorescence channel in isolation: actin (phalloidin), microtubules (anti-β-tubulin), or nucleus (DAPI). No information from other channels may be borrowed. • Boundary-supported . Assessed independently from the actin and microtubule channels because both markers delineate the cell footprint or contour. When both channels are assessable, they must support the same direction. If one channel is not assessable, the directional assessment from the other may be retained; the complete composition rule is given in Section A.3.4. • Registered-joint . Requires the registered RGB overlay (R=actin, G=microtubules, B=DAPI) because the phenotype involves a spatial relationship that cannot be established from a single channel—e.g., nucleus-to-cell size ratio requires simultaneous visibility of the nuclear profile and cell footprint. 
+
+A.2 Montage Construction 
+
+Each observation round constructs six single-channel grayscale montages—control and target for each of the three fluorescence channels—plus two registered RGB montages (8 images total). 
+
+Single-cell crops. Individual cells are represented as 96 × 96 pixel cell-centered crops extracted from whole-well images. Each montage contains K = 25 sampled crops and presents the annotating VLM with a population sample. Within each group, the same sampled cells and tile positions are used across fluorescence channels. 
+
+Same-batch population sampling. For each training compound–dose condition, an eligible batch must contain at least K control cells and K treated cells in the training split. Each observation round independently selects an eligible batch uniformly at random, using a deterministic seed derived from the round identity, compound, and dose, then samples K control cells and K treated cells without replacement within each group. Control and treated cells are unpaired; matching montage positions across the two groups do not indicate corresponding cells. Sampling from the same batch reduces confounding from differences between experimental batches. 
+
+Registered RGB overlay. The registered RGB montage is constructed by stacking the three single-channel grayscale montages as color channels (R=actin, G=microtubules, B=DAPI) using the original uint8 pixel values without per-image normalization or enhancement. Matching tile positions across the three channels correspond to the same sampled cell, so the RGB image preserves spatial co-registration. This overlay is used exclusively for registered-joint attributes that require cross-channel spatial context. 13 CellFluent A P REPRINT 
+
+Table 5: Phenotype vocabulary organized by compartment and change type. The evidence mode determines which fluorescence channel(s) are used for assessment: CI = channel-isolated, BS = boundary-supported, RJ = registered-joint. Channel indices: 0 = actin (phalloidin), 1 = microtubules (anti-β-tubulin), 2 = nucleus (DAPI); parenthesized indices denote supporting spatial context. 
+
+Compartment Type Phenotype Term Mode Ch. 
+
+Whole cell geometry cell footprint area BS 0,1 geometry cell elongation BS 0,1 geometry cell roundness BS 0,1 geometry nucleus-to-cell size ratio RJ 2+(0,1) Cell boundary geometry cell boundary irregularity BS 0,1 geometry protrusion abundance BS 0,1 Actin cyt. intensity typical signal brightness CI 0texture signal granularity CI 0localization diffuse signal prominence CI 0organization fiber continuity CI 0organization bundle abundance CI 0organization bundle alignment CI 0organization aggregate abundance CI 0localization peripheral signal enrichment RJ 0+(1) Microtubule cyt. intensity typical signal brightness CI 1texture signal granularity CI 1localization diffuse signal prominence CI 1organization fiber continuity CI 1organization bundle abundance CI 1organization bundle alignment CI 1organization aggregate abundance CI 1organization radial aster abundance CI 1localization peripheral signal enrichment RJ 1+(0) localization perinuclear signal enrichment RJ 1+(2) Nucleus geometry nuclear area CI 2geometry nuclear roundness CI 2geometry nuclear elongation CI 2geometry nuclear irregularity CI 2organization nuclear fragmentation CI 2organization micronucleus-like objects CI 2organization multiple nuclei within cell footprint RJ 2+(0,1) Chromatin intensity typical signal brightness CI 2texture signal granularity CI 2organization chromatin condensation CI 2
+
+Input to the VLM. Each observation receives 8 images in fixed order: (1–3) control montages for actin, microtubules, and DAPI; (4–6) target montages in the same channel order; (7) control registered RGB; (8) target registered RGB. Compound identity, dose, and mechanism of action are withheld. The annotation instructions require comparison using only the supplied images and prohibit inference of compound identity, mechanism, protein abundance, viability, apoptosis, or cell-cycle state. Since every montage contains K sampled crops, object counts must not be interpreted as population density. 
+
+A.3 Conservative Decision Policy 
+
+The annotation prompt begins every attribute at no clear change . A directional label, increase or decrease , requires high confidence in a general population-level difference supported by the designated image evidence. Weak or heterogeneous evidence retains the default; an inability to assess the attribute is recorded separately. 14 CellFluent A P REPRINT 
+
+A.3.1 State Definitions 
+
+• Increase : ordinary treated cells show a clearly greater value or prominence of the attribute than ordinary control cells, satisfying the population comparison criteria below. • Decrease : ordinary treated cells show a clearly lower value or prominence of the attribute than ordinary control cells, satisfying the same criteria. • No clear change : the attribute is assessable, but no clear general direction is supported. This includes overlapping appearances, opposing directions within the treated population, or a subtle average difference. • Not assessable : image quality, cropping, unresolved cell boundary, ambiguous cell-to-nucleus assignment, object scale, or definition overlap prevents a defensible comparison. 
+
+A.3.2 Population Comparison and Sign Stability 
+
+The VLM is instructed to treat control and treated montages as random samples from the same population unless the images clearly support a difference. A directional judgment requires the following: 1. Ordinary control and treated appearances must be clearly separated in one direction, with a between-group difference larger than ordinary variation within both groups. 2. The conclusion must persist across different ordinary regions of the montages and must not depend on selecting favorable cells or on a few extreme, cropped, overlapping, or low-quality cells. 3. The opposite direction and swapped control/treated labels must not remain reasonable interpretations of the displayed populations. Meaningful overlap, inconsistent directions, or a reasonable subset supporting no shift or the opposite sign results in 
+
+no clear change . Absolute brightness, crop scale, focus, truncation, or unresolved boundaries cannot by themselves establish a change in shape, organization, localization, or a spatial ratio. 
+
+Empirical validation. During prompt calibration, negative-control comparisons in which both the “control” and “target” montages are sampled from the untreated population of the same batch produced zero directional calls. 
+
+A.3.3 Assessability 
+
+An attribute is labeled not assessable only when image quality, cropping, unresolved boundaries, ambiguous cell-to-nucleus assignment, object scale, or definition overlap prevents a defensible comparison. For example, multiple DAPI-positive bodies do not establish multiple nuclei within a single cell unless the registered overlay resolves a shared cell footprint. Weak evidence for a direction remains no clear change rather than not assessable .
+
+A.3.4 Cross-Channel Evidence Gates 
+
+For boundary-supported attributes, actin and microtubule assessments are composed deterministically. Agreement on a direction yields that direction. A direction supported by one channel is also retained when the other is not assessable . If both channels are not assessable , the composed state is not assessable . All other combinations, including opposite directions or a directional state paired with no clear change , yield no clear change .Channel-isolated attributes retain the assessment from their designated grayscale channel, and registered-joint attributes retain the assessment from the RGB overlay. 
+
+A.3.5 Evidence Separation 
+
+The prompt explicitly instructs the VLM to separate evidence by source: channel-scoped assessments must be derived from only that channel’s grayscale montage pair, without borrowing evidence from other channels or the RGB overlay. Joint-context assessments use only the registered RGB montages. The VLM is further instructed not to promote correlated phenotypes—e.g., brightness does not establish texture, granularity does not establish aggregates, elongation does not establish bundle alignment, and fragmentation does not establish chromatin condensation. 
+
+Structured annotation. The VLM returns a structured JSON assessment covering all prescribed attributes, with separate channel-scoped and registered-context analyses. Directional assessments include a visual-evidence statement identifying its source; not assessable assessments identify the observed limitation and its reason. For no clear change ,both fields are null. Schema validation checks attribute coverage, permitted states, evidence fields, and ordering before channel assessments are composed and aggregated. 15 CellFluent A P REPRINT 
+
+A.4 Multi-Round Consensus 
+
+For each training compound–dose condition, R = 15 observation rounds use distinct deterministic sampling seeds. Each round independently samples an eligible batch and K control and K treated cells from the training split, then produces a structured assessment over the vocabulary. Sampling is repeated independently across rounds. 
+
+Consensus rule. For each attribute, a consensus state is assigned when at least τ = 10 of the R rounds agree on the identical state; otherwise the attribute is labeled unresolved . Only consensus increase and decrease states are included in the text description. Consensus no clear change , consensus not assessable , and unresolved attributes are omitted. Repeated sampling and agreement filtering reduce reliance on any single montage comparison. 
+
+A.5 Expert Validation 
+
+A microscopy specialist evaluated 65 sampled VLM attribute assessments (one per training compound–dose condition in fold 1, drawn from a single observation round) in a blinded review interface; human judgments are used solely for validation and never enter training descriptions. The sample spans the full attribute vocabulary and all three evidence modes, with compound identity, dose, batch, round, and sampling metadata withheld. Channel-isolated items display the corresponding grayscale montage pair; boundary-supported and registered-joint items display registered RGB montage pairs. For each item, the specialist first locks an independent state judgment, assessability, and confidence before the VLM assessment is revealed, and then evaluates whether the displayed images support the VLM’s cited visual evidence (Figure 5). Table 6 summarizes the results: the specialist judged the displayed images to support the VLM’s cited evidence in 53 of 65 items, and among the 30 directional (increase/decrease) calls agreed with 20, rated 6 as no clear change or not assessable, and assigned the opposite direction in 4. Table 6: Sampled expert validation of 65 observations from a single annotation round. Directional rows are computed on the 30 VLM increase/decrease calls.       
+
+> Measure Count
+> Visual evidence judged supported 53/65 Assessable to the reviewer 59/65 Exact-state agreement 41/65 Same-direction agreement on directional calls 20/30 Opposite-direction judgments on directional calls 4/30
+
+A.6 Text Rewriting 
+
+Consensus directional labels are converted into natural-language descriptions using 20 deterministic paraphrase templates. Each template is a complete English sentence containing a {trends} placeholder and referring to the control cell, perturbation, and target cell. Examples include: 
+
+“Compared with this control cell, this perturbation makes the target cell more likely to show {trends}.” “Taking this control cell as reference, this perturbation may shift the target cell toward {trends}.” “Against the morphology of this control cell, this perturbation makes {trends} more likely in the target cell.” 
+
+The {trends} placeholder is filled by joining directional attribute phrases with serial comma formatting. Each phrase combines “increased” or “decreased” with a readable attribute label that preserves the cellular compartment, such as “decreased actin fiber continuity” or “increased microtubule aggregate abundance.” The same phrases are retained across all paraphrases of a condition. For conditions without a consensus directional attribute, the placeholder is filled with “an unspecified directional phenotype.” The 20 variants serve as training-time augmentation: each training example samples one variant uniformly at random, exposing the model to lexical diversity in phenotype descriptions while preserving identical semantic content. Each template is validated to contain the three required anchor phrases (“this control cell,” “this perturbation,” “the target cell”) and exactly one occurrence of each required phenotype phrase, ensuring faithful and complete representation of the consensus labels. 16 CellFluent A P REPRINT 
+
+Figure 5: Actual interface shown to the expert during validation of a sampled VLM observation. This example concerns actin bundle abundance and displays the attribute definition and exclusion criterion, side-by-side control and target montages from the phalloidin/F-actin channel, and linked zoom controls. The screenshot captures the stage after the expert’s independent judgment is locked: the VLM assessment (labeled “GPT assessment” in the interface) is revealed with its state, confidence, and visual evidence. The expert then selects an evidence verdict—supported, overclaimed, contradicted, or unverifiable—and may enter a concise correction. 17 CellFluent A P REPRINT 
+
+Table 7: Microscopy VQA splits. Question counts per category; images are split as a whole.                            
+
+> Benchmark Category Train Test Test (%)
+> Micro-Bench Images 15,310 1,701 10.0 Coarse-grained 75,902 8,394 10.0 Fine-grained 14,525 1,605 10.0 MicroVQA Images 207 23 10.0 Perception 353 39 9.9 Hypothesis generation 378 42 10.0 Experiment proposal 207 23 10.0
+
+Table 8: Microscopy understanding and localization, all categories. Extends Table 1. Multiple-choice accuracy (%) on Micro-Bench and MicroVQA; GRIT ( ×100) and strict box-format compliance (Fmt., %) on localization. Best in 
+
+bold , second underlined.                                                                                             
+
+> Micro-Bench MicroVQA Localization Model Overall Coarse Fine Overall Perc. Hypo. Exp. GRIT Fmt.
+> Zero-shot
+> Random 18.04 18.16 17.45 20.29 22.65 20.83 15.24 ––GPT-4o 59.30 61.69 46.79 44.77 43.09 41.67 53.33 32.95 95.84 Gemini 2.5 Flash 66.49 69.97 48.29 46.23 49.72 38.02 55.24 41.89 81.20 Qwen2.5-VL-7B 55.13 59.41 32.71 35.98 38.12 28.65 45.71 4.44 73.88 Qwen2.5-VL-72B 58.47 62.43 37.76 41.63 45.30 34.90 47.62 0.16 0.33 LLaVA-Med-7B 47.37 50.94 28.72 33.26 30.39 33.33 38.10 0.00 0.00 BAGEL (base) 64.51 69.78 36.95 35.77 35.36 33.33 40.95 0.00 0.00
+> Finetuned on the same microscopy data
+> Qwen2.5-VL-7B (SFT) 97.32 99.89 83.86 52.30 50.83 45.31 67.62 82.08 96.17
+> CellFluent 97.02 99.77 82.62 48.54 44.75 45.83 60.00 93.38 99.50
+
+A.7 Reference Library 
+
+In each fold, the reference library contains the 26 seen compounds and their 65, 70, or 66 compound–dose conditions (folds 1–3; Table 9). Each entry provides the compound name, SMILES, and observed phenotype descriptions at all available doses in micromolar. We use the first of the 20 equivalent paraphrases for each condition to avoid redundant examples. Descriptor-based retrieval (Appendix C.1) transfers descriptions from this library. 
+
+## B Implementation Details 
+
+B.1 Microscopy VQA Splits 
+
+We split Micro-Bench and MicroVQA into 90% train and 10% test with a fixed seed (42). The split is made by image, so all questions about an image, including its localization targets, fall in the same split. Micro-Bench also contains near-duplicate images under different IDs; we therefore merge images whose 64-bit perceptual hashes differ in at most 5 bits into one group (17,011 images form 15,420 groups) and assign whole groups to one split. Under this constraint, a mixed-integer linear program selects test images amounting to 10% of all images while keeping, as closely as possible, 10% of the questions of every task and answer label in Micro-Bench and of every task in MicroVQA. Every Micro-Bench task with at least two questions appears in both splits. Table 7 lists the resulting splits; the Micro-Bench test split also yields the 601 localization examples used for GRIT. Table 8 breaks down the results of Table 1 by category and reports strict box-format compliance for localization. 
+
+B.2 BBBC021 Data and Splits 
+
+We use the preprocessed BBBC021 subset of MCF-7 breast cancer cells [23], comprising 97,504 cell-centered, three-channel crops at 96 × 96 resolution from 34 compounds spanning 12 mechanisms of action (MoAs) and DMSO controls. We keep the image-level train/test assignment of CellFlux [5] and evaluate on three held-out compound folds (Table 9). Fold 1 is the held-out compound set of CellFlux; folds 2 and 3 each hold out eight further compounds, so the folds 18 CellFluent A P REPRINT 
+
+Table 9: BBBC021 held-out compound folds. Every fold has 26 seen compounds and the same image-level train/test assignment; only the held-out compounds change. Conditions are compound–dose pairs. Crop counts are treated images; all folds share the 6,210 train-split control crops.                           
+
+> Conditions Treated crops Fold Held-out (unseen) compounds Seen Unseen Held-out MoAs Train Test, seen Test, unseen 1∗AZ841, cyclohexamide, cytochalasin D, docetaxel, epothilone B, lactacystin, latrunculin B, simvastatin 65 19 663,781 7,119 1,979 2AZ258, alsterpaullone, anisomycin, chlorambucil, colchicine, floxuridine, methotrexate, proteasome inhibitor I 70 14 763,696 7,113 1,985 3bryostatin, cisplatin, cytochalasin B, demecolcine, etoposide, mevinolin/lovastatin, MG-132, mitoxantrone 66 18 763,747 7,116 1,982
+> ∗The held-out compound set of CellFlux [5].
+
+Table 10: Training configurations for the two stages of CellFluent. 
+
+Stage 1: Understanding Stage 2: Generation 
+
+LoRA rank / α 128 / 256 128 / 256 LoRA targets Attn und + FFN und Attn † 
+
+> und
+
++ FFN † 
+
+> und
+
++ Attn gen + FFN gen 
+
+Extra trainable Connector gψ Projector fϕ
+
+Learning rate 1 × 10 −5 1 × 10 −5 (fϕ: 1 × 10 −4)Warmup steps 200 1,000 Training budget (steps) 10,000 60,000 GPUs 2× H100 4× H100 Image size 224–512 96 ×96 Loss Lund Lgen 
+
+> †
+
+Frozen from Stage 1. are disjoint and together cover 24 of the 34 compounds. In every fold, each held-out MoA keeps at least one seen compound. Held-out compounds contribute no treated images to generator training or phenotype annotation, and the reference library contains only seen conditions. In each fold, generator training uses the train-split treated crops of the 26 seen compounds and the 6,210 train-split control crops. Evaluation uses all treated test crops, split by compound into seen and unseen, with one generated image per test crop. Each generation input uses a control crop from the same experimental batch. Fixed evaluation manifests specify the target images, control images, and per-image random seeds; all folds use the same target–control pairs, and the manifests are shared across methods and ablations. 
+
+B.3 Training Molecular identity and dose. In our experiments, epert is a 1,024-dimensional count-hashed Morgan fingerprint with radius 2 [39]. Dose is encoded separately as ordinary language-model tokens using the template “The treatment dose is d μ M.” , where d is the decimal concentration recorded in the metadata. The dose sentence is separate from the phenotype description; the fingerprint for a compound is shared across its doses. 
+
+Condition dropout. During Stage 2, we independently drop the phenotype-text condition and the molecular condition with probability 0.2 each. Dropping phenotype text removes its token segment. Dropping the molecular condition zeros the projected fingerprint contribution and removes the dose sentence using the same Bernoulli mask. The control-image dropout rates are 0 for both the VAE and vision-encoder inputs. Thus, the jointly trained model is exposed to missing phenotype text, missing molecular conditioning, and their joint absence while retaining the control image. The base BAGEL model, SigLIP ViT, and FLUX VAE remain frozen throughout. Both stages use AdamW with gradient clipping at 1.0. Timestep sampling in Stage 2 uses a shifted logit-normal distribution with shift factor 3.0, biasing toward noisier timesteps. Table 10 lists the stage-specific training configurations for the two-stage adaptation described in Section 3.2. 19 CellFluent A P REPRINT 
+
+B.4 Inference 
+
+For understanding tasks, the model performs standard autoregressive decoding. For generation tasks, we integrate the learned velocity field using the Euler method over 50 timesteps from t = 1 to t = 0 , with timestep shift 3.0. The classifier-free guidance (CFG) scales for text, molecular, and image conditions are all 1.0 in the reported experiments, yielding the conditional prediction without guidance amplification. The same adapter weights serve both tasks without any task-specific module switching. 
+
+B.5 Generation Evaluation FID and KID. In each fold, FID compares one generated image per treated test crop with all treated test crops, separately for seen and unseen compounds (7,113–7,119 and 1,979–1,985 images; Table 9). We use the standard pretrained Inception-v3 feature extractor supplied through TorchMetrics and torch-fidelity, with 2,048-dimensional final pooled features. The actin, microtubule, and DAPI channels form the R, G, and B channels, respectively. Pixel values are scaled to [0 , 1] , and the feature extractor resizes images internally to 299 × 299 . Overall metrics pool all images within each split; class-averaged metrics are computed separately for each compound, pooling its doses, and then averaged equally across compounds. KID uses subsets of 100 images, or all images of a compound when fewer than 100 are available. 
+
+MoA classifier. To evaluate all methods and folds with a single fold-independent classifier that recognizes the ground-truth phenotypes of all 34 compounds, we train one MoA classifier using the official CellFlux training script and architecture [5]—a frozen Inception-v3 feature extractor followed by a 2048 → 512 → 13 multilayer perceptron (ReLU, dropout 0.5) over the 12 MoA classes and DMSO—for 10 epochs with Adam (learning rate 10 −3) on the image-level training split of all 34 compounds. All evaluations are performed on held-out test-split images, where real treated cells reach 72.68% ± 1.40 accuracy on seen compounds and 74.07% ± 5.04 on unseen compounds across the three folds (Table 2). Weighted F1 (%), which weights each MoA class by its number of images, is highest for CellFluent in both splits: on seen perturbations DDIB 36.43 ± 4.17, IMPA 59.19 ± 2.23, CellFlux 58.35 ± 1.13 and CellFluent 63.95 ± 0.52 (real images 72.23 ± 1.11); on unseen perturbations 19.29 ± 16.86, 23.44 ± 8.90, 34.26 ± 7.29 and 41.23 ± 13.17 (real 78.51 ± 5.22). 
+
+CellProfiler morphology. Each 96 × 96 crop is segmented as in a standard CellProfiler pipeline [32]: the nucleus by Otsu thresholding of the smoothed DNA channel with distance-transform declumping, and the cell by watershed propagation from the nuclei over the smoothed actin and tubulin channels; only the centred cell is kept. We measure the nucleus and the cell with cp_measure [33], an implementation of the CellProfiler measurement modules, excluding positional measurements and raw image moments. Features finite on all real crops are z-scored with the mean and standard deviation of the real training-split crops and pruned at |r| > 0.9, leaving 600 features; every real and generated crop was segmented. For each compound–dose condition, CP-∆r correlates the generated and the real change of the mean profile from the mean profile of the condition’s control inputs, and is averaged over conditions. As a reference, the real training-split images of the same conditions reach 93.48 (seen) and 93.64 (unseen). Compared per compound with the two-sided Wilcoxon signed-rank test, CellFluent significantly exceeds CellFlux, IMPA, and DDIB on both seen and unseen compounds. CP-KID c is the unbiased KID with the polynomial kernel (x⊤y/d + 1) 3 on the same 600 features, computed between all generated and all real images of a compound and averaged over compounds ( ×10 2); the real training-split images of the same conditions reach 0.18 (seen) and −0.02 (unseen), the noise level of the estimate. CellFluent has a lower CP-KID c than CellFlux, IMPA, and DDIB on both seen and unseen compounds. 
+
+Standard deviations. Table 11 reports Table 2 with the standard deviation over the three held-out compound folds. 
+
+B.6 Training-Stage Ablation 
+
+Table 12 reports all nine generation metrics with standard deviations across the three held-out compound folds for the training-stage ablation in Section 4.3. 
+
+B.7 Baseline Settings Understanding. Qwen2.5-VL-72B-Instruct and Gemini 2.5 Flash are accessed through OpenRouter. Gemini uses the shared evaluation prompts, temperature 0, and a maximum of 2,048 output tokens. For supervised finetuning of Qwen2.5-VL-7B-Instruct, we use language-model LoRA with rank 128, scaling factor 256, learning rate 10 −5, and effective batch size 64. The vision encoder and merger remain frozen, and we evaluate the checkpoint after two epochs on the joint training splits. The random baseline samples uniformly from each question’s available options without 20 CellFluent A P REPRINT 
+
+Table 11: Perturbation-conditioned generation on BBBC021, mean ± std over three held-out compound folds. 
+
+Extends Table 2; conditions, metrics and highlighting as there. 
+
+Image Quality MoA Classification Morphology Method Cond. FID o ↓ KID o ↓ FID c ↓ KID c ↓ MoA ↑ M-F1 ↑ CP-KID c ↓ CP-∆r ↑
+
+Seen perturbations 
+
+DDIB E 56.89 ± 1.10 4.29 ± 0.25 121.12 ± 1.08 6.66 ± 0.21 38.87 ± 4.46 33.00 ± 3.51 45.41 ± 17.19 63.13 ± 2.71 
+
+IMPA E 25.20 ± 8.86 1.88 ± 0.85 70.20 ± 9.09 3.03 ± 1.24 60.07 ± 2.03 53.49 ± 3.74 10.47 ± 0.93 76.59 ± 2.72 
+
+CellFlux E 19.48 ± 2.50 1.64 ± 0.24 60.69 ± 2.48 2.40 ± 0.28 60.37 ± 1.45 53.81 ± 0.29 8.48 ± 2.12 78.10 ± 1.75 
+
+CellFluent E + V 7.38 ± 1.07 0.33 ± 0.12 49.78 ± 1.81 0.70 ± 0.19 64.88 ± 0.64 59.24 ± 1.01 2.86 ± 0.78 84.96 ± 1.26 
+
+Real images – – – – – 72.68 ± 1.40 68.47 ± 0.70 0.18 ± 0.06 93.48 ± 0.30 
+
+Unseen perturbations 
+
+DDIB E 106.31 ± 26.20 7.69 ± 3.16 164.86 ± 23.66 12.41 ± 3.54 19.22 ± 17.57 18.56 ± 13.81 70.69 ± 17.60 37.27 ± 21.19 
+
+IMPA E 64.23 ± 10.40 4.51 ± 0.61 137.53 ± 20.18 11.06 ± 3.25 21.96 ± 6.21 21.75 ± 4.68 52.24 ± 14.63 50.35 ± 2.41 
+
+CellFlux E 32.21 ± 4.54 2.17 ± 0.44 91.67 ± 11.89 6.00 ± 1.79 31.01 ± 5.46 29.75 ± 4.95 20.09 ± 2.43 62.96 ± 9.59 
+
+CellFluent E + D 22.64 ± 6.32 1.17 ± 0.59 80.61 ± 16.10 4.23 ± 2.11 37.78 ± 10.52 38.41 ± 8.76 17.67 ± 3.53 67.60 ± 6.62 
+
+Real images – – – – – 74.07 ± 5.04 74.74 ± 5.34 −0.02 ± 0.19 93.64 ± 1.08 
+
+Table 12: Training-stage ablation, all metrics. Extends Table 4. Generation with and without Stage 1 understanding training, mean ± std over three held-out compound folds. Seen rows use V and unseen rows D descriptions. Better value in bold . KID is scaled by 10 2; MoA and F1 are percentages from the all-compound MoA classifier of Table 2; CP-KID c and CP-∆r as in Table 2. 
+
+Image Quality Biological Fidelity Training FID o ↓ KID o ↓ FID c ↓ KID c ↓ MoA ↑ M-F1 ↑ W-F1 ↑ CP-KID c ↓
+
+CP-∆r ↑
+
+Seen perturbations 
+
+Stage 2 only 7.80 ± 1.11 0.40 ± 0.08 51.20 ± 1.30 0.84 ± 0.20 63.33 ± 2.22 57.13 ± 1.82 62.66 ± 1.91 3.96 ± 0.97 84.96 ± 0.92 
+
+Stage 1 → 2 (CellFluent) 7.38 ± 1.07 0.33 ± 0.12 49.78 ± 1.81 0.70 ± 0.19 64.88 ± 0.64 59.24 ± 1.01 63.95 ± 0.52 2.86 ± 0.78 84.96 ± 1.26 
+
+Unseen perturbations 
+
+Stage 2 only 28.17 ± 10.97 1.89 ± 1.21 81.79 ± 14.64 4.30 ± 2.00 35.44 ± 10.66 36.46 ± 9.65 39.62 ± 14.27 19.54 ± 5.26 66.52 ± 9.07 
+
+Stage 1 → 2 (CellFluent) 22.64 ± 6.32 1.17 ± 0.59 80.61 ± 16.10 4.23 ± 2.11 37.78 ± 10.52 38.41 ± 8.76 41.23 ± 13.17 17.67 ± 3.53 67.60 ± 6.62 
+
+using the image or question content, with seed 0 and a separate random stream per dataset. Each MicroVQA option rotation receives an independent draw; localization is not applicable to this baseline. 
+
+DDIB adaptation. Our BBBC021 implementation uses a conditional diffusion model trained on control and treated images, conditioned on molecular fingerprints and a source/target indicator. Translation consists of deterministic DDIM inversion of a control image followed by decoding under the target perturbation condition. We evaluate the epoch-100 EMA checkpoint with 50 DDIM steps. 
+
+IMPA and CellFlux. For IMPA [4] and CellFlux [5], all model and training settings follow the official configurations in the authors’ public repositories across the three BBBC021 folds, and generated images are evaluated under the shared evaluation manifests, random seeds, and metric implementations used for CellFluent. 
+
+## C Phenotype Transfer to Unseen Perturbations 
+
+Unseen perturbations have no treated-cell observations, so CellFluent transfers their phenotype descriptions from the reference library. Table 2 uses structure-only descriptor-based retrieval (D). Because the generator reads only the transferred description, this transfer step can be improved without retraining the generator. This appendix extends D with additional information about the query, which retrieval can use to select a better reference (Appendix C.1). Every setting conditions the same jointly trained generator, which receives the transferred description together with the query’s own perturbation embedding and dose; Appendix C.2 reports all settings in one table. 21 CellFluent A P REPRINT 
+
+Algorithm 1 Descriptor-based phenotype retrieval 
+
+Require: query compound q with SMILES sq and dose dq ; reference library R, where each r ∈ R has SMILES sr
+
+and a description Tr (d) at each observed dose d ∈ U r ; optional MoA labels m(·) 
+
+> 1:
+
+C ← R ▷ structure-only (D)  
+
+> 2:
+
+if m(q) is known then  
+
+> 3:
+
+C ← { r ∈ R : m(r) = m(q)} ▷ known MoA  
+
+> 4:
+
+end if  
+
+> 5:
+
+ϕ(·) ← Morgan fingerprint (radius 2, 2,048 bits, with chirality)  
+
+> 6:
+
+r⋆ ← arg max r∈C Tanimoto  ϕ(sq ), ϕ (sr ) ▷ ties broken by a fixed order  
+
+> 7:
+
+d⋆ ← arg min d∈U r⋆ |log 10 d − log 10 dq | ▷ ties go to the lower dose  
+
+> 8:
+
+return Tr⋆ (d⋆)
+
+C.1 Refined Retrieval with Additional Query Information 
+
+Algorithm 1 states the retrieval rule, instantiated with Morgan fingerprints as compound descriptors. By default, it searches all reference compounds by structural similarity (D). When more is known about the query, the same rule uses that knowledge to narrow the candidates before ranking them by structure. Table 14 lists the reference retrieved for each unseen compound in each fold. Structure-only retrieval recovers close structural analogues for docetaxel, simvastatin, and the cytochalasins, but structural similarity does not guarantee a shared mechanism: it matches epothilone B, a microtubule stabilizer, to lovastatin, a cholesterol-lowering agent, and cyclohexamide, a protein synthesis inhibitor, to cytochalasin B, an actin disruptor; across the three folds, 9 of the 24 unseen compounds receive a reference with a different MoA. We illustrate additional query information with the mechanism of action (MoA). When the MoA of an unseen compound is known (D MoA ), Algorithm 1 first restricts the candidates to references sharing that MoA (lines 2–4), so the fingerprint only ranks compounds within the mechanism; the library, dose matching, and generator are unchanged. This restriction replaces the nine mismatched references—for example matching epothilone B to taxol and cyclohexamide to anisomycin—while the remaining 15 compounds retain their structure-only references. This known-MoA oracle setting isolates the gain available from more accurate description retrieval with a fixed generator; because ground-truth MoA filters the retrieval candidates, we evaluate fidelity via the MoA-label-free morphology metrics alongside image quality. 
+
+C.2 Results 
+
+Table 13 reports every transfer setting on unseen perturbations, grouped by the query information provided to retrieval. All CellFluent rows share the checkpoint, evaluation manifest, and sampling settings of each fold. Table 14 breaks the no-text, D, and D MoA results down by compound. 
+
+Additional query information refines retrieval. Under D MoA , the corrected references substantially improve mismatched compounds, reducing per-compound FID from 98.76 to 55.57 for epothilone B (CP-∆r: 42.2 to 80.2), from 99.87 to 79.84 for floxuridine (CP-∆r: 23.3 to 34.5), and from 48.31 to 40.84 for cyclohexamide (CP-∆r: 78.4 to 88.2). Overall, D MoA reduces FID o from 22.64 to 21.88 and FID c from 80.61 to 78.68 while raising CP-∆r from 67.60 to 70.66 relative to structure-only retrieval. 
+
+The transferred text and the perturbation embedding are complementary. The first group of Table 13 ablates the two conditioning inputs on the same generator. Conditioning on transferred seen descriptions alone (D without E) avoids out-of-distribution molecular embeddings and yields slightly lower FID/KID, whereas combining the query’s molecular embedding and dose with the transferred description achieves the strongest biological fidelity across all metrics: MoA accuracy rises from 28.78% (E only) and 31.15% (D only) to 37.78%, macro-F1 from 29.53% and 31.80% to 38.41%, and CP-∆r from 65.24 and 66.80 to 67.60. 
+
+## D Text Phenotype Interventions 
+
+This section details the interventions of Section 4.3 and Table 3. 
+
+Protocol. Every arm uses the Stage 2 checkpoint of its fold, the fold’s evaluation manifest, and the control images, sampling seeds, perturbation embedding and dose sentence of the CellFluent rows of Table 3 ( V for seen, D for unseen); for seen conditions, the seeded choice among a condition’s 20 prompts is also unchanged. Only the description differs, except in the E swapped and without E arms (the latter also drops the dose sentence; Appendix B.3). Compound 22 CellFluent A P REPRINT 
+
+Table 13: Phenotype transfer to unseen perturbations under different query information. Groups indicate the query information used for description retrieval. All CellFluent rows use the generator jointly trained with VLM-annotated descriptions (Table 3). E = query perturbation embedding (removing E also removes the dose sentence); T = transferred phenotype text; D = descriptor-based retrieval; subscript MoA = known-MoA oracle retrieval (Appendix C.1). ∗Oracle setting where ground-truth MoA filters retrieval candidates; CP-∆r (×100 , Table 2) is independent of MoA labels. KID is scaled by 10 2; MoA/F1 are percentages. Real images report the MoA classifier on real treated test images as a reference. Mean ± std over three held-out compound folds; best in the first group in bold .
+
+Inference Image Quality Biological Fidelity Method E T FID o ↓ KID o ↓ FID c ↓ KID c ↓ MoA ↑ M-F1 ↑ W-F1 ↑ CP-∆r ↑
+
+Query information: SMILES 
+
+DDIB ✓ – 106.31 ± 26.20 7.69 ± 3.16 164.86 ± 23.66 12.41 ± 3.54 19.22 ± 17.57 18.56 ± 13.81 19.29 ± 16.86 37.27 ± 21.19 
+
+IMPA ✓ – 64.23 ± 10.40 4.51 ± 0.61 137.53 ± 20.18 11.06 ± 3.25 21.96 ± 6.21 21.75 ± 4.68 23.44 ± 8.90 50.35 ± 2.41 
+
+CellFlux ✓ – 32.21 ± 4.54 2.17 ± 0.44 91.67 ± 11.89 6.00 ± 1.79 31.01 ± 5.46 29.75 ± 4.95 34.26 ± 7.29 62.96 ± 9.59 
+
+CellFluent ✓ – 22.30 ± 5.33 1.11 ± 0.49 81.69 ± 15.96 4.19 ± 2.19 28.78 ± 7.24 29.53 ± 5.12 32.55 ± 8.78 65.24 ± 6.41 
+
+CellFluent – D 21.17 ± 6.66 1.03 ± 0.81 74.42 ± 9.58 3.24 ± 1.48 31.15 ± 5.04 31.80 ± 6.23 35.22 ± 6.70 66.80 ± 5.45 
+
+CellFluent ✓ D 22.64 ± 6.32 1.17 ± 0.59 80.61 ± 16.10 4.23 ± 2.11 37.78 ± 10.52 38.41 ± 8.76 41.23 ± 13.17 67.60 ± 6.62 
+
+Query information: SMILES + MoA (oracle) 
+
+CellFluent ✓ D∗ 
+
+> MoA
+
+21.88 ± 6.46 1.08 ± 0.60 78.68 ± 19.29 3.91 ± 2.52 40.19 ± 13.92 41.09 ± 13.73 44.19 ± 17.78 70.66 ± 10.77 
+
+Real images – – – – – – 74.07 ± 5.04 74.74 ± 5.34 78.51 ± 5.22 93.64 ± 1.08 No text Uninformative text Wrong-MoA text Retrieved text (D) Same-MoA text (oracle)   
+
+> 20 30 40 50
+> MoA macro-F1 (%)
+> (a) Unseen: transferred description
+> Fold 1 Fold 2 Fold 3 Uninformative text Own text (V)
+> 56 58 60 62 64 66
+> Images classified as the true MoA (%)
+> (b) Seen: own description
+> Own text (V) Different-MoA text
+> 246810 12 14
+> Images classified as the swapped text's MoA (%)
+> (c) Seen: swapped description
+> Own text (V) Same-MoA text
+> 246810
+> KID×100 to the real images of the text's source condition
+> (d) Seen: same-MoA description
+
+Figure 6: Per-fold effects of intervening on the text phenotype. (a) Unseen: MoA macro-F1 for each transferred description. (b) Seen: true-MoA rate with the uninformative placeholder vs. the own description. (c) Seen: → Decoy MoA, the share of images classified as the decoy’s MoA, when the decoy’s description is given. (d) Seen: Inception KID to the real images of the donor when the own description is replaced by that of the nearest same-MoA donor, leaving the MoA label unchanged. Each line is one held-out compound fold; all other inputs are fixed. similarity is the Tanimoto similarity of Morgan fingerprints (radius 2, 2048 bits), with ties broken by compound name, and a donor’s description is taken at its dose closest to the query dose on a log scale. To ensure each intervention tests a genuine change in text conditioning, every swap selects a donor whose description differs from the description it replaces. • Nearest same-MoA donor (unseen; oracle): the most similar seen compound with the query’s MoA. • Decoy (different MoA) (unseen): the most similar seen compound with another MoA whose description differs from the same-MoA one. • No resolved change (both splits): the non-directional placeholder description shared by training conditions without a consensus directional call ( “an unspecified directional phenotype” , labeled Uninformative text in Figure 6a,b; Appendix A.6). • Decoy (different MoA) (seen): the 20 prompts of the most similar seen compound with another MoA. • E swapped (seen): retains the own description while replacing E with the nearest different-MoA compound’s embedding; seen → Decoy MoA is evaluated on the 92% of test images where this compound coincides with the text decoy. 23 CellFluent A P REPRINT 
+
+Table 14: Per-compound results on unseen perturbations. All result columns use the jointly trained generator with the perturbation embedding and dose sentence at inference: no text, structure-only retrieval (D, as in Table 3), and known-MoA oracle retrieval (D MoA ). The reference columns list the seen compound retrieved under D and DMoA , which differ on the nine compounds whose structure-only nearest neighbor has a different MoA (under D MoA ,ground-truth MoA filters retrieval candidates). n is the number of test images; MoA accuracy is a percentage. The last row reports FID c, the mean of the per-compound FIDs, and overall MoA accuracy, each averaged over the three folds (Table 13). CP-∆r (×100 , Table 2) is averaged over a compound’s conditions. 
+
+Reference FID c ↓ MoA ↑ CP-∆r ↑
+
+Compound D DMoA n No text D DMoA No text D DMoA No text D DMoA 
+
+Fold 1 
+
+AZ841 AZ258 AZ258 607 32.15 31.60 31.60 57.17 67.22 67.05 82.8 87.2 87.2 cyclohexamide cytochalasin B anisomycin 276 53.64 48.31 40.84 15.58 18.48 43.48 76.0 78.4 88.2 cytochalasin D cytochalasin B cytochalasin B 29 116.79 115.24 114.52 10.34 82.76 82.76 68.3 70.1 72.5 docetaxel taxol taxol 214 58.60 55.38 55.44 19.63 36.92 37.38 71.0 81.0 81.2 epothilone B lovastatin taxol 193 95.34 98.76 55.57 2.59 2.07 36.79 49.7 42.2 80.2 lactacystin ALLN ALLN 109 72.86 73.26 73.34 26.61 27.52 24.77 83.0 81.8 81.6 latrunculin B cytochalasin B cytochalasin B 328 57.93 47.79 47.90 9.15 60.37 60.98 62.9 77.4 77.9 simvastatin lovastatin lovastatin 223 51.94 53.73 53.62 64.13 70.40 70.40 84.4 84.1 84.3 
+
+Fold 2 
+
+AZ258 AZ841 AZ841 446 44.65 45.22 45.17 50.00 62.78 63.00 88.1 90.3 90.1 alsterpaullone PD-169316 PD-169316 439 87.93 93.54 93.64 30.98 27.56 26.88 81.0 81.3 81.1 anisomycin cytochalasin D emetine 182 91.31 58.36 82.90 3.85 21.43 7.69 63.6 77.1 69.8 chlorambucil AZ138 mitomycin C 208 85.60 82.85 82.98 19.23 23.56 24.52 43.7 46.5 45.4 colchicine demecolcine demecolcine 273 94.94 106.74 106.83 71.79 82.78 83.88 35.0 33.9 33.3 floxuridine latrunculin B camptothecin 101 82.22 99.87 79.84 10.89 0.99 13.86 30.6 23.3 34.5 methotrexate nocodazole camptothecin 107 82.66 83.13 82.39 17.76 9.35 19.63 51.3 39.2 53.3 proteasome inhibitor I MG-132 MG-132 229 60.68 60.38 60.48 12.66 15.28 16.16 78.2 81.8 82.3 
+
+Fold 3 
+
+MG-132 proteasome inhibitor I proteasome inhibitor I 102 78.66 79.07 79.43 45.10 45.10 45.10 72.2 72.2 71.9 bryostatin simvastatin alsterpaullone 300 191.07 195.74 195.79 4.33 3.33 3.33 66.2 66.1 66.1 cisplatin chlorambucil chlorambucil 205 74.43 72.03 72.19 22.93 28.29 28.29 61.4 64.9 64.7 cytochalasin B cytochalasin D cytochalasin D 173 77.44 70.03 69.92 36.99 85.55 84.97 82.3 85.2 85.2 demecolcine colchicine colchicine 247 131.46 131.31 131.55 8.50 9.31 9.72 59.5 58.2 57.4 etoposide colchicine mitomycin C 564 99.33 94.68 94.52 14.54 15.78 16.67 24.9 31.1 31.7 lovastatin simvastatin simvastatin 242 47.83 46.31 46.47 45.87 54.96 55.37 72.0 82.1 82.5 mitoxantrone colchicine floxuridine 149 91.06 91.29 91.47 15.44 16.78 17.45 51.2 51.2 51.4 All (mean over folds) 5,946 81.69 80.61 78.68 28.78 37.78 40.19 65.2 67.6 70.7 
+
+• Nearest same-MoA donor (seen): the 20 prompts of the most similar other seen compound sharing the query’s MoA with a distinct description (applicable to 82 seen conditions across the three folds; remaining conditions retain their own description). 
+
+Metrics and statistics. MoA accuracy and F1 use the all-compound classifier of Table 2. → Decoy MoA is the fraction of images classified as the MoA of each condition’s decoy; every arm of a block is scored against the same decoy, so a change in → Decoy MoA is the shift caused by the text. CP-KID uses the 600 CellProfiler features of CP-∆r (Appendix B.5) and the unbiased polynomial-kernel estimate over all images of a compound (CP-KID c) or of a condition (KID ×100); Inception KID uses the 2048-D features of FID with the same estimate. For per-compound tests, held-out compounds are independent units (each is unseen in exactly one fold); seen compounds are averaged over the conditions and folds in which they appear. We report two-sided Wilcoxon signed-rank tests and 95% bootstrap confidence intervals of the mean (10,000 resamples). 24 CellFluent A P REPRINT 
+
+Table 15: Text phenotype interventions, mean ± std over three held-out compound folds. All arms of Table 3 and additional controls. Seen → Decoy MoA is measured on the images whose text and embedding swaps share the decoy. Nearest same-MoA donor is an oracle setting using ground-truth MoA for retrieval ( ∗oracle MoA input). CP-KID c
+
+(×10 2) and CP-∆r (×100 ) as in Table 2. 
+
+Description shown FID o ↓ FID c ↓ MoA ↑ M-F1 ↑ → Decoy MoA CP-KID c ↓ CP-∆r ↑
+
+Unseen perturbations 
+
+None 22.30 ± 5.33 81.69 ± 15.96 28.78 ± 7.24 29.53 ± 5.12 7.40 ± 3.21 18.56 ± 1.56 65.24 ± 6.41 
+
+No resolved change 22.70 ± 4.60 82.58 ± 15.88 24.98 ± 4.96 25.64 ± 4.77 7.82 ± 2.88 19.37 ± 3.90 63.40 ± 3.90 
+
+Decoy (different MoA) 28.02 ± 10.57 87.38 ± 17.62 21.53 ± 10.67 22.36 ± 8.29 23.39 ± 8.35 27.04 ± 4.69 60.33 ± 6.46 
+
+Nearest donor ( D) 22.64 ± 6.32 80.61 ± 16.10 37.78 ± 10.52 38.41 ± 8.76 8.51 ± 0.53 17.67 ± 3.53 67.60 ± 6.62 
+
+Nearest same-MoA donor (oracle) ∗ 21.88 ± 6.46 78.68 ± 19.29 40.19 ± 13.92 41.09 ± 13.73 5.52 ± 2.09 15.08 ± 5.30 70.66 ± 10.77 
+
+D without E 21.17 ± 6.66 74.42 ± 9.58 31.15 ± 5.04 31.80 ± 6.23 – 16.41 ± 5.54 66.80 ± 5.45 
+
+Seen perturbations 
+
+None 7.34 ± 1.12 50.06 ± 2.00 62.53 ± 0.82 56.58 ± 0.68 2.90 ± 0.48 3.11 ± 0.82 84.28 ± 1.04 
+
+No resolved change 7.82 ± 1.14 51.68 ± 2.25 56.50 ± 1.40 50.72 ± 1.05 3.67 ± 0.51 4.06 ± 1.32 82.77 ± 1.32 
+
+Own ( V) 7.38 ± 1.07 49.78 ± 1.81 64.88 ± 0.64 59.24 ± 1.01 2.73 ± 0.25 2.86 ± 0.78 84.96 ± 1.26 
+
+Decoy (different MoA) 8.35 ± 1.03 55.29 ± 1.20 44.88 ± 1.51 40.15 ± 2.31 14.42 ± 1.01 8.63 ± 1.20 76.70 ± 1.03 
+
+E swapped 15.77 ± 4.63 87.48 ± 7.23 12.49 ± 0.45 11.29 ± 0.21 37.18 ± 3.04 25.98 ± 1.21 60.51 ± 2.23 
+
+V without E 8.59 ± 1.30 65.22 ± 3.18 30.92 ± 0.79 28.15 ± 0.62 – 10.19 ± 1.21 73.49 ± 1.65 
+
+Results. Table 15 reports all arms with standard deviations over folds, Table 16 the per-compound tests, and Figure 6 the per-fold effects, which have the same direction in every fold. 
+
+The decoy effect follows the content of the description. Replacing a compound’s description with the non-directional placeholder leaves → Decoy MoA nearly unchanged (7.40% →7.82% unseen, 2.90% →3.67% seen), whereas the decoy’s description raises it to 23.39% and 14.42%, increasing it on 22 of the 24 held-out compounds and all 34 seen compounds (Table 16). For the seen decoy, CP-KID to the decoy’s real images falls significantly, from 54.85 to 32.61 (−41% ; −37% on the 17 compounds with a same-MoA donor, Table 16); Inception KID gives the same direction for the decoy and the same-MoA donor (Figure 6d). 
+
+Description granularity and the MoA label. Across seen test conditions, the 12 MoA classes span 24, 33, and 25 distinct descriptions in folds 1–3 (e.g., 13, 12, and 9 for microtubule destabilizers; 3, 8, and 8 for microtubule stabilizers). Within a shared MoA, the description captures condition-specific morphology: across all 17 compounds with a same-MoA donor, CP-KID to the donor falls by 38% ( p = 0 .0056 ) while MoA accuracy shows no significant change ( p = 0 .46 ; Table 16). Likewise, on the 49 swapped conditions (13 compounds) where both the original and donor descriptions specify directional changes, MoA accuracy remains steady (77.80% →78.98%) while Inception KID to the donor condition falls significantly by 32%, shifting generated cells toward the donor’s morphology without altering the MoA. 
+
+## E Additional Qualitative Results 
+
+Figure 7 compares object localization outputs of CellFluent with zero-shot and finetuned baselines (quantitative results in Table 1). 25 CellFluent A P REPRINT 
+
+Table 16: Per-compound paired tests of the text interventions. Unseen: 24 held-out compounds, each unseen in one fold. Seen: compounds averaged over the conditions and folds in which they appear. Up/down/tie count compounds; ∆
+
+is the mean per-compound difference with its 95% bootstrap CI (percentage points, or CP-KID ×100 with its relative change); p is the two-sided Wilcoxon signed-rank test. 
+
+Comparison Measure n Up/down/tie ∆ [95% CI] p
+
+Unseen perturbations 
+
+D vs. decoy MoA acc. 24 21/1/2 +17 .76 [+9 .96 , +26 .46 ] 5.3×10 −5
+
+D vs. none MoA acc. 24 18/5/1 +10 .52 [+3 .64 , +18 .76 ] 0.0035 
+
+Same-MoA donor (oracle) vs. none MoA acc. 24 20/3/1 +13 .50 [+6 .57 , +21 .65 ] 1.6×10 −4
+
+Decoy vs. none MoA acc. 24 4/20/0 −7.23 [−12 .11 , −2.85 ] 0.0016 
+
+Decoy vs. none → Decoy MoA 24 22/2/0 +15 .81 [+10 .08 , +21 .69 ] 2.0×10 −5
+
+Decoy vs. D CP-KID c 24 19/5/0 +9 .37 0.0028 
+
+Seen perturbations 
+
+Own vs. none MoA acc. 34 23/10/1 +2 .52 [+1 .00 , +4 .25 ] 0.0061 
+
+Decoy vs. own → Decoy MoA 34 34/0/0 +12 .48 [+9 .49 , +15 .47 ] 1.2×10 −10 
+
+Decoy vs. own CP-KID c 34 32/2/0 +5 .67 6.2×10 −8
+
+E swapped vs. own → Decoy MoA 34 34/0/0 +36 .14 [+31 .99 , +40 .41 ] 1.2×10 −10 
+
+Decoy vs. E swapped MoA acc. 34 33/1/0 +28 .02 [+21 .66 , +34 .96 ] 8.1×10 −10 
+
+Seen perturbations, same-MoA donor vs. decoy (all swapped conditions) 
+
+Same-MoA donor vs. own MoA acc. 17 8/9/0 −3.87 0.46 
+
+Same-MoA donor vs. own CP-KID →donor 17 3/14/0 −7.31 (−38% ) 0.0056 
+
+Same-MoA donor vs. own CP-KID →own 17 15/2/0 +2 .89 0.0093 
+
+Decoy vs. own MoA acc. 17 0/17/0 −26 .45 1.5×10 −5
+
+Decoy vs. own CP-KID →donor 17 0/17/0 −18 .50 (−37% ) 1.5×10 −5
+
+Regenerated, unchanged description CP-KID →own 25 – −0.26 0.34 Ground truth GPT-4o Gemini 2.5 Flash Qwen2.5-VL (SFT) CellFluent (ours) 
+
+> Detect foreground Detect nucleus Detect abnormal mitochondria
+
+Figure 7: Qualitative comparison of object localization. Compared with the baselines, CellFluent places tighter and more complete boxes. 26

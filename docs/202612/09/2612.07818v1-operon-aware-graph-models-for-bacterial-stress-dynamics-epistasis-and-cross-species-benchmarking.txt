@@ -1,0 +1,647 @@
+Title: Operon-aware graph models for bacterial stress dynamics, epistasis, and cross-species benchmarking
+
+URL Source: https://arxiv.org/pdf/2612.07818v1
+
+Published Time: Mon, 07 Dec 2026 03:26:34 GMT
+
+Number of Pages: 25
+
+Markdown Content:
+# Operon-aware graph models for bacterial stress dynamics, epistasis, and cross-species benchmarking 
+
+Asmidisha Ghosh 1,∗ and Aditya Sharma 1,∗
+
+> 1
+
+Indian Institute of Technology Jodhpur, Jodhpur, Rajasthan, India †∗Correspondence: p25bb0202@iitj.ac.in, p25ai0201@iitj.ac.in 
+
+> †
+
+Conducted independently outside the authors’ doctoral programmes without institutional funding or resources. 
+
+Abstract 
+
+Forecasting how bacteria remodel gene expression across unseen environments and newly se-quenced genomes remains difficult because prokaryotic regulation couples local promoter se-quence with polycistronic operon organization. Existing perturbation benchmarks often overstate progress by rewarding models that memorize species-invariant basal shifts or exploit transcription-factor names hidden inside condition prompts. Here we introduce a zero-leakage multi-species benchmark spanning 29 bacterial strains and four harmonized external species, and compare parameter-matched supervised operon graph attention networks (OperonGAT) against self-supervised joint-embedding predictive world models (Op-JEPA). Under strict phylogenetic, project, and stress holdouts, supervised OperonGAT eliminates pervasive basal-expression short-cuts, leads direct gene-level forecasting, retains nearly three-quarters of its predictive correlation when unstressed baseline RNA-seq is withheld, and yields consistent cross-species gains when stacked on top of a frozen bacterial promoter language model. Conversely, self-supervised Op-JEPA excels wherever structured latent geometry is required: it prevents silent representation collapse, separates epistatic genetic-by-environment interactions from additive shifts, localizes disrupted transcription-factor regulons across Gram-negative and Gram-positive clades without knockout training data, and improves cross-species adaptation under severe data scarcity. Finally, controlled transfer audits reveal three persistent boundaries: cross-compendium negative transfer, additive dominance on unseen media-treatment combinations, and failure to transfer across RNA-seq and microarray platforms. 
+
+Author Summary. Bacteria adapt to sudden shifts in nutrients, temperature, acidity, or chemical stress by switching entire neighborhoods of adjacent genes—called operons—on or off together. Most biological foundation models score one gene or promoter at a time, missing this physical operon wiring, and many perturbation benchmarks inadvertently let algorithms guess responses from resting expression alone. We built a zero-leakage multi-species benchmark comparing two parameter-matched operon graph models: a supervised predictor and a self-supervised world model. Coupling bacterial promoter models with operon graphs improves cross-species forecasting even without baseline RNA-seq, while the self-supervised world model pinpoints hidden gene-by-environment interactions across distantly related bacteria and adapts best when data are scarce—while exposing clear transfer ceilings for future models. 
+
+Keywords: bacterial transcriptomics; operon graph attention; joint-embedding predictive architecture; genomic language models; transcriptional epistasis; zero-leakage benchmarking 1arXiv:2612.07818v1 [cs.LG] 4 Dec 2026 Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 2
+
+1 Introduction 
+
+Bacteria survive fluctuating nutrient, oxidative, osmotic, thermal, and chemical environments by rapidly reconfiguring genome-wide transcription [1, 2]. Unlike eukaryotic genomes, bacterial genes are physically grouped into polycistronic operons that share upstream promoters, transcriptional terminators, and local supercoiling dynamics [3, 4]. When a gene changes chromosomal neighborhood across lineages, its environmental response can invert even while its coding sequence remains highly conserved. A computational model that forecasts bacterial stress responses across unseen conditions or newly sequenced species must therefore integrate three sources of information: protein and proximal promoter sequence, polycistronic operon topology, and a structured representation of the environmental shift. Recent progress in biological foundation models has followed two largely separate tracks. Bacterial DNA and promoter language models learn rich cis-regulatory sequence features from millions of prokaryotic genomes [5], while protein language models capture biochemical function across deep evolutionary distances [6]. Yet single-gene sequence encoders treat each locus as an isolated token, ignoring the polycistronic context that couples co-transcribed genes. In parallel, perturbation-response benchmarks in both mammalian and microbial systems have shown that deep neural models frequently fail to beat simple linear or mean-shift baselines once data leakage and shared basal baselines are removed [7–9]. In bacterial compendia, two subtler pitfalls compound this problem: condition-blind models can achieve deceptively high genome-wide correlation merely by predicting each gene’s average stress propensity from its unstressed baseline level x0, and text-conditioned models can cheat if stress prompts mention regulon or transcription-factor names. Self-supervised joint-embedding predictive architectures (JEPAs) offer an appealing alternative to purely supervised regression [10, 11]. By learning to predict latent state transitions conditioned on an environmental action vector rather than regressing noisy read counts directly, a JEPA world model can in principle isolate regulatory geometry, detect non-additive interactions (epistasis), and adapt to data-scarce species. Whether those theoretical advantages translate into real gains over a parameter-matched supervised graph network on bacterial RNA-seq—and how to guard against silent representation collapse in compact perturbation regimes [12–14]—has remained an open empirical question. Here we answer that question through a unified, zero-leakage evaluation spanning the 29-strain PGX bacterial stress transcriptomics atlas (GSE152295) [1] and four harmonized external compendia covering Escherichia coli K-12 MG1655, Pseudomonas aeruginosa PAO1, Bacillus subtilis 168, and Salmonella enterica LT2 [2, 15–17]. By enforcing exact inference parameter parity between a supervised operon graph attention network (OperonGAT) and a self-supervised operon world model (Op-JEPA), we establish a clear division of labor. Supervised OperonGAT leads direct gene-level forecasting, augments frozen bacterial promoter language models across unseen species, and retains nearly three-quarters of its predictive correlation when baseline RNA-seq is withheld entirely. Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 3
+
+Self-supervised Op-JEPA leads representation-driven tasks: it detects contrast-level transcriptional epistasis, matches supervised latent localization of disrupted transcription-factor regulons across Gram-positive and Gram-negative clades, and accelerates target adaptation when only ten training profiles are available. At the same time, controlled transfer audits map three sharp boundaries where current bacterial perturbation models still fail: pooling heterogeneous compendia triggers negative transfer, an additive media-plus-treatment baseline outperforms neural networks on unseen condition combinations, and RNA-seq models fail to transfer across platforms to microarrays. 
+
+2 Results 
+
+2.1 Problem setup and operon-aware modeling framework 
+
+Forecasting how an unmeasured bacterial genome responds to an environmental shift requires coupling per-gene sequence cues with local chromosomal neighborhoods. Our framework combines three standardized inputs for each genome and condition (Fig. 1A). First, each coding sequence carries frozen protein embeddings [6] paired with proximal promoter and genomic-architecture descriptors—or frozen embeddings from a bacterial promoter language model [5]. These sequence features are optionally paired with the gene’s unstressed baseline expression x0, which is withheld completely in genome-only mode. Second, adjacent coding sequences along each replicon form a sequence-calibrated polycistronic operon graph. This graph captures co-directional co-transcription alongside divergent promoters and convergent terminators, enabling local message passing without exposing orthogroup identities. Third, a leak-free action encoder combines frozen text embeddings of scrubbed biophysical descriptions [18] with explicitly masked media and shock descriptors. An orthogonality-preserving linear map (Stiefel projection) anchors each action vector to the unstressed control and drives condition-specific feature scaling and shifting through feature-wise linear modulation (FiLM) [19]. Given these inputs, each model predicts the genome-wide log 2 fold-change vector ∆ x relative to an unstressed control. Evaluating models solely by raw genome-wide Pearson correlation r can conceal severe shortcuts, because many bacterial genes move consistently up or down across almost any stress. A model that ignores the environmental prompt can therefore still score deceptive raw correlation. We pair raw r with condition-specific correlation ( rspec ), computed after subtracting each gene’s cross-condition mean response so that any condition-blind model scores exactly zero. To separate the training objective from network capacity, supervised OperonGAT and self-supervised Op-JEPA share the identical operon-graph backbone and active inference parameter budget (Supplementary Table S3). Model development uses the 29-strain PGX stress atlas under strict phylogenetic and stress holdouts. External generalization, epistasis localization, and platform transfer are tested on a harmonized four-species RNA-seq suite from PRECISE-1K and iModulonDB 2.0—which curates regulatory iModulons, independently modulated gene sets derived by independent component analysis (ICA) of bacterial transcriptomes [15, 20]—alongside the COLOMBOS v3.0 microarray compendium (Supplementary Table S1). The sections that follow trace four stages of this evaluation: biophysical action geometry and direct forecasting (Sections 2.2–2.3), promoter language-model stacking and genome-only inference (Section 2.4), collapse prevention, multi-species epistasis localization, and Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 4A                
+
+> Genomic & baseline inputs
+> ESM-2 (320d) + 128-bp cis or frozen C3P promoter (512d) Baseline x0(or genome-only)
+> Polycistronic operon graphs
+> Calibrated poperon (d,sterm )+ divergent & convergent edges No ortholog-ID shortcut
+> Leak-free action encoder
+> Scrubbed text (256d; 0 leaks) + Masked media & shock axes Stiefel map + 64-mode FiLM
+> OperonGAT ( fθ)
+> Edge-gated operon attention backbone Pre-proj. hg∈ℝ64
+> (erank audited)
+> Supervised OperonGAT
+> End-to-end centered-residual head 350,747 active params (exact parity)
+> •Best direct Δ x& C3P stacking
+> •Retains 74.2% rwithout x0
+> Op-JEPA World Model
+> Stage A: latent shift ̂ ztvs. EMA (InfoNCE + SADL rank regularizer) Stage B: frozen probe or fi ne-tuned • Contrast epistasis AUROC = 0.88 • Best scarce-data adaptation
+> action u a
+
+Operon-aware forecasting & Op-JEPA pipeline       
+
+> 0.3 0.4 0.5 0.6 0.7 0.8 0.9
+
+Alignment / Zero-Shot Retrieval Score     
+
+> Permuted-action null Masked quant. only Scrubbed text (128d) Naive concat. hybrid One-hot condition ID Gated hybrid (text+quant.) Scrubbed text (256d)*
+> 0.612 0.389 0.551 0.390 0.722 0.419 0.585 0.430 0.668 0.446 0.706 0.471 0.719 0.564
+> *Mantel ρ = 0.26 , p = 0.047 ; LOSO 3-NN r = 0.58 (652 orthogroups).
+
+B Biophysical action geometry (11 stresses)  
+
+> Linear CKA LOSO 1-NN r
+
+Figure 1: Operon-aware modeling architecture and leak-free biophysical action geometry. A ,Parameter-matched pipelines for supervised OperonGAT and two-stage Op-JEPA (350,747 active inference parameters each), coupling protein and promoter representations with calibrated polycistronic operon graphs under FiLM action conditioning. B, Alignment between seven action encodings and empirical stress similarity across 652 conserved PGX orthogroups, comparing linear CKA (blue) and leave-one-stress-out 1-nearest-neighbor retrieval (orange). The highlighted top row marks the strongest zero-shot encoding. 
+
+biological rewiring discovery (Sections 2.5–2.6), and low-data adaptation with three transfer ceilings (Section 2.7). 
+
+2.2 Leak-free biophysical prompts organize stress responses without target-gene shortcuts 
+
+Generalizing to an unobserved stress requires an action space whose geometry mirrors physiological similarity without naming downstream genes or transcription factors. Programmatic audits confirmed zero lexical mentions of target genes, regulators, or regulons across every PGX condition prompt and external four-species protocol (Supplementary Table S1). We then benchmarked seven candidate action encodings across conserved PGX orthogroups using linear centered kernel alignment (CKA) [21] and leave-one-stress-out nearest-neighbor retrieval (Fig. 1B). Frozen scrubbed text embeddings [18] best aligned upstream biophysical descriptions with empirical transcriptional remodeling, achieving the top zero-shot retrieval and statistically significant pairwise distance concordance ( p = 0 .047; Fig. 1B). One-hot condition indicators collapsed pairwise distance concordance to zero and trailed on retrieval, while naive concatenation of uncalibrated quantitative descriptors degraded alignment because missing exposure fields were conflated with zeros. Pairing text embeddings with explicitly masked media and shock axes via an observed-overlap gate restored strong geometric alignment. These results show that scrubbed biophysical text captures broad physiological axes such as oxidative versus nutrient stress, while explicit missingness masks preserve Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 50.225 0.250 0.275 0.300 0.325    
+
+> Raw Genome-Wide Pearson r
+> 0.00 0.05 0.10 0.15 0.20
+> Condition-Specific  rspec
+> Basal shortcut ( rspec = 0)
+> R1 R2 R3
+> R3
+> R1 R2 R3 R1 R2 R3
+
+A Breaking the basal shortcut  
+
+> Condition-blind control Ortholog-action ridge Sequence-only MLP (FiLM) Op-JEPA (frozen) OperonGAT OperonGAT + ortholog prior
+> R1: Held-Out (Species, Stress) R2: Leave-Species-Out R3: Leave-Stress-Out
+> 0.0 0.1 0.2 0.3 0.4
+> Pearson  r (bars, 95% CI) &  rspec  (⋄)
+> OperonGAT > Op-JEPA (frozen) on R1 –R3 ( p≤ 4.3 × 10 −13 )
+
+B Five-seed ladder (PGX, n = 310 )       
+
+> rspec (marker) Ortholog-action ridge Op-JEPA (frozen) OperonGAT Op-JEPA + prior OperonGAT + prior
+> 020 40 60 80 100
+> Both-Pole Sign-Inversion Recovery (%)
+> Ortholog k-NN Ortholog-action ridge Ortholog ridge (cal.) Sequence-only MLP OperonGAT Op-JEPA (frozen) Op-JEPA + prior
+> 0% 0% 5% 0% 14% 4% 71% 28% 84% 62% 90% 54% 100% 48%
+
+C LSO sign-inversion recovery 
+
+> Top-80 |̂Δ x| ≥ 0.25 Top-80 |̂Δ x| ≥ 0.50
+
+Figure 2: Breaking the basal-expression shortcut and five-seed attribution ladder on PGX. A, Raw correlation ( r) versus condition-specific correlation ( rspec ) across regimes R1–R3, contrasting the basal-shortcut band ( rspec = 0, red shading) against operon-aware models. B, Five-seed mean Pearson r
+
+(bars, 95% bootstrap CIs) and rspec (diamonds) across pure no-kernel models and ortholog-prior hybrids. 
+
+C, Leave-species-out both-pole sign-inversion recovery across the top 80 strongly inverted orthogroups at conservative ( | ˆ∆x| ≥ 0.25) and high-amplitude ( | ˆ∆x| ≥ 0.50) thresholds. 
+
+quantitative contrast when separating basal media from acute treatments in larger compendia. Having established a leak-free action geometry, we next test whether operon-aware attention breaks pervasive basal-expression shortcuts in direct forecasting. 
+
+2.3 Operon-aware attention breaks the basal-expression shortcut and leads direct forecasting 
+
+Before comparing architectures, we quantified how strongly resting expression levels can inflate apparent forecasting performance. We trained a condition-blind control that receives gene sequence features, operon topology, and baseline expression x0 while ignoring the environmental prompt completely. Across held-out strain-stress pairs (R1), leave-species-out across phylogenetically disjoint species complexes (R2), and leave-stress-out across unseen conditions (R3), this condition-blind control achieved substantial raw correlation while registering exactly zero condition-specific correlation (Fig. 2A). Uncalibrated neural baselines fell into the same trap, scoring near zero on 
+
+rspec whenever tested on unseen species or stresses (Table 1). Combining a centered-residual prediction head with control-anchored action modulation eliminated this shortcut across all three regimes (Fig. 2B, Table 1). Across five random seeds in the pure no-kernel tier—without orthogroup-ID lookup tables—supervised OperonGAT led direct forecasting across held-out pairs, unseen species, and unseen stresses. At exact parameter parity, OperonGAT significantly outperformed frozen Op-JEPA on both raw and condition-specific correlation in every regime ( p < 10 −12 ). It also beat the linear ortholog-action ridge baseline on raw correlation across all regimes ( p < 0.03). Appending a leakage-free ortholog-kernel prior further lifted accuracy on Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 6
+
+Table 1: Five-seed attribution ladder across PGX zero-leakage regimes ( n = 310 strain-stress pairs). Each metric occupies a dedicated column. Uncalibrated RMSE is reported alongside raw Pearson r,condition-specific rspec , and mean pre-projector effective rank (erank, max 64) across regimes R1 (held-out pairs), R2 (leave-species-out), and R3 (leave-stress-out). Bold denotes the best pure no-kernel model in each column.                                                                                               
+
+> R1: Held-out pair R2: Leave-species-out R3: Leave-stress-out Mean Model rrspec RMSE rrspec RMSE rrspec RMSE erank
+> Linear and legacy baselines
+> Ortholog k-NN 0.236 0.200 0.968 0.173 0.149 0.987 0.270 0.017 0.972 —Ortholog-action ridge 0.245 0.154 0.990 0.246 0.153 0.994 0.227 0.069 0.986 —Sequence-only MLP (FiLM) 0.270 0.112 0.954 0.239 0.022 0.969 0.264 0.006 0.977 —Baseline JEPA (unregularized) 0.257 −0.007 0.972 0.230 −0.008 0.981 0.252 −0.009 0.977 10.3
+> Pure no-kernel operon models (350,747 active parameters)
+> Op-JEPA (frozen) 0.266 0.087 0.974 0.237 0.065 0.988 0.265 0.072 0.973 38.8
+> OperonGAT (supervised) 0.305 0.138 0.953 0.257 0.088 0.975 0.301 0.129 0.954 35.6
+> Ortholog-prior hybrid models
+> Op-JEPA + ortholog prior 0.285 0.149 0.966 0.260 0.136 0.978 0.270 0.086 0.972 38.5 OperonGAT + ortholog prior 0.317 0.179 0.947 0.271 0.142 0.968 0.300 0.122 0.956 30.4
+
+held-out pairs and unseen species, while leaving unseen-stress accuracy unchanged because ortholog averages cannot extrapolate to an unmeasured perturbation. Stratifying leave-species-out predictions by evolutionary conservation exposes why explicit operon topology matters biologically (Fig. 2C). Linear ortholog models perform well on conserved-synteny genes by copying training-set orthogroup averages, yet fail almost completely whenever an orthogroup reverses its regulatory sign between bacterial lineages. Across the top 80 strongly sign-inverted orthogroups in PGX, ortholog k-NN recovered zero both-pole inversions and ortholog-action ridge recovered almost none, whereas both OperonGAT and frozen Op-JEPA recovered the majority of cross-species sign reversals even at the stricter amplitude cutoff. Without access to orthogroup lookup tables, message passing over polycistronic neighbors allows both graph architectures to predict opposite stress directions for homologous proteins housed in different operons. Next, we ask whether modern bacterial DNA promoter language models already subsume this operon signal or whether graph message passing remains complementary. 
+
+2.4 Operon graphs augment promoter language models and retain 74% accuracy without baseline RNA-seq 
+
+Pretrained bacterial promoter language models learn rich cis-regulatory grammar from millions of prokaryotic upstream sequences, raising the question of whether explicit operon graphs are still needed once strong promoter embeddings are supplied. To test this directly, we paired frozen embeddings from the 25M-parameter bacterial promoter model Contrastive Promoter–Protein Pretraining (C3P) [5] with either a standalone per-gene readout (C3P alone) or our operon graph heads across both PGX and the four-species external validation suite (Fig. 3A–B, Table 2). Across held-out PGX species complexes, stacking supervised OperonGAT on top of frozen C3P Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 7All genes Conserved orthologs Divergent wiring Accessory operons Sign-inverted  
+
+> 0.0 0.1 0.2 0.3 0.4
+> Leave-Species-Out Pearson  r (mean ± SEM)
+> +0.018*** +0.026*** +0.019***
+> rspec +0.011** Op-JEPA +0.037***
+
+A PGX leave-species-out: operon graphs augment C3P   
+
+> OperonGAT (ESM-2 + cis) C3P alone C3P + OperonGAT C3P + Op-JEPA
+> B. subtilis 168 S. enterica LT2 P. aerug. PAO1 E. coli K-12 4-Sp (all) 4-Sp (cons.)
+> 0.0 0.1 0.2 0.3 0.4 0.5
+> Zero-Shot Leave-Species-Out Pearson  r
+> +0.038** (p= 0.002 )+0.046*** (p< 0.001 )
+
+B Four-species zero-shot leave-species-out     
+
+> C3P alone C3P + OperonGAT C3P + Op-JEPA OperonGAT (ESM-2 + cis)
+> 10 25 50 100 118
+
+Unique Training Protocols Across Four Species ( C)
+
+> 0.05 0.10 0.15 0.20 0.25 0.30 0.35
+> Leave-Project-Out Pearson  r (mean ± SD)
+> Saturation plateau (50 to 118 protocols)
+
+C Protocol scaling (10–118 protocols)  
+
+> OperonGAT (64-mode FiLM) Op-JEPA (frozen) Op-JEPA ( fi ne-tuned) Linear action ridge
+> Linear action ridge Op-JEPA (fi ne-tuned) OperonGAT
+> 0.00 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40
+> Leave-Project-Out Score ( n = 3)
+> 0.127
+> 0.070 (55.2%)
+> 0.285 0.202 (70.7%)
+> 0.326
+> 0.242 (74.2%)
+
+D Genome-only inference at 118 protocols 
+
+> Genome-only (responsive F1) Baseline-informed ( r)Genome-only ( r)
+
+Figure 3: Operon graphs augment promoter language models, scale with protocol diversity, and retain accuracy without baseline RNA-seq. A, PGX leave-species-out Pearson r across five evolutionary strata (mean ± SEM; asterisks mark paired Wilcoxon significance vs. C3P alone). B, Zero-shot four-species leave-species-out Pearson r per target species and pooled across all genes and conserved orthologs. 
+
+C, Four-species leave-project-out scaling from 10 to 118 unique training protocols (mean ± SD across seeds). 
+
+D, Baseline-informed (solid) versus genome-only (hatched) correlation and responsive-gene F1 (diamonds) at 118 protocols. 
+
+significantly improved forecasting accuracy over C3P alone on all genes, conserved orthologs, and divergent-wiring orthologs (all p < 0.001; Table 2), while also raising condition-specific correlation on species-specific accessory operons ( p = 0 .001). Fine-tuned C3P + Op-JEPA trailed slightly on global correlation yet produced the largest improvement on sign-inverted orthologs ( p < 0.001). On the harder zero-shot four-species leave-species-out test spanning E. coli , P. aeruginosa , B. subtilis ,and S. enterica , operon message passing added an even larger cross-species boost over C3P alone across all genes ( p = 0 .002) and conserved orthologs ( p < 0.001). By contrast, within-species leave-project-out evaluation—where the target genome’s promoters are already observed during training—showed parity between C3P alone and C3P + OperonGAT. This contrast defines a clear boundary: operon graphs contribute most strongly when generalizing to newly sequenced genomes rather than rescoring already-seen promoters. We next examined how forecasting scales with training protocol diversity and whether predictions Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 8
+
+Table 2: Operon-graph stacking on top of frozen C3P bacterial promoter embeddings. Values report mean Pearson r (± SD across fold-seed or species-seed replicates) and two-sided paired Wilcoxon 
+
+p-values versus C3P alone. Pre-projector effective rank remained healthy across all runs (C3P alone: 29.8–33.4; C3P + OperonGAT: 45.6–48.5; C3P + Op-JEPA: 38.7–40.7). Bold indicates statistically significant gains (p < 0.05).                                                                                                                           
+
+> Benchmark Gene stratum C3P alone C3P + ∆r(p)C3P + ∆r(p)OperonGAT Op-JEPA
+> PGX LSO (n= 18) All genes 0.267 ±0.054 0.285 ±0.058 +0.018 (1 .1×10 −4)0.262 ±0.049 −0.005 (0 .090) Conserved 0.297 ±0.064 0.323 ±0.070 +0.026 (1 .1×10 −4)0.292 ±0.062 −0.005 (0 .325) Divergent wiring 0 .262 ±0.060 0.281 ±0.064 +0.019 (2 .3×10 −5)0.258 ±0.053 −0.004 (0 .154) Accessory 0.183 ±0.042 0.187 ±0.028 +0 .004 (0 .442) †0.174 ±0.030 −0.009 (0 .108) Sign-inverted 0.119 ±0.053 0.125 ±0.065 +0 .006 (0 .246) 0.156 ±0.062 +0.037 (1 .5×10 −5)4-Sp LSO (n= 12) All genes 0.145 ±0.177 0.183 ±0.182 +0.038 (0 .002) 0.175 ±0.186 +0.030 (0 .009) Conserved 0.146 ±0.180 0.192 ±0.183 +0.046 (9 .8×10 −4)0.185 ±0.186 +0.039 (0 .007) Diverg./acc. 0.144 ±0.174 0.167 ±0.179 +0.023 (0 .016) 0.152 ±0.188 +0 .008 (0 .470) 4-Sp LPO (n= 3) All genes 0.333 ±0.004 0.331 ±0.001 −0.002 (0 .750) 0.304 ±0.006 −0.029 (0 .250)
+> †On species-specific accessory operons in PGX LSO, C3P + OperonGAT significantly raised condition-specific correlation (rspec = 0 .087 vs. 0 .076, p= 0 .001).
+
+remain useful when unstressed baseline RNA-seq ( x0) is completely absent, matching real-world inference on newly assembled genomes. On the four-species leave-project-out benchmark, Operon-GAT climbed steeply up to 50 training protocols before entering a saturation plateau through 118 protocols, remaining consistently ahead of both Op-JEPA and linear action ridge (Fig. 3C). When baseline expression x0 was withheld entirely, linear ridge collapsed to near-zero responsive-gene detection, whereas OperonGAT retained 74.2% of its baseline-informed correlation and fine-tuned Op-JEPA retained 70.7%, both maintaining substantial responsive-gene F1 (Fig. 3D). Sequence and operon structure alone therefore carry strong stress-response signal without baseline transcrip-tomics. While supervised OperonGAT clearly leads direct forecasting, we next investigate whether self-supervised Op-JEPA gains an edge on representation-driven tasks such as collapse resistance and epistasis detection. 
+
+2.5 Self-supervised world models prevent rank collapse and localize transcriptional epistasis across three species 
+
+Self-supervised joint-embedding models trained on compact perturbation datasets are prone to silent dimensional collapse, where the encoder compresses biological states into a low-rank subspace while normalization layers inside a nonlinear projector mask the collapse [12–14]. Auditing pre-projector effective rank (erank of the 64-dimensional operon-graph representation hg) directly exposed this failure mode (Fig. 4A, Supplementary Table S2). Unregularized JEPA collapsed below rank 11 across PGX regimes, and adding batch normalization to the projector artificially inflated post-projector rank without expanding the upstream encoder. Pairing contrastive alignment with supply-and-demand rank regularization (SADL) and a hinge-variance floor eliminated this artifact, sustaining high pre-projector effective rank across both PGX and the four-species suite. With a non-collapsed latent geometry in place, we tested whether Op-JEPA supports zero-shot Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 9Unreg. JEPA Baseline JEPA Cond.-blind JEPA Batch-norm projector Op-JEPA (frozen) OperonGAT 
+
+010 20 30 40 50 60 
+
+> Eff ective Rank (R1–R3 mean, max 64)
+
+6.4 10.2 20.2 36.5 38.5 35.3 
+
+Rank masking: post-proj. in fl ated while pre-proj. fl at 
+
+A Collapse audit & projector rank masking 
+
+> Pre-projector erank ( hg)Collapsed pre-projector (<11) Projector erank ( z)Batch-norm in fl ated projector
+
+0.0 0.2 0.4 0.6 0.8 1.0 
+
+False Positive Rate 
+
+0.0 0.2 0.4 0.6 0.8 1.0 
+
+> True Positive Rate
+
+B Contrast-level epistasis ROC (PRECISE-1K) 
+
+AUROC ( n = 30 | pooled n = 56)   
+
+> Op-JEPA EMA latent RR (0.880 | 0.780) OperonGAT Jacobian latent RR (0.750 | 0.680) Output-space RR (0.676 | 0.650) Probe-copy baseline (0.644 | 0.739) Empirical epistasis η(0.287 | 0.519)
+> OperonGAT (iMod) Op-JEPA FT (iMod) Op-JEPA frz. (iMod) Oracle (iMod) OperonGAT (Gene) Op-JEPA FT (Gene) Op-JEPA frz. (Gene) Output RR (Gene) Oracle (Gene)
+
+[Bsu] ΔyonO × MMC [Bsu] ΔsigI × 52°C [Eco] ΔcusR × CuSO4 [Eco] Δfur × DPD iron [Eco] ΔrpoS × FedBatch 15h [Eco] ΔarcA × FedBatch 15h [Eco] ΔbtsR × Pyruvate [Eco] ΔphoB × FedBatch 21h [Eco] ΔbaeR × Ethanol [Eco] ΔzraR × ZnCl2 [Sen] ΔrtcR × MMC [Eco] ΔcpxR × Ethanol (inactive) [Eco] ΔrcsB × Ethanol (inactive) [Eco] ΔqseB × FedBatch 15h (inactive) [Eco] ΔkdpE × FedBatch 15h (inactive)                                                                                                                         
+
+> 0.93 0.94 0.94 1.00 0.74 0.75 0.75 0.24 0.80
+> 0.96 0.92 0.92 0.96 0.56 0.65 0.65 0.31 0.92
+> 0.80 0.89 0.91 0.88 0.92 0.93 0.93 0.69 0.94
+> 0.97 0.96 0.95 0.98 0.80 0.79 0.79 0.65 0.79
+> 0.87 0.83 0.83 0.78 0.64 0.65 0.65 0.52 0.60
+> 0.72 0.70 0.70 0.71 0.63 0.64 0.64 0.63 0.53
+> 0.89 0.87 0.87 0.77 0.66 0.64 0.64 0.71 0.50
+> 0.55 0.63 0.64 0.73 0.59 0.62 0.62 0.48 0.56
+> ————0.68 0.61 0.62 0.57 0.95
+> 0.56 0.47 0.48 0.72 0.45 0.55 0.54 0.18 0.74
+> 0.27 0.37 0.37 1.00 0.88 0.92 0.92 0.35 1.00
+> 0.44 0.32 0.32 0.45 0.55 0.54 0.54 0.55 0.49
+> 0.00 0.00 0.00 0.00 0.54 0.51 0.50 0.48 0.53
+> 0.00 0.00 0.00 0.01 0.45 0.45 0.45 0.36 0.45
+> 0.07 0.11 0.12 0.69 0.13 0.19 0.20 0.17 0.37
+
+C Three-species cognate localization (11 active + 4 inactive) 
+
+Probe-copy Output RR Raw resid. OperonGAT Op-JEPA (FT) Op-JEPA (frz.) 
+
+0.4 0.5 0.6 0.7 0.8 0.9 1.0     
+
+> Active-Quartet AUROC (mean ± SEM)
+> All 3 latent models reach parity (p= 1.00 iMod; p= 0.28 gene) and beat baselines ( p≤ 0.010)
+
+D Active-quartet parity & controls   
+
+> iModulon ( n= 10) Gene-TRN ( n= 11) Oracle iMod (0.85) Oracle gene (0.76)
+
+0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0 
+
+> Within-Quartet AUROC
+
+Figure 4: Representation collapse audit, contrast-level epistasis detection, and three-species regulon localization. A, Mean pre-projector (erank of hg ) versus post-projector (erank of z) effective rank across PGX regimes R1–R3, highlighting rank collapse (red) and batch-norm rank masking (amber). 
+
+B, ROC curves separating epistatic ∆TF × stress contrasts ( n = 12) from additive context shifts ( n = 18) in PRECISE-1K, with pooled AUROC including COLOMBOS controls ( n = 56) listed in the legend. C,Within-quartet AUROC heatmap across 11 active and 4 inactive ∆TF × stress quartets spanning B. subtilis 
+
+(Bsu), E. coli (Eco), and S. enterica (Sen). D, Active-quartet summary AUROC (mean ± SEM) comparing latent operon models against baseline controls and empirical oracle ceilings (dashed/dotted lines). 
+
+counterfactual reasoning about genetic-by-environment epistasis. Under recent counterfactual world-model theory [11], if a transcription-factor deletion (∆TF) and an environmental stress act additively, reusing the wild-type probe latent residual predicts the double-perturbation state accurately; when the deleted regulator mediates that stress response, latent residual reuse fails in proportion to the epistatic disruption. Across external PRECISE-1K contrasts separating epistatic ∆TF × stress quartets from additive context shifts, Op-JEPA’s EMA-target latent residual reuse led all methods ( p < 0.001; Fig. 4B), outperforming supervised OperonGAT’s Jacobian-inverted latent reuse, output-space residual reuse, probe-copy, and empirical non-additivity. Op-JEPA likewise remained the top discriminator when pooled with cross-laboratory COLOMBOS controls (p = 0 .003). We next posed a finer mechanistic question: within each epistatic quartet, can models trained strictly on wild-type environmental shifts pinpoint which specific regulatory iModulons and target Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 10 
+
+Table 3: Three-species ∆TF × stress cognate regulon localization across E. coli K-12, B. subtilis 
+
+168, and S. enterica LT2. Values report mean ± SD within-quartet AUROC across the 15 quartets with complete curated regulon annotations (from 19 candidate quartets total: 18 with curated iModulon compendium links in Supplementary Table S1 plus E. coli ∆baeR with gene-level regulatory targets only; 4 candidate quartets lack curated cognate regulons). Active quartets have empirically engaged cognate regulons (n = 10 with cognate iModulons; n = 11 with curated gene-TRN targets); inactive quartets ( n = 4) serve as specificity controls. Two-sided paired Wilcoxon p-values compare each method against Op-JEPA (frozen) on active quartets.                                                                                                                             
+
+> Active quartets Inactive controls ( n= 4 )pvs. Op-JEPA (frz.) Localization method iMod ( n= 10 )Gene ( n= 11 )iMod Gene iMod Gene
+> Op-JEPA (frozen) 0.762 ±0.207 0.704 ±0.128 0.111 ±0.151 0.423 ±0.151 ——Op-JEPA (fine-tuned) 0.758 ±0.207 0.705 ±0.127 0.108 ±0.152 0.421 ±0.156 0.098 0.765 OperonGAT (supervised) 0.753 ±0.229 0.689 ±0.140 0.128 ±0.211 0.421 ±0.197 1.000 0.278 Output-space residual reuse 0.503 ±0.295 0.484 ±0.187 0.186 ±0.193 0.389 ±0.169 0.010 0.005 Probe-copy baseline 0.482 ±0.287 0.487 ±0.162 0.189 ±0.214 0.393 ±0.150 0.010 0.005 Raw expression residual 0.467 ±0.291 0.492 ±0.187 0.178 ±0.215 0.351 ±0.175 0.010 0.005 Whitened expression residual 0.492 ±0.242 0.412 ±0.202 0.164 ±0.124 0.331 ±0.142 0.020 0.007 Empirical oracle ceiling 0.854 ±0.124 0.757 ±0.185 0.288 ±0.341 0.458 ±0.069 ——
+
+genes were disrupted by the unseen deletion? Across E. coli K-12, B. subtilis 168, and S. enterica 
+
+LT2, we evaluated 19 candidate four-corner ∆TF × stress quartets—18 with curated iModulon compendium links (Supplementary Table S1) plus E. coli ∆baeR, which carries curated gene-level regulatory targets only. Fifteen quartets have complete curated regulon annotations—11 empirically active (10 with cognate iModulons and all 11 with gene-level targets) and 4 inactive specificity controls—while four lack curated cognate regulons. On the active quartets, all three latent operon models localized cognate regulons accurately and reached statistical parity with one another (Fig. 4C– D, Table 3). Every latent model significantly beat output-space residual reuse, probe-copy, raw expression residuals, and background-whitened residuals (all p ≤ 0.020). Examining individual quartets highlights how this zero-shot latent geometry tracks concrete regu-latory biology across phyla (Fig. 4C). In E. coli , probe-coupled latent residuals sharply localized iron-starvation derepression when deleting fur under 2,2’-dipyridyl and copper-efflux collapse when deleting cusR under copper sulfate, approaching the empirical four-corner oracle ceiling. Across Gram-positive and Gram-negative lineages, the same wild-type-trained representations pinpointed heat-shock sigma-factor disruption in B. subtilis ∆sigI at elevated temperature as well as mitomycin C DNA cross-linking repair in both B. subtilis ∆yonO and S. enterica ∆rtcR. Confirming speci-ficity, on all four inactive negative controls—such as ∆rcsB under ethanol or ∆qseB in fed-batch culture—localization dropped well below chance (Table 3), showing that the score reacts to genuine regulatory engagement rather than static gene-set bias. Independent linear probing of observed latent states across the four-species suite further showed positive leave-project-out alignment with curated iModulons in S. enterica LT2 and E. coli K-12, whereas collapsed unregularized JEPA failed (Supplementary Table S4). Having verified that latent operon geometry captures transcrip-tional regulation, we now dissect how operon wiring drives evolutionary sign inversions and reveals uncharacterized stress modules. Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 11 0 10 20 30 40 50 60 70 80 
+
+Operon-vs.-Promoter Attribution Share (%)       
+
+> Partner rewired (div > 0.5, n= 51) Intermediate (0 < div ≤ 0.5, n= 8) Conserved synteny polycistronic ( n= 11) Conserved monocistronic ( n= 10)
+> 59.2%
+> 57.7%
+> 61.9%
+> 68.3%
+> 60.1%
+> 68.4%
+> 27.5%
+> 28.5%
+
+A 16-coalition Shapley rewiring attribution          
+
+> Cond.-only (⋄) OperonGAT (cal.) Op-JEPA (frozen)
+> −7.5 −5.0 −2.5 0.0 2.5 5.0 7.5 10.0
+
+Log 2 Fold Change (Δ x): Repressed vs. Induced Pole 
+
+> PTS IIC permease (Mig, div 0.71) STRPN (+) vs. ENTFA (−) CysA sulfate ABC (Nd, div 1.00) KLEBS (+) vs. ETEC (−) Carbamate kinase (Mig, div 1.00) STAUREUS A (+) vs. ENTFA (−) Superoxide dismutase (Oxs, 1.00) ACHX (+) vs. KLEBS (−) LldP lactate permease (Sp, 0.00) SHIF (+) vs. ACIB (−) LldR regulator (Sp, 0.00) SHIF (+) vs. ACIB (−) AdhE dehydrogenase (Mig, mono.) SEPI (+) vs. KLEBS (−) FruK kinase (Oxs, 0.00) Vibrio (+) vs. EPEC (−)
+> Partner rewired Conserved synteny / cis
+
+B Partner-rewired vs. conserved-synteny loci          
+
+> OperonGAT (LSO) Op-JEPA (frozen) Empirical Δ x
+> −6 −4 −2 02468
+
+Empirical Operon Mean Δ x (log 2 fold change across uncharacterized and partner genes) 
+
+> −3 −2 −1 0123
+> Zero-Shot LSO Predicted Operon Δ x
+> PSEUDO TU1830 ACIB TU118 KLEBS TU2564 UPEC TU2183 SALMT TU2320 UPEC TU2132 KLEBS TU2505 EPEC TU2205 Vibrio TU134
+
+C Pan-species uncharacterized stress-operon catalog (30 induced + 30 repressed TUs across 29 strains)      
+
+> Induced uncharacterized TUs (other, n= 25) Repressed uncharacterized TUs (other, n= 26) Nutrient-depletion (Nd) ActP acetate-symporter cluster (5 strains) Stationary-phase (Sp) HU-α(hupA) co-transcribed cluster (4 strains)
+
+Figure 5: Mechanistic attribution of evolutionary sign inversions and discovery of uncharacter-ized stress operons. A , Exact 16-coalition Shapley operon-versus-promoter attribution share across 80 leave-species-out sign-inverted orthogroups, stratified by partner divergence (diamonds mark condition-only attribution; partner-rewired vs. conserved-synteny n = 21: OperonGAT p = 0 .040, Op-JEPA p = 0 .14; base-line x0 accounts for 62%–67% of total predicted swing). B, Eight representative sign-inverted loci comparing empirical log 2 fold changes (shaded bars) against leave-species-out predictions from OperonGAT (diamonds) and Op-JEPA (circles). C, Zero-shot leave-species-out catalog of 60 uncharacterized transcriptional units across 29 PGX strains, highlighting recurring multi-strain actP (diamonds) and hupA (squares) modules. 
+
+2.6 Operon context explains evolutionary sign inversions and prioritizes uncharacterized stress operons 
+
+When homologous genes in two bacterial species respond in opposite directions to the same environmental stress, does the model attribute that reversal to chromosomal operon rewiring, proximal promoter divergence, or resting expression state? We answered this with exact 16-coalition Shapley attributions [22] across the 80 strongest leave-species-out sign-inverted orthogroups in PGX, stratified by operon partner divergence (Fig. 5A). Baseline expression x0 accounted for roughly two-thirds of the total predicted cross-species swing in both architectures, underscoring why genome-only benchmarks are essential. Within the remaining sequence-and-structure channels, however, OperonGAT shifted attribution significantly toward operon context on partner-rewired loci compared with conserved-synteny loci ( p = 0 .040), with frozen Op-JEPA moving in the same direction ( p = 0 .14). Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 12 
+
+Individual orthogroups illustrate both evolutionary mechanisms in action (Fig. 5B). Among partner-rewired loci whose flanking operon neighbors diverged across lineages, both graph models correctly predicted opposing leave-species-out responses for the sulfate ABC transporter ATPase CysA under nutrient depletion, a PTS mannose/fructose permease subunit and carbamate kinase under microaerobiosis, and superoxide dismutase under oxidative stress. Among conserved-synteny loci whose genomic neighborhoods stayed intact, the models instead drew on promoter and baseline cues to invert co-transcribed L-lactate utilization genes ( lldP and lldR in stationary phase), monocistronic alcohol dehydrogenase ( adhE ) under microaerobiosis, and 1-phosphofructokinase ( fruK ) under oxidative stress. Applying this leave-species-out operon model across all 29 PGX strains yielded a zero-shot discovery catalog of 60 strongly responsive transcriptional units pairing uncharacterized hypothetical proteins with annotated operon partners (Fig. 5C). Two conserved pan-species modules recurred across multiple held-out lineages. Under nutrient depletion, five Gammaproteobacteria strains—using the PGX alphanumeric strain codes (PSEUDO, ACIB, KLEBS, UPEC, and SALMT)—strongly co-induced uncharacterized coding sequences embedded directly inside cation/acetate symporter ( actP )operons, and zero-shot predictions recovered induction in every strain. Conversely, in stationary phase, four strains—using the PGX alphanumeric strain codes (UPEC, KLEBS, EPEC, and Vibrio)—co-repressed uncharacterized genes co-transcribed with the nucleoid-associated architectural protein HU-α (hupA ), again accurately anticipated without seeing those species during training. These conserved operons nominate concrete uncharacterized genes coupled to starvation acetate scavenging and growth-arrest nucleoid remodeling. Finally, we probe the limits of transfer across species, compendia, condition combinations, and expression platforms. 
+
+2.7 Low-data adaptation and three empirical ceilings define current boundaries 
+
+Our final experiments asked when self-supervised pretraining genuinely helps cross-species trans-fer—and where current operon models still break down (Fig. 6, Table 4). In cross-species low-data adaptation (pretraining on three species and adapting on subsets of the fourth species’ training projects), a clear data-regime boundary emerged (Fig. 6A). On data-scarce B. subtilis 168—which has only 10 training profiles in total—fine-tuned Op-JEPA outperformed both supervised three-species OperonGAT transfer and target-only training from scratch ( p = 0 .004 for both). On intermediate-sized S. enterica LT2, Op-JEPA again beat training from scratch ( p = 0 .020). On data-rich E. coli K-12, however, training OperonGAT directly from scratch decisively outperformed both cross-species transfer arms ( p = 0 .004), while P. aeruginosa PAO1 remained near zero across every arm. Self-supervised pretraining therefore delivers its clearest advantage when target-species transcriptomes are scarce, whereas abundant same-species data favor direct supervised fitting. Beyond data scarcity, three empirical ceilings persisted across every architecture we evaluated (Fig. 6B–D, Table 4): • Ceiling 1: Cross-compendium negative transfer. Upgrading OperonGAT’s action decoder to 64 FiLM modes significantly improved leave-stress-out rspec within PGX ( p < 0.001; Table 4). Yet pooling external RNA-seq compendia into PGX training systematically degraded stress Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 13 B. subtilis 168 (10 pro fi les) S. enterica LT2 (79 pro fi les) P. aeruginosa (72 pro fi les) E. coli K-12 (286 pro fi les)    
+
+> 0.0 0.1 0.2 0.3 0.4 0.5
+> Target Leave-Project-Out  r (mean ± SD)
+> Op-JEPA > others (p= 0.004 )
+> Op-JEPA > scratch (p= 0.020)
+> Scratch > transfer (p= 0.004 )
+
+A Cross-species low-data adaptation    
+
+> Target-only scratch OperonGAT transfer Op-JEPA ( fi ne-tuned)
+> PGX only (16-mode) PGX only (64-mode) + PRECISE-1K (no media) + PRECISE-1K (with media) + 4 species (with media)
+> 0.000 0.025 0.050 0.075 0.100 0.125 0.150 0.175 0.200
+> PGX Leave-Stress-Out  rspec  (mean ± SEM)
+> +0.017*** (p< 0.001 )
+> Negative transfer: −0.028*** vs. PGX only (partial recovery vs. no media)
+
+B Ceiling 1: Cross-compendium negative transfer      
+
+> OperonGAT Op-JEPA ( fi ne-tuned) Op-JEPA (frozen)
+> Additive baseline Linear ridge OperonGAT (118) Op-JEPA FT (118) Op-JEPA frz. (118) OperonGAT (155) Op-JEPA frz. (155)
+> 0.00 0.05 0.10 0.15 0.20 0.25 0.30
+> Zero-Shot Combination Score ( n = 11 pairs)
+> 0.155
+> -0.016 0.048 0.027 0.030 0.026 0.030
+
+C Ceiling 2: Additive baseline wins combinations       
+
+> Pearson r
+> Responsive-gene F1
+> 10 25 50 100 118 155
+
+Unique RNA-seq Training Protocols ( C)
+
+> −0.04 −0.02 0.00 0.02 0.04 0.06 0.08
+> COLOMBOS v3.0 Metric (mean ± SD)
+> Microarray shift: negative gain over probe copy
+
+D Ceiling 3: Cross-platform microarray transfer    
+
+> OperonGAT (switch r)OperonGAT (gain vs. copy) Op-JEPA (FT) (switch r)Op-JEPA (FT) (gain vs. copy) Op-JEPA (frz.) (switch r)Op-JEPA (frz.) (gain vs. copy)
+
+Figure 6: Cross-species low-data adaptation and three empirical transfer ceilings. A , Low-data adaptation across four target species (mean ± SD across fraction-seed runs), comparing fine-tuned Op-JEPA, supervised OperonGAT transfer, and target-only scratch training. B, Ceiling 1: PGX leave-stress-out rspec 
+
+across action capacities and multi-compendium pooling arms. C, Ceiling 2: zero-shot prediction on 11 held-out media-treatment combinations versus a parameter-free additive baseline. D, Ceiling 3: cross-platform transfer from RNA-seq training protocols to COLOMBOS v3.0 microarrays (switch correlation and gain vs. probe copy). 
+
+specificity—even when explicit basal-media descriptors were included across all four external species ( p < 0.001 vs. PGX alone). Divergent reference-control baselines, growth-phase definitions, and normalization pipelines across compendia dilute target-compendium contrast rather than reinforcing it. Consistent with this boundary, while observed-state latents aligned positively with curated iModulons in S. enterica LT2 and E. coli K-12, action-predicted latent trajectories yielded negative leave-project-out R2 across all four species (Supplementary Table S4). • Ceiling 2: Additive dominance on held-out media-treatment combinations. Across 11 unseen combinations whose basal medium and acute treatment each appeared separately in training, a parameter-free additive baseline that sums the empirical single-factor shifts outperformed every neural model on correlation and responsive-gene F1 at both protocol scales (Table 4, Panel B). Standard FiLM action conditioning overfits observed condition tuples and Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 14 
+
+Table 4: Quantitative summary of the three empirical transfer ceilings. Models are organized as rows within each ceiling block so every column reports a single metric (mean ± SD across seeds or folds). All runs maintained healthy pre-projector effective rank (erank = 36 .4–48 .0). 
+
+Panel A. Ceiling 1: Cross-compendium transfer on PGX leave-stress-out ( n = 33 stress-seed pairs) Training arm Model Pearson r rspec RMSE Pre-proj. erank PGX only (16-mode) OperonGAT 0.292 ± 0.053 0.117 ± 0.065 0.989 ± 0.184 44 .2 ± 0.6PGX only (64-mode FiLM) OperonGAT 0.291 ± 0.054 0.134 ± 0.062 0.983 ± 0.187 43 .5 ± 0.5PGX + PRECISE-1K (no media) OperonGAT 0.279 ± 0.054 0.083 ± 0.076 1.025 ± 0.169 45 .5 ± 0.7PGX + 4 species (with media) OperonGAT 0.279 ± 0.054 0.106 ± 0.072 1.025 ± 0.172 42 .9 ± 0.8PGX + 4 species (with media) Op-JEPA (fine-tuned) 0.234 ± 0.055 0.065 ± 0.055 1.119 ± 0.175 36 .9 ± 0.7PGX + 4 species (with media) Op-JEPA (frozen) 0.203 ± 0.054 0.050 ± 0.048 1.171 ± 0.171 36 .4 ± 0.9
+
+Panel B. Ceiling 2: Zero-shot held-out media-treatment combinations ( n = 11 pairs) Protocol scale Model Pearson r rspec RMSE Resp. F1 
+
+Single-factor additive sum Additive baseline 0.155 0.162 1.427 0.273 
+
+118 protocols (4-Sp LPO) Linear action ridge −0.016 ± 0.000 0.057 ± 0.000 1.062 ± 0.000 0.068 ± 0.000 118 protocols (4-Sp LPO) OperonGAT 0.048 ± 0.005 0.137 ± 0.031 1.097 ± 0.021 0.135 ± 0.006 118 protocols (4-Sp LPO) Op-JEPA (fine-tuned) 0.027 ± 0.014 0.053 ± 0.041 1.165 ± 0.014 0.123 ± 0.006 118 protocols (4-Sp LPO) Op-JEPA (frozen) 0.030 ± 0.016 0.005 ± 0.076 1.150 ± 0.021 0.136 ± 0.003 155 protocols (full lock) OperonGAT 0.026 ± 0.005 0.065 ± 0.011 1.157 ± 0.009 0.131 ± 0.006 155 protocols (full lock) Op-JEPA (frozen) 0.030 ± 0.005 0.018 ± 0.022 1.161 ± 0.019 0.151 ± 0.006 
+
+Panel C. Ceiling 3: Cross-platform transfer to COLOMBOS v3.0 microarrays ( n = 26 contrasts, n = 3 seeds) Protocol scale Model Switch r Gain vs. copy Pre-proj. erank Status 
+
+118 RNA-seq protocols OperonGAT 0.000 ± 0.007 −0.034 ± 0.003 48 .0 ± 0.9 Negative 118 RNA-seq protocols Op-JEPA (fine-tuned) −0.007 ± 0.007 −0.010 ± 0.002 39 .7 ± 0.8 Negative 118 RNA-seq protocols Op-JEPA (frozen) −0.009 ± 0.006 −0.009 ± 0.002 39 .4 ± 0.9 Negative 155 RNA-seq protocols OperonGAT 0.027 ± 0.006 −0.018 ± 0.004 46 .1 ± 0.2 Negative 155 RNA-seq protocols Op-JEPA (fine-tuned) 0.021 ± 0.003 −0.008 ± 0.001 38 .3 ± 0.7 Negative 155 RNA-seq protocols Op-JEPA (frozen) 0.020 ± 0.006 −0.008 ± 0.002 38 .6 ± 0.8 Negative 
+
+lacks an explicit compositional inductive bias toward additivity. • Ceiling 3: Cross-platform RNA-seq-to-microarray shift. Scaling RNA-seq training diversity up to 155 protocols never achieved positive cross-platform generalization on shared-reference COLOMBOS v3.0 microarray contrasts (Table 4, Panel C). Switch correlations hovered near zero and gain over the trivial probe-copy baseline remained strictly negative throughout, reflecting hybridization saturation and dynamic-range compression that additional RNA-seq protocols alone cannot bridge. 
+
+3 Discussion 
+
+By benchmarking supervised operon graph attention networks and self-supervised joint-embedding world models at strict parameter parity across five public bacterial compendia, this study resolves a recurring tension in biological machine learning. Neither paradigm dominates universally; instead, they exhibit a clean division of labor rooted in their training objectives. When the goal is direct gene-level fold-change forecasting—especially when augmenting frozen bacterial promoter language models or predicting stress responses for newly sequenced genomes without baseline RNA-seq—end-to-end supervised OperonGAT is the superior choice. It maximizes condition-specific accuracy, Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 15 
+
+avoids readout-probe variance inflation, and scores a complete bacterial genome in under 60 ms on two CPU threads (Supplementary Table S3). Conversely, when the goal is counterfactual reasoning about non-additive genetic-by-environment interactions, or transferring regulatory priors to a target species with very few RNA-seq profiles, self-supervised Op-JEPA adds decisive value: its EMA-target latent space best separates epistatic from additive contrasts, matches supervised localization of disrupted regulons across Gram-positive and Gram-negative clades without knockout training data, and strongly outperforms both supervised transfer and scratch training on data-scarce B. subtilis .Our findings also demonstrate why polycistronic genomic structure must complement single-gene foundation models in prokaryotic genomics. Frozen bacterial promoter language models such as C3P [5] capture local cis-regulatory grammar, yet single-locus encoders cannot observe co-transcribed neighbors. Passing messages over sequence-calibrated operon edges consistently improved cross-species predictions on top of C3P across both the 29-strain PGX atlas and the four-species external benchmark, with the largest gains appearing on conserved and divergent-wiring orthologs. Exact Shapley attributions confirm the underlying mechanism: when an ortholog switches stress direction across lineages because its chromosomal neighborhood changed, operon context accounts for nearly 60% of the non-basal prediction swing. That same inductive bias makes zero-shot leave-species-out screening productive for functional genomics, nominating conserved uncharacterized coding sequences embedded inside actP acetate-symporter and hupA nucleoid-remodeling operons for experimental follow-up. The negative boundaries documented by our zero-leakage audits point directly to the next method-ological priorities for bacterial perturbation modeling. First, cross-compendium negative trans-fer—together with uniformly negative leave-project-out R2 for action-predicted iModulon trajectories across all four species (Supplementary Table S4)—shows that concatenating heterogeneous RNA-seq archives degrades stress specificity even when basal media are explicitly parameterized; overcoming this barrier will require hierarchical reference-condition alignment and batch-invariant contrast normalization [23]. Second, the dominance of an additive baseline on held-out media-treatment combinations echoes recent findings in mammalian single-cell perturbation benchmarks [7, 8], in-dicating that unconstrained FiLM conditioning overfits observed condition tuples and should be replaced by factorized compositional operators that default to additivity unless interaction evidence is supported. Third, the failure of RNA-seq-trained models to beat probe-copy on COLOMBOS v3.0 microarrays highlights platform-specific saturation that scaling RNA-seq diversity alone cannot overcome; multi-platform models will likely require rank-based or quantile-calibrated objectives rather than raw log 2 fold-change regression. Several limitations frame the scope of these conclusions. Although our external validation suite covers 17,947 genes across four diverse species, regulatory architectures across uncultured or slow-growing bacterial phyla are far broader. Our operon graphs rely on sequence-calibrated intergenic-distance and terminator priors rather than experimental transcription-start-site or long-read RNA-seq maps, which misses condition-dependent internal promoters and sub-operons. Finally, while our ∆TF ×stress localization benchmark spans three species across two phyla, only 11 active quartets had complete curated regulons and paired single-factor controls; expanding standardized multi-species genetic-by-environment perturbation compendia will be essential for moving latent world models Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 16 
+
+from localizing epistasis to forecasting its signed magnitude quantitatively. 
+
+4 Methods 
+
+4.1 Compendia, genome harmonization, and zero-leakage splits 
+
+All analyses are built from five public bacterial transcriptomic compendia under pre-specified, fixed data splits with zero post-hoc re-splitting. The model-development atlas derives from the PGX multi-species stress compendium (GEO GSE152295) [1], harmonized to 29 BSL-1/BSL-2 bacterial strains spanning 24 species complexes, 86,429 coding sequences (mean 2 ,980 per genome), and 11 standardized environmental stress conditions ( As , Bs , Li , Mig , Nd , Ns , Oss , Oxs , Sp , Tm , Vic ), totaling 310 strain-stress pairs (931 ,418 gene-condition outcomes; mean biological replicate shift correlation r = 0 .808). Orthogroups were clustered across all 29 proteomes via MMseqs2 [24] at 35% sequence identity, yielding 652 conserved core orthogroups for action-geometry analysis and stratified subsets for conserved-synteny, divergent-wiring, species-specific accessory, and sign-inverted loci. To eliminate leakage across correlated genes, biological replicates, or closely related strains, PGX evaluations use three locked cross-validation splits: Regime 1 (R1, five-fold held-out strain-stress pairs), Regime 2 (R2, six-fold leave-species-out grouped by species complex so sibling strains never span train and test), and Regime 3 (R3, eleven-fold leave-stress-out holding out each complete stress across all 29 strains). External validation uses a harmonized four-species RNA-seq compendium built from PRECISE-1K [2] and iModulonDB 2.0 [15, 16, 20, 23], covering E. coli K-12 MG1655 (RefSeq GCF_000005845.2; 4,252 CDS, 350 profiles), P. aeruginosa PAO1 (GCF_000006765.1; 5,572 CDS, 79 profiles), B. subtilis 168 (GCF_000009045.1; 4,237 CDS, 17 profiles), and S. enterica 
+
+LT2 (GCF_000006945.2; 3,886 CDS, 87 profiles)—533 environmental profiles across 82 projects, 163 unique protocols, and 311 regulatory iModulons (Supplementary Table S1). External splits hold out entire study projects (18 test projects, 86 profiles for four-species leave-project-out), entire species (four-species leave-species-out), or 11 unseen media-treatment combinations whose individual factors appear separately in training. Cross-platform microarray evaluation uses 26 shared-reference contrasts from COLOMBOS v3.0 [17, 25]. 
+
+4.2 Polycistronic operon graphs, sequence features, and biophysical action encoding 
+
+For every RefSeq genome, local chromosomal topology is encoded as a typed, weighted graph connecting adjacent coding sequences ( i, j ) along each replicon without self-loops. Intergenic spacing is defined as dij = max(0 , start j − end i) in base pairs, and three physical edge classes capture local co-regulation: 1. Co-directional operon edges (same strand, dij ≤ 350 bp): weighted by a sequence-calibrated logistic model 
+
+poperon (dij , s term ) = σ(β0 − β1 log(1 + dij ) − β2sterm 
+
+> )
+
+, (1) where sterm ∈ [0 , 1] is the sequence-derived Rho-independent terminator hairpin score of the intervening intergenic region. Logistic regression ( C = 1 .0, monotonicity floors β1 ≥ 0.55, 
+
+β2 ≥ 0.80) calibrated strictly on curated E. coli K-12 co-regulated adjacent gene pairs [3, 26] Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 17 
+
+yielded ( β0, β 1, β 2) = (16 .6109 , 3.6623 , 0.8000). Bidirectional co-directional edges are retained for poperon ≥ 0.10. Contiguous co-directional components linked at poperon ≥ 0.50 define soft transcriptional units (10,149 soft TUs across the four external species), giving each gene a 5 ′ → 3′
+
+ordinal polarity coordinate. 2. Divergent shared-promoter edges (← → , dij < 400 bp): bidirectional weight wij =exp( −dij /150). 3. Convergent shared-terminator edges (→ ← , dij < 150 bp): bidirectional weight wij =exp( −dij /75). Each gene node in the graph encoder receives the full 320-dimensional frozen protein representation from ESM-2 (facebook/esm2_t6_8M_UR50D; 8M parameters, 6 rotary-attention layers [6]). Protein embeddings are mean-pooled in float32 over 256-residue windows concatenating the first 192 N-terminal and last 64 C-terminal residues. These protein features are concatenated with 128 proximal upstream cis-regulatory promoter features (GC content, AT-rich promoter motifs, and k-mer composition) and 8 local genomic-architecture features (strand, upstream/downstream log-distances, neighbor orientations, log CDS length, and terminator score). In baseline-informed runs, the node vector also appends the two-dimensional unstressed baseline expression pair ( x0,i , z 0,i ), which is masked completely in genome-only mode. In promoter language-model stacking experiments, the 128-dimensional cis vector is replaced by frozen 512-dimensional embeddings from the 25M-parameter bacterial promoter model C3P [5]. Separately, a training-fold 36-dimensional truncated SVD over standardized sequence and architecture features (appended with x0, z 0 into a 38-dimensional summary) serves strictly for the linear action-ridge baseline and compact readout head, leaving the graph encoder’s 320-dimensional protein inputs uncompressed. Environmental shifts are encoded strictly from upstream biophysical and chemical mechanisms. Every prompt was programmatically audited against a 15,529-token four-species dictionary of bacterial gene, transcription-factor, and regulon identifiers, confirming zero lexical leakage across all 11 PGX conditions and 163 external protocols (Supplementary Table S1). Frozen 256-dimensional text embeddings (google/embeddinggemma-2 [18]) are paired with 19 quantitative protocol descriptors—8 basal-media axes and 11 acute shock or chemical axes—accompanied by binary observation masks so missing measurements are never imputed as numeric zeros. A control-anchored, orthogonality-preserving linear map (Stiefel projection) aligns each action vector ua relative to the unstressed control origin. The projected vector then drives 64 condition-specific feature-scaling and shifting modes (FiLM) [19] that modulate edge-gated graph attention. 
+
+4.3 Model architectures and parameter-parity training 
+
+The shared genomic backbone fθ is a two-layer edge-gated graph attention network (GATv2) [27] over the typed polycistronic operon graph, producing a 64-dimensional pre-projector gene embedding 
+
+hg ∈ R64 for every locus g. Both supervised OperonGAT and self-supervised Op-JEPA share the exact same backbone architecture and inference footprint (350 ,747 active inference parameters, 580 ,827 total module parameters including training-only target/projector heads; Supplementary Table S3). Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 18 
+
+Supervised OperonGAT. Intuitively, splitting each gene’s forecast into a stress-averaged propen-sity and a zero-mean condition deviation prevents the network from winning on basal expression alone: ˆ∆xg,a = μϕ(hg) + 
+
+> (
+
+ψϕ(hg, u a) − 1
+
+|Atr |
+
+> ∑
+> a′∈Atr
+
+ψϕ(hg, u a′ )
+
+> )
+
+, (2) where μϕ captures the basal propensity of gene g and the bracketed term isolates the zero-mean condition-specific shift driven by action ua. OperonGAT is trained end-to-end for 144 optimization steps with Huber plus correlation-aligned residual loss. 
+
+Self-supervised Op-JEPA. Op-JEPA trains the identical backbone in two stages [10]. Intuitively, Stage A (80 steps) teaches an online encoder and predictor to forecast how an environmental action 
+
+ua shifts each gene’s latent representation toward a slowly updated EMA target encoder (decay 
+
+τ = 0 .93) while keeping distinct conditions separated and preventing dimensional collapse: 
+
+LJEPA = Lpred + λNCE LInfoNCE + λrel Lrel + λxm Lxm + λgeom Lgeom + λSADL LSADL , (3) with fixed weights λNCE = 0 .35, λrel = 0 .35, λxm = 0 .30, λgeom = 0 .45, and λSADL = 0 .14. Here 
+
+Lpred = 0 .75 Lbase + 0 .45 Lmc + 1 .10 Lcond combines baseline state alignment, mean-centered shift prediction, and condition-specific latent prediction. Contrastive loss LInfoNCE (temperature 0 .15) separates matched from mismatched condition latents [28]. Terms Lrel and Lxm enforce relative shift consistency and cross-condition margin separation, while Lgeom preserves pairwise biophysical action geometry. To prevent dimensional collapse without projector rank masking, LSADL sums three terms (without an off-diagonal VICReg covariance penalty): projector off-diagonal decorrelation (demand), cosine Gram-matrix alignment between pre-projector embeddings hg and projector outputs z (supply, weight 1 .0) [13], and a VICReg-style hinge-variance floor (weight 0 .45) [12]. The variance floor enforces standard deviation ≥ 0.45 on pre-projector latents hg and ≥ 0.28 (sub-weight 0 .75) on condition-shift latents. In Stage B, Op-JEPA (frozen) trains only a detached readout probe (47 ,617 parameters, 110 steps) atop frozen Stage-A latents, whereas Op-JEPA (fine-tuned) unfreezes the backbone for supervised fine-tuning. Optional ortholog-prior hybrids add a leakage-free training-fold orthogroup kernel feature (367 ,579 active parameters) strictly inside the hybrid tier. 
+
+4.4 Representation collapse auditing, counterfactual residual reuse, and epistasis localization 
+
+For every seed and fold, we monitor representation diversity on the pre-projector operon embedding matrix H ∈ RN ×64 using the Roy–Vetterli effective rank erank( H) = exp ( − ∑ 
+
+> k
+
+pk log pk 
+
+> )
+
+[29], where pk = σk/ ∑ 
+
+> j
+
+σj are normalized singular values of H. Auditing pre-projector erank alongside post-projector erank catches rank masking in which normalization layers inflate projector spectra while the upstream encoder remains collapsed. To detect and localize genetic-by-environment epistasis without knockout training data, we instantiate counterfactual latent residual reuse [11]. Given a probe perturbation shift ∆ xprb (such as ∆TF in control media) and a combined target shift ∆ xobs (∆TF under stress c), both vectors are rescaled by a zero-leakage single-probe standard-deviation factor κprb = clip( σprb /σ ref , κ min , 1.50). We set (σref , κ min ) = ( σPGX , 0.05) for contrast-level detection and (0 .85 , 0.15) for three-species localization. For Op-JEPA, the frozen EMA target encoder maps rescaled shifts directly to gene and soft-TU Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 19 
+
+latent pairs ( ug, z TU ). Intuitively, because supervised OperonGAT lacks a separate target encoder, inverting its local readout sensitivity (Jacobian) finds the smallest latent displacement that explains an observed expression change ( λJ = 0 .25): 
+
+rlat ,u = J⊤ 
+
+> u
+
+(JuJ⊤ 
+
+> u
+
++ λJ I)−1ry,G u , (4) applied per transcriptional unit for contrast detection and analogously per gene with soft-TU pooling for within-quartet localization. For contrast-level epistasis detection (12 epistatic vs. 18 additive PRECISE-1K contrasts, plus 26 COLOMBOS controls), latent residual reuse predicts the combined latent state by adding the model’s predicted condition transition ∆ˆ zc to the encoded probe latent (ˆ zLat-RR = zprb + ∆ˆ zc). Intuitively, if a genetic deletion and an environmental stress act independently, adding the predicted stress shift to the knockout latent state should out-predict an unassisted stress forecast; a ratio exceeding one over responsive genes S therefore signals epistatic breakdown: 
+
+ρlat RR = MSE S (Lat-RR) MSE S (Direct) . (5) For within-quartet three-species regulon localization , we evaluated 19 candidate four-corner quartets across E. coli K-12, B. subtilis 168, and S. enterica LT2: 18 with curated iModulon compendium links (Supplementary Table S1) plus E. coli ∆baeR (curated gene-level regulatory targets only). Fifteen quartets carry complete curated regulon annotations—11 empirically active (10 with cognate iModulons, all 11 with gene-level targets) and 4 inactive specificity controls—while 4 lack curated cognate regulons. Intuitively, averaging operon-level and single-gene latent prediction errors pinpoints where the observed double perturbation departs from additive expectations: 
+
+eraw  
+
+> g
+
+= 12
+
+> ∥∥
+
+zobs TU( g) − ˆzLat-RR TU( g) 
+
+> ∥∥2
+
++ 12
+
+> ∥∥
+
+uobs  
+
+> g
+
+− ˆuLat-RR 
+
+> g
+> ∥∥2
+
+. (6) Let ∥zprb (g)∥2 = 12 ∥zprb TU( g)∥2 + 12 ∥uprb  
+
+> g
+
+∥2 denote the gene’s baseline knockout activation norm. Intuitively, taking the geometric mean of baseline knockout activation and unexplained latent error isolates loci that are both engaged by the deleted regulator and non-additively disrupted under stress: 
+
+eepi  
+
+> g
+
+=
+
+> √
+
+∥zprb (g)∥2 · eraw  
+
+> g
+
+. (7) We compare eepi  
+
+> g
+
+against background-whitened uncoupled residuals ewhitened  
+
+> g
+
+= ( eraw  
+
+> g
+
+− μbg ,g )/σ bg ,g ,with μbg ,g and σbg ,g estimated strictly from non-quartet wild-type environmental transitions. Addi-tional baselines include raw uncoupled residuals eraw  
+
+> g
+
+, output-space residual reuse |∆xobs − (∆ xprb +
+
+κprb ˆ∆xc)|, and probe-copy |∆xobs − ∆xprb |. Within-quartet AUROC is evaluated at both the curated gene-level regulatory network (TRN) level—drawn from PRECISE-1K [2], curated E. coli 
+
+TRN annotations [3, 26], SubtiWiki [4], and iModulonDB 2.0 [15]—and the regulatory iModulon level [15]. 
+
+4.5 Attribution, statistical testing, and compute profiling 
+
+Feature attributions across the 80 strongest leave-species-out sign-inverted orthogroups were com-puted via exact 16-coalition Shapley values [22] over all 2 4 subsets of four input modalities: basal Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 20 
+
+expression x0, proximal cis promoter features, ESM-2 protein embeddings, and polycistronic operon edges. The operon-versus-promoter attribution share is defined as |ϕoperon |/(|ϕoperon |+|ϕcis |) and com-pared between partner-rewired (divergence > 0.5, n = 51) and conserved-synteny (divergence = 0, 
+
+n = 21) strata via two-sided Mann–Whitney U tests. Paired model comparisons across locked folds, seeds, or active quartets use exact two-sided Wilcoxon signed-rank tests, and 95% confidence intervals on the PGX attribution ladder use 2,000 species-complex cluster-bootstrap resamples. Single-genome CPU inference latency and memory footprint were benchmarked on two x86_64 CPU threads without GPU acceleration (Supplementary Table S3). 
+
+Data Availability 
+
+All primary transcriptomic compendia, reference genomes, and pretrained models analyzed in this study are publicly available: the PGX multi-species bacterial stress atlas via NCBI GEO (accession GSE152295 [1]), PRECISE-1K [2], iModulonDB 2.0 [15, 16, 20, 23], COLOMBOS v3.0 [17, 25], and NCBI RefSeq bacterial genome assemblies (GCF_000005845.2, GCF_000006765.1, GCF_000009045.1, and GCF_000006945.2, together with the 29 PGX strain assemblies). All model architectures, hyperparameters, loss formulations, split definitions, and quantitative evaluation results are reported directly within this manuscript and Supplementary Tables S1–S4. 
+
+Acknowledgments 
+
+We thank the maintainers of the open-source datasets, pretrained models, and scientific software that enabled this study, including PGX, PRECISE-1K, iModulonDB 2.0, COLOMBOS v3.0, ESM-2 (facebook/esm2_t6_8M_UR50D ), C3P (25M), EmbeddingGemma 2 ( google/embeddinggemma-2 ), MMseqs2, PyTorch, NumPy, SciPy, scikit-learn, pandas, RDKit, and Matplotlib. AI-assisted tools were used in the preparation of this work; the authors reviewed, verified, and take full responsibility for all content. 
+
+Funding 
+
+This work was conducted independently by the authors outside their regular doctoral programmes and received no institutional funding, compute allocation, or specific grant from any funding agency in the public, commercial, or not-for-profit sectors. 
+
+Competing Interests 
+
+The authors declare no competing interests. 
+
+Author Contributions 
+
+A.G. and A.S. conceived the study, designed the zero-leakage benchmarks and operon-aware modeling framework, analyzed the biological and machine-learning results, and wrote the manuscript. Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 21 
+
+References 
+
+[1] Kemal Avican, Jehad Aldahdooh, Matteo Togninalli, A. K. M. Firoj Mahmud, Jing Ping Tang, Karsten Michael Borgwardt, Mikael Rhen, and Maria Fällman. RNA atlas of human bacterial pathogens uncovers stress dynamics linked to infection. Nature Communications , 12(1):3282, 2021. doi: 10.1038/s41467-021-23588-w. [2] Cameron R. Lamoureux, Katherine Decker, Anand V. Sastry, Kevin Rychel, Ye Gao, John Luke McConn, Daniel Craig Zielinski, and Bernhard Ørn Palsson. A multi-scale expression and regulation knowledge base for Escherichia coli. Nucleic Acids Research , 51(19):10176–10193, 2023. doi: 10.1093/nar/gkad750. [3] Xin Fang, Anand V. Sastry, Nathan Mih, Donghyuk Kim, Justin Tan, James T. Yurkovich, Colton J. Lloyd, Ye Gao, Laurence Yang, and Bernhard Ørn Palsson. Global transcriptional regulatory network for Escherichia coli robustly connects gene expression to transcription factor activities. Proceedings of the National Academy of Sciences , 114(38):10286–10291, 2017. doi: 10.1073/pnas.1702581114. [4] Christoph Elfmann, Vincenz Dumann, Tim van den Berg, and Jörg Stülke. A new framework for SubtiWiki, the database for the model organism Bacillus subtilis. Nucleic Acids Research , 53(D1): D864–D870, 2025. doi: 10.1093/nar/gkae957. [5] Cameron Dufault, Scott Xu, and Alan M. Moses. C3P: Contrastive promoter-protein pretraining yields representations capturing bacterial gene regulation. arXiv preprint arXiv:2605.25242 , 2026. [6] Zeming Lin, Halil Akin, Roshan Rao, Brian Hie, Zhongkai Zhu, Wenting Lu, Nikita Smetanin, Robert Verkuil, Ori Kabeli, Yaniv Shmueli, Allan dos Santos Costa, Maryam Fazel-Zarandi, Tom Sercu, Salvatore Candido, and Alexander W. Rives. Evolutionary-scale prediction of atomic-level protein structure with a language model. Science , 379(6637):1123–1130, 2023. doi: 10.1126/science.ade2574. [7] Constantin Ahlmann-Eltze, Wolfgang K. Huber, and Simon Anders. Deep-learning-based gene perturba-tion effect prediction does not yet outperform simple linear baselines. Nature Methods , 22(8):1657–1661, 2025. doi: 10.1038/s41592-025-02772-6. [8] Malte D. Luecken, Scott Gigante, Daniel B. Burkhardt, Robrecht Cannoodt, Daniel C. Strobl, Nikolay S. Markov, Luke Zappia, Giovanni Palla, et al. Defining and benchmarking open problems in single-cell analysis. Nature Biotechnology , 43(7):1035–1040, 2025. doi: 10.1038/s41587-025-02694-w. [9] Elon Litman, Tyler Myers, Vinayak Agarwal, Ekansh Mittal, Orion Li, Ashwin Gopinath, and Timothy Kassis. GeneJepa: A predictive world model of the transcriptome. bioRxiv , 2025. doi: 10.1101/2025.10. 14.682378. [10] Mahmoud Assran, Quentin Duval, Ishan Misra, Piotr Bojanowski, Pascal Vincent, Michael Rabbat, Yann LeCun, and Nicolas Ballas. Self-supervised learning from images with a joint-embedding predictive architecture. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 15619–15629, 2023. doi: 10.1109/cvpr52729.2023.01499. [11] Randall Balestriero, Yann LeCun, and Kerda Varaku. Counterfactual world models: JEPAs that reason about “what if”. arXiv preprint arXiv:2611.24778 , 2026. doi: 10.48550/arxiv.2611.24778. [12] Adrien Bardes, Jean Ponce, and Yann LeCun. VICReg: Variance-invariance-covariance regularization for self-supervised learning. In International Conference on Learning Representations (ICLR) , 2022. doi: 10.48550/arxiv.2105.04906. Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 22 
+
+[13] Junhan Sun, Yigui Feng, Mingzhe Liu, Haoyan Xu, Lei Ye, Ziqi Han, Hanru Bai, Yanzhao Zhang, Hao Zhao, and Guofeng Zhang. SADL: On the demand-supply geometry of representation collapse. arXiv preprint arXiv:2611.21596 , 2026. [14] Anran Xu. Good views are not enough: Global counterexamples for Gaussian-regularized JEPAs. arXiv preprint arXiv:2611.12137 , 2026. [15] Edward A. Catoiu, Jayanth Krishnan, Gaoyuan Li, Xuwen A. Lou, Kevin Rychel, Yuan Yuan, Heera Bajpe, Arjun Patel, Donghui Choe, Jongoh Shin, Joshua Burrows, Patrick V. Phaneuf, Daniel C. Zielinski, and Bernhard Ø. Palsson. iModulonDB 2.0: dynamic tools to facilitate knowledge-mining and user-enabled analyses of curated transcriptomic datasets. Nucleic Acids Research , 53(D1):D99–D106, 2025. doi: 10.1093/nar/gkae1009. [16] Akanksha Rajput, Hannah Tsunemoto, Anand V. Sastry, Richard Szubin, Kevin Rychel, Joseph Sugie, Joe Pogliano, and Bernhard Ø. Palsson. Machine learning from Pseudomonas aeruginosa transcriptomes identifies independently modulated sets of genes associated with known transcriptional regulators. Nucleic Acids Research , 50(7):3658–3672, 2022. doi: 10.1093/nar/gkac187. [17] Marco Moretto, Paolo Sonego, Nicolas Dierckxsens, Matteo Brilli, Luca Bianco, Daniela Ledezma-Tejeida, Socorro Gama-Castro, Marco Galardini, Chiara Romualdi, Kris Laukens, Julio Collado-Vides, Pieter Meysman, and Kristof Engelen. COLOMBOS v3.0: leveraging gene expression compendia for cross-species analyses. Nucleic Acids Research , 44(D1):D620–D623, 2015. doi: 10.1093/nar/gkv1251. [18] Henrique Schechter Vera, Sahil Dua, Jovan Andonov, Sara Smoot, Sebastian Russo, Iván Llanos, Max Matveev, Jae Hyeon Yoo, Kat Black, et al. EmbeddingGemma 2: Unified and efficient multimodal representations. arXiv preprint arXiv:2610.37364 , 2026. [19] Ethan Perez, Florian Strub, Harm de Vries, Vincent Dumoulin, and Aaron C. Courville. FiLM: Visual reasoning with a general conditioning layer. In Proceedings of the AAAI Conference on Artificial Intelligence , volume 32, 2018. doi: 10.1609/aaai.v32i1.11671. [20] Kevin Rychel, Katherine Decker, Anand V. Sastry, Patrick V. Phaneuf, Saugat Poudel, and Bernhard Ø. Palsson. iModulonDB: a knowledgebase of microbial transcriptional regulation derived from machine learning. Nucleic Acids Research , 49(D1):D112–D120, 2020. doi: 10.1093/nar/gkaa810. [21] Simon Kornblith, Mohammad Norouzi, Honglak Lee, and Geoffrey E. Hinton. Similarity of neural network representations revisited. In Proceedings of the 36th International Conference on Machine Learning (ICML) , volume 97 of Proceedings of Machine Learning Research , pages 3519–3529, 2019. [22] Scott M. Lundberg and Su-In Lee. A unified approach to interpreting model predictions. In Advances in Neural Information Processing Systems (NeurIPS) , volume 30, 2017. [23] Akanksha Rajput, Hannah Tsunemoto, Anand V. Sastry, Richard Szubin, Kevin Rychel, Siddharth Chauhan, Joe Pogliano, and Bernhard Ørn Palsson. Advanced transcriptomic analysis reveals the role of efflux pumps and media composition in antibiotic responses of Pseudomonas aeruginosa. Nucleic Acids Research , 50(17):9675–9688, 2022. doi: 10.1093/nar/gkac743. [24] Martin Steinegger and Johannes Söding. MMseqs2 enables sensitive protein sequence searching for the analysis of massive data sets. Nature Biotechnology , 35(11):1026–1028, 2017. doi: 10.1038/nbt.3988. [25] Kristof Engelen, Qiang Fu, Pieter Meysman, Aminael Sánchez-Rodríguez, Riet De Smet, Karen Lemmens, Ana Carolina Fierro, and Kathleen Marchal. COLOMBOS: Access port for cross-platform bacterial expression compendia. PLoS ONE , 6(7):e20938, 2011. doi: 10.1371/journal.pone.0020938. Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 23 
+
+[26] Heera Bajpe, Jongoh Shin, Ying Hefner, Richard Szubin, Jaemin Sung, Yuan Yuan, and Bernhard Ørn Palsson. The transcriptional regulatory network of the Escherichia coli MG1655 reference strain. Nucleic Acids Research , 54(3):gkag059, 2026. doi: 10.1093/nar/gkag059. [27] Shaked Brody, Uri Alon, and Eran Yahav. How attentive are graph attention networks? In International Conference on Learning Representations (ICLR) , 2022. doi: 10.48550/arxiv.2105.14491. [28] Aäron van den Oord, Yazhe Li, and Oriol Vinyals. Representation learning with contrastive predictive coding. arXiv preprint arXiv:1807.03748 , 2018. [29] Olivier Roy and Martin Vetterli. The effective rank: A measure of effective dimensionality. In 
+
+Proceedings of the 15th European Signal Processing Conference (EUSIPCO) , pages 606–610, 2007. doi: 10.5281/zenodo.40328. Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 24 
+
+Supplementary Tables 
+
+Table S1: Harmonized four-species external RNA-seq validation suite. Summary of RefSeq genome assemblies, source compendia, polycistronic transcriptional units (soft TUs), curated iModulons, environmental profiles, project-disjoint test splits, iModulon-linked ∆TF × stress quartets, and automated lexical-leakage audit (zero target-gene or regulon mentions in all prompts).                                                                
+
+> Organism RefSeq Source CDS TUs iMod Profiles Proj. Quart. Leaks (Test) (Test)
+> E. coli K-12 MG1655 GCF_000005845.2 PRECISE-1K [2] 4,252 2,413 117 350 (64) 39 (8) 11 †0
+> P. aeruginosa PAO1 GCF_000006765.1 iModDB 2.0 [23] 5,572 3,130 82 79 (7) 22 (5) 00
+> B. subtilis 168 GCF_000009045.1 iModDB 2.0 [15] 4,237 2,318 52 17 (7) 7 (2) 40
+> S. enterica LT2 GCF_000006945.2 iModDB 2.0 [15] 3,886 2,288 60 87 (8) 14 (3) 30
+> Pooled 4-species 4 assemblies Harmonized 17,947 10,149 311 533 (86) 82 (18) 18 †0
+> †One additional E. coli K-12 quartet (∆baeR ×ethanol) carries curated gene-level regulatory targets without a mapped iModulon, yielding 19 candidate quartets total: 15 with complete curated regulon annotations (11 empirically active—10 with cognate iModulons and all 11 with gene-TRN targets—plus 4 inactive specificity controls) and 4 unannotated candidate quartets.
+
+Table S2: Representation collapse and projector rank-masking audit across PGX regimes R1–R3. Pre-projector effective rank (erank of hg ∈ R64 ) and centered post-projector effective rank (erank of 
+
+z) averaged across ablation seeds and folds. Batch normalization in the projector inflates post-projector rank (to 43.2, 41.9, and 35.3 across R1–R3) without increasing pre-projector rank relative to SADL-regularized Op-JEPA. 
+
+Pre-projector erank (hg , max 64) Post-projector erank (z)Model / ablation R1 R2 R3 R1 R2 R3 
+
+Unregularized JEPA (no SADL) 6.2 6.2 6.8 9.3 9.1 9.3 Baseline JEPA (non-contrastive) 9.9 10.0 10.9 16.4 14.9 16.9 Condition-blind Op-JEPA 20.3 19.5 20.8 14.6 14.2 15.1 Batch-normalized projector (rank-masked) 39.8 40.5 29.3 43.2 41.9 35.3 Op-JEPA (frozen, SADL-regularized) 42.4 43.4 29.6 27.8 27.0 22.1 Op-JEPA + ortholog prior 41.5 42.5 31.0 27.2 26.4 22.7 OperonGAT (supervised) 38.6 39.1 28.3 — — —OperonGAT + ortholog prior 32.5 33.7 23.5 — — —
+
+Table S3: Parameter counts, checkpoint sizes, and CPU inference latency. Benchmarked on two x86_64 CPU threads (no GPU) for a full E. coli K-12 genome (4,252 CDS) and an average PGX genome (3,889 CDS). Supervised OperonGAT and Op-JEPA (frozen) share exact inference parameter parity (350,747 active parameters; 2.47 MB checkpoint).                                                    
+
+> Model Active Ckpt K-12 1-cond K-12 11-cond Extra cond PGX 1-cond params (MB) (ms) (ms) (ms) (ms)
+> Linear action ridge 1,131 0.004 0.02 ±0.01 0.26 0.02 0.02 Baseline JEPA (small) 165,361 1.213 32 .60 ±1.97 73 .45 4.09 23 .12 OperonGAT (supervised) 350,747 2.473 57 .21 ±7.00 118 .19 6.10 37 .56 Op-JEPA (frozen) 350,747 2.473 64 .54 ±4.01 115 .99 5.15 40 .97 Op-JEPA + ortholog prior 367,579 4.769 56 .37 ±4.30 112 .89 5.65 38 .40
+
+Operon-Aware Models of Bacterial Stress Dynamics and Epistasis 25 
+
+Table S4: Four-species leave-project-out regulatory iModulon alignment ( Zobs vs. Zpred ). Linear multi-output ridge probing (5-fold project-disjoint cross-validation; 3-seed mean ± SD) from observed-shift latents ( Zobs ) and action-predicted latents ( Zpred ) onto curated regulatory iModulon activities across all four external species. Observed latents align positively in S. enterica LT2 and E. coli K-12 (frozen and fine-tuned 64-mode Op-JEPA share the identical frozen EMA target encoder for Zobs ), whereas action-predicted Zpred 
+
+yields uniformly negative out-of-project R2 across all species and models. 
+
+Observed latent ( Zobs ) Predicted ( Zpred )Species Model LPO R2 Med. R2 R2>0.10 erank LPO R2 erank 
+
+S. enterica LT2 
+
+> 60 iMod, 87 cond.
+
+OperonGAT (64-mode) 0.320 ± 0.057 0.383 78 .3% 29 .4 −0.271 ± 0.021 7.4Op-JEPA (frozen, 64-mode) 0.250 ± 0.052 0.290 68 .3% 8.7 −0.473 ± 0.093 10 .0Op-JEPA (fine-tuned, 64-mode) 0.250 ± 0.052 0.290 68 .3% 8.7 −0.471 ± 0.081 10 .1Op-JEPA (frozen, 16-mode) 0.240 ± 0.021 0.293 73 .9% 8.9 −0.354 ± 0.078 10 .8
+
+E. coli K-12 
+
+> 117 iMod, 350 cond.
+
+OperonGAT (64-mode) 0.071 ± 0.028 0.154 53 .0% 35 .9 −0.478 ± 0.027 8.5Op-JEPA (frozen, 64-mode) 0.035 ± 0.083 0.111 53 .8% 10 .5 −0.572 ± 0.046 12 .0Op-JEPA (fine-tuned, 64-mode) 0.035 ± 0.083 0.111 53 .8% 10 .5 −0.589 ± 0.052 12 .1Op-JEPA (frozen, 16-mode) 0.057 ± 0.069 0.126 52 .4% 11 .1 −0.568 ± 0.054 12 .0
+
+P. aeruginosa PAO1 
+
+> 82 iMod, 79 cond.
+
+OperonGAT (64-mode) −0.072 ± 0.023 −0.046 34 .1% 33 .7 −0.184 ± 0.010 9.8Op-JEPA (frozen, 64-mode) −0.126 ± 0.032 −0.116 19 .9% 6.2 −0.223 ± 0.014 13 .1Op-JEPA (fine-tuned, 64-mode) −0.126 ± 0.032 −0.116 19 .9% 6.2 −0.219 ± 0.018 13 .4Op-JEPA (frozen, 16-mode) −0.198 ± 0.081 −0.187 20 .3% 7.0 −0.218 ± 0.026 12 .4
+
+B. subtilis 168 
+
+> 52 iMod, 17 cond.
+
+OperonGAT (64-mode) −0.394 ± 0.014 −0.338 17 .9% 9.6 −0.467 ± 0.019 4.1Op-JEPA (frozen, 64-mode) −0.579 ± 0.039 −0.729 12 .2% 5.0 −0.493 ± 0.067 3.7Op-JEPA (fine-tuned, 64-mode) −0.579 ± 0.039 −0.729 12 .2% 5.0 −0.496 ± 0.051 3.8Op-JEPA (frozen, 16-mode) −0.589 ± 0.021 −0.706 5.8% 5.2 −0.465 ± 0.030 4.0

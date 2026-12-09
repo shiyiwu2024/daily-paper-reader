@@ -1,0 +1,1545 @@
+Title: Stimulus-conditioned Flow Matching Captures Shared Variability in Population Spike Trains
+
+URL Source: https://arxiv.org/pdf/2612.10418v1
+
+Published Time: Tue, 08 Dec 2026 05:04:15 GMT
+
+Number of Pages: 45
+
+Markdown Content:
+# STIMULUS -CONDITIONED FLOW MATCHING CAPTURES SHARED VARIABILITY IN POPULATION SPIKE TRAINS 
+
+Federico D’Agostino 1,2,4,5* Jai Bhagat 3,4,5 Jaivardhan Kapoor 1,7 Alex Gilbert 3,4,5* 
+
+Zhuokun Ding 3,4,5* Anaya G. Pouget 3,4,5* Surya Ganguli 3 Edgar Y. Walker 3,4,5‡ 
+
+Fabian H. Sinz 6 Katrin Franke 1,3,5 Sophia Sanborn 3,4,5‡ Matthias Bethge 1,2‡ 
+
+Andreas S. Tolias 3,4,5‡ Konstantin F. Willeke 3,4,5‡ 
+
+> 1
+
+University of T¨ ubingen 2T¨ ubingen AI Center 3Stanford University 4Metamorphic 
+
+> 5
+
+Enigma Project 6CIDAS, University of G¨ ottingen 7ELLIS Institute T¨ ubingen 
+
+> *
+
+Co-first authors ‡Co-senior authors 
+
+## ABSTRACT 
+
+In biological neural populations, repeated presentations of the same stimulus evoke distinct spike trains with structured, shared variability. Yet neural encod-ing models typically predict only the stimulus-conditioned mean response, either ignoring trial-to-trial variability or constraining it to a fixed parametric form. We introduce SpikeDiT, a stimulus-conditioned generative framework that models the joint distribution of population activity across neurons and time at 1 ms resolu-tion. SpikeDiT pairs a modular stimulus encoder and a frozen single-neuron spike tokenizer with a latent flow-matching transformer, learning both stimulus-driven responses and shared fluctuations directly from individual trials without repeat labels. Across macaque visual cortex and ferret auditory cortex, SpikeDiT pre-dicts mean responses competitively while recovering population noise-correlation patterns more accurately than latent-variable baselines. Ablating joint genera-tion into independent per-neuron flows preserves mean accuracy but abolishes these shared fluctuations. Furthermore, jointly generated trials capture the rela-tive timing of spikes across neurons and enable training-free completion, where observing part of the population improves same-trial predictions for unobserved neurons. By modeling the full joint distribution of millisecond-resolution spike trains, SpikeDiT provides a unified foundation for realistic in silico neural popu-lation modeling. Spike Encoder (frozen)               
+
+> Flow-matching denoising
+> ε~ N(0, I) Noise timestep τ
+> Nx DiT Blocks
+> Neuronal spiking activity Time Neurons
+> Stimulus conditioning
+> N x T grid +add noise Predicted activity Predict noise velocity
+> Spike Decoder (frozen)
+> Clean continuous tokens
+> Population noise correlations Ground truth Ours Schmidt et al.
+> −0.2 0.0 0.2 Correlation
+> 050 100 Spikes/s 050 100 150 Time from stimulus onset (ms) Recorded Ours Schmidt et al
+> Poisson Temporal FA Schmidt et al. Ours 0.0 0.2 0.4 0.6 Noise corrected r² Conditional mean prediction
+> -50 050 Lag (ms) 10 20 30 ACG spikes/s Spike timing accuracy ABCDE
+
+Figure 1: We present SpikeDiT (A), a latent flow transformer that generates population spiking activity (C) using neural data tokenizers. Our model reproduces the pattern and magnitude of popu-lation noise correlations (B), is competitive in predicting mean stimulus response (D), and generates individual and population spike times at millisecond resolution (C) with accurate spike-timing statis-tics (E). Error bars in (D): ±1 s.e.m. across sessions. 1arXiv:2612.10418v1 [q-bio.NC] 7 Dec 2026 1 INTRODUCTION 
+
+When an animal sees the same image repeatedly, a neuron in visual cortex may fire more spikes on one presentation than on another. If another neuron tends to do the same across repeats, their spike counts are correlated even after accounting for the stimulus. Such noise correlations are one way in which the response of a population differs from a collection of individual firing rates (Cohen & Kohn, 2011). Even in early sensory cortex, the stimulus-driven mean accounts for only a fraction of the variance on a single trial (Arieli et al., 1996; Stringer et al., 2019). The remaining variation can depend on brain state (Ecker et al., 2014), can exceed that expected from a Poisson process (Goris et al., 2014), and has been linked to uncertainty in perception (Hoyer & Hyv¨ arinen, 2002; Berkes et al., 2011; Orb´ an et al., 2016). This distinction matters when an encoding model serves as an in silico stand-in for a sensory experi-ment (Yamins et al., 2014; Klindt et al., 2017; Sinz et al., 2018; Cadena et al., 2019; Lurz et al., 2021; Cowley et al., 2026; Wingert et al., 2026). For example, two populations with the same tuning curves can carry different amounts of information about a stimulus, depending on which neurons fluctuate together (Averbeck et al., 2006; Cohen & Kohn, 2011). A model that draws independent Poisson counts around each neuron’s predicted rate cannot reproduce that difference. Latent-variable models can generate correlated responses by letting a shared state modulate the firing rates (Yu et al., 2009; Macke et al., 2011; Keeley et al., 2020; Bashiri et al., 2021; Schmidt et al., 2025), parametrically fixing the form of variability in advance. Here we ask how well an encoding model can recover those correlations if it can flexibly learn to generate the population’s spike trains jointly. Our model, SpikeDiT, treats each presentation as one draw from the distribution of spike trains given the stimulus (Figure 1). To represent millisecond spike trains compactly, we use a single-neuron to-kenizer introduced and benchmarked by D’Agostino et al. (2026). Here we learn a joint distribution of spike trains across neurons and time by training a stimulus-conditioned flow transformer on a fixed representation of neuronal tokenizers. By either drawing a single sample from our model or averaging across samples, our model is able to predict population activity, the expected response averaged across repeated draws, and noise correlations. We evaluated mean responses and shared variability in macaque visual cortex during image viewing and in ferret auditory cortex during natural sound presentation. SpikeDiT remained competitive on mean prediction and recovered the pattern of shared fluctuations more accurately than any latent-variable baseline on both datasets. In the visual recordings, a flow trained to generate each neuron independently retained much of the mean accuracy. We then asked how much of the shared timing survived after removing each neuron’s stimulus-driven response, and whether the activity of some neurons on a particular trial could help predict the others. Images and sounds require different stimulus encoders. In both settings the flow learns from indi-vidual population responses without repeat labels or a target noise-correlation matrix. In auditory cortex it recovers the correlations across repeated sounds without a trial-onset cue. Simulated record-ings from these fitted models could help researchers ask, for example, how much a small group of neurons reveals about a stimulus when its members fluctuate together as they do in the recording. 
+
+## 2 RELATED WORK 
+
+Latent generative models. Diffusion and flow models generate images, video and audio in the latent space of a pretrained autoencoder (Rombach et al., 2022; Black Forest Labs et al., 2025; Team Wan et al., 2025; Evans et al., 2024). Transformer backbones can model grids of latent patches and condition their generation on another modality (Peebles & Xie, 2023; Yang et al., 2025; Esser et al., 2024). SpikeDiT applies this approach to a grid of neuron-time tokens conditioned on a sensory stimulus. 
+
+Encoding models and shared variability. Deep encoding models use a shared stimulus feature extractor and neuron-specific readouts, usually with independent Poisson outputs (McIntosh et al., 2016; Batty et al., 2017; Antol´ ık et al., 2016; Cadena et al., 2019; Sinz et al., 2018; Lurz et al., 2021; Cowley et al., 2026; Wingert et al., 2026; Wang et al., 2025; Willeke et al., 2026). A shared latent state can account for correlated responses on individual trials (Yu et al., 2009; Macke et al., 2011). Signal-and-noise factor models separate shared from stimulus-driven variability using repeats (Kee-2ley et al., 2020). FlowFA combines a shared state with an image-computable mean (Bashiri et al., 2021), while the Schmidt model introduces a state drawn independently in each time bin (Schmidt et al., 2025). We compare both approaches in Section 4.2. 
+
+Generative models of spike trains. Point-process models capture neural dependencies with spike-history or shared-noise terms (Pillow et al., 2008; Vidne et al., 2012). Other approaches learn to generate population activity through adversarial training (Molano-Mazon et al., 2018; Ramesh et al., 2019), or generative objectives (Kapoor et al., 2024; Wei & Pearson, 2026). Being our clos-est precedent, LDNS fits a population autoencoder per session. Its behavior-conditioned diffusion model generates latent trajectories that decode to Poisson rates, with optional spike-history filters for fine timing (Kapoor et al., 2024) (Appendix A). SpikeDiT uses an image- or sound-conditioned flow over single-neuron tokens shared across sessions and decodes them directly to spikes on a 1 ms grid. Appendix K.3 compares the models on four sessions by fitting a stimulus-conditioned flow to the original LDNS autoencoder’s latents. 
+
+## 3 METHODS 
+
+We aim to learn the joint distribution of stimulus evoked population spike trains, binned at 1-ms resolution. For stimulus x and recording session s, we represent the response as Y ∈ { 0, 1}Ns×T ,where Ns is the number of recorded neurons and T the number of 1-ms bins. SpikeDiT models 
+
+p(Y | x, s ) with a flow over tokens Zi ∈ RTz ×D for each neuron i, where Tz is the number of token windows and D the token dimension (Figure 2). 3.1 NEURAL RESPONSE TOKENIZER 
+
+We use the single-neuron convolutional variational autoencoder of D’Agostino et al. (2026) as our frozen tokenizer, which is trained on spike-train encoding and reconstruction, not including any of the neuronal data used in this work. The tokenizer encoder maps each nonoverlapping 100 ms window of a neuron’s spike train to a continuous token of size D = 16 . Applying the encoder separately across neurons and windows yields the population token grid Z ∈ RNs×Tz ×D . During tokenizer training, a KL penalty regularizes the variational posterior and SIGReg encourages an isotropic Gaussian latent space (Balestriero & LeCun, 2025). The tokenizer decoder maps each neuron’s token sequence to per-millisecond spike probabilities, which define an independent Bernoulli reconstruction likelihood during tokenizer pretraining (Ap-pendix E). The frozen decoder thresholds these probabilities at 12 , so a given token grid always yields the same spike train (conditional MAP). Trial-to-trial variability and stochasticity are a product of our flow matching transformer, which we describe next. 3.2 CONDITIONAL FLOW OVER THE POPULATION TOKEN GRID 
+
+Using the tokenizer’s continuous representation, we learn pθ (Z | x, s ), jointly modeling tokens across neurons and time. First, to condition the flow on the stimulus, a modality-specific encoder model extracts features from x and pushes these into keys and values that feed into a cross-attention module with learnable, neuron-specific queries. The resulting cross-attention output is projected into conditioning vectors c(x, s ). Next, we initialize a noisy token grid Zτ and add, for each token, the neuron-specific queries as a form of position embedding. Then, given conditioning c(x, s ), the noisy token grid, and a denoising timestep τ ∈ [0 , 1] , a DiT-style transformer (Peebles & Xie, 2023) models the velocity field vθ that guides generation (Figure 2). Each block combines attention across neurons with convolution along temporal token positions. Conditioning enters at the input stage and through adaptive layer normalization in each layer, with modulation determined separately for each token by c(x, s ) and τ .We chose flow matching to follow the latent generative recipe of current image and video mod-els (Esser et al., 2024), reusing logit-normal flow-time sampling, off-the-shelf inverse-problem solvers (Pourya et al., 2026) for training-free completion, and rectified flow, whose few-step sam-pling allows backpropagation in training for better mean calibration (Section 3.3). During training, we pair the neural tokens Z1 = Z with Gaussian noise ϵ ∼ N (0 , I ). We interpolate between Gaus-3DiT-style Block N x Noised Spike Tokens S × L × 16 Noise time τEncoded stim. Velocity vθLinear Layer Norm Input Tokens Conditioning c,τMLP Layer Norm Scale, Shift Self-Attention across neurons Depthw. Conv along time MLP Scale γ,βαDiT Block with adaLN-Zero Neuron queries     
+
+> S × L × 192 Embed cEmbed τConditioning c
+> (x,s)Cowley at al. 2026 Macaque visual cortex Wingert at al. 2026 Ferret auditory cortex DINOv3 ViT Natural images Population spiking activity Audio CNN Natural sounds Stimulus embeddings Stimulus embeddings Neuron queries Cross-attention Neuron queries Datasets & stimulus conditioning (x,s)
+> S × L × 192 Rate readout
+> Baselines SpikeDiT
+
+Figure 2: The SpikeDiT architecture and dataset overview. Left: DINOv3 (Sim´ eoni et al., 2025) encodes images for the visual dataset (Cowley et al., 2026), and a convolutional network encodes sounds for the auditory dataset (Wingert et al., 2026). Learned per-neuron queries cross-attend to the encoded stimulus to form the conditioning c. Up to this cross-attention readout, SpikeDiT and all baselines share the same stem. Middle: Our latent flow transformer predicts the velocity vθ of noised spike tokens. Right: Our DiT-style block (Peebles & Xie, 2023) applies self-attention across units and depthwise convolution along time, modulated per token by c and τ through adaLN-Zero. sian noise and the neural tokens and train the flow network to predict the velocity along these straight paths using a rectified flow-matching objective (Lipman et al., 2023; Liu et al., 2022): 
+
+Zτ = (1 − τ )ϵ + τ Z1,
+
+LFM = Eτ,ϵ, Z1
+
+h
+
+∥vθ (Zτ , τ, c (x, s )) − (Z1 − ϵ)∥22
+
+i
+
+. (1) To generate a population response, we integrate the learned velocity field from a Gaussian draw, then decode the resulting tokens into spike trains. Together, the flow and tokenizer decoder define: 
+
+pθ (Y | x, s ) = 
+
+Z
+
+pdec (Y | Z) pθ (Z | x, s ) d Z. (2) Because thresholding adds no noise, pdec (Y | Z) is a point mass, and the flow transformer deter-mines how spikes vary across trials and covary across neurons and time. We train the stimulus-conditioned flow on tokens (Eq. 1) and calibrate it on decoded counts (Section 3.3). Each generated sample is one population trial rather than a firing rate; firing rates and all other response statistics are estimated from repeated generations, similar to how PSTHs are estimated from recorded repeated trials. 
+
+Inference-time completion. Joint modeling also allows observed neural activity to constrain gen-eration of the remaining response. We use the Flower solver (Pourya et al., 2026) to condition generation on recorded activity from selected neurons or time intervals, completing the unobserved response without retraining. Appendix G describes the conditioning procedure. 3.3 CALIBRATING GENERATION WITH PROJECTED CRPS Flow matching learns the distribution of latent tokens, while the response statistics of interest are measured on decoded spikes. In practice, training with flow matching alone produced overdis-persed spike counts during generation, relative to real data (Section 4.3). We therefore calibrate flow matching with a projected continuous ranked probability score (CRPS, Gneiting & Raftery (2007)) auxiliary loss, computed from generated responses during training. Our projection-based CRPS loss calibrates not just marginals, but also dependencies across units and time. For a scalar observation y and model samples Z, Z ′, CRPS = E|Z − y| − 12 E|Z − Z′|. Min-imizing CRPS mitigates both over- and under-dispersion and needs only one observed trial per stimulus, as required by our flow-matching objective. However, when applied to each unit’s spike 4count, CRPS has no notion of the shared neuronal population covariance. We therefore score fixed randomly-sampled scalar projections of the counts, exploiting that Var( Ni +Nj )−Var( Ni −Nj ) = 4 Cov( Ni, N j ).At each training step, we generate two independent banks of trials for the same stimulus by inte-grating the learned field and decoding. These trials, passed through the scalar projections, are used to compute the projected CRPS loss term. We then backpropagate through the generation sequence back to the model parameters. Our full training objective thus becomes 
+
+L = LFM + α X
+
+> j
+
+wj LCRPS  
+
+> j
+
+, (3) with weights wj fixed by gradient-norm calibration and a scalar dose α (see appendix F for details). 
+
+## 4 EXPERIMENTS 
+
+4.1 SETUP 
+
+Datasets. We test SpikeDiT on two publicly available electrophysiology datasets, differing in both species and stimulus modality. The visual dataset contains spike-sorted responses from area V4 in the visual cortex of three macaques, recorded with chronically implanted Utah arrays (Cowley et al., 2026). Stimuli are mostly natural images from a large corpus. We use 37 sessions with about 100 units each (3,550 total), treated as distinct neurons across sessions. Analyses requiring repeats use images with at least six repeats, restricted to the 23 sessions with at least 30 such images. Following Cowley et al. (2026), we predict neuronal responses during the 200 ms after image presentation onset. The auditory dataset contains spike-sorted responses from primary and nonprimary auditory cortex in awake ferrets that are presented with natural sounds (Wingert et al., 2026). We use 67 recording sessions across four animals, with 3,259 total units. The auditory comparison in Table 1 uses the 11-session panel selected for repeated presentations of the same sound sequences (Appendix H). Stimulus presentations consist of 18 s-long sound sequences. We divide each presentation into 1 s segments and predict responses for each 1 s segment given the stimulus from both that segment and the one immediately preceding it. Because responses in the first second after sound onset are dominated by an onset transient, we score only the latter 16 segments from each presentation. For both datasets, we represent neuronal data as binary spikes with a 1-ms resolution. In the visual dataset, every non-empty 1 ms bin contained only a single spike. In the auditory training data, 0.045% of non-empty bins contained multiple spikes. 
+
+Baselines. We compare SpikeDiT with a diverse set of baseline models and architectures. For a fair comparison, we used the same stimulus encoder and cross-attention readout architecture for each model. The Poisson encoder baseline, which is the strongest model type for stimulus-driven mean response prediction, samples independent spike counts given the predicted rates. The Schmidt model (Schmidt et al., 2025) adds a latent state shared by the neurons and drawn independently in each time bin. FlowFA (Bashiri et al., 2021) models a single count per neuron per trial. We extend it to a sequence of counts by giving each shared factor a trajectory over the response window. We called the resulting model Temporal FlowFA: 
+
+vi,t = μi,t (x, s ) + 
+
+> K
+
+X
+
+> k=1
+
+Lik (Φ ak)t + ϵi,t , ak ∼ N (0 , K k), (4) where vi,t is unit i’s transformed count in bin t, Lik the weight for factor k, and Φak the factor’s tra-jectory in a temporal basis. We can then recover the counts through FlowFA’s neuron-wise marginal transforms. See Appendix B for implementation details, and Appendix A for a comparison between the generative assumptions of all models. We compare all models on a common 20 ms grid for count statistics. For the 1 ms timing analysis, we distribute spikes from the count baselines uniformly at random within each 20 ms bin, preserving the sampled count. We also train point-process baselines at 1 ms (Appendix I). 5Implementation and evaluation. We evaluate all models on matched neurons, stimuli, and re-peats on a held-out test set. We measure mean prediction by count-rate correlation, temporal PSTH correlation and noise-corrected squared correlation (Pospisil & Bair, 2021), then examine count variability, spike timing and completion (Appendices I and G). 
+
+Training. We trained all models with AdamW (Loshchilov & Hutter, 2019). For each model and dataset we selected the peak learning rate with the highest noise-corrected R2 and used that fit for all its metrics (Appendix L). Table S1 and Appendix F give the architecture, calibration weights and training settings. 4.2 MEAN RESPONSES AND SHARED VARIABILITY ACROSS REPEATED STIMULI 
+
+For each repeated image or sound, we averaged generated spike trains to predict the mean response. To measure noise correlations , we subtracted each neuron’s mean count for each stimulus and es-timated the covariance of the remaining count fluctuations across repeats (Cohen & Kohn, 2011). We averaged these covariances across stimuli before converting them to correlations, once for the recorded spikes and once for the generated spikes (Eq. 11). SpikeDiT was competitive on mean pre-diction and had the highest agreement with the recorded noise-correlation pattern on both datasets (Figure 3B,C, Table 1). For example, in auditory cortex the correlation between predicted and recorded patterns was 0.729 for SpikeDiT and 0.454 for Temporal FlowFA (paired sessions, Holm-adjusted p = 0 .0049 ). 
+
+Mean prediction from averaged samples. Mean accuracy differed somewhat across the two ar-eas. In the 37 visual sessions, SpikeDiT had the highest noise-corrected R2, count-rate correlation and temporal PSTH correlation among the models with the same stimulus backbone. In auditory cortex the Poisson encoder had the highest noise-corrected R2 (0.496 ), followed by the Schmidt model ( 0.490 ) and SpikeDiT ( 0.480 ; Table 1). 
+
+Pattern and magnitude of shared variability. The Poisson encoder can reach high mean ac-curacy even though it samples each neuron independently. Temporal FlowFA and the Schmidt model can also predict which pairs of neurons covary. Across the 23 visual cortex sessions with repeated images, their noise-correlation pattern agreements were 0.662 and 0.546 , respectively, compared with 0.890 for SpikeDiT (Figure 3A,C). Paired comparisons on held-out images also favored SpikeDiT (Appendix I). Pattern agreement measures whether the same neuron pairs fluctuate together in the samples and recordings. A model can recover that pattern while making all the fluctuations too small. We there-fore also measured the magnitude of the off-diagonal covariance. In visual cortex, SpikeDiT came closer to the recording than either latent-variable model. In auditory cortex, the paired difference in magnitude error between SpikeDiT and Temporal FlowFA was not significant (Figure 3D, Ap-pendix I). 
+
+Variability of individual neurons. The recordings also varied in how much each neuron’s own count fluctuated across repeats. In the visual recordings, the correlation between predicted and recorded Fano factors was 0.96 for SpikeDiT, 0.11 for Temporal FlowFA and 0.71 for the Schmidt model (Figure 3E). SpikeDiT also recovered the differences among auditory neurons most accurately (Figure S5). To compare models at the same count resolution, we summed SpikeDiT’s millisecond spikes in 20 ms bins. Training the count baselines at finer resolutions did not close the gap in noise-correlation pattern agreement on either dataset. As their training bins narrowed, the Schmidt model’s shared co-variance approached zero and Temporal FlowFA overestimated dispersion (Table S15). This sweep varied the training resolution of the baselines. Training SpikeDiT directly on coarse counts remains an open comparison. 4.3 WHAT DOES JOINT GENERATION CONTRIBUTE ?The gap between mean prediction and shared variability let us test which parts of SpikeDiT each requires. In the visual recordings, we kept the spike representation fixed and changed how the model generated the tokens or calibrated the decoded counts (Table 2). 6−3 3   
+
+> Correlation (z-score)
+> 00.1 0.2 0.3 0.4 0.5 Visual cortex Auditory cortex 00.2 0.4 0.6 0.8 Visual cortex Auditory cortex 00.5 1.0 1.5 2.0 2.5 3.0 Visual cortex Auditory cortex 012
+> Ours 012
+> Poisson 02012
+> Temporal FA 02012
+> Schmidt et al.
+
+A Ground truth Ours Poisson Temporal FA Schmidt et al. Visual cortex Auditory cortex Population noise correlations 
+
+B Conditional mean prediction Noise corrected r-squared 
+
+C Noise correlation agreement Noise-pattern pearson r 
+
+D Noise correlation magnitude agreement Model/recorded covariance RMS 
+
+E Single neuron fano factor prediction Predicted fano factor Ground truth fano factor Ours Poisson Temporal FA Schmidt et al. Figure 3: Shared population variability and marginal firing statistics. Noise-correlation matrices for one visual cortex (top) and one auditory cortex (bottom) session, z-scored within each matrix. (B) Conditional-mean prediction on visual and auditory recordings: noise-corrected squared correlation. (C) Off-diagonal noise-correlation pattern agreement with the recording. (D) Covariance amplitude relative to the recording; dotted line: ratio of one. (E) Predicted versus recorded per-neuron Fano factor, all visual cortex sessions. Dashed lines show identity. Bars in (B–D): mean ±1 s.e.m. across sessions. Table 1: Population responses to repeated stimuli. Within each dataset, every model is evalu-ated on the same sessions. Columns give noise-corrected R2, noise-correlation pattern agreement, covariance magnitude relative to the recording, raw cross-correlogram agreement (CCG), residual CCG fraction explained (FE), and autocorrelogram agreement (ACG) at lags of 3 to 50 ms. Bold marks the highest score in each column, or the smallest mean absolute log error for magnitude. Standard errors are in Table S8. 
+
+Mean Noise corr. Covariance Raw Residual Within-neuron Model R2 pattern r magnitude CCG r CCG FE ACG r
+
+Visual cortex (23 sessions) 
+
+SpikeDiT 0.627 0.890 0.736 0.835 0.787 0.548 
+
+Temporal FlowFA 0.544 0.662 0.549 0.612 0.371 0.601 
+
+Schmidt model 0.569 0.546 0.144 0.765 0.308 0.561 
+
+Poisson (20 ms) 0.590 −0.002 0.008 0.695 0.000 0.431 
+
+Poisson (1 ms) 0.498 −0.002 0.008 0.825 −0.001 0.477 
+
++ spike history 0.498 −0.004 0.008 0.821 0.000 0.552 
+
++ coupling 0.498 0.293 0.019 0.821 0.020 0.519 
+
+Auditory cortex (11 sessions) 
+
+SpikeDiT 0.480 0.729 0.861 0.548 0.143 0.293 
+
+Temporal FlowFA 0.465 0.454 1.547 0.377 −2.852 0.431 
+
+Schmidt model 0.490 0.177 0.032 0.454 0.107 0.093 
+
+Poisson (20 ms) 0.496 −0.017 0.005 0.434 0.000 0.125 
+
+Poisson (1 ms) 0.475 −0.021 0.005 0.437 −0.001 0.127 
+
++ spike history 0.472 −0.017 0.004 0.433 0.000 0.783 
+
++ coupling 0.471 0.289 0.031 0.493 0.052 0.763 
+
+7Generating each neuron’s tokens with its own flow preserved much of the mean accuracy. Noise-corrected R2 was 0.625 , compared with 0.638 for the joint flow. The independent flows also cap-tured the typical marginal properties of variability of individual neurons across repeats: the recorded Fano factors had a Pearson correlation of r = 0 .907 for the independent flows and r = 0 .961 
+
+for the joint flow. However, modeling neurons independently given the stimulus removed shared fluctuations: noise-correlation pattern agreement fell from 0.890 for the joint flow to 0.Allowing neurons to vary together did not by itself recover the observed pattern. A stimulus-conditioned Gaussian generator with a low-rank shared factor used the same tokenizer, transformer backbone and count calibration (Appendix K.2). Its overall covariance magnitude was closer to the recording than SpikeDiT’s, yet it assigned that covariance less accurately across pairs. It also un-derestimated spike counts, overestimated their dispersion and predicted the mean less accurately in every visual session. Even the joint flow was sensitive to how well its decoded counts matched the data. Training with the flow-matching loss alone roughly doubled the predicted counts. Adding the projected CRPS term brought them close to the recorded counts, improved mean prediction in every visual session and raised noise-correlation pattern agreement from 0.248 to 0.890 .
+
+Choice of spike representation. The previous controls used the same frozen tokenizer, fitted on independent data. We next asked whether fitting the tokenizer to each target dataset would improve the predictions. We trained one on each target dataset’s training split, froze it and refit the generator. In visual cortex, mean accuracy increased slightly ( R2 of 0.648 versus 0.638 ) and pattern agreement was 0.890 with either tokenizer. In auditory cortex neither measure changed significantly (Ap-pendix K.1). A shared pre-trained tokenizer therefore spares a separate fit on each new dataset. The representation itself still mattered. A less regularized tokenizer with similar reconstruction accuracy gave worse count and dispersion calibration in the visual recordings (Table 2, Appendix J). A different way to generate a population trial is to encode all neurons in one latent representation for each session. We tested this alternative with an LDNS-style model (Kapoor et al., 2024) that uses the original population autoencoder and stimulus-conditioned flow matching fitted separately per session. On the four sessions tested (one seed per model), SpikeDiT trained across sessions had higher rate, PSTH and noise-correlation pattern agreement (Table S13, Appendix K.3). Because the population autoencoder is tied to the neurons of one recording, this comparison includes the benefit of pooling training data across sessions, whose contribution we could not isolate. 4.4 THE TIMING OF SHARED FLUCTUATIONS 
+
+Two neurons can fire more on the same trial without firing at the same moment. To ask whether SpikeDiT also recovers the relative timing of their spikes, we compared recorded and generated cross-correlograms (CCGs) at 1 ms resolution. Our coupling GLM uses spike-history and coupling filters (Pillow et al., 2008). We first fit the stimulus drive with a 1 ms Poisson encoder, then fit the filters for each session with that drive fixed (Appendix I). When generating a trial, these GLMs condition on their own sampled spikes. SpikeDiT instead learns the stimulus readout and the joint population response together on the frozen spike representation. In visual cortex, SpikeDiT and the coupling GLM predicted the raw CCGs with comparable ac-curacy, but even the independent 1 ms Poisson encoder scored well (Table 1). Neurons driven by the same image can have similar response timing across repeats. Subtracting each neuron’s mean response to that image removes this contribution. We measured the fraction of the residual CCG ex-Table 2: Ablating joint generation, flow matching, the auxiliary objective and the tokenizer on the visual cortex dataset. Values are means over sessions ± s.e.m.                                                                                            
+
+> Noise-corrected Predicted / recorded Fano Noise-correlation Off-diagonal cov.
+> R2spike count factor pattern rmagnitude Recording —1.000 1.220 ±0.049 —1.000
+> SpikeDiT 0.638 ±0.016 0.995 ±0.002 1.271 ±0.030 0.890 ±0.019 0.736 ±0.010
+> – Joint generation (per-neuron head) 0.625 ±0.016 0.991 ±0.002 1.189 ±0.026 0.000 ±0.003 0.009 ±0.001
+> – Flow matching (latent Gaussian) 0.434 ±0.016 0.879 ±0.005 2.861 ±0.051 0.694 ±0.031 0.983 ±0.042
+> – CRPS calibration 0.526 ±0.019 2.092 ±0.115 1.567 ±0.041 0.248 ±0.076 3.985 ±0.636
+> – Tokenizer regularization 0.360 ±0.012 1.679 ±0.014 3.415 ±0.168 0.409 ±0.040 1.178 ±0.152
+
+8plained, where zero corresponds to a model with no residual covariance and one to a perfect match. SpikeDiT scored 0.787 against 0.020 for the coupling GLM and was higher in all 23 sessions (Ta-ble S9). In auditory cortex SpikeDiT had higher raw CCG agreement than the coupling GLM. To isolate timing finer than the count bins, we subtracted the residual CCG expected after jittering spike times within 20 ms intervals. On this finer measure the two models were comparable (Appendix I). The ranking changed when we asked about timing within the same neuron. At lags of 3 to 50 ms, SpikeDiT and the spike-history GLMs reproduced visual cortex autocorrelograms (ACGs) with comparable accuracy. The GLMs were more accurate in auditory cortex, and their ACG agreement was higher on both datasets when we included the shortest lags, where refractoriness dominates (Table S8). Figure 5 shows the visual correlograms, and Figure S3 shows the auditory examples. We also compared correlograms on the native 20 ms grid of the count baselines, summing the mil-lisecond spikes from the recording and from SpikeDiT within each bin (Table S10). On the longer sound segments, SpikeDiT had the closest agreement with both the recorded ACGs and CCGs among the count models compared. On the short visual trials the models were difficult to distinguish at this resolution. A reference that preserved only the image-evoked firing rates already reproduced much of the recorded correlogram. 4.5 OBSERVING NEURONS HELPS PREDICT OTHERS ON THE SAME TRIAL 
+
+Shared fluctuations matter for a single trial if observing some neurons tells us how others responded on that presentation. We tested this in the visual recordings by revealing some neurons’ spike trains and asking SpikeDiT to complete the rest. The Flower solver (Pourya et al., 2026) constrains sam-ples from the fitted flow to agree with the observations (Figure 4, Appendix G). Revealing half the neurons improved the correlation between predicted and recorded single-trial counts in the held-out population by 0.097 . Responses from a different repeat of the same image gave no such gain. The identity of the trial therefore mattered even when the stimulus was held fixed. Earlier spikes on the same trial also carried information. Revealing the first 100 ms improved count correlation for the next 100 ms from 0.253 to 0.303 .Completion is not unique to SpikeDiT. Both latent-variable models use observed neurons to infer their shared state and improve predictions for the rest. However, SpikeDiT gave the most accurate predictions at every same-trial reveal fraction and for the held-out time window (Table S4). 
+
+## 5 DISCUSSION 
+
+Neural encoding models are commonly judged by mean-response prediction. Here, we model the full stimulus-conditioned distribution of population spike trains at 1 ms resolution. We use a frozen spike tokenizer and fitted separate stimulus encoders and generators for macaque visual cortex and ferret auditory cortex. In both datasets, SpikeDiT predicts the mean competitively and recovers the noise-correlation pattern more accurately than all latent-variable baselines. The Poisson encoder captured much of this stimulus-locked timing in visual cortex. After subtract-ing each image’s mean response, SpikeDiT recovered more of the residual cross-correlogram than the coupling GLM. In auditory cortex, SpikeDiT reproduced the raw cross-correlograms more accu-0 5 10 20 50  
+
+> % of population revealed as context
+> 00.1 0.2 0.3 0.4 0.5
+> Single-trial correlation, held-out neurons, 0–200 ms Population inpainting: other neurons as context
+> context from same trial context from di ff erent trial no context no context
+> fi rst 100ms revealed 00.1 0.2 0.3 0.4
+> Single-trial correlation, all neurons
+> +0.050 vs no context
+> Inpainting: temporal context
+> AB
+
+Figure 4: Generative population inpainting. 
+
+(A) Single-trial count correlation for the hid-den half of the population as more of the pop-ulation is revealed, from the same trial or from a different repeat. (B) Single-trial count cor-relation for 100–200 ms, with no context or with the first 100 ms revealed. Thin lines: ses-sions; thick lines and bars: mean across ses-sions; bands and error bars: 95% paired boot-strap confidence intervals over sessions. 9−50 0 50 020               
+
+> ACG (spikes/s) 10th pct · r = −0.00
+> −50 050 010
+> 37th pct · r = 0.40
+> −50 050 050 100
+> 63rd pct · r = 0.66
+> −50 050 050 100
+> 90th pct · r = 0.83
+> −50 050
+> Lag (ms)
+> 020
+> CCG (spikes/s) 10th pct · r = 0.58
+> −50 050
+> Lag (ms)
+> 050 100
+> 37th pct · r = 0.81
+> −50 050
+> Lag (ms)
+> 020 40
+> 63rd pct · r = 0.89
+> −50 050
+> Lag (ms)
+> 020 40
+> 90th pct · r = 0.94
+> −1 −0.5 00.5 1
+> SpikeDiT
+> Temporal FlowFA Schmidt model Poisson (1 ms) + spike history + coupling
+> ACG agreement, |lag| ≥ 3 ms
+> −1 −0.5 00.5 1
+> CCG agreement
+
+ABC D    
+
+> Correlation with recording
+> Recorded SpikeDiT (1 ms) Temporal FlowFA (20 ms) Schmidt model (20 ms) + coupling (1 ms)
+
+Figure 5: Spike timing within and between neurons in macaque visual cortex. (A) Autocorrel-ograms of example visual cortex units at the 10th, 37th, 63rd, and 90th percentiles of SpikeDiT’s ACG-shape agreement r; lags below 3 ms (grey) are excluded. (B) Raw cross-correlograms for example neuron pairs. (C-D) Distributions of ACG and CCG shape agreement over units and unit pairs. Baseline 20 ms counts are placed at random within each bin. Markers show the mean ± s.e.m. of session medians. rately. The two models were comparable after accounting for coincidences expected from counts in 20 ms intervals. In both datasets, the spike-history GLMs matched autocorrelograms more closely when the shortest lags were included. Our controls show why agreement on the mean is insufficient. Independent per-neuron flow mod-els predict the mean activity equally well, but are unable to recover noise correlations. Using the same tokenizer, a low-rank Gaussian generator achieves similar performance to SpikeDiT in the recorded covariance magnitude, yet attributed that covariance less accurately to individual pairs. Lastly, SpikeDiT is also able to recover single neuron firing statistics, such as the Fano factors while slightly overestimating their average (Table 2). 
+
+Limitations. The flexibility of our framework has four main costs. First, the model has no tractable likelihood. Its marginals can be estimated only approximately, so we compare statistics of generated and recorded responses, each testing one aspect of the distribution (Bashiri et al., 2021). Estimating the mean itself requires repeated sampling, while a Poisson encoder returns it in one forward pass. Second, the model has no explicit trial-level state that can be related to behavior, as in latent-variable models (Bashiri et al., 2021; Schmidt et al., 2025). Third, predicting unobserved neurons from observed ones is exact in Gaussian latent models (Yu et al., 2009; Bashiri et al., 2021), whereas our model approximates it by constraining generation to match the observed neurons (Pourya et al., 2026). Fourth, the model is bounded by tokenizer reconstruction. Its 1 ms grid allows at most one spike per neuron per bin and discards timing below 1 ms. The stimulus encoder uses future context within the response window, so it describes acausal encoding. Each model was trained with a single seed, so intervals across sessions do not measure variability across training runs. 
+
+Conclusion. Given a stimulus, our framework can generate repeated population responses at mil-lisecond resolution. Across visual and auditory cortex, the same simulated trials captured both the mean response and which neurons fluctuated together across repeats. SpikeDiT learned this structure from individual population responses, without repeat labels or a tar-get noise-correlation matrix. This matters when recording time must be divided between presenting more stimuli and repeating the same ones. Simulated trials could help an experimenter estimate how many repeats are needed to measure a pair’s noise correlation with a given precision. 10 REFERENCES 
+
+Anonymous et al. Evaluating neural data tokenizers: A framework for assessing learned representa-tions of spiking activity. Manuscript under review, 2026. J´ an Antol´ ık, Sonja B. Hofer, James A. Bednar, and Thomas D. Mrsic-Flogel. Model constrained by visual hierarchy improves prediction of neural responses to natural scenes. PLOS Computational Biology , 12(6):e1004927, June 2016. ISSN 1553-7358. doi: 10.1371/journal.pcbi.1004927. URL 
+
+http://dx.doi.org/10.1371/journal.pcbi.1004927 .Amos Arieli, Alexander Sterkin, Amiram Grinvald, and Ad Aertsen. Dynamics of ongoing activity: explanation of the large variability in evoked cortical responses. Science , 273(5283):1868–1871, 1996. doi: 10.1126/science.273.5283.1868. Bruno B. Averbeck, Peter E. Latham, and Alexandre Pouget. Neural correlations, population coding and computation. Nature Reviews Neuroscience , 7(5):358–366, 2006. doi: 10.1038/nrn1888. Randall Balestriero and Yann LeCun. LeJEPA: Provable and scalable self-supervised learning with-out the heuristics, 2025. URL https://arxiv.org/abs/2511.08544 .Mohammad Bashiri, Edgar Y. Walker, Konstantin-Klemens Lurz, Akshay Kumar Jagadish, Tal-iah Muhammad, Zhiwei Ding, Zhuokun Ding, Andreas S. Tolias, and Fabian H. Sinz. A flow-based latent state generative model of neural population responses to natural im-ages. In Advances in Neural Information Processing Systems , volume 34, pp. 15801– 15815, 2021. URL https://proceedings.neurips.cc/paper/2021/hash/ 84a529a92de322be42dd3365afd54f91-Abstract.html .Eleanor Batty, Josh Merel, Nora Brackbill, Alexander Heitman, Alexander Sher, Alan Litke, E.J. Chichilnisky, and Liam Paninski. Multilayer recurrent network models of primate retinal ganglion cell responses. In International Conference on Learning Representations , 2017. URL https: //openreview.net/forum?id=HkEI22jeg .Maxime Beau, Federico D’Agostino, Ago Lajko, Gabriela Mart´ ınez, Michael H¨ ausser, and Dimitar Kostadinov. NeuroPyxels: loading, processing and plotting Neuropixels data in python. Zenodo, version v2.0.4, September 2021. URL https://doi.org/10.5281/zenodo.5509776 .Yoshua Bengio, Nicholas L´ eonard, and Aaron Courville. Estimating or propagating gradients through stochastic neurons for conditional computation, 2013. URL https://arxiv.org/ abs/1308.3432 .Pietro Berkes, Gerg˝ o Orb´ an, M´ at´ e Lengyel, and J´ ozsef Fiser. Spontaneous cortical activity reveals hallmarks of an optimal internal model of the environment. Science , 331(6013):83–87, 2011. doi: 10.1126/science.1195870. Black Forest Labs, Stephen Batifol, Andreas Blattmann, Frederic Boesel, Saksham Consul, Cyril Diagne, Tim Dockhorn, Jack English, Zion English, Patrick Esser, Sumith Kulal, Kyle Lacey, Yam Levi, Cheng Li, Dominik Lorenz, Jonas M¨ uller, Dustin Podell, Robin Rombach, Harry Saini, Axel Sauer, and Luke Smith. FLUX.1 Kontext: Flow Matching for In-Context Image Generation and Editing in Latent Space, June 2025. Santiago A. Cadena, George H. Denfield, Edgar Y. Walker, Leon A. Gatys, Andreas S. Tolias, Matthias Bethge, and Alexander S. Ecker. Deep convolutional models improve predictions of macaque V1 responses to natural images. PLoS Computational Biology , 15(4):e1006897, 2019. Marlene R. Cohen and Adam Kohn. Measuring and interpreting neuronal correlations. Nature Neuroscience , 14(7):811–819, 2011. Benjamin R. Cowley, Patricia L. Stan, Jonathan W. Pillow, and Matthew A. Smith. Compact deep neural network models of the visual cortex. Nature , 652(8111):947–954, 2026. ISSN 1476-4687. doi: 10.1038/s41586-026-10150-1. URL http://dx.doi.org/10.1038/ s41586-026-10150-1 .11 Federico D’Agostino, Alex Gilbert, Susanne Keller, Jaivardhan Kapoor, Nicolas Reategui, Vedang Lad, Matthias Kuemmerer, Jai Bhagat, Emin Orhan, Hasan A. Bedel, Nikos Karantzas, Fabian H. Sinz, Surya Ganguli, Jakob H. Macke, Alexander S. Ecker, Katrin Franke, Sophia Sanborn, Matthias Bethge, Andreas S. Tolias, and Konstantin F. Willeke. Evaluating neural data tokenizers: A framework for assessing learned representations of spiking activity, 2026. Alexander S. Ecker, Philipp Berens, R. James Cotton, Manivannan Subramaniyan, George H. Den-field, Cathryn R. Cadwell, Stelios M. Smirnakis, Matthias Bethge, and Andreas S. Tolias. State dependence of noise correlations in macaque primary visual cortex. Neuron , 82(1):235–248, 2014. Patrick Esser, Sumith Kulal, Andreas Blattmann, Rahim Entezari, Jonas M¨ uller, Harry Saini, Yam Levi, Dominik Lorenz, Axel Sauer, Frederic Boesel, Dustin Podell, Tim Dockhorn, Zion En-glish, and Robin Rombach. Scaling rectified flow transformers for high-resolution image syn-thesis. In Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pp. 12606–12633, 2024. URL https: //proceedings.mlr.press/v235/esser24a.html .Zach Evans, C. J. Carr, Josiah Taylor, Scott H. Hawley, and Jordi Pons. Fast timing-conditioned latent audio diffusion. In Proceedings of the 41st International Conference on Machine Learning (ICML) , 2024. Tilmann Gneiting and Adrian E. Raftery. Strictly proper scoring rules, prediction, and estima-tion. Journal of the American Statistical Association , 102(477):359–378, 2007. doi: 10.1198/ 016214506000001437. URL https://doi.org/10.1198/016214506000001437 .Robbe L. T. Goris, J. Anthony Movshon, and Eero P. Simoncelli. Partitioning neuronal variability. 
+
+Nature Neuroscience , 17(6):858–865, 2014. Daniel N. Hill, Samar B. Mehta, and David Kleinfeld. Quality metrics to accompany spike sorting of extracellular signals. Journal of Neuroscience , 31(24):8699–8705, 2011. doi: 10.1523/JNEUROSCI.0971-11.2011. Patrik Hoyer and Aapo Hyv¨ arinen. Interpreting neural response variability as monte carlo sampling of the posterior. In S. Becker, S. Thrun, and K. Obermayer (eds.), Advances in Neural Information Processing Systems , volume 15. MIT Press, 2002. URL https://proceedings.neurips.cc/paper_files/paper/2002/ file/a486cd07e4ac3d270571622f4f316ec5-Paper.pdf .Jaivardhan Kapoor, Auguste Schulz, Julius Vetter, Felix Pei, Richard Gao, and Jakob H. Macke. Latent diffusion for neural spiking data. In Advances in Neural In-formation Processing Systems , volume 37, 2024. doi: 10.52202/079017-3751. URL https://papers.nips.cc/paper_files/paper/2024/hash/ d60b6b7f0ba6bf07d975b3bbdacea702-Abstract-Conference.html .Stephen L. Keeley, Mikio C. Aoi, Yiyi Yu, Spencer L. Smith, and Jonathan W. Pillow. Identifying signal and noise structure in neural population activity with Gaussian process factor models. In 
+
+Advances in Neural Information Processing Systems , volume 33, pp. 13795–13805, 2020. David A. Klindt, Alexander S. Ecker, Thomas Euler, and Matthias Bethge. Neural system identifi-cation for large populations separating “what” and “where”. In Advances in Neural Information Processing Systems , volume 30, 2017. Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching for generative modeling. In International Conference on Learning Representations , 2023. URL 
+
+https://arxiv.org/abs/2210.02747 .Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow, September 2022. Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. In International Confer-ence on Learning Representations (ICLR) , 2019. 12 Konstantin-Klemens Lurz, Mohammad Bashiri, Konstantin Willeke, Akshay K. Jagadish, Eric Wang, Edgar Y. Walker, Santiago A Cadena, Taliah Muhammad, Erick Cobos, Andreas S. To-lias, Alexander S Ecker, and Fabian H. Sinz. Generalization in data-driven models of pri-mary visual cortex. In International Conference on Learning Representations , 2021. URL 
+
+https://openreview.net/forum?id=Tp7kI90Htd .Jakob H. Macke, Lars Buesing, John P. Cunningham, Byron M. Yu, Krishna V. Shenoy, and Maneesh Sahani. Empirical models of spiking in neural populations. In Advances in Neural Information Processing Systems , volume 24, pp. 1350–1358, 2011. Lane McIntosh, Niru Maheswaranathan, Aran Nayebi, Surya Ganguli, and Stephen Baccus. Deep learning models of the retinal response to natural scenes. In D. Lee, M. Sugiyama, U. Luxburg, I. Guyon, and R. Garnett (eds.), Advances in Neural Information Processing Systems , volume 29. Curran Associates, Inc., 2016. URL https://proceedings.neurips.cc/paper_ files/paper/2016/file/a1d33d0dfec820b41b54430b50e96b5c-Paper.pdf .Manuel Molano-Mazon, Arno Onken, Eugenio Piasini, and Stefano Panzeri. Synthesizing realistic neural population activity patterns using generative adversarial networks. In International Confer-ence on Learning Representations , 2018. URL https://openreview.net/forum?id= r1VVsebAZ .Gerg˝ o Orb´ an, Pietro Berkes, J´ ozsef Fiser, and M´ at´ e Lengyel. Neural variability and sampling-based probabilistic representations in the visual cortex. Neuron , 92(2):530–543, 2016. doi: 10.1016/j. neuron.2016.09.038. William Peebles and Saining Xie. Scalable diffusion models with transformers. In Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV) , pp. 4195–4205, 2023. Ethan Perez, Florian Strub, Harm de Vries, Vincent Dumoulin, and Aaron Courville. FiLM: Visual reasoning with a general conditioning layer. In Proceedings of the AAAI Conference on Artificial Intelligence , 2018. doi: 10.1609/aaai.v32i1.11671. Jonathan W. Pillow, Jonathon Shlens, Liam Paninski, Alexander Sher, Alan M. Litke, E. J. Chichilnisky, and Eero P. Simoncelli. Spatio-temporal correlations and visual signalling in a complete neuronal population. Nature , 454(7207):995–999, 2008. doi: 10.1038/nature07140. URL https://doi.org/10.1038/nature07140 .Dean A. Pospisil and Wyeth Bair. The unbiased estimation of the fraction of variance explained by a model. PLOS Computational Biology , 17(8):e1009212, 2021. doi: 10.1371/journal.pcbi. 1009212. Mehrsa Pourya, Bassam El Rawas, and Michael Unser. Flower: A flow-matching solver for inverse problems. In International Conference on Learning Representations , 2026. URL https:// openreview.net/forum?id=QGd34p02mI .Poornima Ramesh, Mohamad Atayi, and Jakob H. Macke. Adversarial training of neural en-coding models on population spike trains. In Conference on Cognitive Computational Neuro-science , 2019. doi: 10.32470/CCN.2019.1263-0. URL https://doi.org/10.32470/ CCN.2019.1263-0 .Robin Rombach, Andreas Blattmann, Dominik Lorenz, Patrick Esser, and Bj¨ orn Ommer. High-resolution image synthesis with latent diffusion models. In Proceedings of the IEEE/CVF Con-ference on Computer Vision and Pattern Recognition (CVPR) , pp. 10684–10695, 2022. Finn Schmidt, Polina Turishcheva, Suhas Shrinivasan, and Fabian H. Sinz. Model-ing dynamic neural activity by combining naturalistic video stimuli and stimulus-independent latent factors. In Advances in Neural Information Processing Sys-tems , volume 38, pp. 20252–20282, 2025. doi: 10.52202/085713-0684. URL 
+
+https://proceedings.neurips.cc/paper_files/paper/2025/hash/ 1d485d337d5622bdb1462333f4247522-Abstract-Conference.html .13 Oriane Sim´ eoni, Huy V. Vo, Maximilian Seitzer, Federico Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov, Marc Szafraniec, Seungeun Yi, Micha¨ el Ramamonjisoa, Francisco Massa, Daniel Haziza, Luca Wehrstedt, Jianyuan Wang, Timoth´ ee Darcet, Th´ eo Moutakanni, Leonel Sentana, Claire Roberts, Andrea Vedaldi, Jamie Tolan, John Brandt, Camille Couprie, Julien Mairal, Herv´ eJ´ egou, Patrick Labatut, and Piotr Bojanowski. DINOv3. arXiv preprint arXiv:2508.10104 , 2025. URL https://arxiv.org/abs/2508.10104 .Fabian H. Sinz, Alexander S. Ecker, Paul G. Fahey, Edgar Y. Walker, Erick Cobos, Emmanouil Froudarakis, Dimitri Yatsenko, Xaq Pitkow, Jacob Reimer, and Andreas S. Tolias. Stimulus domain transfer in recurrent models for large scale cortical population prediction on video. In 
+
+Advances in Neural Information Processing Systems , volume 31, pp. 7199–7210, 2018. Carsen Stringer, Marius Pachitariu, Nicholas Steinmetz, Charu Bai Reddy, Matteo Carandini, and Kenneth D. Harris. Spontaneous behaviors drive multidimensional, brainwide activity. Science ,364(6437):eaav7893, 2019. doi: 10.1126/science.aav7893. Team Wan, Ang Wang, Baole Ai, Bin Wen, Chaojie Mao, Chen-Wei Xie, Di Chen, Feiwu Yu, Haiming Zhao, Jianxiao Yang, Jianyuan Zeng, Jiayu Wang, Jingfeng Zhang, Jingren Zhou, Jinkai Wang, Jixuan Chen, Kai Zhu, Kang Zhao, Keyu Yan, Lianghua Huang, Mengyang Feng, Ningyi Zhang, Pandeng Li, Pingyu Wu, Ruihang Chu, Ruili Feng, Shiwei Zhang, Siyang Sun, Tao Fang, Tianxing Wang, Tianyi Gui, Tingyu Weng, Tong Shen, Wei Lin, Wei Wang, Wei Wang, Wenmeng Zhou, Wente Wang, Wenting Shen, Wenyuan Yu, Xianzhong Shi, Xiaoming Huang, Xin Xu, Yan Kou, Yangyu Lv, Yifei Li, Yijing Liu, Yiming Wang, Yingya Zhang, Yitong Huang, Yong Li, You Wu, Yu Liu, Yulin Pan, Yun Zheng, Yuntao Hong, Yupeng Shi, Yutong Feng, Zeyinzi Jiang, Zhen Han, Zhi-Fan Wu, and Ziyu Liu. Wan: Open and advanced large-scale video generative models, 2025. URL https://arxiv.org/abs/2503.20314 .Michael Vidne, Yashar Ahmadian, Jonathon Shlens, Jonathan W. Pillow, Jayant Kulkarni, Alan M. Litke, E. J. Chichilnisky, Eero Simoncelli, and Liam Paninski. Modeling the impact of common noise inputs on the network activity of retinal ganglion cells. Journal of Computational Neuro-science , 33(1):97–121, 2012. doi: 10.1007/s10827-011-0376-2. Eric Y Wang, Paul G Fahey, Zhuokun Ding, Stelios Papadopoulos, Kayla Ponder, Marissa A Weis, Andersen Chang, Taliah Muhammad, Saumil Patel, Zhiwei Ding, Dat Tran, Jiakun Fu, Casey M Schneider-Mizell, MICrONS Consortium, R Clay Reid, Forrest Collman, Nuno Mac ¸arico da Costa, Katrin Franke, Alexander S Ecker, Jacob Reimer, Xaq Pitkow, Fabian H Sinz, and Andreas S Tolias. Foundation model of neural activity predicts response to new stimulus types. 
+
+Nature , 640(8058):470–477, April 2025. Ganchao Wei and John Pearson. Flow matching for count data, 2026. URL https://arxiv. org/abs/2605.07746 .Konstantin F. Willeke, Polina Turishcheva, Alex Gilbert, Goirik Chakrabarty, Hasan A. Bedel, Paul G. Fahey, Yongrong Qiu, Marissa A. Weis, Michaela Vystrˇ cilov´ a, Taliah Muhammad, Lydia Ntanavara, Rachel E. Froebe, Kayla Ponder, Zheng Huan Tan, Emin Orhan, Erick Cobos, Sophia Sanborn, Katrin Franke, Fabian H. Sinz, Alexander S. Ecker, and Andreas S. Tolias. OmniMouse: Scaling properties of multi-modal, multi-task brain models on 150B neural tokens, 2026. URL 
+
+https://arxiv.org/abs/2604.18827 .Jereme C. Wingert, Satyabrata Parida, Sam V. Norman-Haignere, and Stephen V. David. Con-volutional neural network models describe the encoding subspace of local circuits in audi-tory cortex. Nature Neuroscience , 29(4):876–887, 2026. ISSN 1546-1726. doi: 10.1038/ s41593-026-02216-0. URL http://dx.doi.org/10.1038/s41593-026-02216-0 .Daniel L. K. Yamins, Ha Hong, Charles F. Cadieu, Ethan A. Solomon, Darren Seibert, and James J. DiCarlo. Performance-optimized hierarchical models predict neural responses in higher visual cortex. Proceedings of the National Academy of Sciences , 111(23):8619–8624, 2014. doi: 10. 1073/pnas.1403112111. Zhuoyi Yang, Jiayan Teng, Wendi Zheng, Ming Ding, Shiyu Huang, Jiazheng Xu, Yuanming Yang, Wenyi Hong, Xiaohan Zhang, Guanyu Feng, Da Yin, Yuxuan Zhang, Weihan Wang, Yean Cheng, Bin Xu, Xiaotao Gu, Yuxiao Dong, and Jie Tang. Cogvideox: Text-to-video diffusion models with 14 an expert transformer. In The Thirteenth International Conference on Learning Representations ,2025. URL https://openreview.net/forum?id=LQzN6TRFg9 .Byron M. Yu, John P. Cunningham, Gopal Santhanam, Stephen I. Ryu, Krishna V. Shenoy, and Maneesh Sahani. Gaussian-process factor analysis for low-dimensional single-trial analysis of neural population activity. Journal of Neurophysiology , 102(1):614–635, 2009. 15 A COMPARISON OF POPULATION GENERATIVE MODELS 
+
+For stimulus x, recording sessions s, and Y ∈ { 0, 1}Ns×T the binary population response on a 1 ms grid, the Poisson, Temporal FlowFA and Schmidt models all have a native resolution of 20 ms bins, while FlowFA predicts a single response per window (200 ms). In the corresponding sections, we use ˜t to indicate the bin indices on these coarser grids, ˜yi, ˜t ∈ N0 for the spike count of unit i in bin 
+
+˜t, and ˜Y = {˜yi, ˜t} ∈ NNs× ˜T 
+
+> 0
+
+for the binned response, where ˜T is the number of bins per response window. 
+
+Independent Poisson. The Poisson baseline has no shared stochastic component: it treats every unit and bin (20 ms) as conditionally independent given the stimulus, 
+
+˜yi, ˜t | x, s ∼ Poisson  λi, ˜t(x, s ),
+
+where λi, ˜t is the predicted rate in bin ˜t. Each count’s variance equals its mean. 
+
+FlowFA (Bashiri et al., 2021). FlowFA models a single count, ˜yi, per unit per response window ( ˜T = 1 ). Each trial draws a latent response in a Gaussian space, 
+
+vi = μi(x, s ) + c⊤ 
+
+> i
+
+z + ϵi, z ∼ N (0 , I K ), ϵi ∼ N (0 , ψ i),
+
+so that v ∼ N  μ, CC ⊤ + diag ψ with loadings ci ∈ RK (learned per session) forming the rows of C. A fixed marginal transform maps this latent response to a non-negative continuous response which is then quantised to a count, ˜yi = g−1 
+
+> i
+
+(vi) (here g is the square root). A single 
+
+K-dimensional latent z drawn once per trial is shared by all units, giving shared variability across units through the low-rank covariance CC ⊤. Because the model has no time axis, it represents no variability across time, and its dependence is restricted to Gaussian, low-rank structure on the square-root-transformed window counts vi.
+
+Temporal FlowFA. Temporal FlowFA extends FlowFA to ˜T time bins by giving each shared factor a smooth random time course, 
+
+vi, ˜t = μi, ˜t(x, s ) + 
+
+> K
+
+X
+
+> k=1
+
+Lik hk(˜ t) + ϵi, ˜t, hk = Φ ak, ak ∼ N (0 , Σk), ϵi, ˜t ∼ N (0 , ψ i),
+
+with counts ˜yi, ˜t = ⌊g−1 
+
+> i
+
+(vi, ˜t)⌋ after the same dequantization. Here Lik are signed loadings, Φ ∈
+
+R ˜T ×Q is a fixed smooth temporal basis with Q degrees of freedom per factor, Σk is a learned Q × Q
+
+covariance, and the private variance ψi and the learned log transform gi are shared across bins; the predicted rate sets the median of the transformed response rather than its mean. The K latent time courses drawn on each trial couple units and bins jointly, with covariance Cov( vi, ˜t, v j, ˜r ) = 
+
+P 
+
+> k
+
+Lik Ljk [ΦΣ kΦ⊤]˜t˜r + δij δ˜t˜r ψi, whose shared term has rank at most KQ . This dependence is restricted to Gaussian, low-rank spatiotemporal structure after the marginal transform, with temporal structure limited to the span of Φ.
+
+Schmidt et al. (2025). The Schmidt model draws an independent shared state in every bin, 
+
+˜yi, ˜t | x, s, z ˜t ∼ pobs 
+
+  · | λi, ˜t
+
+, λi, ˜t = ℓ fi, ˜t(x, s ), w ⊤ 
+
+> i
+
+z˜t
+
+, z˜t
+
+> iid
+
+∼ N (0 , I K ),
+
+where fi, ˜t is the stimulus drive, wi ∈ RK are unit loadings, ℓ combines drive and latent into a rate, and pobs is a count observation model applied independently given z˜t. Marginalising the K-dimensional state induces shared variability across units within a bin. Because z˜t and z˜r are inde-pendent for ˜t̸ = ˜ r under the prior, however, shared fluctuations are not correlated across time, and observations are conditionally independent given the state. 
+
+LDNS (Kapoor et al., 2024). LDNS encodes the binned population response of one dataset into a low-dimensional latent time series with an autoencoder trained on that dataset, generates this latent with a diffusion model conditioned on low-dimensional behavioral variables b such as reach direction or hand velocity, and decodes it to Poisson rates on counts binned at 5 ms or coarser, 
+
+˜yi, ˜t | z ∼ Poisson  λi, ˜t(z), z ∼ pθ (z | b).
+
+16 All dependence across units passes through the population latent z, and units are conditionally inde-pendent given it. Single-neuron timing is recovered by a spike-history observation model fitted after the autoencoder. Appendix K.3 compares SpikeDiT with an LDNS-style model adapted to stimulus conditioning. 
+
+SpikeDiT (ours). SpikeDiT generates the 1 ms response jointly, 
+
+u0 ∼ N (0 , I ), ˙uτ = vθ
+
+ uτ , τ, c (x, s ), Y ∼ pdec ( · | u1),
+
+where u ∈ RNs×Tz ×D is the token grid of Section 3.1, vθ is the learned velocity field, and pdec is the frozen tokenizer decoder. SpikeDiT does not parameterize a low-dimensional shared state. It generates all tokens jointly, so its dependence across neurons and time is not restricted to a prescribed covariance form, but is limited only by the capacity of the flow and by what the frozen tokenizer can represent. 
+
+## B PROBABILISTIC BASELINE IMPLEMENTATIONS 
+
+Here we provide the architectural and implementation details for each baseline. All baseline models use the same stimulus-encoder described for SpikeDiT, and the same cross-attention readout, adding unique output heads on top of the readout (and trained separately end-to-end). Baselines share SpikeDiT’s optimizer and schedule (AdamW, β = (0 .9, 0.999) , weight decay 0.01, a peak learning rate chosen per model (Appendix L) with linear warm-up and cosine decay to 10 −5, bf16 mixed precision, gradient clipping at 1.0; Table S1), except for training length and, on the auditory dataset, batch size and warm-up length. Unlike SpikeDiT, the baselines feed a single query per neuron to the cross-attention (instead of tiling queries along the temporal dimension), yielding one readout vector oi ∈ Rdq per unit and window. On Wingert, the readout is applied separately in non-overlapping 100 ms sub-chunks w of the 1 s target segment. Each baseline maps these vectors to the stimulus-dependent parameters of its response distribution, one value ηi, ˜t per output bin: on Cowley, a linear projection W ∈ R ˜T ×dq
+
+shared across neurons and sessions maps oi to the trial’s bins (ten 20 ms bins, or a single 200 ms bin for FlowFA), while on Wingert a shared FiLM-modulated residual MLP (Perez et al., 2018), conditioned on the unit’s query, maps each oi,w to five 20 ms bins from its sub-chunk (which FlowFA then sums over each 200 ms window). Both add a per-unit bias bi. Every baseline then passes ηi, ˜t
+
+through a Softplus activation function, with β of 0.1 or 1 on Cowley and Wingert, respectively. 
+
+Independent Poisson. The Poisson baseline (Appendix A) is trained with the Poisson negative log-likelihood, averaged over all units and bins in a batch, 
+
+LPois = λi, ˜t − ˜yi, ˜t log λi, ˜t i, ˜t,
+
+with the Softplus outputs serving as the predicted rates, 
+
+λi, ˜t = softplus β (ηi, ˜t).
+
+For Cowley we train for 60 epochs. As in SpikeDiT, 2 s of stimulus are presented for Wingert but only the final 1 s of predicted responses are included in the loss. Samples are independent Poisson counts drawn from these rates. 
+
+FlowFA. FlowFA is trained with the exact Gaussian negative log-likelihood of the dequantised, square-root-transformed counts vi = g(˜ yi + υi) , υi ∼ U [0 , 1) (see Appendix A), including the log-Jacobian of the transform, which lower-bounds the count likelihood: 
+
+LFA = − log N  v; μ, CC ⊤ + diag ψ − X
+
+> i
+
+log g′(˜ yi + υi),
+
+with the Softplus outputs, summed over the response window, giving each unit’s Gaussian mean in square-root space, 17 μi = P˜t softplus β (ηi, ˜t).
+
+On Cowley the response window is the 200 ms trial and ˜T = 1 , so μi = softplus β (ηi). On Wingert each 1 s chunk is split into five 200 ms windows, treated as independent, and the sum runs over the ten 20 ms bins of a window (five from each of its two 100 ms sub-chunks). For Cowley we train for 40 epochs. The dependence parameters do not come from the readout: the loadings C (K = 3 ) and private variances ψ are learned per session, with the loadings initialised non-negative, and are held fixed for the first 2,000 steps while the mean trains. Samples of vi are drawn in Gaussian space, squared and floored, yielding predictions of ˜yi. Note that for Wingert count mean results, instead of sampling we use the closed form, E[˜ yi] = P 
+
+> c≥1
+
+Pr  vi ≥ √c.
+
+Temporal FlowFA. Temporal FlowFA is trained with the same dequantised Gaussian likelihood, now jointly over the ˜T = 10 bins of a 200 ms window, with vi, ˜t = gi(˜ yi, ˜t + υi, ˜t) and the spatiotem-poral covariance ΣTFA of Appendix A: 
+
+LTFA = − log N  vec v; vec μ, ΣTFA 
+
+ − X
+
+> i, ˜t
+
+log g′
+
+> i
+
+(˜ yi, ˜t + υi, ˜t),
+
+with each Softplus output mapped through the learned marginal transform to the Gaussian location of its bin, 
+
+μi, ˜t = gi
+
+ softplus β (ηi, ˜t).
+
+Unlike in static FlowFA, the transform in Temporal FlowFA is a per-unit log with learned affine parameters 
+
+gi(y) = a(2)  
+
+> i
+
+sinh 
+
+
+
+bi asinh  a(1)  
+
+> i
+
+log y + t(1) 
+
+> i
+
+ − ci
+
+
+
++ t(2)  
+
+> i
+
+, a(1)  
+
+> i
+
+, a (2)  
+
+> i
+
+, b i > 0.
+
+The parameters are initialised such that gi starts as log y. Moreover, within the temporal covariance parameters, each factor’s time course is spanned by a fixed Q = 3 orthogonal-polynomial basis over the ten bins of a window, with a learned covariance Σk = GkG⊤ 
+
+> k
+
+(initialised to the identity). 
+
+Schmidt model. The Schmidt model (Appendix A) is trained by maximising an evidence lower bound with an amortised posterior qϕ(z1: ˜T | ˜Y, m), i.e. by minimising 
+
+LELBO = 1
+
+Ns ˜T
+
+
+
+− X
+
+> i, ˜t
+
+log Poisson  ˜yi, ˜t; λi, ˜t
+
+ + βKL KL  qϕ(z1: ˜T | ˜Y, m) N (0 , I )
+
+,
+
+averaged over the batch, with z1: ˜T a single reparameterised sample from qϕ and the Softplus outputs setting the stimulus-driven rate that the shared state scales multiplicatively, 
+
+λi, ˜t = softplus β (ηi, ˜t) exp  w⊤ 
+
+> i
+
+z˜t
+
+.
+
+Here ηi, ˜t plays the role of the stimulus drive fi, ˜t in Appendix A, with K = 12 , one state per 20 ms bin, and signed per-session loadings wi initialised from N (0 , 0.12) and excluded from weight decay. The posterior sits beside the readout rather than on it: a session-specific linear map of the masked responses and their mask m feeds a shared gated recurrent unit (GRU) that outputs a Gaussian over 
+
+z1: ˜T . A random fraction of units, drawn uniformly between 25% and 75%, is observed in each training step, the KL term is computed in closed form, and its weight βKL is ramped from 0 to 1 over the first 2,000 steps. For Cowley we train for 60 epochs. At evaluation the posterior is not used: samples draw z˜t from the prior and then Poisson counts, and the closed-form mean is 
+
+E[˜ yi, ˜t] = softplus β (ηi, ˜t) exp( ∥wi∥2/2) . Relative to Schmidt et al. (2025), the calcium observation model is replaced by a Poisson law for spike counts and the state scales the rate multiplicatively rather than entering before the nonlinearity; with K = 0 the model reduces exactly to the Poisson baseline. 18 Hyperparameter selection. Baseline hyperparameters were set during development on the visual sessions of one animal and then used for both datasets. For Temporal FlowFA, we compared K ∈{0, 3, 8} factors, a trial-wide ( Q = 1 ), polynomial ( Q = 3 ) or independent-per-bin temporal basis, and a fixed against a learned log transform, and kept K = 3 , Q = 3 and the learned transform. For the Schmidt model, we compared K ∈ { 0, 3, 12 }, Bernoulli and Poisson observations, the loading initialization, and the KL weight. All models use the same schedule. The peak learning rate is instead chosen per model and dataset, SpikeDiT’s included, as the best of a sweep by noise-corrected R2, and is used for all of that model’s metrics (Appendix L, Table S14). All models are evaluated at their final checkpoint. 
+
+Output bin width. All baselines are reported with 20 ms output bins. We also trained each of them at 10, 5 and 1 ms, at the learning rate selected at 20 ms. At finer bins the Schmidt model’s shared variability shrinks and Temporal FlowFA becomes less accurate, while the Poisson encoder changes little down to 5 ms (Appendix L, Table S15). 
+
+Fine-grid emission for count baselines. As noted in Appendix A, each of the baselines emits response predictions on a coarser grid than the 1 ms resolution of SpikeDiT. Accordingly, to compare the baselines on fine-grained metrics, we apply two different upsampling strategies for estimating within-bin timing. Under the first strategy, random , given the spike count c for a coarse bin of width tb ms we place each of the c spikes into one of the tb millisecond bins, sampled uniformly with replacement (so multiple spikes can share a slot). For the second, even , we distribute the spikes evenly to bins with deterministic offsets, ⌊(k + 12 ) tb/n ⌋, k = 0 , . . . , n −1. FlowFA is excluded from fine-grid analyses, since with one count per 200 ms window its spike timing would be determined entirely by the placement rule. 
+
+## C TRAINING AND SAMPLING HYPERPARAMETERS 
+
+Table S1 lists the configuration of the two primary SpikeDiT models. The tokenizer and flow-transformer architecture is identical for both datasets, whereas the stimulus encoder, readout details, projected-CRPS dose and training schedule are dataset-specific. 19 Table S1: Hyperparameters of the primary models. Both use seed 42 and the terminal checkpoint. 
+
+Cowley (visual) Wingert (auditory) 
+
+Data 
+
+Stimulus input RGB image, 224 × 224 32-channel cochleagram, 100 Hz Response window 0–200 ms after onset 1 s segment + 1 s preceding sound Response bin 1 ms 1 ms 
+
+Tokenizer (frozen, shared) 
+
+Token length / width 100 ms / D = 16 100 ms / D = 16 
+
+Tokens per unit per trial Tz = 2 Tz = 10 
+
+Latent scale (train-calibrated) 0.5037 0.4929 
+
+Stimulus encoder 
+
+Architecture DINOv3 ViT-S/16 Dilated conv. (rank 96, kernel 7, dilations 1/2/4/8) + 2 self-attn. layers Initialisation DINOv3 pretrained None Frozen steps 1,000 (then all layers trained) 0 (all layers trained) Encoder warm-up steps 500 (LR ramp after unfreezing) – (uses global warm-up) Encoder LR multiplier 0.1 3.0 
+
+Readout 
+
+Cross-attention heads / MLP ratio 4 / 4 4 / 4 Query / attention width (heads × head dim) 192 ( 4 × 48 ) 384 ( 4 × 96 )Readout-token self-attention 1 block, 4 heads none Session / subject embedding yes / yes no / yes Conditioning width 120 120 
+
+Flow transformer 
+
+Blocks / hidden width / heads 4 / 192 / 4 4 / 192 / 4 MLP ratio / temporal conv. kernel 4 / 3 4 / 3 Flow-time distribution logit-normal (−1, 0.5) logit-normal (−1, 0.5) 
+
+Flow-time draws per example 4 4
+
+Projected CRPS 
+
+Dose α 0.05 0.01 Weights: count / spatial level / 5.75e-3 / 3.5e-4 / 1.15e-3 / 7.0e-5 / spatial contrast / temporal level / 2.15e-2 / 3.7e-4 / 4.3e-3 / 7.4e-5 / temporal contrast 5.5e-2 1.1e-2 Applied every / draws per bank 4 batches / 8 4 batches / 4 Training-time sampler Euler, 5 steps Euler, 5 steps 
+
+Optimisation 
+
+Optimiser AdamW, β = (0 .9, 0.999) , wd 0.01 AdamW, β = (0 .9, 0.999) , wd 0.01 Learning rate / schedule 2 × 10 −3, cosine to 10 −5 10 −3, cosine to 10 −5
+
+Warm-up 1,000 steps 1,200 steps Batch 64 images × 4 accum. 8 sequences × 4 crops × 4 accum. Training length 50 epochs (76,700 steps) 60,000 steps Precision / gradient clipping bf16 mixed / 1.0 bf16 mixed / 1.0 
+
+Evaluation sampling 
+
+Sampler Euler, 20 steps Euler, 20 steps Draws per presentation 256 256 
+
+20 D MONTE -C ARLO ESTIMATION AND THE CHOICE OF K.
+
+Our model is generative: for a given stimulus, each draw is one binary spike train on the 1 ms grid, obtained by decoding a randomly generated token grid. A draw is not a firing rate or the parameter of a count distribution; firing rates are expectations under the model. As such, every quantity we compare with the recording is an expectation under the model’s conditional distribution. That distribution is defined only implicitly, by the flow head and the tokenizer decoder, so none of these expectations has a closed form. We estimate each by Monte-Carlo integration, averaging over 
+
+K independent draws per stimulus presentation. The sampled baselines are evaluated in the same way. Finite K adds sampling noise to the estimates, and that noise lowers correlation-based scores. A noisy estimate of the mean, for instance, correlates less well with the recording than the true mean does. The reported scores are therefore conservative, and they rise towards their limit as K grows. The Poisson baseline provides a check, because its conditional mean is known in closed form and so gives the exact K → ∞ value. Figures S1 and S2 score both our model and the Poisson baseline at K = 16 , 32 , . . . , 256 , on both datasets. The noise-corrected r2 saturates. On Cowley its gap to Poisson’s exact limit roughly halves with each doubling of K, as expected for a bias that decays as 1/K , and at K = 256 it is 0.0034, under a quarter of a session SEM. For SpikeDiT, the last doubling (128 to 256) adds 0.003. On Wingert the curves are flat by K = 128 : Poisson ends within 4 × 10 −4 of its limit, and SpikeDiT rises by only 0.005 over the whole range and by less than 0.001 from K = 128 to K = 256 .Wingert’s one-second counting windows hold many more spikes, which is consistent with this faster convergence. The noise-pattern correlation barely depends on K on either dataset: SpikeDiT moves from 0.885 to 0.890 on Cowley and is flat from K = 32 on Wingert. For SpikeDiT, changes from 
+
+K = 128 to K = 256 in the displayed scores are below 0.18 session SEM on both datasets. We therefore use K = 256 for all mean-prediction and variability scores. 21 16 32 64 128 256 0.60 0.62 0.64 
+
+> Noise-corrected R²
+
+A SpikeDiT · Noise-corrected R²     
+
+> 16 32 64 128 256 0.56 0.58 0.60 0.62
+
+B Poisson encoder · Noise-corrected R²     
+
+> Sampled Analytic (K→∞) 0.606 16 32 64 128 256
+
+Draws per presentation, K 
+
+> 0.88 0.90
+> Noise-pattern Pearson r
+
+C SpikeDiT · Noise-pattern Pearson r     
+
+> 16 32 64 128 256
+
+Draws per presentation, K 
+
+> −0.005 0.000 0.005
+> Analytic value unde fi ned (no shared noise)
+
+D Poisson encoder · Noise-pattern Pearson r 
+
+> Sampled
+
+Figure S1: Monte-Carlo convergence of mean prediction and noise-pattern agreement. Noise-corrected R2 (A, B) and noise-pattern Pearson r (C, D) for SpikeDiT (A, C) and the Poisson encoder (B, D). Lines show session means and bands ±1 s.e.m. Results are shown for the macaque visual cortex recordings (Cowley et al., 2026). 16 32 64 128 256 0.45 0.50 
+
+> Noise-corrected R²
+
+A SpikeDiT · Noise-corrected R²     
+
+> 16 32 64 128 256 0.45 0.50 0.55
+
+B Poisson encoder · Noise-corrected R²     
+
+> Sampled Analytic (K→∞) 0.496 16 32 64 128 256
+
+Draws per presentation, K 
+
+> 0.70 0.72 0.74 0.76
+> Noise-pattern Pearson r
+
+C SpikeDiT · Noise-pattern Pearson r     
+
+> 16 32 64 128 256
+
+Draws per presentation, K 
+
+> −0.02 −0.01 0.00
+> Analytic value unde fi ned (no shared noise)
+
+D Poisson encoder · Noise-pattern Pearson r 
+
+> Sampled
+
+Figure S2: Monte-Carlo convergence of mean prediction and noise-pattern agreement. Noise-corrected R2 (A, B) and noise-pattern Pearson r (C, D) for SpikeDiT (A, C) and the Poisson encoder (B, D). Lines show session means and bands ±1 s.e.m. Here shown for the ferret auditory cortex dataset (Wingert et al., 2026). 22 E SPIKE TOKENIZER 
+
+The Conv-VAE is the single-neuron convolutional tokenizer described in a concurrent study (Anony-mous et al., 2026). The shared tokenizer was pretrained on spikes alone, across species and brain regions. Both target datasets were excluded, and its architecture and hyperparameters were fixed before reconstruction on either was evaluated. We use its frozen encoder to map each neuron’s bi-nary spiking activity in a 200 ms window, y ∈ { 0, 1}200 at 1 ms resolution, to two tokens, one per non-overlapping 100 ms, u ∈ RD×2 with D = 16 . These continuous tokens serve as the predic-tion target for SpikeDiT and are passed to the frozen decoder to reconstruct spikes. The encoder consists of a patchification stage followed by three stages of residual blocks, the first two of which downsample time by a factor of two; the decoder mirrors this with two upsampling stages and a final de-patchification (Table S2). Note that the encoder downsampling convolution strides equal their kernel size (all other convolutions are 1 × 1) so each token depends only on its own 100 ms. The decoder’s upsampling kernels cross the token boundary, using temporal information from both windows. No cross-neuron information is used for either. The output of the decoder’s de-patchification is passed through a sigmoid, giving per-bin Bernoulli spike probabilities ˆp ∈ [0 , 1] 200 , and the tokenizer is trained with a binary cross-entropy objective against the recorded spikes. During this tokenizer pre-training , the latent space is parameterized as a per-token diagonal Gaussian, 
+
+qϕ(u | y) = N  μϕ(y), diag  σ2
+
+> ϕ
+
+(y) , (5) regularized towards a standard normal prior by a KL term. For tokenizer inference (i.e., the tokeniza-tion step of SpikeDiT) we use only the mean, μϕ(y). We also use the SIGReg regularizer (Balestriero & LeCun, 2025), which encourages an isotropic Gaussian distribution of the latent samples, pooled over units, time steps and windows. The full objective is 
+
+Ltok = − yt log ˆ pt + (1 − yt) log(1 − ˆpt) t
+
++ γKL KL  qϕ(u | y) N (0 , I ) + γSIG SIGReg( u), u ∼ qϕ(u | y), (6) where ˆp = sigmoid(Dec( u)) , γKL = 10 −6 (cyclically annealed over training) and γSIG = 10 −3.The tokenizer was trained on the “Full” corpus assembled in Anonymous et al. (2026) (see Ap-pendix ?? ), which contains nearly 20 billion sorted spikes from public as well as unreleased datasets. We also inherit that study’s data splits, which hold out the Cowley and Wingert datasets entirely as part of the xSrc evaluation tier, so neither encoding dataset used here was seen during tokenizer pre-training. See Table S3 for training settings. For the SpikeDiT flow targets, we additionally divide the tokenizer latents by a constant s, an em-pirical estimate of the standard deviation of the tokens over each dataset’s training split (Table S1), so that the prediction targets have approximately unit variance. Generated latents are multiplied by 
+
+s before decoding. For SpikeDiT sampling, spikes are emitted by thresholding the decoded proba-bilities at 0.5 rather than by Bernoulli sampling, so all trial-to-trial variability comes from sampling new latents with the stimulus-conditioned flow. 23 Table S2: Conv-VAE architecture. Output shape is channels × time steps; all convolutions have kernel 1 across units. Res. block: [RMSNorm, SiLU, 1 × 1 conv] ×2 with residual connection. 
+
+Stage Operator Output 
+
+Encoder 
+
+input binary spikes y, 1 ms 1 × 200 
+
+patchify 25 ms patches 25 × 8
+
+stem 1 × 1 conv, 64 64 × 8
+
+stage 1 res. block, 64 ×2; conv k=2 , stride 2 64 × 4
+
+stage 2 res. block, 128 ×2; conv k=2 , stride 2 128 × 2
+
+stage 3 res. block, 256 ×2 256 × 2
+
+middle res. block, 256 ×2 256 × 2
+
+head RMSNorm, SiLU, 1 × 1 conv, 2D; 1 × 1 conv, 2D μϕ, log σ2
+
+> ϕ
+
+: D × 2 each 
+
+Decoder 
+
+stem 1 × 1 conv, D; 1 × 1 conv, 64 64 × 2
+
+middle res. block, 64 ×2 64 × 2
+
+stage 1 res. block, 64 ×2; 2× upsample, conv k=2 64 × 4
+
+stage 2 res. block, 64 ×2; 2× upsample, conv k=2 64 × 8
+
+stage 3 res. block, 32 ×2 32 × 8
+
+head RMSNorm, SiLU, 1 × 1 conv, 25; unpatchify 1 × 200 logits output sigmoid ˆp ∈ [0 , 1] 200 
+
+Parameters: 782,303 
+
+Table S3: Conv-VAE training settings. 
+
+Training data training split of Anonymous et al. (2026); C4, Cowley, Wingert held out Training window 1 s at 1 ms resolution Batch size 512 windows Training length 62,500 steps (7.98 epochs); final checkpoint Optimizer AdamW, betas (0 .95 , 0.999) , weight decay 0 Learning rate 7 × 10 −4; 100 warm-up steps, cosine decay over 8 epochs to 10 −5× peak Reconstruction loss binary cross-entropy, mean over bins KL weight γKL cyclical linear annealing, 0 → 10 −6, 4 cycles SIGReg weight γSIG 10 −3; 256 random projections, 17 knots on [0 , 3] 
+
+Latent width D 16 per 100 ms token Seed 42 
+
+## F FLOW TRAINING AND SAMPLING 
+
+This appendix specifies the flow-matching target and loss, the projected CRPS term, and the sam-plers used for the reported models. See Table S1 for numerical settings and hyperparameters. 
+
+Flow matching. We train the flow matching model on the tokenizer’s posterior means for each recorded trial. Before training, we standardize the tokens by the global standard deviation of the latents using initial training minibatches, and rescale during inference. The starting distribution in flow matching is set to the standard Normal ϵ ∼ N (0 , I ), with straight paths Zτ = (1 − τ )ϵ + τ Z 1
+
+as trajectories during training, as introduced in Rectified Flow Matching (Liu et al., 2022; Lipman et al., 2023). We use the mean squared error between the learned velocity field vθ (Zτ , τ, c (x, s )) 
+
+and Z1 − ϵ as the training objective. During training, we sample the flow times from a Logit Normal distribution τ = sigmoid( −1 + 0 .5 ξ) with ξ ∼ N (0 , 1) . The parameters of this distribution deviate from the typical Logit Normal parameters used for flow matching elsewhere, and place 90% of the mass in the time range [0 .14 , 0.46] . For both datasets, we draw four pairs (τ, ϵ ) per example. We use no conditioning dropout or time-dependent loss weighting. 
+
+Projected CRPS estimator. To compute the Projected CRPS loss term (Section 3.3), we generate two independent banks of K trials per example, bA(1: K) and bB(1: K). We then score each projection 24 a against the recorded trial Y:
+
+\CRPS a = 12K
+
+> K
+
+X
+
+> k=1
+
+
+
+a⊤ bA(k) − a⊤Y + a⊤ bB(k) − a⊤Y
+
+
+
+− 12K2
+
+> K
+
+X
+
+> k,ℓ =1
+
+a⊤ bA(k) − a⊤ bB(ℓ) .
+
+(7) The first term uses all 2K draws, and the second compares draws only across the banks, requiring only independent pairs. We score each unit’s window count, together with fixed projections of the window-count vector and of counts binned at 20 and 50 ms (for Cowley) or 20 and 200 ms (for Wingert). We draw these projections once using a fixed random seed, and they depend only on the number of units and bins. For level projections, we use statistics such as population sums and sums of unit pairs. For contrast projections, we enforce the projections to sum to zero across (1) units for window counts, and (2) time within each unit for binned counts. For each projection, we normalize it to unit length and divide it by max {10 −2, (P 
+
+> j
+
+a2 
+
+> j
+
+μj )1/2}. This rescaling ensures unit standard deviation under independent Poisson counts at the training means μj . For the Wingert dataset, the chunks are not stimulus-locked, and therefore μj is averaged over bins within a unit. The full CRPS objective is written as a weighted sum of losses on the various projections over different statistics: 
+
+LFM + α  wcount Lcount + wlev space Llev space + wcon space Lcon space + wlev time Llev time + wcon time Lcon time 
+
+ . (8) The reference weights are set as (wcount , w lev space , w con space , w lev time , w con time ) =(0 .115 , 0.007 , 0.43 , 0.0074 , 1.1) . These weights were tuned on the Cowley dataset’s training split, by comparing gradient norms using the flow network’s checkpoint. The reported models scale these weights by α = 0 .05 on Cowley and 0.01 on Wingert, see Table S1 for details. We compute the CRPS loss term once per optimizer step, using only one of the four accumulated micro-batches. On Cowley, this amounts to using 8 images with 2 banks of 8 trials generated from the model, and on Wingert, 2 chunks with 2 banks of 4 generated trials. To generate these trials during training, we use a five-step Euler sampler and backpropagate through it to compute the CRPS loss’ gradients. This incorporates the gradients propagated through the tokenizer’s decoder itself. Since the decoder thresholds the logits to yield the spike trains, we use a straight-through estimator to approximate the gradients (Bengio et al., 2013). While this surrogate gradient estimator is biased, we found it to empirically work well. On an earlier Cowley checkpoint, where 1.6% of decoder outputs exceeded 1/2, the variance of the soft window count across generated trials matched that of the emitted count (with Pearson r = 0 .993 –0.998 and ratio 0.99–1.02). 
+
+Sampling. During evaluation, we integrate the learned field from Z0 ∼ N (0 , I ) with 20 uniform Euler steps and decode into spikes 200 ms window (two tokens) at a time. A Wingert chunk is decoded as five such windows and concatenated. As mentioned before, the decoder outputs binary spikes {0, 1} at each unit and millisecond by thresholding the logit outputs, and consequently, the flow generates trial-to-trial variability by transforming independent draws of Z0. We use K = 256 
+
+draws for each stimulus presentation to score mean prediction and variability (see Appendix D). 
+
+## G INFERENCE -TIME COMPLETION 
+
+In this appendix, we describe how we complete partially observed responses with the trained model, and how we evaluate these completions (Figure 4). We condition the generation on observed activity without retraining the vector field by using the Flower solver (Pourya et al., 2026). All completion experiments are evaluated on the Cowley dataset. 
+
+Observations. We consider two kinds of partial observations— completion from other neurons, and completion in time. For completion from other neurons, we split each session’s units into ob-served and hidden halves, and score the hidden half by revealing 5, 10, 20, or 50% of the population 25 as subsets of the observed half. We use the same subsets for every trial. For completion in time, we reveal the first token of every unit, i.e. the first 100 ms, and score the second 100 ms. We represent the observation in both cases as a boolean mask M on the token grid. To obtain the observed tokens 
+
+Zobs , we (1) set the unobserved spikes to zero, (2) encode the response with the frozen tokenizer, and (3) set the unobserved tokens to zero again. While the tokens are per-unit and constitute 100 ms windows, the tokenizer is not expected to interfere in this evaluation. However, in order to factor out its effect, we still perform this step. This ensures that Zobs depends only on the observed spikes. Since the tokenizer never mixes units and its encoder tokens do not overlap in time (Appendix E), this masking is equivalent to encoding only the observed units or, for completion in time, only the first 100 ms. 
+
+Solver. Starting from noise Z0 ∼ N (0 , I ), we use the same 20-step Euler-sampled uniform grid as for standard sampling, and at each step from τ to τ ′ compute 
+
+ˆZ1 = Zτ + (1 − τ ) vθ (Zτ , τ, c ), then 
+
+Z⋆ = M ⊙ Zobs + (1 − M ) ⊙   ˆZ1 + σr (τ ) ξ, combined into 
+
+Zτ ′ = τ ′ Z⋆ + (1 − τ ′) ϵ, 
+
+(9) with σr (τ ) = (1 − τ )/pτ 2 + (1 − τ )2 and fresh ξ, ϵ ∼ N (0 , I ) at every step. In a nutshell, each step first predicts the clean endpoint ˆZ1 from the current state, then replaces the observed tokens with their recorded values and perturbs the hidden ones, and finally re-noises the result to the next flow time. For the last step, we simply return Z⋆ and decode into spikes (Appendix F). With noiseless observations, this is what Flower’s measurement step reduces to. Reusing the noise implied by the current state, (Zτ − τ ˆZ1)/(1 − τ ), instead of drawing a fresh ϵ would reduce the update to clamped Euler inpainting. We never copy recorded spikes into the output; instead, we exclude the observed units and the revealed first 100 ms from scoring. We compare each completion against two controls that use the same solver. In the no-observation control, the mask is empty reducing the solver to unconditional sampling, and yielding the 0% point of each curve in Figure 4A and the baseline in Figure 4B. In the mismatched control, we reveal the same units, but take their activity from a different presentation of the same image. The mismatched control provides the same stimulus information as the matched completion, but without trial-specific fluctuations. Therefore, any gain beyond it comes from shared trial-to-trial variability. All completions share the initial noise and every subsequent noise draw, ensuring that the differences between them arise from the observation itself. 
+
+Evaluation. We use the validation images of all 37 visual cortex sessions, up to 100 images per session that were presented at least twice. For each image, we score one presentation and, for the mismatched control, another provides the context, giving 3,660 trials in total. We generate 
+
+K = 32 completions per trial. For each hidden unit, we then compute the Pearson correlation across trials (averaged over units) between the mean count over completions and the count recorded on the same trial. We compute 95% paired bootstrap confidence intervals over all sessions using 2,000 resamples. Since averaging a finite number of completions attenuates the correlation, its absolute value increases with K, and we therefore compare all arms at the same K. When comparing a session’s gain to its baseline, we estimate the two on disjoint halves of its trials, since estimating both on the same trials biases their covariance by −Var( baseline ).
+
+Latent-variable baselines. We ran the same experiment on Temporal FlowFA and the Schmidt model, on the same trials, hidden units, revealed subsets and controls, scored in the same way with 
+
+K = 32 . Each frozen baseline is conditioned on the revealed counts through the posterior of its shared latent state, which we approximate by importance sampling and check against independent samplers. For each trial, we draw 32 latent states from this posterior and sample the hidden neu-rons’ counts given each. The baselines receive the revealed counts in their native 20 ms bins, and SpikeDiT the revealed spikes on its 1 ms grid. SpikeDiT’s completions are the most accurate at every revealed fraction and in time (Table S4). Temporal FlowFA starts from a lower no-context accuracy and gains less from the revealed neurons ( +0 .080 at 50%, against +0 .097 for SpikeDiT), and the Schmidt model gains least ( +0 .047 ) and nothing from the first 100 ms, because its shared state is drawn independently in every 20 ms bin. As for SpikeDiT, revealing neurons from a different repeat produces no gain for either baseline. 26 Table S4: Completion accuracy of SpikeDiT and the latent-variable baselines: single-trial count correlation of the scored units, mean over 37 sessions (Temporal FlowFA: 31). Columns give the fraction of the population revealed from the same trial, or 50% revealed from a different repeat, and completion in time (100–200 ms) without context or with the first 100 ms revealed. 95% paired bootstrap intervals are at most ±0.04 .                                 
+
+> Revealed neurons Completion in time Model 0% 5% 10% 20% 50% 50%, other repeat None First 100 ms SpikeDiT 0.310 0.334 0.349 0.373 0.407 0.288 0.253 0.303 Temporal FlowFA 0.270 0.297 0.311 0.329 0.350 0.252 0.207 0.253 Schmidt model 0.306 0.319 0.326 0.338 0.353 0.300 0.249 0.249
+
+Table S5: Datasets and evaluation supports. The response representation row describes the flow model; baseline count grids are specified separately in the model details.                                        
+
+> Cowley (visual) Wingert (auditory) Species / recording areas macaque, V4 ferret, primarily A1 and PEG; additional labels retained Animal identities Pepe (PE), Raul (RA), Wakko (WE) CLT, LMD, PRN, SLJ Training cohort 37 sessions 67 sessions after duplicate removal Sessions per animal PE: 19; RA: 12; WE: 6 CLT: 21; LMD: 9; PRN: 33; SLJ: 4 Units per session 95–96 3–248 (median 40) Units total 3,550 3,259 Stimuli static images, including natural and manipulated images natural-sound sequences Encoder input RGB image, 224 ×224 32-channel cochleagram, 100 Hz Stimulus context current image current 1 s segment and preceding 1 s of audio Scored response window 0–200 ms after image onset current 1 s segment Flow response represen-tation 1 ms bins, binary 1 ms bins, binary Downstream split image identities within each session, approximately 70/15/15% within-session epoch partitions, with re-peated test sequences excluded from training and validation Main-figure evaluation support test images from 37 sessions test presentations from all sessions (ex-cluding 11 “donor” sessions) Repeat eligibility / layout ≥30 validation images with ≥6 pre-sentations per image 6 sequences ×16 scored segments per session; 10–35 presentations per se-quence
+
+## H DATA DETAILS 
+
+Datasets and evaluation supports. We use visual-cortex recordings from Cowley et al. (2026) and the auditory-cortex recordings of Wingert et al. (2026). Table S5 distinguishes the training cohorts from the supports used for the main-figure evaluations. Cohort sizes count recorded units separately across sessions. 
+
+Recordings, cohort construction, and unit inclusion. Cowley et al. (2026) recordings were ob-tained from macaque V4 using chronically implanted Utah arrays. We use the spike sorting of the original study. Of the 50 exported sessions, 44 carry the original authors’ training-session designa-tion. Seven of these lack the embedded image data required by our loader, leaving the 37-session cohort in Table S5. Our primary comparisons retain all 3,550 exported units without an additional firing-rate or SNR screen. Wingert et al. (2026) recordings were obtained from awake, passively listening ferrets using sili-con electrode arrays and Neuropixels probes. The original study describes Kilosort2 spike sorting followed by manual curation. The processed export contains 68 files; we remove SLJ032a-B , a du-27 plicate recording export of SLJ032a , leaving 67 sessions and 3,259 units. We retain the exported units without an additional anatomical filter. Their retained area labels comprise 2,128 A1, 699 PEG, 217 AC, 37 HC, and 178 unknown labels. As such, the full training cohort is broader than an A1/PEG-only population. The donor-panel eligibility rules described below are evaluation-support restrictions, not training-cohort restrictions. 
+
+Downstream splits and repeated presentations. On data from Cowley et al. (2026), within each retained session, the author-supplied image masks partition image identities into approximately 70/15/15% training, validation, and test sets. All presentations of an image belong to the same partition. Image IDs are session-local, so split disjointness is checked within each session. The retained cohort contains 393,407 training, 84,222 validation, and 84,301 test presentations. Wingert’s original partitions are intervals within each recording, and the same recording sessions contribute training, validation, and test epochs. We apply two stimulus-level safeguards in addition to duplicate removal. First, the six canonical repeated test sequences are removed from training and validation wherever they occur. Second, ordinary validation is distinguished from valid novel ,which retains only sound identities absent from every session’s post-exclusion training set. This distinction accounts for the stimulus encoder being shared across sessions: a sound held out within one session may otherwise have appeared in another session’s training data. The six canonical repeated sequences are STIM 00seq1.wav , STIM 00seq2.wav ,
+
+STIM 00seq3.wav , STIM 00seq4.wav , STIM 00seq5 hand.wav , and 
+
+STIM 00seq6 hand.wav . Each presentation contains approximately 17.82 s of active sound. We extract 17 complete, nonoverlapping 1 s response segments. Primary evaluation excludes the onset segment, retaining segments 1–16, or [1 , 17) s relative to sound onset; the remaining fractional tail is not scored. Each prediction receives the current audio segment and its preceding 1 s of audio, while only the current response segment enters the loss or metric. Context is restricted to the same presentation. The six sequences therefore define 96 scored stimulus conditions per session. Segments from one presentation are parts of the same experimental trial and are not counted as independent experimental repeats. 
+
+Wingert development “donor” panel and test access. Because Wingert’s repeated sequences are concentrated in the original test partition, we designated a development set for repeat-based evaluation of all models during development. Eleven sessions were designated as donors using a heuristic combining animal/area stratification and canonical-sequence repeat counts. The general eligibility pool required at least ten presentations of each canonical sequence and a session-mean firing rate of at least 5 Hz. The resulting sessions were CLT028c , CLT045d , CLT047c , CLT049c , LMD019a , LMD048a ,
+
+LMD052a , PRN007a , PRN018a , PRN075a , and SLJ012a . They contain 568 units and 10–35 presentations per canonical sequence. These are excluded from the final test set. 
+
+Tokenizer data exposure Both datasets use the same frozen neural tokenizer. Its training con-figuration excludes Cowley and Wingert from gradient-based tokenizer training. Both datasets are however present in the tokenizer’s test data mixture, used in some final evaluations in Anonymous et al. (2026). 
+
+## I METRIC DEFINITIONS 
+
+Notation. A stimulus s is one image (Cowley) or one 1-s chunk of one of the six repeated test sequences (Wingert; Table S6). For unit u, ysru is the recorded spike count on repeat r = 1 , . . . , m s
+
+in the counting window. For mean-prediction and variability metrics, every model is sampled K =256 times per presentation , so stimulus s has Km s generated counts ˆysku : all K draws of every repeat, none reused across repeats. 
+
+Conditional-mean metrics. The predicted mean ˆμsu is the average of all Km s draws, except for the Wingert baselines, which use their closed-form conditional mean and so carry no Monte-Carlo error in these metrics; in Table S8, Poisson (1 ms) and its GLMs average their draws on both datasets. Covariance and Fano metrics are computed from draws for every model on both datasets. Rate r is 28 Cowley (visual) Wingert (auditory) stimulus image 1-s chunk 1–16 of a sequence count window 0–200 ms whole 1-s chunk PSTH grid 10 × 20 ms 50 × 20 ms mean metrics images, ≥ 2 repeats 96 stimuli, ≥ 6 repeats noise metrics images, ≥ 6 repeats 96 stimuli, ≥ 6 repeats 
+
+Table S6: Where the two datasets differ. Everything else is identical. the Pearson correlation, across stimuli, of ˆμsu with the repeat mean ¯ysu of window counts. PSTH r
+
+correlates the repeat-mean PSTHs, smoothed by a Gaussian with σ = 20 ms truncated at ±4σ (zero padding on Cowley, reflecting padding on Wingert), over all (stimulus, bin) entries at once. The 
+
+noise-corrected r2 is the unbiased estimator of Pospisil & Bair (2021). With as = ˆ μsu − ⟨ ˆμu⟩ and 
+
+bs = ¯ ysu − ⟨ ¯yu⟩ centred over the S stimuli, 
+
+r2ER =
+
+ P  
+
+> s
+
+asbs
+
+2 − σ2
+
+> n
+
+P 
+
+> s
+
+a2
+
+> s
+
+P 
+
+> s
+
+a2
+
+> s
+
+ P  
+
+> s
+
+b2 
+
+> s
+
+− (S − 1) σ2
+
+> n
+
+ , (10) where σ2 is the mean over stimuli of the within-stimulus variance ( ddof = 1 ) and n the median repeat count. Units whose noise-corrected signal variance P 
+
+> s
+
+b2 
+
+> s
+
+− (S − 1) σ2/n is below 5% of P 
+
+> s
+
+b2 
+
+> s
+
+are undefined and excluded, as are units with a constant prediction. 
+
+Noise covariance and correlation. Each stimulus gets its own covariance, about its own mean, and the matrices are averaged with equal weight per stimulus: 
+
+Σ = 1
+
+S
+
+> S
+
+X
+
+> s=1
+
+1
+
+ns − 1
+
+> ns
+
+X
+
+> j=1
+
+(zsj − ¯zs)( zsj − ¯zs)⊤, ρuv = Σuv 
+
+√Σuu Σvv 
+
+. (11) The rows zsj are the ns = ms recorded population vectors or the ns = Km s generated ones, and 
+
+¯zs is their mean. The row count differs between the two sides, but each summand estimates the same per-stimulus covariance without bias. Correlation is formed once , from the pooled Σ: per-stimulus correlation matrices are never averaged. A unit with √Σuu ≤ 10 −12 gets undefined correlations. 
+
+Pattern, magnitude and error. Let P be the unordered pairs u < v , restricted for correlations to pairs defined on both sides. Then pattern = corr P
+
+ ρmod  
+
+> uv
+
+, ρ rec 
+
+> uv
+
+, RMS ratio = ∥Σmod  
+
+> P
+
+∥∥Σrec  
+
+> P
+
+∥ , error = ∥Σmod  
+
+> P
+
+− Σrec  
+
+> P
+
+∥∥Σrec  
+
+> P
+
+∥ , (12) where ∥·∥ is the root mean square over pairs. The pattern compares correlations and is scale-free. Magnitude and error compare off-diagonal covariances , in count units. The plotted pattern is raw. A variant corrected by √Rmod Rrec (Spearman–Brown split-half reliabilities over odd/even draws and interleaved repeats) is computed but not plotted. 
+
+Displayed matrices. The main figures and Figures S6 and S7 show ρ from equation 11 for one session, computed from one draw of 256 samples, with units ordered by average-linkage clus-tering of the recorded matrix. The raw matrices are the correlations themselves. The z-scored 
+
+matrices standardise the off-diagonal entries by that matrix’s own mean and standard deviation, 
+
+˜ρuv = ( ρuv − ¯ρ)/s ρ, shown on ±3. The z-score removes each model’s overall correlation ampli-tude, so the displays compare pattern alone. In the displayed sessions the off-diagonal RMS of ρ
+
+differs 5- to 10-fold between the Schmidt model and SpikeDiT, and 60- to 100-fold between Pois-son and the recording. The transform is affine, so the pattern score is identical on raw and z-scored matrices. The panels annotate each model with its session’s pattern (z-scored rows) and RMS ratio (raw rows). The RMS ratio is computed on covariances, not the correlations drawn, so a model that overstates single-unit variances can show faint correlations yet a ratio above 1. Poisson has no shared noise, so its z-scored panel shows standardised Monte-Carlo noise. 
+
+Fano factor. Per unit, Fu = |Vu|−1 P
+
+> s∈Vu
+
+dVar su /bEsu , using the same repeat-eligible stimuli and rows as equation 11 ( ddof = 1 ). On Wingert each side’s Vu keeps stimuli where its own mean 29 exceeds 10 −6, so the recorded Fano is the same for every model. On Cowley, Vu requires a positive mean on both sides. A stimulus for which a model predicts an exactly zero mean is therefore also dropped from the recorded Fano, so each model is plotted against its own recorded vector. This happens for few of the 2,206 units, most often for SpikeDiT, which emits binary spikes. Scatter correlations pool units across sessions. 
+
+Aggregation, uncertainty and missing values. Per-unit metrics are averaged over each session’s finite units. Session values are averaged with equal weight per session, never per unit or animal, and error bars are ±1 SEM, sd ddof=1 /√n, over sessions. Every bar and scatter is plotted from one 
+
+K = 256 bank of samples. Undefined values (constant predictions, zero-variance units, too few repeats) are NaN and excluded, never set to zero. 
+
+Paired tests of noise-correlation agreement. We tested the noise-correlation comparisons of Sec-tion 4.2 across sessions, pairing SpikeDiT with each baseline within session. On visual cortex we used the 24 sessions whose held-out test images meet the repeat criterion of Table S5; on auditory cortex, the 11 donor sessions of the main text. Each session contributes two endpoints: the pattern of Eq. equation 12, and the magnitude error | ln ρ|, where ρ is the RMS ratio of Eq. equation 12, so that over- and underestimation count equally. We applied an exact two-sided Wilcoxon signed-rank test to the paired differences, with the session as the unit of replication, and Holm-corrected the ten comparisons jointly. The Poisson baseline is not tested on pattern, because an independent model has no noise correlations and its pattern score is sampling noise. Every model is evaluated from one bank of K = 256 samples per presentation. Table S7 summarizes the results. Table S7: Paired session-level comparisons of noise-correlation agreement. Each cell gives the number of sessions in which SpikeDiT is closer to the recording, followed by the Holm-adjusted 
+
+p-value of an exact two-sided Wilcoxon signed-rank test (ten comparisons). Visual cortex: held-out test images; auditory cortex: test sessions.                                 
+
+> Visual cortex (24 sessions) Auditory cortex (11 sessions) SpikeDiT vs Pattern Magnitude Pattern Magnitude Temporal FlowFA 24/24, 1.2×10 −623/24, 5.0×10 −610/11, 0.0049 7/11, 0.28 Schmidt model 24/24, 1.2×10 −624/24, 1.2×10 −611/11, 0.0049 11/11, 0.0049 Poisson —24/24, 1.2×10 −6—11/11, 0.0049
+
+ACG and CCG protocol. All correlograms are computed on a 1 ms grid over lags |L| ≤ 50 ms ,from test presentations of stimuli with at least six repeats. We follow the implementation in npyx 
+
+(Beau et al., 2021): for a trial i — one presentation of stimulus s(i), or one model draw of it — with spike counts xi,u (t), t = 1 , . . . , T (T = 200 and 1000 ms for Cowley and Wingert), we form within-trial products only, 
+
+Cuv (L) = 1
+
+T − | L|
+
+X
+
+> i
+
+wi
+
+X
+
+> t
+
+xi,u (t) xi,v (t + L), wi = 1
+
+S n s(i) K , (13) where the sum over t runs over the T −| L| pairs of bins that both fall inside the trial. S is the number of eligible stimuli, ns the number of presentations of stimulus s, and K the number of draws per presentation ( K = 32 for the models, K = 1 for the recording). The weights give every stimulus equal weight, and dividing by T − | L| corrects for the shrinking overlap at long lags. No products are formed across trials, and nothing is smoothed. The correlogram is total, not stimulus-residual: no shift predictor is subtracted. The ACG is Cuu with lag 0 (the self-spike term) excluded; the CCG is Cuv , u̸ = v, and keeps lag 0. 
+
+Normalisation. Curves are reported as conditional rates in spikes per second 
+
+Ruv (L) = Cuv (L)¯ru
+
+· 1000 ∆ , ¯ru = 1
+
+T
+
+X
+
+> i
+
+wi
+
+X
+
+> t
+
+xi,u (t), (14) where ∆ = 1 ms is the bin width. Ruv (L) is the firing rate of unit v at lag L given a spike of unit u
+
+at lag 0, also following the npyx (Beau et al., 2021) implementation. At long lags it approaches v’s 30 mean rate. Each model curve is normalised by that model’s own ¯ru. Agreement with the recording is the Pearson correlation across lags, which is invariant to this per-curve scale. 
+
+Models and placement. SpikeDiT emits binary spikes on a 1 ms grid. The baselines emit 20 ms 
+
+counts, which must be placed on the 1 ms grid before equation 13 applies. We implemented two placements, each preserving every bin total exactly; the 1 ms timing figures and tables use random placement. Even placement is a deterministic midpoint comb, putting the j-th of n spikes at offset 
+
+⌊(j + 12 ) 20 /n ⌋. Random placement draws offsets iid-uniformly, with replacement. Sampling with-out replacement is not possible, because some of the baselines can emit more than 20 spikes into a 20-slot bin. SpikeDiT is identical under both placements. Static FlowFA emits one window-long bin per trial and is excluded. 
+
+Point-process baselines at 1 ms. To separate learned timing from output resolution, we also com-pare against models that generate spikes at 1 ms. Poisson (1 ms) is the independent Poisson encoder of Appendix B trained on 1 ms bins, with a peak learning rate of 2 × 10 −3 on both datasets. Two GLMs in the style of Pillow et al. (2008) add heads that are fitted per session on top of its frozen stimulus drive: unit n emits Poisson counts in 1 ms bin t with rate 
+
+λn(t) = softplus 
+
+
+
+ηn(t) + bn +
+
+> 20
+
+X
+
+> ℓ=1
+
+hn(ℓ) yn(t − ℓ) + X
+
+> m̸=n
+> 10
+
+X
+
+> ℓ=1
+
+cnm (ℓ) ym(t − ℓ)
+
+
+
+, (15) where y are the model’s own spikes, bn is a per-unit bias, and ηn(t) = softplus −1 λ0
+
+> n
+
+(t) is the rate λ0
+
+> n
+
+(t) of Poisson (1 ms) mapped through the inverse softplus. + spike history learns the self-history filter hn, a 2 ms refractory box plus five log-raised-cosine bumps peaking between 1 and 12 ms, with cnm = 0 . + coupling adds coupling filters cnm between all units of a session, each built from three bumps peaking between 1 and 5 ms, and is initialized from the + spike history fit. To prevent runaway excitation in free-running generation, each unit’s excitatory filter mass 
+
+Rn = P 
+
+> ℓ
+
+relu( hn(ℓ)) + P
+
+> m̸=n
+
+P 
+
+> ℓ
+
+relu( cnm (ℓ)) is capped: if Rn > 0.9, all positive basis weights into unit n are scaled by 0.9/R n. Because the softplus is 1-Lipschitz, this keeps the branching ratio of the dominating linear process below one. The heads are fitted on each session’s training split by teacher-forced Poisson negative log-likelihood, with Adam (learning rate 0.03, 0.003 for the coupling filters, cosine decay to a tenth, minibatches of 128 s of recording) for 2,400 steps. One tenth of the training presentations selects the early-stopping step; doubling the steps from 1,200 to 2,400 changed the held-out likelihood gain by at most 0.0003 bits per spike in the median over sessions. On visual cortex, the history starts empty at stimulus onset in fitting and generation; on auditory cortex, fitting uses the recorded spikes of the preceding 20 ms, and generation starts with a 500 ms free-running burn-in. Before evaluation, both GLMs passed a free-running check on the validation split: in at least 90% of sessions, gener-ated spike counts were within 10% of the recorded ones, runaway bursts were no more frequent than in Poisson (1 ms) or the recording, and the mean correlation of window counts with the recording stayed within 0.02 of that of Poisson (1 ms). All three 1 ms models are sampled free-running from their own spikes, for the same presentations and number of draws as SpikeDiT. 
+
+Spike timing against 1 ms baselines. Table S8 reports the timing and population metrics of all models, Table S9 counts the sessions in which SpikeDiT is closer to the recording than each model, and Figure S3 shows Figure 5 for auditory cortex. CCG agreement is computed for the 66 pairs among each session’s 12 highest-rate units. ACG agreement is computed at lags of 3 to 50 ms on both datasets: at shorter lags, the recorded ACG reflects refractoriness and the censored period that spike detection imposes after each detected spike (Hill et al., 2011); the shortest inter-spike interval we observe in the visual recordings is 1.73 ms. Including these lags favours the spike-history GLMs, whose filters reproduce the short-lag dip: at all lags, they agree better with the recorded ACGs than SpikeDiT on both datasets. At lags of 3 to 50 ms, SpikeDiT is comparable to the 1 ms models on visual cortex (closer to the recording in 16, 9 and 15 of 23 sessions against Poisson (1 ms), + spike history and + coupling), and on auditory cortex the spike-history GLMs agree better in all 11 sessions. SpikeDiT agrees best with the recorded CCGs on both datasets; on visual cortex its margin over Poisson (1 ms), which generates no trial-to-trial correlations, is small, as the total CCG largely reflects stimulus-locked structure. 31 The residual-CCG fraction explained (FE) isolates the trial-to-trial part. For all pairs of units firing at least 2 spikes/s, we compute 1 ms CCGs at lags |L| ≤ 50 ms of the responses minus their stimulus mean, normalised by the recorded rates. With recorded repeats split into halves A and B (averaged over 16 random splits) and model draws into halves M1 and M2, FE = 1 − P(CA − CM1 )( CB −
+
+CM2 )/ P CACB , summed over pairs and lags and symmetrised over the halves; 0 is the value of a model without residual covariance and 1 that of a perfect model. SpikeDiT has the highest FE on both datasets and exceeds each 1 ms model in all 23 visual and at least 8 of 11 auditory sessions. On the fine component of the residual CCG (the residual minus its expectation under 20 ms interval jitter), which includes synchrony within ±1 ms, SpikeDiT exceeds each 1 ms model in all 23 visual sessions; on auditory cortex, SpikeDiT and the + coupling GLM are comparable (SpikeDiT is higher in 6 of 11 sessions). Table S8: Spike timing, population structure and noise-corrected R2, mean ± s.e.m. over sessions; 
+
+R2 uses the same sessions as the other columns. Metrics as in Figures 5 and 3C–D; all-lag ACG agreement uses 1 ≤ | ℓ| ≤ 50 ms; FE is the residual-CCG fraction explained. Bold: highest R2, r or FE; for the covariance magnitude ρ, the smallest mean | ln ρ|; for the Fano factor, the smallest mean 
+
+| ˆF − F | from the recorded value F .
+
+Model Mean R2 Noise corr. pattern r Cov. magnitude Fano factor 
+
+Visual cortex (23 sessions) 
+
+Recording — 1.220 ± 0.049 
+
+SpikeDiT 0.627 ± 0.018 0.890 ± 0.019 0.736 ± 0.010 1.271 ± 0.030 
+
+Temporal FlowFA † 0.544 ± 0.019 0.662 ± 0.045 0.549 ± 0.020 1.459 ± 0.144 
+
+Schmidt model † 0.569 ± 0.016 0.546 ± 0.062 0.144 ± 0.010 1.021 ± 0.003 
+
+Poisson (20 ms) † 0.590 ± 0.018 −0.002 ± 0.003 0.008 ± 0.001 1.000 ± < 0.001 
+
+Poisson (1 ms) 0.498 ± 0.017 −0.002 ± 0.004 0.008 ± 0.001 1.000 ± < 0.001 
+
++ spike history 0.498 ± 0.017 −0.004 ± 0.002 0.008 ± 0.001 0.991 ± 0.003 
+
++ coupling 0.498 ± 0.017 0.293 ± 0.038 0.019 ± 0.003 0.984 ± 0.004 
+
+Auditory cortex (11 sessions) 
+
+Recording — 1.910 ± 0.182 
+
+SpikeDiT 0.480 ± 0.047 0.729 ± 0.028 0.861 ± 0.161 2.374 ± 0.158 
+
+Temporal FlowFA † 0.465 ± 0.048 0.454 ± 0.037 1.547 ± 0.368 3.702 ± 2.230 
+
+Schmidt model † 0.490 ± 0.049 0.177 ± 0.065 0.032 ± 0.013 1.010 ± 0.004 
+
+Poisson (20 ms) † 0.496 ± 0.050 −0.017 ± 0.008 0.005 ± 0.001 1.000 ± < 0.001 
+
+Poisson (1 ms) 0.475 ± 0.048 −0.021 ± 0.013 0.005 ± 0.001 1.000 ± < 0.001 
+
++ spike history 0.472 ± 0.047 −0.017 ± 0.016 0.004 ± 0.001 0.937 ± 0.007 
+
++ coupling 0.471 ± 0.047 0.289 ± 0.017 0.031 ± 0.005 0.931 ± 0.008 
+
+Model ACG r (|ℓ| ≥ 3 ms) ACG r (all lags) CCG r Residual CCG FE 
+
+Visual cortex (23 sessions) 
+
+SpikeDiT 0.548 ± 0.019 0.548 ± 0.015 0.835 ± 0.018 0.787 ± 0.032 
+
+Temporal FlowFA † 0.601 ± 0.029 0.308 ± 0.016 0.612 ± 0.030 0.371 ± 0.031 
+
+Schmidt model † 0.561 ± 0.023 0.293 ± 0.015 0.765 ± 0.021 0.308 ± 0.025 
+
+Poisson (20 ms) † 0.431 ± 0.023 0.253 ± 0.017 0.695 ± 0.025 0.000 ± < 0.001 
+
+Poisson (1 ms) 0.477 ± 0.026 0.273 ± 0.017 0.825 ± 0.019 −0.001 ± < 0.001 
+
++ spike history 0.552 ± 0.019 0.735 ± 0.013 0.821 ± 0.019 0.000 ± 0.001 
+
++ coupling 0.519 ± 0.019 0.717 ± 0.014 0.821 ± 0.020 0.020 ± 0.003 
+
+Auditory cortex (11 sessions) 
+
+SpikeDiT 0.293 ± 0.080 0.462 ± 0.074 0.548 ± 0.073 0.143 ± 0.225 
+
+Temporal FlowFA † 0.431 ± 0.037 0.348 ± 0.027 0.377 ± 0.074 −2.852 ± 1.058 
+
+Schmidt model † 0.093 ± 0.087 −0.079 ± 0.063 0.454 ± 0.076 0.107 ± 0.045 
+
+Poisson (20 ms) † 0.125 ± 0.082 −0.052 ± 0.059 0.434 ± 0.073 0.000 ± < 0.001 
+
+Poisson (1 ms) 0.127 ± 0.088 −0.056 ± 0.060 0.437 ± 0.075 −0.001 ± 0.001 
+
++ spike history 0.783 ± 0.042 0.838 ± 0.038 0.433 ± 0.073 0.000 ± 0.001 
+
++ coupling 0.763 ± 0.045 0.833 ± 0.040 0.493 ± 0.075 0.052 ± 0.023 
+
+> †
+
+20 ms counts, placed at random within bins. 
+
+32 Table S9: Sessions in which SpikeDiT is closer to the recording than each model (won / total), by the criteria of Table S8. 
+
+SpikeDiT vs ACG r ACG r CCG r Noise corr. Cov. Resid. CCG Fano (|ℓ| ≥ 3 ms) (all lags) pattern r magnitude FE factor 
+
+Visual cortex (23 sessions) 
+
+Temporal FlowFA † 4/23 23 /23 23 /23 23 /23 23 /23 23 /23 17 /23 
+
+Schmidt model † 7/23 23 /23 23 /23 23 /23 23 /23 23 /23 12 /23 
+
+Poisson (1 ms) 16 /23 23 /23 17 /23 23 /23 23 /23 23 /23 12 /23 
+
++ spike history 9/23 0/23 17 /23 23 /23 23 /23 23 /23 12 /23 
+
++ coupling 15 /23 0/23 17 /23 23 /23 23 /23 23 /23 14 /23 
+
+Auditory cortex (11 sessions) 
+
+Temporal FlowFA † 3/11 7/11 11 /11 10 /11 7/11 10 /11 4/11 
+
+Schmidt model † 9/11 11 /11 11 /11 11 /11 11 /11 8/11 6/11 
+
+Poisson (1 ms) 9/11 11 /11 10 /11 11 /11 11 /11 9/11 6/11 
+
++ spike history 0/11 0/11 11 /11 11 /11 11 /11 9/11 6/11 
+
++ coupling 0/11 0/11 9/11 11 /11 11 /11 8/11 7/11 
+
+> †
+
+20 ms counts, placed at random within bins. −50 0 50 010 20               
+
+> ACG (spikes/s) 10th pct · r = −0.35
+> −50 050 010 20
+> 37th pct · r = 0.06
+> −50 050 020 40
+> 63rd pct · r = 0.47
+> −50 050 020 40
+> 90th pct · r = 0.87
+> −50 050
+> Lag (ms)
+> 010
+> CCG (spikes/s) 10th pct · r = 0.04
+> −50 050
+> Lag (ms)
+> 010 20
+> 37th pct · r = 0.39
+> −50 050
+> Lag (ms)
+> 010 20
+> 63rd pct · r = 0.69
+> −50 050
+> Lag (ms)
+> 020 40
+> 90th pct · r = 0.92
+> −1 −0.5 00.5 1
+> SpikeDiT
+> Temporal FlowFA Schmidt model Poisson (1 ms) + spike history + coupling
+> ACG agreement, |lag| ≥ 3 ms
+> −1 −0.5 00.5 1
+> CCG agreement
+
+ABC D    
+
+> Correlation with recording
+> Recorded SpikeDiT (1 ms) Temporal FlowFA (20 ms) Schmidt model (20 ms) + coupling (1 ms)
+
+Figure S3: Spike timing at 1 ms resolution in auditory cortex. Same as Figure 5, for the 11 auditory cortex sessions. 
+
+Correlograms on a common 20 ms grid. To compare correlograms without placing baseline counts within bins, we also computed them from every model’s 20 ms counts: SpikeDiT’s 1 ms spikes and the recording are summed exactly into 20 ms bins, and the baselines’ samples are used as generated. The estimator equation 13, the normalisation and the agreement measure are unchanged, with ∆ = 20 ms . ACGs use lags of 20 to 100 ms (lag 0 excluded) and CCGs lags of −100 to 
+
++100 ms, on the units and unit pairs of the 1 ms analysis whose recorded correlogram is defined on these lags, with K = 32 draws per presentation; on auditory cortex we also report ACG lags up to 500 ms. Table S10 reports the median agreement over units or pairs. On auditory cortex, SpikeDiT agrees best with the recording on every measure, and its ACG agreement exceeds that of each baseline in 10 or 11 of 11 sessions. On visual cortex, the models are not separated: SpikeDiT is slightly ahead of the Poisson and Schmidt models on the ACG, and the CCGs agree almost equally. With 200 ms trials, a 20 ms correlogram of visual cortex mostly reflects the stimulus-driven PSTH: a reference model with the recording’s own PSTH and no within-trial dependence between spikes already reaches a median ACG agreement of 0.974, close to the split-half ceiling of 0.987. 33 Table S10: Correlogram agreement on a common 20 ms grid: median Pearson correlation between recorded and generated ACGs (over units) or CCGs (over unit pairs), 23 visual and 11 auditory cortex sessions. The PSTH-only reference uses the recording’s own PSTH and no dependence between spikes; it and the split-half ceiling are computed on the units where both can be estimated (89–100%).                                              
+
+> Visual cortex Auditory cortex ACG, ±100 ms CCG, ±100 ms ACG, ±100 ms ACG, ±500 ms CCG, ±100 ms SpikeDiT 0.955 0.991 0.943 0.948 0.914
+> Poisson 0.947 0.986 0.907 0.909 0.866 Temporal FlowFA 0.887 0.967 0.849 0.852 0.642 Schmidt model 0.949 0.987 0.897 0.905 0.840 PSTH-only reference 0.974 0.987 0.931 0.950 0.960 Split-half ceiling 0.987 0.996 0.993 0.990 0.984
+
+## J TOKENIZER ABLATION 
+
+The un-regularized tokenizer arm of Table 2 replaces our frozen tokenizer with another checkpoint of the same variational family, trained on the same exact large dataset (which does not include any of the two datasets used in this paper), with the same latent width, token geometry and thresholded binary emission, and changes only latent regularisation. The latent scale is recalibrated for each tokenizer from 50 training batches ( 0.5037 for the reported tokenizer, 0.4143 for the weak one); it divides the encoder’s output to form the flow target and is undone before decoding, both in training and evaluation. The two tokenizers are nearly equally good autoencoders. Before training, for each run we en-code recorded validation trials with its frozen tokenizer and decode them again. This “roundtrip” bypasses the flow model entirely and measures how faithfully the tokenizer alone represents and reconstructs one observed trial. We then correlate the reconstruction with the recorded response: across trials, taking each unit’s window count (rate), and within each trial and unit, taking the time course in 33 ms bins (temporal), each averaged over units. On the same 20 validation batches, all from one 96 -unit session, the reported tokenizer reaches 0.9945 (rate) and 0.9957 (temporal) and the unregularized one 0.9621 and 0.9359 . Our interpretation is that a near-perfect reconstruction performance is therefore not sufficient for a tokenizer to excel in supporting stimulus-conditioned generation. 
+
+## K ADDITIONAL ABLATIONS 
+
+This appendix details three ablations summarized in Section 4.3: tokenizers trained only on the target dataset (Appendix K.1), a Gaussian in place of the flow (Appendix K.2), and an LDNS-style model trained on single sessions (Appendix K.3). K.1 TOKENIZERS TRAINED ON EACH DATASET ONLY 
+
+To test how much SpikeDiT relies on pretraining the tokenizer on other data, we trained one tok-enizer per dataset, only on the training portion of that dataset’s sessions, and retrained both primary models on them. 
+
+Setup. Both tokenizers have the architecture and training recipe of the reported tokenizer (Ap-pendix E, Tables S2 and S3), with 31 ,000 training steps instead of 62 ,500 . The visual cortex tok-enizer was trained on all 50 sessions, excluding the presentation of every validation and test image (48 .1 h); the auditory cortex tokenizer on the training split of all 68 sessions ( 43 .1 h). Neither saw any response that we evaluate, and both reconstruct training data about as well as the reported tok-enizer (correlation with the recorded spike trains at 20 ms resolution of 0.989 , against 0.991 ). We retrained both primary models, on visual cortex with the reported configuration, seed and number of steps (Table S1), so that only the tokenizer and its latent scale changed. Each retrained model is compared with the primary model within session, under the same evaluation, on the test images 34 (visual) and the test sessions (auditory). Wilcoxon signed-rank tests are Holm-corrected over all scored metrics of each dataset ( 24 visual and 25 auditory, not all shown). 
+
+Results. There is no detected difference in the noise-correlation pattern on either dataset (Ta-ble S11). On visual cortex, mean prediction is slightly but significantly higher with the dataset-only tokenizer (noise-corrected R2 of 0.648 against 0.638 , higher in 29 of 37 sessions, Holm p = 0 .0012 ). On auditory cortex, mean prediction does not differ detectably, and only the mean predicted spike count changes significantly after correction ( +1 .1% , higher in 10 of 11 sessions, Holm p = 0 .049 ). On visual cortex, some second-order magnitudes also shift: the Fano factor falls slightly, toward the recording, and the error of the lag-20 ms cross-covariance increases, while the covariance magni-tude does not change significantly. With one encoding model per tokenizer, these shifts cannot be separated from seed-to-seed variation. The dataset-only tokenizers also differ from the reported one in more than the training corpus, for example in training length, so the comparison is between two tokenizer recipes rather than a test of the corpus alone. Table S11: SpikeDiT with the reported tokenizer and with a tokenizer trained only on the target dataset. Values are session means. ∆: mean paired difference (dataset-only minus reported) with its 
+
+95% session-bootstrap interval. Higher: sessions in which the dataset-only model is higher. Holm 
+
+p: Holm-corrected Wilcoxon signed-rank test. Lag-20 ms: noise cross-covariance between neuron pairs at a lag of one 20 ms bin.                                                                                                          
+
+> Recording Reported tok. Dataset-only tok. ∆[95% CI] Higher Holm p
+> Visual cortex (37 sessions; repeat-based metrics on 23)
+> Noise-corrected R2—0.638 0.648 +0 .0105 [+0 .0061 ,+0 .0151 ]29/37 0.0012
+> Predicted / recorded spike count 1.000 0.995 0.992 −0.0031 [−0.0059 ,−0.0005 ]14/37 1.00
+> Fano factor 1.220 1.271 1.264 −0.0070 [−0.0096 ,−0.0044 ]4/23 7.2×10 −4
+> Noise-correlation pattern r—0.890 0.890 −0.0001 [−0.0096 ,+0 .0082 ]9/23 1.00
+> Off-diagonal cov. magnitude 1.000 0.736 0.751 +0 .0148 [−0.0009 ,+0 .0303 ]16/23 1.00
+> Lag-20 ms pattern r—0.856 0.845 −0.0118 [−0.0160 ,−0.0079 ]1/23 1.1×10 −5
+> Lag-20 ms error ↓—0.464 0.480 +0 .0162 [+0 .0101 ,+0 .0227 ]20/23 0.0014
+> Auditory cortex (11 sessions)
+> Noise-corrected R2—0.480 0.483 +0 .0035 [−0.0003 ,+0 .0072 ]8/11 1.00
+> Fano factor 1.910 2.374 2.352 −0.0218 [−0.0600 ,+0 .0147 ]4/11 1.00
+> Noise-correlation pattern r—0.729 0.713 −0.0160 [−0.0356 ,−0.0007 ]3/11 1.00
+> Off-diagonal cov. magnitude 1.000 0.861 0.825 −0.0355 [−0.0651 ,−0.0048 ]4/11 1.00
+
+K.2 LATENT GAUSSIAN GENERATOR 
+
+This ablation asks whether flow matching is needed, or whether a Gaussian over the same tokens suffices. It replaces the flow by a stimulus-conditioned Gaussian over the token grid Z ∈ RNs×Tz ×D
+
+of each trial and keeps the rest of SpikeDiT. 
+
+Model. Each token Zit ∈ RD , of neuron i at token position t, is the sum of a mean, a shared term and a private term, 
+
+Zit = μit + Fit h + Lit ϵit , h ∼ N (0 , I R), ϵit ∼ N (0 , I D ). (16) The shared factor h is drawn once per trial and enters every token through the loadings Fit ∈
+
+RD×R, with R = 32 ; it carries all dependence across neurons and time. The private noise ϵit is drawn independently for each token and, through the lower-triangular Lit ∈ RD×D, adds variability specific to that token. The whole grid is therefore Gaussian, with Cov( Zit , Z ju ) = Fit F ⊤ 
+
+> ju
+
++
+
+δij δtu Lit L⊤ 
+
+> it
+
+. This is the factor-analysis form of FlowFA (Appendix A), applied to tokens instead of transformed counts, with stimulus-dependent loadings. 
+
+Stimulus conditioning. μit , Fit and Lit are linear functions of the output of SpikeDiT’s trans-former (Section 3.2) at token (i, t ), so all three depend on the stimulus, the neuron and the token position. The transformer receives the conditioning c(x, s ) and the neuron queries, but no noisy token grid and no flow time. The stimulus encoder and readout architectures, frozen tokenizer, thresholded decoder and training recipe are those of SpikeDiT (Table S1). The Gaussian head has 
+
+2.49 M parameters, against 2.46 M for the flow head. 35 Training and sampling. The objective is Eq. equation 3 with LFM replaced by the exact negative log-likelihood of the recorded token grid under Eq. equation 16, which the Woodbury identity makes cheap (one R × R Cholesky factorization per trial). The CRPS term and its dose ( α = 0 .05 ) are those of SpikeDiT. Sampling is closed-form: we draw h and every ϵit once, evaluate Eq. equation 16, and decode the tokens as in SpikeDiT. No ODE is integrated, so the CRPS gradients pass through reparameterized samples rather than a solver. 
+
+Results. Under the same evaluation as SpikeDiT (validation images, K=256 draws per presen-tation), the Gaussian is less accurate in noise-corrected R2, spike count and Fano factor in every session, and in covariance error in 22 of 23 (Table S12). Its noise-correlation pattern is also less ac-curate than SpikeDiT’s (Wilcoxon signed-rank p = 4 .8 × 10 −7). Its covariance magnitude is close to 1 on average, but varies more across sessions ( 0.60 to 1.34 , against 0.63 to 0.82 ). Table S12: Latent Gaussian and SpikeDiT on visual cortex. Values are session means. Covariance error: Eq. equation 12. Better: sessions in which the latent Gaussian is the more accurate model (for spike count and covariance magnitude, closer to 1).                                      
+
+> nRecording SpikeDiT Latent Gaussian Better Noise-corrected R237 —0.638 0.434 0/37 Predicted / recorded spike count 37 1.000 0.995 0.879 0/37 Fano factor 23 1.220 1.271 2.861 0/23 Noise-correlation pattern r23 —0.890 0.694 1/23 Off-diagonal cov. magnitude 23 1.000 0.736 0.983 17/23 Covariance error ↓23 —0.317 0.452 1/23
+
+K.3 LDNS-STYLE COMPARISON 
+
+LDNS (Kapoor et al., 2024) compresses the binned response of a recorded population with an au-toencoder whose input is that population’s fixed set of neurons (Appendix A), so the autoencoder and any generator trained on its latents serve a single session. SpikeDiT’s per-neuron tokenizer instead maps every neuron into the same token space, so one model is trained on all sessions of a dataset. Training across sessions is thus a capability of per-neuron tokenization that a per-session population autoencoder lacks, and our comparison includes it by design: an LDNS-style model trained on one session against SpikeDiT trained on all sessions. 
+
+Model. For each of four sessions, we trained the original LDNS autoencoder (a 32 -dimensional latent per time bin, 20 ms on visual and 10 ms on auditory cortex, decoded to Poisson rates) on that session’s training data, and then a stimulus-conditioned generator on its frozen latents. To match SpikeDiT’s conditioning, sampler and calibration, the generator uses its stimulus encoder, readout, flow transformer and projected CRPS term, with the multi-session training recipe of each dataset and its own best learning rate (Appendix L). Spike counts are drawn from the decoded Poisson rates. 
+
+Evaluation. To pick neither easy nor hard sessions, we chose, per dataset, the two sessions whose average rank over metrics by SpikeDiT’s score is closest to the median (visual: 96 units each, from one animal; auditory: 22 and 45 units). Both models are scored on 20 ms counts with K=256 draws per presentation and the metrics of Appendix I, on validation images (visual) or test presentations (auditory). 
+
+Results. The LDNS-style model is less accurate than SpikeDiT in mean prediction and noise cor-relations on every session (Table S13); the 95% stimulus-bootstrap intervals of the rate-r and PSTH-
+
+r differences lie between −0.40 and −0.09 . It also generates too few spikes and too little covariance. At a lag of one 20 ms bin, its noise-covariance pattern is below SpikeDiT’s on visual cortex ( 0.73 
+
+and 0.73 , against 0.88 and 0.86 ), and on auditory cortex the pattern is lost at lags of 100 to 200 ms (0.04 to 0.17 , against 0.65 to 0.88 ). The other autoencoder bin width, five times more training, or other learning rates did not close the gap: the best model per session, chosen post hoc among all variants, reaches a rate r of 0.35 , 0.27 , 0.67 and 0.53 . On auditory cortex, a multi-session model trained with the same recipe as the single-session generators performs like the reported one (rate r
+
+of 0.79 on both sessions). 36 Our adaptation further differs from LDNS in using a rectified flow instead of a denoising diffusion model, and a transformer that mixes time only through temporal convolutions instead of across the whole window. With one seed per model, the four sessions are case studies rather than a sample. Table S13: LDNS-style single-session model (1-sess.) and SpikeDiT on four sessions. Rate and PSTH r: median over units of the correlation between the mean of the draws and the repeat mean, across stimuli (rate) or across stimuli and 20 ms bins (PSTH). Count: predicted / recorded spike count. Fano: predicted (recorded). Pattern and magnitude: Eq. equation 12, with recording = 1 for magnitude.                                                                   
+
+> Session Model Rate rPSTH rCount Fano (rec.) Pattern rMagnitude Visual, RA 211013 1-sess. 0.354 0.311 0.752 1.656 (1.097 )0.571 0.567
+> SpikeDiT 0.588 0.530 0.986 1.206 0.838 0.710
+> Visual, RA 211015 1-sess. 0.238 0.278 0.712 1.719 (1.100 )0.460 0.536
+> SpikeDiT 0.595 0.522 0.988 1.210 0.823 0.703
+> Auditory, PRN017a 1-sess. 0.671 0.505 0.801 2.583 (1.529 )0.315 0.093
+> SpikeDiT 0.805 0.691 1.088 1.688 0.789 0.437
+> Auditory, CLT036c 1-sess. 0.467 0.285 0.547 2.515 (2.488 )0.360 0.226
+> SpikeDiT 0.797 0.624 1.026 3.036 0.724 0.827
+
+37 L LEARNING -RATE AND BIN -WIDTH SELECTION 
+
+Learning rate. For every model we ran a small grid search over the peak learning rate around our initial 5 × 10 −4, up to 2 × 10 −3, with all other settings unchanged (Table S14). For each model and dataset we select the learning rate with the highest session-mean noise-corrected R2 and report all of that model’s metrics at it. This selects 2 × 10 −3 for every model in the table on the visual dataset, where they share the pretrained stimulus encoder and readout; on the auditory dataset it selects 10 −3
+
+for SpikeDiT and Temporal FlowFA and 2 × 10 −3 for the Poisson encoder and the Schmidt model. We first extended the grid above 2 × 10 −3 for the Poisson encoder; since its accuracy declined there on both datasets (visual 0.549 and 0.524, auditory 0.491 and 0.459), we did not extend it for SpikeDiT, the Schmidt model or Temporal FlowFA. The LDNS-style models (Appendix K.3) are selected in the same way on their two sessions per dataset ( 4 × 10 −3 visual, 5 × 10 −4 auditory). On the auditory dataset the learning rate matters little (SpikeDiT: 0.472 to 0.480). At the selected learning rates, SpikeDiT has the highest R2 on the visual dataset (0.638; Poisson encoder 0.603), and on the auditory dataset it is close to the Poisson encoder’s (0.480 against 0.496). Table S14: Learning-rate grid search. Noise-corrected R2 of the conditional mean (session means; 37 visual and 11 auditory cortex sessions) at each peak learning rate. Bold: the learning rate used for each model. —: not available.                                                                                             
+
+> Visual cortex Auditory cortex
+> 2.5×10 −45×10 −410 −32×10 −34×10 −38×10 −32.5×10 −45×10 −410 −32×10 −34×10 −38×10 −3
+> SpikeDiT 0.212 0.481 0.631 0.638 ———0.473 0.480 0.472 ——Poisson encoder 0.138 0.369 0.563 0.603 0.549 0.524 0.452 0.466 0.484 0.496 0.491 0.459 Schmidt model 0.183 0.416 0.576 0.591 ——0.450 0.467 0.479 0.490 ——Temporal FlowFA 0.090 0.280 0.541 0.559 ——0.426 0.451 0.465 0.461 ——Latent Gaussian —0.307 0.397 0.434 ————————
+
+Bin width. We use 20 ms output bins for the count baselines because we wanted baselines that capture shared variability: 20 ms is the finest bin width at which both latent-variable baselines reach their best noise-correlation pattern agreement, with their Fano factors closest to the recording’s. We also trained each baseline with 10, 5 and 1 ms bins, at the learning rate selected at 20 ms, and evaluated all of them on the common 20 ms grid (Table S15). At finer bins the Schmidt model’s shared latent collapses towards the Poisson encoder: at 1 ms its pattern agreement is 0.006 on visual and 0.003 on auditory cortex, and its covariance magnitude (0.008 and 0.005) equals the Poisson encoder’s. Temporal FlowFA’s variance diverges: on visual cortex its Fano factor is 26.6 at 10 ms and above 100 at 5 and 1 ms, and its magnitude nears 1 at 10 ms (0.990) only because of that divergence. Its mean prediction collapses on auditory cortex at 5 and 1 ms ( R2 0.012 and 0.011) and on visual cortex at 1 ms (0.062). SpikeDiT, in contrast, generates at 1 ms with stable variability (visual cortex: Fano factor 1.27 against 1.22 recorded, pattern agreement 0.890; auditory cortex: 2.37 against 1.91, and 0.729). At no bin width does a baseline reach SpikeDiT’s R2 on visual cortex or its pattern agreement on either dataset. 38 Table S15: Count baselines trained at output bin widths from 20 to 1 ms, each at the learning rate selected at 20 ms, with SpikeDiT for reference. Session means on the common 20 ms grid: noise-corrected R2 (37 visual and 11 auditory cortex sessions), noise-correlation pattern agreement, co-variance magnitude (recording = 1 ) and Fano factor (recording: 1.22 on visual and 1.91 on auditory cortex); the last three use 23 visual cortex sessions. For each baseline, bold marks the best and italics the second-best bin width per column: highest R2 and pattern r, magnitude closest to 1 by 
+
+| ln ρ|, and Fano factor closest to the recording’s. The Poisson encoder has no shared variability by construction, so only its R2 is marked. 
+
+Visual cortex Auditory cortex Bin R2 Pattern r Magnitude Fano R2 Pattern r Magnitude Fano Poisson encoder 20 ms 0.603 −0.002 0.008 1.000 0.496 −0.017 0.005 1.000 10 ms 0.607 0.002 0.008 1.000 0.490 0.006 0.005 1.000 5 ms 0.598 −0.001 0.008 1.000 0.490 −0.011 0.005 1.000 1 ms 0.511 0.004 0.008 1.000 0.475 0.003 0.005 1.000 Schmidt model 20 ms 0.591 0.546 0.144 1.021 0.490 0.177 0.032 1.010 
+
+10 ms 0.603 0.405 0.040 1.007 0.492 0.118 0.012 1.003 
+
+5 ms 0.615 0.193 0.011 1.001 0.485 0.047 0.006 1.000 1 ms 0.503 0.006 0.008 1.000 0.476 0.003 0.005 1.000 Temporal FlowFA 20 ms 0.559 0.662 0.549 1.459 0.465 0.454 1.547 3.702 
+
+10 ms 0.535 0.617 0.990 26.556 0.439 0.311 13.513 34.323 5 ms 0.486 0.560 3.478 >100 0.012 0.223 >100 >100 1 ms 0.062 0.354 >100 >100 0.011 0.255 >100 24.465 
+
+SpikeDiT 1 ms 0.638 0.890 0.736 1.271 0.480 0.729 0.861 2.374 
+
+39 M SUPPLEMENTARY FIGURES 
+
+40 Visual cortex Auditory cortex 0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 
+
+> Rate Pearson r  0.534 0.622
+
+Rate correlation 
+
+Visual cortex Auditory cortex 0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 
+
+> PSTH Pearson r
+> 0.581 0.595
+
+Temporal PSTH correlation 
+
+Poisson encoder Temporal FlowFA Schmidt model SpikeDiT Figure S4: Conditional mean predictivity Conditional-mean prediction across visual and auditory recordings measured as firing rate correlation (left) and temporal PSTH correlation (right). 41 0 5
+
+Recorded Fano  
+
+> 0246
+> Predicted Fano
+> 05
+
+Recorded Fano  
+
+> 0246
+> 05
+
+Recorded Fano  
+
+> 0246
+> 05
+
+Recorded Fano 
+
+> 0246
+
+SpikeDiT 
+
+> · r=0.80
+
+Poisson encoder 
+
+> · r=-0.03
+
+Temporal FlowFA 
+
+> · r=0.10
+
+Schmidt model 
+
+> · r=0.10
+
+Figure S5: Fano factor correlations on auditory cortex dataset Predicted against recorded Fano factor per neuron for all auditory cortex sessions. Dashed lines show identity. 42 M.1 NOISE CORRELATION MATRICES −3 03
+
+> Within-matrix z-score
+> −0.2 0.0 0.2
+> Noise correlation r
+> −3 03
+> Within-matrix z-score
+> −0.45 0.00 0.45
+> Noise correlation r
+
+AVisual · RA_211027 z-scored 
+
+Recorded SpikeDiT 
+
+> · r=0.84
+
+Poisson encoder 
+
+> · r=-0.00
+
+Temporal FlowFA 
+
+> · r=0.72
+
+Schmidt model 
+
+> · r=0.70
+
+BVisual · RA_211027 raw r    
+
+> magnitude 0.67 magnitude 0.01 magnitude 0.54 magnitude 0.07
+
+CAuditory · CLT047c z-scored 
+
+Recorded SpikeDiT 
+
+> · r=0.84
+
+Poisson encoder 
+
+> · r=-0.03
+
+Temporal FlowFA 
+
+> · r=0.55
+
+Schmidt model 
+
+> · r=0.47
+
+DAuditory · CLT047c raw r    
+
+> magnitude 0.65 magnitude 0.00 magnitude 1.03 magnitude 0.02
+
+Figure S6: Noise-correlation matrices, z-scored and raw. Same as Figure 3A, with units in the same order. (A, C) Z-scored matrices, same as Figure 3. Each is standardised by its own off-diagonal mean and standard deviation, so the pattern can be compared across models that vary in predicted covariance magnitude. Each title gives that session’s noise-pattern r (Figure 3). (B, D) Raw noise correlation matrices. The scalebar is symmetric and shared by every model, per dataset. Each title gives the covariance magnitude (RMS ratio; Figure 3D metric, 1 = recorded magnitude). The ratio is computed on off-diagonal covariances, not on the correlations drawn, so a model that overstates single-unit variances can show faint correlations yet a ratio near or above 1. Diagonals are blanked. 43 −3 03
+
+> Within-matrix z-score
+
+−0.55 0.00 0.55 
+
+> Noise correlation r
+
+−3 03
+
+> Within-matrix z-score
+
+−0.4 0.0 0.4 
+
+> Noise correlation r
+
+AVisual · RA_210620 z-scored 
+
+Recorded SpikeDiT 
+
+· r=0.92 
+
+Poisson encoder 
+
+· r=0.01 
+
+Temporal FlowFA 
+
+· r=0.49 
+
+Schmidt model 
+
+· r=0.48 
+
+BVisual · RA_210620 raw r 
+
+magnitude 0.79 magnitude 0.00 magnitude 0.47 magnitude 0.19 
+
+CAuditory · LMD052a z-scored 
+
+Recorded SpikeDiT 
+
+· r=0.76 
+
+Poisson encoder 
+
+· r=0.01 
+
+Temporal FlowFA 
+
+· r=0.44 
+
+Schmidt model 
+
+· r=0.38 
+
+DAuditory · LMD052a raw r 
+
+magnitude 0.96 magnitude 0.00 magnitude 1.07 magnitude 0.12 Figure S7: Noise-correlation matrices for two median sessions. Same as Appendix Figure S6 for one more session per dataset, chosen by median noise pattern r after ranking over sessions per dataset. 44 RA_211103 img000726 
+
+A Visual cortex 
+
+> 050 100
+> Rate (spk/s)
+
+ch0029 · SpikeDiT r = 0.83 (3 ms)     
+
+> 050 100 150 200
+
+Time from image onset (ms) 
+
+> Recorded SpikeDiT Schmidt model
+
+RA_211026 img001128 
+
+B Visual cortex 
+
+> 050 100
+
+ch0030 · SpikeDiT r = 0.73 (3 ms)     
+
+> 050 100 150 200
+
+Time from image onset (ms) 
+
+> low high
+> Freq.
+
+C Auditory cortex · CLT047c · 00seq2 · chunk 5 
+
+> 050 100
+> Rate (spk/s)
+
+CLT047c-u0040 · SpikeDiT r = 0.83 (3 ms)      
+
+> 0200 400 600 800 1000
+
+Time in chunk (ms) 
+
+> Recorded SpikeDiT Schmidt model
+> low high
+
+D Auditory cortex · PRN007a · 00seq3 · chunk 10 
+
+> 050
+
+PRN007a-u0001 · SpikeDiT r = 0.83 (3 ms)      
+
+> 0200 400 600 800 1000
+
+Time in chunk (ms)   
+
+> Recorded SpikeDiT Schmidt model
+
+Figure S8: Example responses at fine timescales. Four units, each responding to one stimulus: two in visual cortex (A, B; the image shown) and two in auditory cortex (C, D; with the cochleagram of the 1 s chunk). Top: PSTHs of the recording (black, ±1 SEM over repeats), SpikeDiT (teal) and the Schmidt model (blue), all smoothed with the same Gaussian ( σ = 3 ms) from 1 ms rates. SpikeDiT emits spikes on a 1 ms grid. The Schmidt model emits 20 ms counts, which were placed uniformly at random inside their 20 ms bin. Model PSTHs average all presentations of the stimulus × K = 32 sample draws. 45

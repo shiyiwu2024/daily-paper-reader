@@ -1,0 +1,2147 @@
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Journal Name
+PAPER
+Crossmark
+RECEIVED
+dd Month yyyy
+REVISED
+dd Month yyyy
+Flow Neural Processes: Efficient Probabilistic Inference via
+Amortized Probability Flows
+1
+Azmi Haider1
+, Hussen Abu Hamad1
+, Dan Rosenbaum1
+1Department of Computer Science, University of Haifa
+E-mail:
+ahaide03@campus.haifa.ac.il, hussen.abu.hamad@gmail.com, danro@cs.haifa.ac.il
+Keywords:
+Neural Processes, Flow Matching, Generative Modeling, Probabilistic Inference, Uncertainty
+Quantification, Amortized Inference, Continuous Function Learning
+Abstract
+Neural Processes (NPs) provide a flexible framework for learning distributions over functions
+from sparse observations. Existing approaches often face a tradeoff between expressive
+uncertainty modeling and efficient inference. We address this challenge with a unified
+flow-based framework for Neural Processes. First, we introduce Flow Neural Processes
+(FlowNP), which formulates conditional function generation through flow matching and learn
+conditional probability flows over arbitrary context and target sets. FlowNP enables coherent
+posterior sampling and likelihood estimation while achieving state-of-the-art performance
+across standard NP benchmarks. However, sample generation requires iterative ODE
+integration, resulting in increased inference costs. To address this limitation, we introduce
+Direct Flow Neural Processes (D-FlowNP), a step-amortized extension that learns large
+integration steps through self-consistency objectives, enabling accurate posterior sampling
+with substantially fewer function evaluations. We evaluate the proposed framework on
+synthetic Gaussian processes, image completion, weather forecasting, Navier-Stokes
+simulations, and black hole imaging. Across domains, FlowNP improves predictive
+performance and uncertainty modeling, while D-FlowNP preserves sample quality under
+aggressive reductions in inference cost, enabling efficient one-step and few-step generation.
+Together, these results establish flow matching as an effective foundation for Neural Processes
+and demonstrate that inference-step amortization substantially improves their practical
+applicability.
+1
+Introduction
+Many scientific and machine learning problems can be formulated as probabilistic inference over
+continuous functions. Given sparse observations, the goal is to infer function values at unobserved
+locations while quantifying predictive uncertainty. This setting arises in applications such as
+time-series forecasting, weather prediction, image completion, scientific simulation, and spatial
+interpolation, where practical systems require not only accurate predictions but also calibrated
+uncertainty estimates, diverse posterior samples, and likelihood evaluation.
+Gaussian Processes (GPs) [Rasmussen and Williams, 2006] provide a principled Bayesian
+framework for function prediction and uncertainty quantification through a mean function and a
+covariance kernel, whose parameters can be learned from data. However, exact GP inference scales
+cubically with the number of observations. Neural Processes (NPs) [Garnelo et al., 2018b] instead
+learn a shared conditional predictor across a collection of related functions or tasks. Once trained,
+the predictor maps a new context set of observations and queried target coordinates to a predictive
+distribution over target values, amortizing conditional inference across tasks.
+Recent advances in flow-based generative modeling [Lipman et al., 2023] have demonstrated that
+continuous probability flows can learn expressive probability distributions while supporting both
+sampling and likelihood evaluation. Motivated by these developments, we introduce Flow Neural
+Processes (FlowNP), a framework that formulates conditional function inference through
+1A preliminary version of this work introduced FlowNP [Abu Hamad and Rosenbaum, 2025]. The present article
+extends that framework with Direct Flow Neural Processes (D-FlowNP). The D-FlowNP formulation and its sampling-
+efficiency evaluations are new to this article.
+1
+arXiv:2612.05828v1  [cs.LG]  3 Dec 2026
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+context-conditioned probability flows. Rather than parameterizing predictive distributions through
+latent variables, FlowNP learns the velocity field governing the conditional probability flow, enabling
+expressive posterior sampling, uncertainty quantification, and likelihood evaluation within a unified
+framework.
+The principal limitation of FlowNP is computational efficiency. Both posterior sampling and
+likelihood evaluation require numerically integrating the learned probability flow, making inference
+cost proportional to the number of function evaluations. This challenge is common to flow- and
+diffusion-based generative models and has motivated extensive research on accelerated inference
+through improved numerical solvers, consistency learning, and learned trajectory approximations.
+While these approaches have achieved impressive acceleration for image generation, they have not
+been explored in the context of Neural Process-based probabilistic function inference.
+To address this limitation, we introduce Direct Flow Neural Processes (D-FlowNP), a
+step-amortized extension of FlowNP that learns large integration steps directly, by adapting the
+Shortcut Models approach [Frans et al., 2025]. Instead of relying solely on many small ODE steps
+during inference, D-FlowNP learns to approximate long-range transitions along the probability flow
+trajectory, substantially reducing the number of required function evaluations while preserving
+predictive quality. The resulting framework combines the expressive probabilistic modeling
+capabilities of FlowNP with the computational efficiency required for practical deployment.
+We evaluate the proposed framework on synthetic Gaussian processes, image completion, weather
+forecasting, Navier-Stokes simulations, and black hole imaging. Across standard Neural Process
+benchmarks, FlowNP achieves state-of-the-art predictive performance while providing expressive
+posterior sampling and likelihood estimation. D-FlowNP further reduces sampling cost by an order
+of magnitude while maintaining predictive quality, enabling efficient probabilistic inference across
+diverse continuous prediction tasks.
+The contributions of this work are summarized as follows:
+• We present Flow Neural Processes (FlowNP), introduced in our preliminary work, as a Flow
+Matching formulation of Neural Processes supporting posterior sampling, uncertainty
+quantification, and likelihood evaluation.
+• We introduce Direct Flow Neural Processes (D-FlowNP), which conditions FlowNP on the step
+size and trains it with a self-consistency objective, so that a single model supports one-step and
+few-step joint posterior sampling for variable context and target sets.
+• We provide an extensive empirical evaluation across diverse continuous prediction tasks,
+demonstrating favorable trade-offs among predictive accuracy, calibration, sample diversity,
+likelihood estimation, and computational efficiency.
+2
+Background
+In this section, we briefly review Neural Processes and Flow Matching.
+2.1
+Neural Processes
+Neural processes (NP) [Garnelo et al., 2018a,b], provide a framework for learning distributions over
+functions from a dataset of sampled functions. Given such a dataset, a model is trained to predict an
+arbitrary target set of points along a function, based on a context set of observed points along the
+same function. More formally, if the functions are defined as F = {f : X →Y}, models are trained
+to predict a conditional distribution over the target set:
+pθ (ytgt|xtgt, {xctx, yctx})
+(1)
+where xctx ∈X M and xtgt ∈X N are the positions of the M context points and N target points
+respectively, and yctx ∈YM and ytgt ∈YN are the function evaluations of these points yi = f(xi).
+X and Y can be of arbitrary dimensions. The context is placed in ‘{}’ brackets for better readability.
+In Eq. 1, the subscript θ denotes learned model parameters. Below, px1:n(y1:n) denotes the
+finite-dimensional distribution indexed by the input coordinates x1:n = (x1, . . . , xn), with
+y1:n = (y1, . . . , yn) denoting the corresponding function values.
+This approach of modeling stochastic processes follows from Kolmogorov’s extension
+theorem [Øksendal, 1985] stating that stochastic processes can be defined via a collection of joint
+distributions over finite sets, px1:n(y1:n), if it meets two conditions: exchangeability and consistency.
+2
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Exchangeability.
+This condition requires that all joint distributions over the sets are equivariant
+with respect to permutations:
+px1:n(y1:n) = pπ(x1:n)(π(y1:n)) := pxπ(1),...,π(n)(yπ(1),...,π(n)),
+(2)
+for any given permutation π. Models that directly predict conditional distributions such as in Eq. 1
+should also be invariant to permutations in the context set.
+Consistency.
+This condition requires that joint distributions are consistent with marginalizations:
+px1:m(y1:m) =
+Z
+px1:n(y1:n)dym+1:n,
+∀1 ≤m ≤n.
+(3)
+For models that directly predict conditional distributions as in Eq. 1, this translates to the
+following formulation of marginal consistency:
+pθ (y1:m|x1:m, {xctx, yctx}) =
+Z
+pθ (y1:n|x1:n, {xctx, yctx}) dym+1:n,
+∀1 ≤m ≤n,
+(4)
+and additionally, models should hold conditional consistency, i.e. the chain rule:
+pθ (ys1+s2|xs1+s2, {}) = pθ (ys1|xs1, {xs2, ys2}) pθ (ys2|xs2, {}) ,
+(5)
+for any two sets of indexes s1 and s2. We note that while most NP models follow the exchangeability
+condition, they do not fully guarantee that the consistency conditions hold (see App. A).
+2.2
+Flow Matching
+Flow matching [Lipman et al., 2023, Liu et al., 2023, Albergo and Vanden-Eijnden, 2023, Albergo
+et al., 2025] is a generative modeling paradigm that has recently achieved significant traction. It is
+closely related to diffusion modeling and its appeal stems from being both conceptually very simple
+and versatile.
+The fundamental object in flow matching is a probability path pt(x) defined over a continuous
+time parameter t ∈[0, 1]. In this subsection, x denotes the state transported by the flow, rather than
+an input coordinate of the function being predicted. The subscript t denotes flow time, and θ in the
+learned velocity field uθ denotes model parameters. The probability path defines a smooth transition
+between the two distributions p0(x) and p1(x). Most commonly, p0(x) corresponds to a simple
+tractable distribution such as a Gaussian, and p1(x) corresponds to a target distribution which is
+defined only through samples from the training data such as images.
+In its simplest formulation, which we also adopt here, training is performed by generating
+samples of a conditional probability path pt(xt|x1) computed as an interpolation tx1 + (1 −t)x0
+between a data sample x1 and a noise sample x0. Given this sample, a model is trained to predict a
+conditional velocity ut(xt|x1) = x1 −x0, using a squared loss:
+L(θ) = Et,x1,xt ∥uθ(xt, t) −ut(xt|x1)∥2
+(6)
+It can be shown that the expectation over x1 results in the model approximating the unconditional
+velocity ut(xt) = d
+dtxt defining an ordinary differential equation (ODE) which can be used for both
+sampling and likelihood estimation.
+For sampling, we first generate a sample from the noise p0(x0) and then use an ODE solver to
+transform it into a sample from the data distribution p1(x1). To compute the likelihood of a given
+sample x1, we employ the change of variable formula. This involves transforming x1 back to a
+corresponding noise sample from the tractable distribution p0(x0), and then calculating the
+likelihood of x0 while correcting for the flow’s volume change with an estimate of the Jacobian trace.
+3
+Related Work
+3.1
+Neural Processes
+Neural Processes (NPs) [Garnelo et al., 2018b] learn conditional predictive distributions across
+related functions or tasks. Given a context set {xctx, yctx} of M points and target coordinates xtgt,
+a shared network parameterized by θ predicts pθ(ytgt | xtgt, {xctx, yctx}). Training across tasks
+amortizes prediction for new context sets, allowing uncertainty-aware inference through the trained
+network. Conditional Neural Processes [Garnelo et al., 2018a] simplify the latent-variable formulation
+by directly predicting target values conditioned on the observed context, while Attentive Neural
+Processes [Kim et al., 2019] improve context utilization through attention mechanisms. Subsequent
+3
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+work has further improved Neural Processes through convolutional architectures [Gordon et al.,
+2019], Gaussian predictive models [Bruinsma et al., 2020], autoregressive formulations [Bruinsma
+et al., 2023], and Transformer-based architectures [Nguyen and Grover, 2022], substantially
+improving predictive accuracy, scalability, and uncertainty estimation.
+More recently, expressive generative models have been incorporated into the Neural Process
+framework. Bootstrapping Neural Processes [Lee et al., 2020] improve uncertainty estimation
+through resampling-based training, while Neural Diffusion Processes [Dutordoir et al., 2023] and
+Diffusion-Augmented Neural Processes [Bonito et al., 2023] introduce diffusion-based generative
+modeling for function-space prediction. These methods demonstrate the benefits of combining Neural
+Processes with modern generative models. Our work follows this direction, but replaces diffusion
+dynamics with conditional probability flows and introduces a step-amortized formulation for efficient
+inference.
+3.2
+Probabilistic Modeling of Functions
+Probabilistic inference over functions has traditionally been dominated by Gaussian Processes
+[Rasmussen and Williams, 2006], which define Bayesian distributions directly over continuous
+functions. Although highly expressive and well-calibrated, exact Gaussian Process inference scales
+poorly with the number of observations, motivating neural approaches that amortize inference across
+tasks. Neural Processes can be viewed as learned, data-driven analogues of Gaussian Processes that
+replace hand-designed kernels with flexible neural representations.
+Beyond Neural Processes, several works have explored generative modeling directly in function
+space. These include neural fields and implicit neural representations [Dupont et al., 2022, Sitzmann
+et al., 2020, Tancik et al., 2020], as well as infinite-dimensional diffusion models [Kerrigan et al.,
+2023, Pidstrigach et al., 2024, Bond-Taylor and Willcocks, 2024] that extend score-based generative
+modeling to continuous functions. Functional Flow Matching [Kerrigan et al., 2024] similarly studies
+flow-based generative modeling over function spaces. Unlike these approaches, our work focuses on
+conditional probabilistic inference, where predictions are conditioned on arbitrary context
+observations rather than generated unconditionally.
+3.3
+Flow-Based Generative Modeling
+Flow-based generative models learn continuous transformations that transport samples from simple
+reference distributions to complex data distributions. Early normalizing flows [Rezende and
+Mohamed, 2015, Durkan et al., 2019] achieved exact likelihood evaluation through invertible
+transformations. More recently, continuous-time formulations have become increasingly popular
+through Flow Matching [Lipman et al., 2023], Rectified Flow [Liu et al., 2023], stochastic
+interpolants [Albergo and Vanden-Eijnden, 2023, Albergo et al., 2025], and related probability
+transport formulations. These methods learn velocity fields that define probability flows while
+naturally supporting both sampling and likelihood computation.
+Flow matching has also been applied to amortized simulation-based inference. Wildberger et al.
+[2023] introduce Flow Matching Posterior Estimation (FMPE), which trains conditional continuous
+normalizing flows to approximate posterior distributions over simulator parameters given
+observations. Related work on amortized Bayesian inference includes BayesFlow [Radev et al., 2023],
+a framework for neural-network-based Bayesian workflows. These approaches share our goal of
+amortizing probabilistic inference across observations. Our focus is conditional function prediction:
+FlowNP models the joint distribution of values at queried target coordinates, conditioned on a
+variable-sized set of context observations. D-FlowNP further addresses the sampling cost of this
+conditional generative model through step amortization.
+3.4
+Efficient Generative Inference
+A major limitation of both diffusion and flow-based generative models is the computational cost of
+inference. Generating high-quality samples typically requires solving an iterative denoising or
+probability-flow process involving many network evaluations. Consequently, considerable research has
+focused on accelerating inference.
+One line of work improves numerical integration through higher-order solvers, multistep methods,
+and optimized sampling schedules [Lu et al., 2022, 2025, Zhao et al., 2023, Frankel et al., 2025,
+Stancevic et al., 2025, Williams et al., 2024, Sabour et al., 2024]. A second line modifies the training
+objective to enable fewer inference steps. Representative examples include Consistency Models [Song
+et al., 2023] and their extensions [Luo et al., 2023, Kim et al., 2024, Heek et al., 2024], as well as
+Rectified Flow [Liu et al., 2023], which reduces trajectory curvature to improve the accuracy of
+coarse numerical integration.
+4
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+A complementary direction amortizes the ODE solver itself. More broadly, this follows the
+general machine learning principle of replacing an expensive iterative computation with a learned
+direct predictor, an idea that has previously appeared in sparse-coding optimization [Gregor and
+LeCun, 2010] and discriminatively trained image priors [Rosenbaum and Weiss, 2015]. Rather than
+relying on many small numerical integration steps, these methods learn transition operators that
+directly approximate the effect of larger integration intervals. An example in the context of difuusion
+models is progressive distillation [Salimans and Ho, 2022], which starts from a pretrained diffusion
+model, trains a student to reproduce two deterministic teacher sampling steps in a single step, and
+repeats this procedure to progressively halve the sampling budget.
+Such approaches are increasingly unified under the notion of flow maps [Boffi et al., 2025, Sabour
+et al., 2025], which learn direct mappings between different points along the same probability-flow
+trajectory rather than only the instantaneous velocity, enabling few-step or one-step generation.
+Existing flow-map methods differ primarily in the objectives used to learn these transition operators.
+Shortcut Models [Frans et al., 2025], which our work builds upon, condition the network on a desired
+jump size ∆t and enforce a self-consistency objective in which a single large step is trained to match
+two consecutive smaller steps, effectively amortizing numerical integration. In contrast,
+MeanFlow [Geng et al., 2025, Zhang et al., 2026] learns an average-velocity field and relates it to the
+instantaneous velocity, while other flow-map formulations enforce analogous consistency constraints
+between learned transition operators and the underlying velocity field [Boffi et al., 2025, Sabour
+et al., 2025].
+Our proposed Direct Flow Neural Processes adopt the step-size-conditioned self-consistency
+objective of Shortcut Models, which trains a single model for all step sizes rather than a sequence of
+progressive distillation stages, and extend it to context-conditioned probability flows for Neural
+Processes, substantially reducing the number of function evaluations required for posterior sampling
+while preserving predictive quality.
+4
+Flow Neural Processes
+Our goal is to model conditional distributions over arbitrary context and target sets, as defined in
+Eq. 1. We achieve this by learning a conditional probability flow over the target values conditioned
+on the observed context.
+4.1
+The FlowNP Model
+FlowNP is implemented using a Transformer [Vaswani et al., 2017] that predicts the conditional
+velocity field along the probability flow. The model operates on two types of tokens: context tokens
+representing observed function values and target tokens representing intermediate target values along
+the flow (Fig. 1).
+Target tokens.
+Each target token represents an intermediate target value together with its spatial
+location and flow time:
+tokentgti = embed([xtgti, t, ytgti
+t
+]).
+(7)
+Context tokens.
+Context tokens are constructed identically, except that they always contain the
+observed function value and correspond to the data distribution (t = 1):
+tokenctxi = embed([xctxi, 1, yctxi]).
+(8)
+The output corresponding to each target token is projected to dim(Y) and interpreted as the
+predicted velocity field.
+4.1.1
+Training
+Training follows the standard Neural Process protocol. For each function, random context and
+target sets are sampled, and target values are interpolated with Gaussian noise to obtain
+intermediate states along the probability flow:
+ytgt
+t
+= t ytgt
+1
++ (1 −t)ytgt
+0
+,
+ytgt
+0
+∼N(0, I).
+(9)
+The model is trained to predict the conditional flow velocity vt(ytgt
+t
+|ytgt
+1
+) = ytgt
+1
+−ytgt
+0
+using the
+objective
+L(θ) = E
+hvθ(ytgt
+t
+, t, xtgt, xctx, yctx
+1
+) −(ytgt
+1
+−ytgt
+0
+)
+2i
+.
+(10)
+5
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Figure 1: FlowNP models the probability flow over target values conditioned on observed context
+points. Context tokens remain fixed at the data distribution (t = 1), while target tokens evolve along
+the probability flow. At each integration step, the model predicts the target velocity field conditioned
+on the context.
+The expectation is taken over
+f ∼F, {xtgt, ytgt
+1
+, xctx, yctx
+1
+} ∼f, t ∼U, ytgt
+0
+∼N.
+The complete training procedure is given in Alg. 1.
+4.1.2
+Inference
+After training, FlowNP supports both posterior sampling and likelihood evaluation.
+For sampling, target values are initialized from ytgt
+0
+∼N(0, I) and evolved from t = 0 to t = 1
+using a numerical ODE solver. At each solver step, the velocity is predicted as
+vt ≈vθ(ytgt
+t
+, t, xtgt, xctx, yctx
+1
+).
+The sampling algorithm is provided in Alg. 2.
+Likelihoods are computed by integrating the probability flow in the reverse direction, mapping
+observations to the base Gaussian distribution. The resulting likelihood is evaluated using the
+change-of-variables formula, where the Jacobian trace is estimated with the Hutchinson estimator.
+Running time.
+Compared to TNP, FlowNP uses only N + M tokens instead of 2N + M because
+it does not require causal masking. Sampling complexity is independent of the number of target
+points and depends only on the chosen ODE solver, whereas TNP requires N autoregressive
+evaluations. The main computational disadvantage of FlowNP is likelihood evaluation, which
+requires multiple ODE evaluations rather than a single forward pass. Wall-clock comparisons are
+reported in Fig. 2 and Fig. 3.
+4.1.3
+Exchangeability and Consistency
+FlowNP is permutation invariant with respect to both the context and target sets, satisfying the
+exchangeability requirement described in Sec. 2.1. This follows directly from the Transformer
+architecture, which processes tokens as an unordered set and does not rely on sequence-dependent
+positional encodings.
+Consistency, however, is not guaranteed by the architecture itself. Nevertheless, the Neural
+Process training procedure encourages both marginal and conditional consistency by repeatedly
+sampling context and target sets from the same underlying function, making the training objective a
+Monte Carlo approximation of the underlying stochastic process.
+As with previous Neural Process models, this guarantee remains approximate. CNP, NP, and
+TNP satisfy marginal consistency (Eq. 4) but not conditional consistency (Eq. 5), whereas NDP
+exhibits the opposite behavior. Additional discussion is provided in Appendix A.
+Detailed implementation specifications for the shared FlowNP and D-FlowNP backbone are
+provided in Appendix E.
+4.2
+Experiments
+Following the standard evaluation protocol of NP models, we compare conditional sampling and
+conditional likelihood across three domains: synthetic 1D Gaussian processes, image completion on
+EMNIST Cohen et al. [2017] and CelebA Liu et al. [2018], and weather prediction on
+ERA5 Hersbach et al. [2020].
+6
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Table 1: Comparison of log-likelihood computed on the target set for various 1D GP datasets. We
+provide mean and standard deviation over five runs. FlowNP consistently achieves state-of-the-art
+performance, outperforming or matching all other models across all datasets.
+Model
+RBF
+Matern- 5
+2
+Periodic
+fixed-noisy RBF
+fixed-noisy Matérn- 5
+2
+CNP
+0.31
+± 0.04
+0.12 ± 0.02
+-0.63 ± 0.01
+-1.00 ± 0.02
+-1.09 ± 0.01
+NP
+0.31
+± 0.04
+0.13 ± 0.05
+-0.61 ± 0.01
+-1.13 ± 0.02
+-1.18 ± 0.01
+ANP
+1.10
+± 0.04
+0.85 ± 0.04
+-0.89 ± 0.04
+-0.87 ± 0.03
+-0.98 ± 0.02
+TNP
+1.65
+± 0.02
+1.29 ± 0.02
+-0.58 ± 0.01
+0.68 ± 0.01
+0.30 ± 0.01
+NDP
+1.20
+± 0.04
+0.94 ± 0.03
+-0.54 ± 0.01
+0.71 ± 0.01
+0.27 ± 0.02
+FlowNP (ours)
+1.69
+± 0.02
+1.30 ± 0.02
+-0.50 ± 0.01
+0.71 ± 0.01
+0.30 ± 0.01
+Unless stated otherwise, all experiments use the same FlowNP architecture, adapting only the
+input dim(X) and output dim(Y) dimensions. The model consists of a 6-layer Transformer with
+model dimension 64, feed-forward dimension 128, and 4 attention heads. We use sinusoidal encodings
+of the input coordinates x and flow time t with 10 frequencies per dimension (40 for ERA5), where
+the encoding depends on the coordinates rather than their order in the sequence. Sampling is
+performed using a 100-step Euler solver, while likelihoods are computed with the 100-step midpoint
+solver of Lipman et al. [2024]. Training and sampling algorithms are provided in Alg. 1 and Alg. 2 in
+the appendix. Our implementation is based on the Transformer architecture of Nguyen and Grover
+[2022], and all experiments are performed on a single NVIDIA RTX4090 GPU.
+The appendix includes additional CelebA experiments using a larger model, as well as a modified
+sampling procedure that injects small amounts of noise during sampling.
+Baselines.
+We compare FlowNP with CNP [Garnelo et al., 2018a], NP [Garnelo et al., 2018b],
+ANP [Kim et al., 2019], TNP [Nguyen and Grover, 2022], and NDP [Dutordoir et al., 2023], using
+the implementations of Nguyen and Grover [2022] and Lee et al. [2020]. To isolate differences in
+probabilistic modeling rather than architecture, we implement FlowNP, TNP, and NDP using the
+same Transformer backbone. TNP differs only in its autoregressive maximum-likelihood objective
+and causal masking, while NDP is trained on unconditional joint distributions using a linear
+variance-preserving diffusion objective that predicts denoised samples rather than flow velocities. For
+a fair comparison, our NDP implementation omits the bidirectional attention used in the original
+model and performs conditional sampling via guidance. Likelihoods for both NDP and FlowNP are
+computed using the same probability flow ODE solver. On the Fixed-Noisy RBF and Fixed-Noisy
+Matérn benchmarks, our NDP implementation achieves higher log-likelihood than reported in the
+original paper.
+Synthetic 1D functions
+We first evaluate FlowNP on the standard synthetic 1D Gaussian
+Process (GP) benchmarks used by TNP Nguyen and Grover [2022] and NDP Dutordoir et al. [2023],
+following the evaluation protocols of Lee et al. [2020] and Bruinsma et al. [2020]. The first protocol
+consists of RBF (squared exponential), Matérn- 5
+2, and Periodic kernels with randomly sampled
+hyperparameters. Evaluation is performed on held-out functions using a random number of context
+and target points between 3 and 47, with at most 50 points in total. The second protocol uses fixed
+RBF and Matérn- 5
+2 kernels with Gaussian observation noise (σ = 0.05), a random context size
+between 1 and 10, and 50 target points. We refer to these datasets as Fixed-Noisy RBF and
+Fixed-Noisy Matérn- 5
+2. Likelihoods for NP and ANP are estimated using variational importance
+sampling Burda et al. [2016] with 200 samples, while NDP and FlowNP use the 100-step midpoint
+ODE solver.
+Table 1 reports the mean and standard deviation over five runs with different random seeds and
+evaluation sets. All baselines outperform their originally reported results Nguyen and Grover [2022],
+Bruinsma et al. [2020] due to our hyperparameter tuning (Appendix B). FlowNP consistently
+achieves the best or tied-best log-likelihood across all benchmarks.
+Figure 2 provides qualitative comparisons on the fixed-parameter RBF and Matérn benchmarks.
+ANP primarily represents uncertainty through local predictive variance, whereas TNP, NDP, and
+FlowNP generate coherent posterior functions. Compared to TNP, FlowNP generates all target
+points in parallel, producing smoother samples with lower inference time. Compared to NDP,
+FlowNP performs conditional sampling directly without guidance. Figure 15 in the appendix
+visualizes the sampling trajectory.
+7
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Figure 2: Samples from models trained on RBF (left) and Matérn- 5
+2 (right) kernels. ANP captures
+uncertainty mainly through local predictive variance (shaded area), whereas TNP, NDP, and FlowNP
+generate coherent posterior samples that capture global uncertainty. Unlike NDP, FlowNP performs
+conditional sampling directly without guidance. Unlike the autoregressive TNP, FlowNP generates
+all target points in parallel, resulting in smoother and faster sampling.
+Table 2: Target log-likelihood (mean ± standard deviation) on the EMNIST, CelebA, and ERA5
+datasets. FlowNP consistently achieves the best performance.
+Model
+EMNIST 0-9
+EMNIST 10-46
+CelebA
+ERA5
+CNP
+1.27 ± 0.04
+0.73 ± 0.04
+2.10 ± 0.01
+4.06 ± 0.06
+NP
+1.17 ± 0.03
+0.92 ± 0.02
+2.53 ± 0.03
+3.35 ± 0.08
+ANP
+1.35 ± 0.02
+1.18 ± 0.01
+3.24 ± 0.01
+7.76 ± 0.08
+TNP
+2.08 ± 0.02
+1.80 ± 0.05
+3.95 ± 0.01
+11.32 ± 0.09
+NDP
+1.58 ± 0.02
+1.47 ± 0.01
+4.28 ± 0.04
+6.76 ± 0.07
+FlowNP (ours)
+2.50 ± 0.01
+2.42 ± 0.01
+6.37 ± 0.01
+12.79 ± 0.03
+Images.
+We next evaluate FlowNP on EMNIST Cohen et al. [2017] and CelebA Liu et al. [2018],
+where the inputs X are 2D pixel coordinates and the outputs Y are grayscale or RGB pixel values.
+Models are trained from randomly sampled subsets of image pixels. For EMNIST, we train on the
+digit classes (0–9) and evaluate both in-distribution and on the remaining character classes.
+Following Lienen et al. [2026], Gaussian noise with variance 0.012 is added to the images to avoid
+arbitrarily large likelihoods for continuous models.
+Table 2 shows that FlowNP achieves the highest log-likelihood on both EMNIST and CelebA,
+including the out-of-distribution EMNIST evaluation. Figure 3 compares conditional samples using
+70 observed pixels. FlowNP generates sharp and diverse samples while requiring approximately seven
+times fewer function evaluations than TNP and avoiding the guidance required by NDP, resulting in
+faster sampling.
+8
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Figure 3: Conditional EMNIST samples generated by TNP, NDP, and FlowNP from 70 observed
+pixels. FlowNP produces sharp and diverse samples while requiring fewer function evaluations than
+TNP and no guidance for conditional generation, unlike NDP.
+Figure 4: Visualization of temperature and wind prediction using conditional samples generated by
+FlowNP on two held-out data points from ERA5. The model generates coherent samples based on the
+context points. As more context points are given (bottom row) predictions become more accurate.
+Weather data.
+To assess the performance of the FlowNP model in real-world dynamic and
+multi-dimensional tasks, we use meteorological data from the ERA5 global dataset Hersbach et al.
+[2020]. We follow the setup in Holderrieth et al. [2021] and extract data from a circular region with a
+520km radius centered around Memphis, USA. Each sample represents a weather snapshot at a
+single point in time during the winter months from 1980 to 2018 and consists of 1245 grid points of
+multiple meteorological variables: temperature, pressure, and two wind components (eastward and
+northward). We split the data into 34K training samples and 17.5K evaluation samples. Training is
+performed using the NP setup where X represents the 2D longitude and latitude, Y represents the
+4D meteorological variables, and random subsets out of the 1245 points are used as the context and
+target sets.
+The performance of FlowNP and the baselines are compared in Table 2, where the target set
+log-likelihood is reported for each model. FlowNP outperforms all other models.
+For a qualitative evaluation, Figure 4 provides conditional samples of temperature and wind
+directions generated by FlowNP on the ERA5 weather data. The figure demonstrates how prediction
+quality scales with the size of the context set: the top row, using fewer context points, shows
+predictions with a greater degree of error compared to the bottom row, which is conditioned on a
+larger context set.
+4.3
+Analysis
+We provide analysis of FlowNP compared to the autoregressive approach of TNP and on different
+differentiating aspects compared to NDP. For more analysis on running times, different ODE solvers
+9
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Table 3: Target log-likelihood for ablations on three aspects differentiating FlowNP from NDP.
+Model
+network output
+noise schedule
+conditioning
+RBF
+EMNIST
+NDP
+clean: y1
+linear-vp: αt = t, βt =
+√
+1 −t2
+unconditional
+1.20±0.04
+1.58±0.02
+diffusion:clean
+clean: y1
+linear-vp: αt = t, βt =
+√
+1 −t2
+conditional
+1.38±0.01
+1.64±0.01
+diffusion:noise
+noise: y0
+linear-vp: αt = t, βt =
+√
+1 −t2
+conditional
+1.33±0.04
+1.56±0.01
+flow:lin-vp
+velocity: y1 −y0
+linear-vp: αt = t, βt =
+√
+1 −t2
+conditional
+0.41±0.02
+0.48±0.01
+flow:poly2
+velocity: y1 −y0
+polynomial-2: αt = t2, βt = (1 −t)2
+conditional
+1.08±0.02
+1.60±0.02
+flow:cosine
+velocity: y1 −y0
+cosine: αt = sin( 1
+2 πt), βt = cos( 1
+2 πt)
+conditional
+1.22±0.02
+1.80±0.01
+flow:joint
+velocity: y1 −y0
+cond-ot: αt = t, βt = 1 −t
+unconditional
+1.73±0.04
+2.54±0.03
+FlowNP
+velocity: y1 −y0
+cond-ot: αt = t, βt = 1 −t
+conditional
+1.69±0.02
+2.50±0.01
+and the number of ODE steps for log-likelihood computation see Appendix C.
+FlowNP vs. TNP
+We consider the 1D step function, where the output changes from y = 0 to
+y = 1 at a random point of x. This function was used in Neal [1998] and Dutordoir et al. [2023] as an
+example that cannot be captured by Gaussian processes. Here we show that an autoregressive
+transformer-based model like TNP also cannot capture this function accurately. In Fig. 5 we show
+samples from TNP and FlowNP. While TNP samples are noisy in the transition area, FlowNP
+samples are sharp. The reason is that even though TNP can model complex distributions via the
+autoregression, it is constrained to Gaussians at every step. This is evident when looking at the
+marginal distribution at x = 0, shown on the right of Fig. 5 for both models. Comparing the marginal
+distribution of a single point with samples from the entire function indicates that, even without a
+formal guarantee, FlowNP’s training approximately preserves the consistency property (Eq. 4).
+FlowNP vs. NDP
+We conduct an ablation study, summarized in Table 3, to investigate three key
+aspects differentiating FlowNP from the NDP baseline:
+1. The output of the network at each step (clean target data y1, noise y0, or flow velocity y1 −y0)
+2. The noise schedule used during training yt = αty1 + βty0
+3. Amortizing context conditioning vs. modeling joint distributions only and computing
+conditional likelihoods through the joint/context ratio:
+p (ytgt|xtgt, {xctx, yctx}) = pθ
+ ytgt+ctx|xtgt+ctx
+/pθ (yctx|xctx)
+Our results show that using the flow velocity as the network output and conditional
+optimal-transport noise schedule (cond-ot) yields superior performance across the models. We note
+that training FlowNP only on joint distributions (flow:joint) and using it to compute conditional
+likelihood through the joint/context ratio, achieves a slightly higher likelihood than a FlowNP model
+that is trained conditioned on contexts directly. This is perhaps expected as a model trained
+unconditionally dedicates its entire capacity to modeling the joint data distribution, a less
+demanding task than amortizing the conditioning on all possible context sets. However, this slightly
+higher likelihood comes at a cost of requiring auxiliary methods to generate conditional samples. In
+contrast, conditional training of FlowNP provides slightly lower maximum log-likelihood but is
+inherently capable of direct, auxiliary-free conditional sampling.
+Towards efficient inference.
+The experiments above demonstrate that FlowNP provides
+expressive posterior modeling and strong predictive performance across a diverse range of Neural
+Process benchmarks. However, these gains come at the cost of iterative inference. Both posterior
+sampling and likelihood evaluation require numerically solving the probability flow ODE through
+multiple network evaluations, making inference substantially more expensive than direct prediction
+methods. While this cost is acceptable for many applications, it becomes a bottleneck in scenarios
+that require repeated posterior queries, such as Bayesian optimization, active learning, or
+uncertainty-aware decision making.
+To address this limitation, we next introduce Direct Flow Neural Processes (D-FlowNP) in Sec. 5,
+which amortizes the integration process by learning large transitions along the probability flow
+trajectory. This substantially reduces the number of function evaluations required during inference
+while preserving the expressive posterior modeling capabilities of FlowNP.
+10
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Samples
+p(ytgt|xtgt = 0, {})
+Figure 5: FlowNP vs. TNP for a random step function. FlowNP samples capture the sharp transition
+occurring in random positions, while TNP cannot model this function as each step in the autoregressive
+prediction is Gaussian. On the right: the marginal distribution of y predicted for a single point
+where x = 0 further demonstrates this and highlights FlowNP’s capacity to capture multimodal
+distributions.
+a)
+b)
+Figure 6: a) D-FlowNP architecture. The model extends FlowNP by replacing the original embedding
+module with a step-conditioned embedding (embed∗), which additionally receives the desired integra-
+tion step size ∆t as input. The remainder of the architecture is identical to FlowNP. b) Training
+D-FlowNP via Step Amortization. The model is trained to minimize the discrepancy between a
+single coarse step of size 2∆t (student) and two fine steps of size ∆t (teacher). This self-consistency
+objective Lstep is added to the standard flow matching loss, enabling the model to learn accurate
+large-step transitions directly.
+5
+Direct Flow Neural Processes
+5.1
+Motivation
+As shown in the previous section, FlowNP (Sec 4) models conditional distributions over functions
+through a time-dependent probability flow, enabling expressive posterior sampling and likelihood
+evaluation. However, inference requires numerically integrating the learned velocity field from the
+base distribution (t = 0) to the posterior distribution (t = 1). Consequently, generating a single
+posterior sample requires multiple evaluations of the network, making repeated posterior queries
+computationally expensive.
+Our goal is to retain the expressive posterior modeling capabilities of FlowNP while substantially
+reducing the computational cost of inference. Specifically, given an arbitrary context set
+C = (xctx, yctx) and target locations xtgt, we seek to generate accurate posterior samples using
+significantly fewer function evaluations than standard ODE integration.
+To achieve this, we introduce Direct Flow Neural Processes (D-FlowNP), which amortizes the
+probability flow itself by learning large transitions along the trajectory. Rather than relying on many
+small numerical integration steps during inference, D-FlowNP learns to approximate these larger
+transitions directly, enabling accurate posterior sampling under a wide range of computational
+11
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+budgets.
+5.2
+Method
+5.2.1
+Step-Amortized Flow
+While FlowNP amortizes vector field computation, inference remains slow due to ODE
+integration, where using many small steps is accurate but costly, while fewer large steps are faster
+but degrade sample quality.
+To address this, we propose to extend the principle of amortization to the numerical solver itself.
+Rather than relying on a generic integrator that is blind to the data distribution, we amortize the
+integration step by explicitly conditioning the model on the step size ∆t.
+Formally, we modify the network to accept the step size as an additional input:
+vθ(ytgt
+t
+, t, ∆t, xtgt, C)
+(11)
+This allows the model to predict a “corrected” velocity that accounts for the discretization error
+inherent in a step of size ∆t. In effect, the model learns to approximate the transition operator
+yt →yt+∆t directly. This enables the use of significantly larger steps, requiring fewer function
+evaluations to cover the entire flow trajectory without the degradation in sample quality associated
+with standard solvers.
+5.2.2
+Training an Amortized Inference Step
+In order to enable accurate inference with fewer integration steps, we adopt the approach of Frans
+et al. [2025] and augment the loss to minimize the discrepancy between a single coarse step of size
+2∆t and two fine steps of size ∆t in velocity space. Concretely, we form a teacher velocity model as
+an exponential moving average (EMA) of the student parameters v¯θ, and use it to define a stable
+target consisting of two steps of half the size.
+Given a state yt at time t and a step size ∆t, we compute:
+v1−2
+=
+v¯θ
+ ytgt
+t
+, t, ∆t, xtgt, C
+
+(12)
+ytgt
+t+∆t
+=
+ytgt
+t
++ ∆t v1−2
+(13)
+v2−3
+=
+v¯θ
+ ytgt
+t+∆t, t + ∆t, ∆t, xtgt, C
+
+(14)
+vtgt
+=
+1
+2 (v1−2 + v2−3)
+(15)
+The student predicts the coarse step velocity
+v1−3 = vθ
+ ytgt
+t
+, t, 2∆t, xtgt, C
+
+,
+(16)
+and we minimize the loss
+Lstep(θ) = Et,∆t
+v1−3 −sg(vtgt)
+2
+2
+(17)
+where sg denotes a stop-gradient. The subscripts 1, 2 and 3 refer to the times t, t + ∆t and t + 2∆t.
+Since vtgt is the average of the two teacher velocities, one step of size 2∆t with velocity vtgt reaches
+the same state as the two teacher steps, so the student learns to take in one step what the teacher
+takes in two. The teacher is initialized as a copy of the student and receives no gradients.
+By conditioning on ∆t, the model learns to follow the flow manifold’s curvature directly; as
+visualized in Appendix D, this allows D-FlowNP to accurately ‘shortcut’ the trajectory where
+standard solver steps would otherwise diverge.
+Final objective.
+The step loss is combined with the standard flow-matching loss, evaluated with
+fixed step-size conditioning ∆tbase = 1/Tbase:
+Lbase(θ) = E
+hvθ(ytgt
+t
+, t, ∆tbase, xtgt, C) −(ytgt
+1
+−ytgt
+0
+)
+2
+2
+i
+.
+Here, Tbase = 128 is a fixed training parameter, distinct from the inference step count T. The
+combined training objective is
+L(θ) = Lbase(θ) + Lstep(θ).
+(18)
+Figure 6 depicts the training process of step amortization.
+5.2.3
+Implementation
+12
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+T = 1
+T = 2
+T = 4
+T = 8
+T = 16
+T = 32
+Figure 7: 1D Gaussian Process Regression. Posterior samples from FlowNP and D-FlowNP conditioned
+on the same context sets. Rows correspond to different numbers of inference steps T, equivalent to the
+number of function evaluations (NFE) for the Euler solver used here. While FlowNP samples degrade
+into noise, lose coherence and collapse to the mean at low NFE, D-FlowNP maintains higher-quality,
+smoother and more diverse function samples even at T = 1 (NFE=1).
+Architecture and inference cost.
+The network backbone remains identical to FlowNP, namely,
+a transformer network where each token encodes one context or target point (x, y), we only modify
+the input layer’s projection dimension to accommodate the scalar step size ∆t.
+Consequently, our inference-time procedure has the same computational cost as FlowNP for a
+given number of solver steps T, which corresponds to the number of function evaluations (NFE) for
+the Euler solver used in our main experiments.
+The only additional cost introduced by D-FlowNP occurs during training, due to the extra
+forward passes required to construct the teacher-consistent step target in Eq. (17).
+Discrete step sizes.
+For step amortization, we restrict the integration step sizes to a dyadic set
+∆t ∈
+ 1
+2, 1
+4, 1
+8, . . . ,
+1
+256
+	
+=
+
+2−n	8
+n=1 .
+(19)
+At each training iteration, we sample ∆t uniformly from this set. Given a sampled step size ∆t, we
+sample the flow time t on a grid that is compatible with the step,
+t ∼U ({0, 2∆t, 4∆t, . . . , 1 −2∆t}) ,
+(20)
+so that both t and t + 2∆t remain valid times in [0, 1]. This ensures the teacher construction (two
+steps) is well-defined and avoids boundary effects near t = 0 and t = 1.
+Training procedure.
+During training, each function uses randomly sampled (t, ∆t) pairs as above.
+We optimize the combined objective L(θ) = Lbase(θ) + Lstep(θ), where Lbase uses fixed step-size
+conditioning ∆tbase = 1/128, while Lstep uses sampled dyadic student step sizes, and trains the
+model to perform larger jumps using an EMA teacher.
+Inference procedure.
+At inference time, we choose the number of solver steps as T = 2n with
+n ∈{0, 1, . . . , 7} and use a fixed step size 1/T, which corresponds to the student step 2∆t above. We
+then integrate from t = 0 to t = 1 using the same solver as FlowNP, but with the velocity field
+explicitly conditioned on the chosen ∆t.
+More implementation details are available in Appendix E.
+13
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+FlowNP
+D-FlowNP
+T = 1
+T = 2
+T = 4
+T = 8
+T = 16
+T = 32
+Figure 8: CelebA Image Completion. Target predictions conditioned on sparse context pixels. As
+the number of solver steps T decreases, standard FlowNP produces increasingly blurry samples and
+exhibits mode collapse. D-FlowNP preserves high-frequency detail and sample diversity even in the
+single-step setting.
+FlowNP
+D-FlowNP
+T = 1
+T = 2
+T = 4
+T = 8
+T = 16
+T = 32
+Figure 9: Black Hole Imaging. Reconstruction of simulated black hole disks from sparse data.
+D-FlowNP successfully reconstructs coherent and diverse ring structures even at T = 1, whereas the
+baseline samples degrade significantly with lower T.
+Scope of acceleration.
+D-FlowNP is designed and evaluated for accelerated posterior sampling.
+FlowNP likelihood estimation instead requires integrating the continuous velocity field together with
+its divergence through the instantaneous change-of-variables formula. The shortcut objective learns
+finite-step transitions for sampling and does not directly provide the corresponding density
+correction. Consequently, accurate few-step sampling does not imply accurate few-step likelihood
+evaluation, and we do not claim likelihood acceleration for D-FlowNP. Step amortization does,
+however, preserve the likelihood itself: evaluated with the fixed base step size and fine integration, as
+in FlowNP, D-FlowNP attains a target log-likelihood of 3.20 ± 0.04 on the 1D GP, against 2.78 ± 0.02
+for FlowNP, and −1.148 ± 0.001 against −1.150 ± 0.002 on the 2D GP (four training runs each).
+5.3
+Experimental Setup
+We validate D-FlowNP across four diverse datasets, spanning synthetic Gaussian processes, natural
+images, and complex physical simulations. For each domain, we compare D-FlowNP against a
+baseline FlowNP with an identical backbone architecture to isolate the impact of the amortization
+objective. Detailed model configurations and hyperparameter settings are provided in
+Appendices E–J.
+Gaussian Processes (GP)
+We first use synthetic datasets of functions sampled from GP priors
+Rasmussen and Williams [2006] with an RBF kernel with fixed hyperparameters (length scale 0.25,
+14
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+unit output scale, observation noise 2 × 10−3), for f : R1 →R1 (1D) and f : R2 →R1 (2D). For
+every function, at most 50 points are sampled, with 3 to 46 context points. These points are
+partitioned into context and target sets, testing the model’s capacity to quantify uncertainty and
+preserve structural priors (e.g., smoothness) under variable-sized observations.
+CelebA Images
+Following standard NP benchmarks, we treat the CelebA dataset Liu et al. [2015]
+as a distribution of continuous functions f : R2 →R3 mapping 64 × 64 pixel coordinates to RGB
+values. During training, we sample context sizes nc uniformly from [10, N/4] and target sets
+nt = N/3 from a shared random ordering. This controlled overlap setup evaluates the model’s ability
+to maintain high-frequency facial features and sample diversity.
+Scientific Simulations
+We further assess the method on two 2D physical fields (f : R2 →R1)
+represented as 28 × 28 grids: (1) Navier-Stokes fluid velocity fields Shi et al. [2025] and (2)
+simulated Black Hole accretion disks Karras et al. [2025]. The training sets consist of 50,000
+(Navier-Stokes) and 28,000 (black hole) fields. Following the GP partitioning protocol, we evaluate
+conditional reconstruction of these simulated fields from sparse observations, assessing predictive
+accuracy, uncertainty calibration, and sample diversity. The acceleration concerns the learned
+probability-flow sampler, rather than the physical simulator used to generate the data.
+Evaluation metrics
+We evaluate sample quality using metrics appropriate to the available
+ground-truth information. For the GP experiments, where samples from the true posterior are
+available, we measure distributional agreement using Maximum Mean Discrepancy (MMD; lower is
+better), together with sample Precision and Recall (higher is better), which quantify sample fidelity
+and posterior coverage, respectively. For the Navier–Stokes and black-hole datasets, only one
+ground-truth target is available for each context set. We therefore report Calibration Error, which
+measures agreement between predicted and empirical uncertainty levels; Coverage, defined as the
+minimum RMSE among the generated samples; Diversity, measured by the standard deviation across
+samples; and a Coverage–Diversity Score that jointly rewards accurate and diverse posterior samples.
+Full definitions are provided in Appendix H.
+Runs and baselines
+The efficiency results in Figures 10, 11 and 23 report the mean and standard
+deviation over four independent training runs of FlowNP, D-FlowNP and NDP, evaluated on the
+same fixed test tasks, context sets and sampling seeds. As single-pass baselines we add TNP-D and
+TNP-ND [Nguyen and Grover, 2022], trained on the same data with the same training budget as
+FlowNP. On Navier-Stokes and black-hole imaging, D-FlowNP is trained for 400 epochs instead of
+200. FlowNP trained for 400 epochs does not close the gap (Appendix E.5). More details are given in
+Appendix K.
+5.4
+Analysis
+5.4.1
+Sampling Quality
+We evaluate the generative performance of D-FlowNP across varying computational budgets T.
+In standard FM models, reducing T introduces integration drift that manifests as noise, blurriness,
+or mode collapse. D-FlowNP is designed to maintain sample fidelity even at T = 1 by learning the
+manifold curvature directly.
+Low-Dimensional Regression
+On 1D GP tasks, baseline FlowNP samples exhibit significant
+degradation as T decreases; integration error causes trajectories to diverge from the true posterior,
+resulting in noisy functions that violate the GP prior’s smoothness (see Fig. 7). Furthermore, the
+sample variance artificially tightens, underestimating uncertainty. In contrast, D-FlowNP produces
+coherent, smooth samples with consistent predictive variance across all values of T, effectively
+correcting for discretization error.
+This degradation persists even when employing higher-order numerical solvers; as shown in
+Appendix G, while solvers such as Midpoint and RK4 improve trajectory accuracy at higher budgets,
+they still produce poor samples at their lowest budgets (one step, i.e. NFE= 2 for Midpoint and
+NFE= 4 for RK4), whereas D-FlowNP produces coherent samples with a single evaluation.
+High-Dimensional and Physical Fields
+Across image generation on CelebA and physical
+domains such as Navier–Stokes and black-hole imaging, standard FlowNP exhibits increasingly
+mean-seeking behavior as the number of solver steps decreases, resulting in blurry samples and a loss
+15
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Figure 10: Efficiency-quality tradeoff on the 1D GP. Top: MMD, Precision and Recall as a function of
+NFE. D-FlowNP achieves the lowest MMD among the numerical solvers at low NFE. It maintains high
+Recall (diversity) even at T = 1, whereas baseline solvers suffer from integration drift or mode-collapse.
+Bottom: the same metrics at NFE= 1 as a function of the number of context points (bins of the test
+tasks), for D-FlowNP (T = 1), FlowNP (Euler, T = 1) and the single-pass baselines TNP-D and
+TNP-ND, with FlowNP using the adaptive dopri5 solver as a reference (MMD on a logarithmic scale).
+Curves show the mean over four independent training runs and shaded bands ±1 standard deviation;
+the standard deviations are small (in the top row, median 0.003 for MMD and 0.006 for Precision
+and Recall), so many bands are narrower than the markers.
+of high-frequency structural detail. D-FlowNP substantially mitigates this degradation, producing
+sharper and more diverse samples even at T = 1. As shown in Figure 8, D-FlowNP preserves fine
+facial details and sample diversity in the low-T regime, whereas FlowNP produces increasingly blurry
+and over-smoothed completions. This improvement is also reflected in FID: at T = 1, D-FlowNP
+achieves 64.65 compared with 115.42 for FlowNP, and at T = 2 it achieves 33.70 compared with
+57.28; the complete results are reported in Appendix F. Similarly, in Figure 9, FlowNP tends toward
+sample averaging at low step counts, while D-FlowNP generates a diverse set of coherent ring
+configurations. Additional qualitative grids for CelebA, Navier–Stokes, and black-hole imaging are
+provided in Appendix F.
+5.4.2
+Quantitative Benchmarking and Tradeoffs
+To evaluate the efficiency-quality tradeoff of flow amortization, we compare D-FlowNP against a
+baseline FlowNP with standard numerical solvers (Euler, Midpoint, RK4) and the Neural Diffusion
+Process (NDP) [Dutordoir et al., 2023] baseline. All efficiency comparisons in this section concern
+posterior sample generation. We do not evaluate few-step likelihood estimation for D-FlowNP.
+Efficiency-Quality Pareto Fronts
+We characterize the relationship between computational
+budget and generative quality using Maximum Mean Discrepancy (MMD) and Precision/Recall
+metrics (Fig. 10). In the low-NFE regime (NFE ≤4), D-FlowNP achieves lower MMD than both
+iterative numerical solvers and the diffusion-based NDP, in each of four independent training runs.
+Notably, one D-FlowNP step (T = 1, NFE= 1) achieves lower MMD and higher Precision than one
+RK4 step (T = 1, NFE= 4), while requiring one-quarter as many network evaluations.
+Single-pass baselines
+Single-pass variants of the Transformer Neural Process, TNP-D and
+TNP-ND [Nguyen and Grover, 2022], predict a Gaussian distribution over the targets in one forward
+pass (NFE= 1); TNP-D samples each target independently, while TNP-ND models their joint
+covariance. Such models perform well when the posterior over the targets is close to Gaussian and
+narrow, so that its covariance is easy to fit or the targets are nearly independent, but less so when
+the posterior is wide. The bottom row of Figure 10 shows this on the 1D GP task by splitting the
+test tasks by the number of context points. With up to 20 context points, where the posterior is
+16
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+wide, D-FlowNP at T = 1 attains a lower MMD than both TNP variants (with 1–5 context points,
+0.0017 vs. 0.0096 for TNP-D and 0.0081 for TNP-ND), together with higher Precision and Recall,
+and with up to 10 context points its MMD is close to that of the adaptive dopri5 solver. TNP-D has
+a much lower Precision there (0.11–0.33), because its independently sampled targets do not form
+coherent functions (Figure 26 in Appendix K). With more than 20 context points, where the
+posterior is narrow, both TNP variants attain a lower MMD than one D-FlowNP step, which
+overestimates the posterior variance, and with more than 30 context points also a higher Precision.
+More D-FlowNP steps reduce this gap.
+Cross-domain performance
+Figure 11 shows that the low-NFE advantage of D-FlowNP extends
+beyond the 1D GP setting. On the 2D GP task, D-FlowNP maintains low MMD together with stable
+Precision and Recall at one and two function evaluations, whereas one Euler step collapses the
+samples onto the posterior mean and NDP requires many more steps to recover comparable posterior
+coverage. The Precision of the FlowNP solvers decreases with NFE because samples collapsed toward
+the posterior mean have a high Precision but a low Recall. As more steps spread the samples out,
+both metrics approach those of the dopri5 reference. On Navier-Stokes and black-hole imaging,
+D-FlowNP similarly achieves substantially lower Calibration Error and Coverage–Diversity Score in
+the low-NFE regime. It also maintains competitive best-sample Coverage while avoiding the loss of
+sample diversity exhibited by the baseline solvers. Figure 11 also includes the single-pass Gaussian
+baselines TNP-D and TNP-ND. On the 2D GP task, whose posterior is Gaussian, they are
+comparable to D-FlowNP at T = 1: TNP-D reaches a lower MMD (0.0014 vs. 0.0031) with a lower
+Precision, and TNP-ND a similar MMD with a lower Recall. On the non-Gaussian Navier-Stokes
+and black-hole tasks, which a Gaussian predictive distribution cannot represent, D-FlowNP at T = 1
+is better on most metrics, with a Coverage at least as good as both baselines and a much lower
+Calibration Error on black-hole imaging (0.013 vs. 0.099 and 0.189). The two exceptions follow from
+what the metrics reward: the independent per-pixel samples of TNP-D give the lowest per-point
+Calibration Error on Navier-Stokes, and the over-dispersed samples of TNP-ND the lowest
+Coverage–Diversity Score on black-hole imaging, both with the worst Coverage. These results
+indicate that step amortization improves not only individual reconstruction quality but also the
+calibration and diversity of the predicted posterior.
+Inference Latency and Capacity Tradeoffs
+Beyond discretization steps, we evaluate
+performance against actual wall-clock inference time to ensure the overhead of step-conditioning is
+negligible. As shown in Appendix I, D-FlowNP’s low-NFE advantage holds when measured in
+milliseconds, confirming its utility for latency-sensitive applications. At high budgets (NFE ≥32),
+higher-order solvers such as RK4 reach a lower MMD than D-FlowNP. This reflects an inherent
+architectural tradeoff: since the backbone is identical, D-FlowNP must allocate a portion of its
+representational capacity to learn the large-step shortcut mappings in addition to the instantaneous
+velocity field. However, in the low-budget settings often required for sequential decision-making
+loops, D-FlowNP provides the best quality-to-speed tradeoff among the iterative samplers tested.
+5.5
+Application
+We demonstrate the practical utility of our method on Bayesian Optimization (BO), a sequential
+decision-making task involving inference in the loop, where the model must repeatedly query the
+posterior in order to select the next evaluation point and find the function’s minimum Garnelo et al.
+[2018b]. We employ Thompson Sampling, drawing samples from the model’s posterior and choosing
+the next evaluation point as the minimum value in the sample.
+We evaluate the performance using the difference between the lowest evaluated point and the true
+minimum (regret) and compare D-FlowNP against (1) FlowNP (2) Random search - choosing the
+points at random which should serve as the upper bound of regret, and (3) Transformer Neural
+Process (TNP) Nguyen and Grover [2022] - a Gaussian baseline sharing the same transformer
+architecture as our flow models but outputting a Gaussian distribution per point rather than a flow
+velocity. For TNP we report results using both Expected Improvement (EI) and Independent
+Thompson Sampling (ITS) by generating a sample for each point independently (which can also be
+considered a stochastic version of UCB). In appendix J we also compare D-FlowNP with FlowNP in
+more detail, using various step counts T = {1, 2, 4, 16} for both models.
+On standard 1D GP regression tasks with RBF and Matérn-5/2 kernels (Fig. 12), D-FlowNP
+generally outperforms FlowNP using one sampling step (see Fig. 24 for more step counts). Compared
+to the Gaussian baseline TNP, the performance of D-FlowNP is very similar. This is expected, as the
+17
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+(a) 2D GP Metrics
+(b) Navier-Stokes Metrics
+(c) Black Hole Imaging Metrics
+Figure 11: Cross-domain efficiency–quality tradeoffs on (a) 2D Gaussian processes, (b) Navier-Stokes
+reconstruction, and (c) black-hole imaging. Across domains, D-FlowNP provides improved posterior
+quality in the low-computational-budget regime. Curves show the mean over four independent training
+runs and shaded bands ±1 standard deviation; the standard deviations are small (median 0.0004 for
+MMD and 0.009 for Precision and Recall in (a), and a median of at most 0.013 for every metric in
+(b) and (c)), so many bands are narrower than the markers. TNP-D and TNP-ND are single-pass
+(NFE=1) Gaussian baselines. They are comparable to D-FlowNP at T = 1 on the Gaussian 2D GP
+task, while on the non-Gaussian tasks (b, c) D-FlowNP at T = 1 is better on most metrics.
+true data generation process is Gaussian, and thus the added expressivity of the flow is not strictly
+required.
+To evaluate performance under non-Gaussian posteriors, we introduce a synthetic "Hidden Valley"
+task designed to confound Gaussian predictors. The function exhibits a rare, low-valued region that
+is difficult to identify without maintaining sufficient posterior diversity. In this setting, Gaussian
+models fail to explore effectively, while D-FlowNP successfully captures the underlying multimodal
+structure and consistently identifies the valley (Fig. 12). Full details of the task construction are
+provided in Appendix J.1.
+Finally, we evaluate performance on the Navier Stokes dataset (Fig. 13). D-FlowNP with one
+sampling step consistently achieves lower regret than both TNP and FlowNP with one step (see
+Fig. 25 for more step counts). To visualize this difference, we examine the first 4 steps of the
+optimization process (Fig. 14). At low step counts (T = 2), FlowNP produces noisier and less
+coherent field predictions, leading Thompson Sampling to suggest poor candidate points. D-FlowNP
+with T = 2 generates coherent predictions that allow the optimization loop to effectively target the
+minimum, demonstrating that amortized inference can unlock complex downstream tasks previously
+infeasible for flow-based models.
+18
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Figure 12: Bayesian optimization regret over 1D functions. On standard GPs, D-FlowNP with a
+single step (T = 1) performs similarly to the Gaussian baseline (TNP) and generally outperforms
+FlowNP (T = 1). On the Hidden Valley task, which is designed to confound Gaussian predictors
+with a specific non-Gaussian posterior, TNP with EI strategy fails completely, while D-FlowNP
+successfully identifies the valley, and significantly outperforms TNP with Thompson Sampling and
+FlowNP-1 which are at random level.
+Figure 13: Bayesian optimization regret on Navier Stokes Flows. D-FlowNP with one sampling
+step (T = 1) consistently achieves lower regret compared to both the Gaussian baseline (TNP) and
+standard FlowNP with one step.
+6
+Conclusion
+We presented a unified framework for probabilistic inference over continuous functions based on
+conditional probability flows. First, we introduced Flow Neural Processes (FlowNP), which
+formulates Neural Processes through Flow Matching to learn expressive conditional distributions over
+arbitrary context and target sets. Unlike previous Neural Process formulations based on
+latent-variable or autoregressive objectives, FlowNP enables direct posterior sampling and likelihood
+estimation within a single coherent probabilistic framework. Across Gaussian process regression,
+image completion, weather forecasting, and scientific simulation datasets, FlowNP consistently
+achieves strong predictive performance while producing coherent posterior samples and
+well-calibrated uncertainty estimates.
+We then addressed the principal limitation of flow-based inference: the computational cost of
+iterative ODE integration. To this end, we proposed Direct Flow Neural Processes
+(D-FlowNP), which amortizes the integration process by learning large transitions along the
+probability flow trajectory through self-consistency objectives. This substantially reduces the number
+of function evaluations required for posterior sampling while preserving sample quality and diversity.
+Our experiments demonstrate that D-FlowNP maintains competitive predictive performance even in
+the extreme low-NFE regime, enabling accurate one-step and few-step posterior generation across
+diverse continuous domains.
+Our approach also has limitations that point to future work. First, the acceleration we
+demonstrate concerns sampling, whereas likelihood evaluation still requires integrating the velocity
+field and its divergence with many steps, and accelerating it remains an open problem. Second, as
+with other learned prediction and amortized inference models, it is not clear how well FlowNP and
+D-FlowNP generalize beyond the distribution of their training data, and the learned shortcut
+provides no explicit numerical error control. Our scientific-data experiments evaluate conditional
+reconstruction within the tested data regimes and do not test physical conservation or stability, so
+such models should be used with caution in scientific applications, as a complement to physical
+numerical solvers rather than a replacement.
+Within these limits, our results show that conditional probability flows are an effective foundation
+for Neural Processes and that inference-step amortization substantially improves their practical
+19
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+FlowNP
+D-FlowNP
+Figure 14: A comparison of the first four steps of the Bayesian optimization process on the Navier
+Stokes dataset using FlowNP and D-FlowNP with low step counts (T = 2). FlowNP produces noisier,
+less coherent field predictions, causing Thompson Sampling to suggest poor candidate points. In
+contrast, D-FlowNP generates coherent predictions that allow the optimization loop to effectively
+target the minimum.
+applicability. We hope this work encourages further research on efficient probabilistic inference for
+Neural Processes and other continuous generative models.
+Data availability statement
+The Gaussian process data are generated synthetically. EMNIST [Cohen et al., 2017], CelebA [Liu
+et al., 2018] and the ERA5 reanalysis from the Copernicus Climate Data Store [Hersbach et al., 2020]
+are publicly available. The black-hole images are the simulated accretion-disk images of Karras et al.
+[2025], and the Navier-Stokes vorticity fields are simulated with the code of Shi et al. [2025]. The
+code of FlowNP and D-FlowNP, together with the configurations of the experiments, is available at
+https://github.com/danrsm/flowNP.
+Acknowledgments
+We gratefully acknowledge the funding provided by the Data Science Research Center (DSRC) at the
+University of Haifa.
+20
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+References
+Hussen Abu Hamad and Dan Rosenbaum. Flow matching neural processes. In Advances in Neural
+Information Processing Systems, volume 38, 2025.
+Michael S Albergo and Eric Vanden-Eijnden. Building normalizing flows with stochastic interpolants. In
+International Conference on Learning Representations (ICLR), 2023.
+Michael S Albergo, Nicholas M Boffi, and Eric Vanden-Eijnden. Stochastic interpolants: A unifying
+framework for flows and diffusions. Journal of Machine Learning Research, 26(209):1–80, 2025.
+Nicholas M. Boffi, Michael S. Albergo, and Eric Vanden-Eijnden. Flow map matching with stochastic
+interpolants: A mathematical framework for consistency models. Transactions on Machine Learning
+Research, 2025.
+Sam Bond-Taylor and Chris G Willcocks. ∞-diff: Infinite resolution diffusion with subsampled mollified
+states. In International Conference on Learning Representations (ICLR), 2024.
+Lorenzo Bonito, James Requeima, Aliaksandra Shysheya, and Richard E. Turner. Diffusion-augmented
+neural processes. arXiv preprint arXiv:2311.09848, 2023.
+Wessel P Bruinsma, James Requeima, Andrew YK Foong, Jonathan Gordon, and Richard E Turner. The
+gaussian neural process. In Symposium on Advances in Approximate Bayesian Inference, pages 1–34, 2020.
+Wessel P. Bruinsma, Stratis Markou, James Requiema, Andrew Y. K. Foong, Tom R. Andersson, Anna
+Vaughan, Anthony Buonomo, J. Scott Hosking, and Richard E. Turner. Autoregressive conditional neural
+processes. In International Conference on Learning Representations (ICLR), 2023.
+Yuri Burda, Roger Grosse, and Ruslan Salakhutdinov. Importance weighted autoencoders. In International
+Conference on Learning Representations (ICLR), 2016.
+Gregory Cohen, Saeed Afshar, Jonathan Tapson, and Andre Van Schaik. Emnist: Extending mnist to
+handwritten letters. In 2017 international joint conference on neural networks (IJCNN), pages 2921–2926.
+IEEE, 2017.
+Emilien Dupont, Yee Whye Teh, and Arnaud Doucet. Generative models as distributions of functions. In
+International Conference on Artificial Intelligence and Statistics (AISTATS), volume 151 of Proceedings of
+Machine Learning Research. PMLR, 2022.
+Conor Durkan, Artur Bekasov, Iain Murray, and George Papamakarios. Neural spline flows. Advances in
+Neural Information Processing Systems, 32:7511–7522, 2019.
+Vincent Dutordoir, Alan Saul, Zoubin Ghahramani, and Fergus Simpson. Neural diffusion processes. In
+International Conference on Machine Learning, pages 8990–9012. PMLR, 2023.
+Eric Frankel, Sitan Chen, Jerry Li, Pang Wei Koh, Lillian J. Ratliff, and Sewoong Oh. S4S: Solving for a fast
+diffusion model solver. In International Conference on Machine Learning (ICML), volume 267 of
+Proceedings of Machine Learning Research. PMLR, 2025.
+Kevin Frans, Danijar Hafner, Sergey Levine, and Pieter Abbeel. One step diffusion via shortcut models. In
+International Conference on Learning Representations (ICLR), 2025.
+Marta Garnelo, Dan Rosenbaum, Christopher Maddison, Tiago Ramalho, David Saxton, Murray Shanahan,
+Yee Whye Teh, Danilo Rezende, and SM Ali Eslami. Conditional neural processes. In International
+Conference on Machine Learning, pages 1704–1713. PMLR, 2018a.
+Marta Garnelo, Jonathan Schwarz, Dan Rosenbaum, Fabio Viola, Danilo J Rezende, SM Eslami, and
+Yee Whye Teh. Neural processes. In ICML Workshop on Theoretical Foundations and Applications of Deep
+Generative Models, 2018b.
+Zhengyang Geng, Mingyang Deng, Xingjian Bai, J. Zico Kolter, and Kaiming He. Mean flows for one-step
+generative modeling. In Advances in Neural Information Processing Systems, volume 38, 2025.
+Tilmann Gneiting, Fadoua Balabdaoui, and Adrian E. Raftery. Probabilistic forecasts, calibration and
+sharpness. Journal of the Royal Statistical Society: Series B (Statistical Methodology), 69(2):243–268, 2007.
+Jonathan Gordon, Wessel P Bruinsma, Andrew YK Foong, James Requeima, Yann Dubois, and Richard E
+Turner. Convolutional conditional neural processes. In International Conference on Learning
+Representations, 2019.
+Karol Gregor and Yann LeCun. Learning fast approximations of sparse coding. In Proceedings of the 27th
+International Conference on Machine Learning (ICML), pages 399–406, 2010.
+21
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Arthur Gretton, Karsten M. Borgwardt, Malte J. Rasch, Bernhard Schölkopf, and Alexander Smola. A kernel
+two-sample test. Journal of Machine Learning Research, 13(25):723–773, 2012.
+Jonathan Heek, Emiel Hoogeboom, and Tim Salimans. Multistep consistency models. arXiv preprint
+arXiv:2403.06807, 2024.
+Hans Hersbach, Bill Bell, Paul Berrisford, Shoji Hirahara, András Horányi, Joaquín Muñoz-Sabater, Julien
+Nicolas, Carole Peubey, Raluca Radu, Dinand Schepers, et al. The era5 global reanalysis. Quarterly
+Journal of the Royal Meteorological Society, 146(730):1999–2049, 2020.
+Peter Holderrieth, Michael J Hutchinson, and Yee Whye Teh. Equivariant learning of stochastic fields:
+Gaussian processes and steerable conditional neural processes. In International Conference on Machine
+Learning, pages 4297–4307. PMLR, 2021.
+Johanna S. Karras, He Sun, and Katherine L. Bouman. Deep neural networks for black hole imaging.
+GitHub repository, 2025. Accessed: 2026-01-27.
+Gavin Kerrigan, Justin Ley, and Padhraic Smyth. Diffusion generative models in infinite dimensions. In
+International Conference on Artificial Intelligence and Statistics (AISTATS), volume 206 of Proceedings of
+Machine Learning Research. PMLR, 2023.
+Gavin Kerrigan, Giosue Migliorini, and Padhraic Smyth. Functional flow matching. In The 27th
+International Conference on AI and Statistics (AISTATS), 2024.
+Dongjun Kim, Chieh-Hsin Lai, Wei-Hsiang Liao, Naoki Murata, Yuhta Takida, Toshimitsu Uesaka, Yutong
+He, Yuki Mitsufuji, and Stefano Ermon. Consistency trajectory models: Learning probability flow ode
+trajectory of diffusion. In International Conference on Learning Representations (ICLR), 2024.
+Hyunjik Kim, Andriy Mnih, Jonathan Schwarz, Marta Garnelo, Ali Eslami, Dan Rosenbaum, Oriol Vinyals,
+and Yee Whye Teh. Attentive neural processes. In International Conference on Learning Representations,
+2019.
+Tuomas Kynkäänniemi, Tero Karras, Samuli Laine, Jaakko Lehtinen, and Timo Aila. Improved precision and
+recall metric for assessing generative models. In Advances in Neural Information Processing Systems,
+volume 32, 2019.
+Juho Lee, Yoonho Lee, Jungtaek Kim, Eunho Yang, Sung Ju Hwang, and Yee Whye Teh. Bootstrapping
+neural processes. Advances in neural information processing systems, 33:6606–6615, 2020.
+Marten Lienen, Marcel Kollovieh, and Stephan Günnemann. Generative modeling with bayesian sample
+inference. Transactions on Machine Learning Research, 2026. ISSN 2835-8856.
+Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching for
+generative modeling. In International Conference on Learning Representations (ICLR), 2023.
+Yaron Lipman, Marton Havasi, Peter Holderrieth, Neta Shaul, Matt Le, Brian Karrer, Ricky T. Q. Chen,
+David Lopez-Paz, Heli Ben-Hamu, and Itai Gat. Flow matching guide and code. arXiv preprint
+arXiv:2412.06264, 2024.
+Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate and transfer
+data with rectified flow. In International Conference on Learning Representations (ICLR), 2023.
+Ziwei Liu, Ping Luo, Xiaogang Wang, and Xiaoou Tang. Deep learning face attributes in the wild. In
+Proceedings of International Conference on Computer Vision (ICCV), December 2015.
+Ziwei Liu, Ping Luo, Xiaogang Wang, and Xiaoou Tang. Large-scale celebfaces attributes (celeba) dataset.
+Retrieved August, 15(2018):11, 2018.
+Cheng Lu, Tao Zhou, Fan Bao, Jianfei Chen, Chongxuan Li, Jun Zhu, and Weinan Zhang. Dpm-solver: A
+fast ode solver for diffusion probabilistic model sampling in around 10 steps. In Advances in Neural
+Information Processing Systems (NeurIPS), 2022.
+Cheng Lu, Yuhao Zhou, Fan Bao, Jianfei Chen, Chongxuan Li, and Jun Zhu. Dpm-solver++: Fast solver for
+guided sampling of diffusion probabilistic models. Machine Intelligence Research, 22(4):730–751, June
+2025. ISSN 2731-5398. doi: 10.1007/s11633-025-1562-4.
+Simian Luo, Yiqin Tan, Longbo Huang, Jian Li, and Hang Zhao. Latent consistency models: Synthesizing
+high-resolution images with few-step inference. arXiv preprint arXiv:2310.04378, 2023.
+Radford M Neal. Regression and classification using gaussian process priors. Bayesian statistics, 6:475, 1998.
+22
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Tung Nguyen and Aditya Grover. Transformer neural processes: Uncertainty-aware meta learning via
+sequence modeling. In International Conference on Machine Learning (ICML), volume 162 of Proceedings
+of Machine Learning Research. PMLR, 2022.
+Bernt Øksendal. Stochastic Differential Equations, pages 38–50. Springer Berlin Heidelberg, Berlin,
+Heidelberg, 1985. ISBN 978-3-662-13050-6. doi: 10.1007/978-3-662-13050-6_5.
+William Peebles and Saining Xie. Scalable diffusion models with transformers. In IEEE/CVF International
+Conference on Computer Vision (ICCV), pages 4195–4205, 2023.
+Jakiw Pidstrigach, Youssef Marzouk, Sebastian Reich, and Sven Wang. Infinite-dimensional diffusion models.
+Journal of Machine Learning Research, 25(414):1–52, 2024.
+Stefan T. Radev, Marvin Schmitt, Lukas Schumacher, Lasse Elsemüller, Valentin Pratz, Yannik Schälte,
+Ullrich Köthe, and Paul-Christian Bürkner. BayesFlow: Amortized bayesian workflows with neural
+networks. Journal of Open Source Software, 8(89):5702, 2023. doi: 10.21105/joss.05702.
+Carl Edward Rasmussen and Christopher K. I. Williams. Gaussian Processes for Machine Learning. The
+MIT Press, 2006.
+Danilo Rezende and Shakir Mohamed. Variational inference with normalizing flows. In International
+conference on machine learning, pages 1530–1538. PMLR, 2015.
+Dan Rosenbaum and Yair Weiss. The return of the gating network: Combining generative models and
+discriminative training in natural image priors. In Advances in Neural Information Processing Systems,
+volume 28, 2015.
+Amirmojtaba Sabour, Sanja Fidler, and Karsten Kreis. Align your steps: Optimizing sampling schedules in
+diffusion models. In International Conference on Machine Learning (ICML), volume 235 of Proceedings of
+Machine Learning Research. PMLR, 2024.
+Amirmojtaba Sabour, Sanja Fidler, and Karsten Kreis. Align your flow: Scaling continuous-time flow map
+distillation. In Advances in Neural Information Processing Systems, volume 38, 2025.
+Tim Salimans and Jonathan Ho. Progressive distillation for fast sampling of diffusion models. In
+International Conference on Learning Representations, 2022.
+Yaozhong Shi, Zachary E. Ross, Domniki Asimaki, and Kamyar Azizzadenesheli. Mesh-informed neural
+operator: A transformer generative approach. Transactions on Machine Learning Research, 2025.
+Vincent Sitzmann, Julien Martel, Alexander Bergman, David Lindell, and Gordon Wetzstein. Implicit neural
+representations with periodic activation functions. Advances in Neural Information Processing Systems, 33,
+2020.
+Yang Song, Prafulla Dhariwal, Mark Chen, and Ilya Sutskever. Consistency models. In International
+Conference on Machine Learning (ICML), volume 202 of Proceedings of Machine Learning Research, pages
+32211–32252. PMLR, 2023.
+Dejan Stancevic, Florian Handke, and Luca Ambrogioni. Entropic time schedulers for generative diffusion
+models. In Advances in Neural Information Processing Systems, volume 38, 2025.
+Matthew Tancik, Pratul P Srinivasan, Ben Mildenhall, Sara Fridovich-Keil, Nithin Raghavan, Utkarsh
+Singhal, Ravi Ramamoorthi, Jonathan T Barron, and Ren Ng. Fourier features let networks learn high
+frequency functions in low dimensional domains. In Advances in Neural Information Processing Systems,
+2020.
+Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez, Łukasz Kaiser,
+and Illia Polosukhin. Attention is all you need. In Advances in neural information processing systems,
+pages 5998–6008, 2017.
+Jonas Wildberger, Maximilian Dax, Simon Buchholz, Stephen Green, Jakob H. Macke, and Bernhard
+Schölkopf. Flow matching for scalable simulation-based inference. In Advances in Neural Information
+Processing Systems, volume 36, 2023.
+Christopher Williams, Andrew Campbell, Arnaud Doucet, and Saifuddin Syed. Score-optimal diffusion
+schedules. In Advances in Neural Information Processing Systems, volume 37, 2024.
+Huijie Zhang, Aliaksandr Siarohin, Willi Menapace, Michael Vasilkovsky, Sergey Tulyakov, Qing Qu, and
+Ivan Skorokhodov. Alphaflow: Understanding and improving meanflow models. In International
+Conference on Learning Representations (ICLR), 2026.
+Wenliang Zhao, Lujia Bai, Yongming Rao, Jie Zhou, and Jiwen Lu. Unipc: A unified predictor-corrector
+framework for fast sampling of diffusion models. In Advances in Neural Information Processing Systems,
+volume 36, 2023.
+23
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+Algorithm 1: Training
+input: dataset of functions F
+repeat
+fi ∼F
+M, N ∼U
+xctx ∼X M, xtgt ∼X N
+yctx ←fi(xctx), ytgt ←fi(xtgt)
+t ∼U[0, 1]
+ytgt
+0
+∼N(0, I)
+ytgt
+t
+←tytgt + (1 −t)ytgt
+0
+tokensctx ←{embedθ([xctx, 1, yctx])}
+tokenstgt ←{embedθ([xtgt, t, ytgt
+t
+])}
+ˆut ←uθ([tokensctx, tokenstgt])
+L(θ) ←∥ˆut −(ytgt −ytgt
+0
+)∥2
+θ ←update(∇θL(θ))
+until convergence
+output: trained parameters θ
+Algorithm 2: Sampling
+input: context xctx, yctx, target positions xtgt
+tokensctx ←{embedθ([xctx, 1, yctx])}
+ytgt ∼N(0, I)
+δ ←1/n_steps
+t ←0
+while t < 1 do
+tokenstgt ←{embedθ([xtgt, t, ytgt])}
+ˆut ←uθ([tokensctx, tokenstgt])
+ytgt ←ytgt + δˆut
+t ←t + δ
+end while
+output: predicted sample ytgt
+A
+Consistency of NP Models
+We discuss the consistency property of different models in more detail. The original CNP and NP
+models use architectures that ensure that given a context, all target points are predicted
+independently. This implies that consistency over marginalization (Eq. 4) holds. However, the model
+structure does not guarantee consistency over conditioning (Eq. 5) because computing the model
+conditioned on different contexts cannot be guaranteed to lead to consistent results that comply with
+an underlying joint distribution.
+TNP, which is based on a transformer performs best when it is used as an autoregressive model.
+In that case it does not comply neither with exchangeability nor consistency, since even when using
+clever masking to make the model invariant to the context order, the joint distribution of the target
+still depends on the ordering of the autoregression in the target points. While the authors of TNP
+propose different variants of the models that make it exchangeable and consistent with
+marginalization, they lead to a significant drop in performance, and are still not guaranteed to be
+consistent in terms of conditioning.
+The reason that NDP is consistent over conditioning is that it only models joint distributions and
+therefore computes conditionals using the conditional definition:
+p (ytgt|xtgt, {xctx, yctx}) = pθ
+ ytgt+ctx|xtgt+ctx
+/pθ (yctx|xctx)
+However the full self-attention architecture leads to predictions of target points that cannot be
+separated into independent factors and therefore cannot ensure consistency over marginalizations.
+B
+Training and Sampling
+The algorithms for training and sampling are provided in Alg. 1 and Alg. 2.
+Fig. 15 provides a demonstration of the sampling process for 1D GP data by visualizing the
+transformation from random noise to samples from the conditional distribution of
+p(ytgt|xtgt, {xctx, yctx}).
+The hyperparameters of the baselines are tuned to improve their performance. Namely, we find
+that for CNP and TNP no bound on the output variance is required, while for the models trained by
+variational inference, NP and ANP, we set the output variance bound to 0.052 and use 8 importance
+samples for training.
+24
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+t = 0
+t = 0.25
+t = 0.5
+t = 0.75
+t = 0.9
+t = 0.95
+t = 0.98
+t = 0.99
+t = 1
+Figure 15: A visualization of the sampling process, showing the intermediate values ytgt
+t
+for different
+time steps. Each column is conditioned on a different context and each color represents a different
+random sample generated by FlowNP.
+C
+Analysis
+ODE solver
+We compute the likelihood using several different ODE solvers for the FlowNP model
+on the RBF experiment. The results, presented in Table 4, show that except for the Euler method
+which overestimates the likelihood, all other solvers compute very similar values.
+Number of ODE steps
+We run an ablation on sampling and log-likelihood evaluation for
+different numbers of steps in the ODE solver using the midpoint method. For GP-RBF data, the
+mean of 5 random seeds with different number of steps is presented in Fig. 16. The standard
+deviation is 0.014 across all settings. This shows that the evaluation plateaus after T=60 steps. We
+observe similar behavior for sample quality.
+Running time
+Comparing the sampling time between FlowNP, NDP and TNP using an NVIDIA
+RTX4090 GPU and 100 sampling steps for FlowNP: the time to generate 1 sample in the GP
+experiment with 200 target points is 0.2sec for FlowNP, 0.5sec for NDP and 0.8sec for TNP. The
+time to generate 1 EMNIST sample with 748 target points is 4.6sec for FlowNP, 10.4sec for NDP and
+72.6sec for TNP.
+25
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+ODE-solver
+log-likelihood
+Euler
+1.7941
+Midpoint
+1.6890
+RK4
+1.6856
+Dopri5
+1.6857
+Table 4:
+Comparing different
+ODE solvers on the RBF GP
+data.
+Figure 16: Log-likelihood as a function of number
+of ODE steps, computed using the midpoint ODE
+solver on the RBF GP data.
+D
+Geometric Analysis
+To verify that D-FlowNP effectively amortizes the ODE integration, we compare its sampling
+trajectories against standard FlowNP in a 2-target Gaussian Process setting. In standard FlowNP,
+using a small NFE (e.g., NFE = 1) forces the model to use a large, locally linear Euler step. As
+shown in Figure 17, these linear steps (red) fail to account for the flow’s curvature, causing the
+samples to diverge into low-probability regions. In contrast, D-FlowNP (blue) is trained to predict
+the integral over ∆t directly. The visualization confirms that D-FlowNP learns a curved mapping
+that stays on the high-probability manifold, explaining its superior performance and diversity at low
+computational budgets.
+Figure 17: Comparison of Sampling Trajectories. We visualize the flow from the prior (noise) to the
+posterior for a 2-target GP. Standard FlowNP steps (red) diverge into low-probability regions when
+NFE is small due to the lack of curvature awareness. In contrast, D-FlowNP (blue) learns to follow
+the curved manifold, enabling accurate "shortcuts" in a single step.
+26
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+E
+Implementation Details for FlowNP and D-FlowNP
+This appendix describes the implementation shared by FlowNP and D-FlowNP, followed by the
+modifications specific to D-FlowNP. Both models use the same token construction, attention
+mechanism, positional encoding, and Transformer backbone. D-FlowNP additionally conditions the
+model on the integration step size ∆t and is trained with the step-amortization objective described in
+Sec. 5.2.
+E.1
+Token construction and context/target packing
+We model each training instance as a set of context observations C = {(xctx
+i
+, yctx
+i
+)}Nctx
+i=1 and target
+query locations T = {xtgt
+j }Ntgt
+j=1 . At training time, for each target location we additionally provide a
+noised target value ytgt(t) along a linear interpolation between Gaussian noise and the ground-truth
+target value:
+ytgt(t) = t ytgt(1) + (1 −t) ytgt(0),
+ytgt(0) ∼N(0, I).
+(21)
+The velocity target for flow matching is v⋆= ytgt(1) −ytgt(0).
+We build a single token sequence by concatenating context tokens and target tokens:
+tokens = [ τ ctx
+1
+, . . . , τ ctx
+Nctx, τ tgt
+1 , . . . , τ tgt
+Ntgt ].
+(22)
+Each token is an embedding of (position, auxiliary scalars, value):
+τ ctx
+i
+= MLPemb
+
+PE([xctx
+i
+, t = 1, ∆t = 0]) ∥yctx
+i
+
+,
+(23)
+τ tgt
+j
+= MLPemb
+
+PE([xtgt
+j , t, ∆t]) ∥ytgt
+j (t)
+
+,
+(24)
+where ∥denotes concatenation. We explicitly append two scalars to each coordinate: for context
+tokens we use (t = 1, ∆t = 0) (a fixed marker), and for target tokens we use the current ODE time t
+and the solver step size ∆t. This allows the model to condition on both the integration time and the
+discretization used at inference.
+Attention masking.
+We apply a causal-style block mask so that context tokens cannot attend to
+target tokens, preventing leakage of target information into the context representation. Optionally,
+for the independent-prediction setting we additionally mask target-to-target attention (while keeping
+each target token self-visible) to enforce per-target conditional independence.
+E.2
+Positional encoding
+We use a fixed Fourier positional encoding (sin/cos) applied per input coordinate dimension. Given a
+scalar coordinate u, we map it to:
+PE(u) =
+
+sin(ω1u), . . . , sin(ωKu), cos(ω1u), . . . , cos(ωKu)
+
+,
+(25)
+with K = 1
+2 dim_posenc frequencies. For a vector coordinate (e.g. [x, t, ∆t]), we apply the encoding
+to each component and concatenate. In our implementation, the frequency bank uses powers of two
+(scaled by 2π), yielding multi-scale features spanning low to high frequencies. The resulting encoded
+coordinate is concatenated with the corresponding value y before entering the token embedder MLP.
+E.3
+Time conditioning and adaptive LayerNorm (AdaLN)
+Each transformer layer uses Adaptive Layer Normalization, where the LayerNorm affine parameters
+are predicted from a learned time embedding. We compute sinusoidal embeddings for both t and ∆t,
+project them with an MLP, and use the result as the conditioning vector e ∈Rdmodel:
+e = MLPt
+ emb(t)∥emb(∆t)
+
+.
+(26)
+Within each transformer block, we use two LayerNorms with elementwise_affine=False. A
+small modulation MLP produces scale/shift parameters for attention and MLP sublayers:
+(γattn, βattn, γmlp, βmlp) = MLPmod(e),
+(27)
+and applies them as
+AdaLN(h; γ, β) = LN(h) ⊙(1 + γ) + β.
+(28)
+We use standard residual connections around attention and the feed-forward sublayer.
+27
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+E.4
+Transformer and MLP sizes
+The model consists of: (i) a token embedding MLP that maps the concatenated PE(·) features and y
+into dmodel, (ii) L Transformer blocks with multi-head self-attention and AdaLN modulation, and
+(iii) a predictor MLP that maps the final target-token states to the output dimension dy. The
+embedding MLP contains emb_depth linear layers, with a ReLU activation applied after each layer
+except the final one. Unless otherwise stated, the feed-forward hidden size is dim_feedforward, the
+number of attention heads is nhead, the number of Transformer blocks is num_layers, and the
+dropout rate is denoted by dropout. The model configurations used for the GP, Navier-Stokes,
+black-hole, and ERA5 experiments are summarized in Table 5.
+Table 5: Model architecture hyperparameters of the FlowNP and D-FlowNP models in Section 5.3
+(GP, Navier-Stokes, black hole) and of the FlowNP ERA5 model in Section 4.2.
+Parameter
+GP
+Navier-Stokes
+Black Hole
+ERA5
+dim_x
+1
+2
+2
+2
+dim_y
+1
+1
+1
+4
+dim_posenc
+40
+20
+20
+80
+d_model
+128
+64
+64
+64
+emb_depth
+4
+4
+4
+4
+dim_feedforward
+256
+128
+128
+128
+nhead
+8
+4
+4
+4
+dropout
+0.0
+0.0
+0.0
+0.0
+num_layers
+8
+6
+6
+6
+E.5
+D-FlowNP training objective
+Training mixes two losses:
+1. Flow matching: for a subset of batch elements, we sample t ∼U({0, . . . , 127
+128}) with fixed step
+size ∆tbase =
+1
+128 and regress the true velocity v⋆using MSE.
+2. Step amortization: for the remaining batch elements, we sample a dyadic step size
+∆t ∈{ 1
+2, 1
+4, . . . ,
+1
+256} and a valid t such that t + 2∆t ≤1. A teacher model produces a two-step
+velocity estimate (at t→t + ∆t→t + 2∆t), and the student is trained to match this with a
+single step of size 2∆t.
+The total loss is
+L = Lbase + Lstep.
+(29)
+Optimization and training budgets.
+For the GP, Navier-Stokes, black-hole, and ERA5
+experiments, we use Adam with an initial learning rate of 5 × 10−4 and cosine annealing to zero over
+the training budget, without warmup. GP models are trained for 400,000 optimization steps with
+batch size 64. Navier-Stokes, black-hole, and ERA5 models are trained with batch size 100, for 200
+epochs, except D-FlowNP on Navier-Stokes and black-hole imaging, which is trained for 400 epochs.
+Within each dataset, FlowNP and D-FlowNP use the same optimizer settings and batch size. To
+verify that the low-NFE advantage of D-FlowNP on Navier-Stokes and black-hole imaging is not a
+consequence of its longer training, we also trained FlowNP for 400 epochs on both datasets (four
+runs). The longer training does not close the gap: at NFE= 1, FlowNP trained for 400 epochs has a
+Calibration Error of 0.332 ± 0.017 on Navier-Stokes and 0.189 ± 0.020 on black-hole imaging, against
+0.059 ± 0.012 and 0.013 ± 0.003 for D-FlowNP, and D-FlowNP keeps a lower Calibration Error and
+Coverage–Diversity Score at two and four function evaluations. The update budgets do not imply
+equal training time, since D-FlowNP requires additional teacher evaluations.
+Teacher and loss weighting.
+The D-FlowNP teacher is initialized as a copy of the student and
+updated after every optimization step using an exponential moving average with decay 0.999. We
+allocate 25% of each batch to the shortcut objective and the remaining 75% to the base
+flow-matching objective. Each loss is averaged separately over its assigned examples and target
+components, and the two losses are added with equal weight.
+28
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+E.6
+CelebA (DiT-B backbone with ∆t conditioning)
+For CelebA we use a different architecture based on a DiT-B transformer backbone Peebles and Xie
+[2023]. We train on 64 × 64 RGB images using AdamW with a constant learning rate of 10−4, zero
+weight decay, and a global batch size of 256 for 50 epochs. Gradients are clipped to a maximum
+norm of 1.0. The EMA model is initialized from the student and updated after every optimization
+step with decay 0.9999. We use Tbase = 128 and allocate 25% of each batch to shortcut training,
+sampling student step sizes uniformly from {1, 1/2, . . . , 1/128}. Images are resized and
+center-cropped, augmented with random horizontal flips, and normalized to [−1, 1].
+How ∆t is incorporated.
+In addition to the usual timestep embedding of t, we embed the solver
+step size ∆t with a second timestep embedder of the same dimensionality and inject it through the
+same DiT conditioning pathway:
+c = et(t) + e∆t(∆t),
+(30)
+where et(·) and e∆t(·) are two independent DiT-style timestep embedding networks (MLPs). The
+resulting conditioning vector c ∈RD is passed to every DiT block and the final prediction layer,
+modulating their AdaLN parameters (scale/shift) exactly as in standard DiT, but now conditioned
+on both t and ∆t.
+Target/context token packing.
+We apply Fourier positional encoding to the coordinates and
+concatenate with the token values:
+h = Linear
+
+PE(xtgt)∥ytgt
+∥
+
+PE(xctx)∥yctx
+,
+(31)
+then process the full sequence with DiT blocks conditioned on c. Only the first (target) segment of
+the output tokens is used to form the final prediction.
+29
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+F
+Qualitative Sampling Grids
+We compare D-FlowNP with a baseline FlowNP using an identical backbone architecture, allowing us
+to isolate the effect of the amortization objective. In each figure, the ground truth and observed
+context points are shown on the left, followed by four independent samples from FlowNP and
+D-FlowNP at each inference budget. As the number of solver steps T decreases, FlowNP exhibits
+increasing blurriness, sample averaging, and signs of mode collapse. In contrast, D-FlowNP
+maintains sharper reconstructions, richer high-frequency detail, and greater sample diversity,
+including in the single-step setting.
+CelebA examples are presented in Figure 18, with FID scores across inference budgets reported in
+Table 6. Figures 19 and 20 provide additional qualitative results for Navier–Stokes fluid dynamics
+and black-hole imaging, respectively.
+The CelebA FID scores vary non-monotonically with the number of sampling steps for both
+FlowNP and D-FlowNP (Table 6). A possible explanation is that fewer steps affect FID in two
+opposite ways: the samples average toward the conditional mean and lose diversity, which increases
+FID, but they also become smoother, with fewer of the high-frequency artifacts to which FID is
+sensitive, which decreases it. The balance between these effects need not change monotonically with
+the number of steps, and for D-FlowNP, changing the number of steps also changes the step-size
+conditioning. We have not verified this explanation experimentally. The largest improvements of
+D-FlowNP over FlowNP occur at one and two steps.
+FlowNP
+D-FlowNP
+FlowNP
+D-FlowNP
+T = 1
+T = 2
+T = 4
+T = 8
+T = 16
+T = 32
+T = 1
+T = 2
+T = 4
+T = 8
+T = 16
+T = 32
+Figure 18: CelebA Image Completion. Target predictions conditioned on sparse context pixels. As
+the number of solver steps T decreases, standard FlowNP exhibits increasing blurriness and mode
+collapse, while D-FlowNP preserves sharper high-frequency details and maintains greater sample
+diversity, even in the single-step regime.
+Table 6: FID scores on CelebA for varying number of solver steps T (lower is better).
+Model
+T = 1
+T = 2
+T = 4
+T = 8
+T = 16
+T = 32
+FlowNP
+115.42
+57.28
+71.49
+75.44
+65.81
+43.72
+D-FlowNP
+64.65
+33.70
+67.06
+74.18
+64.64
+41.49
+30
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+FlowNP
+D-FlowNP
+FlowNP
+D-FlowNP
+T = 1
+T = 2
+T = 4
+T = 8
+T = 16
+T = 32
+Figure 19: Navier-Stokes Fluid Dynamics. Posterior samples of fluid velocity fields given sparse sensor
+measurements. D-FlowNP produces sharper reconstructions across all values of T.
+FlowNP
+D-FlowNP
+FlowNP
+D-FlowNP
+T = 1
+T = 2
+T = 4
+T = 8
+T = 16
+T = 32
+Figure 20: Black Hole Imaging. Reconstruction of simulated black hole disks from very sparse data.
+D-FlowNP reconstructs coherent and diverse ring structures even at T = 1, whereas the baseline
+samples become increasingly averaged and degraded as T decreases.
+31
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+G
+Qualitative Comparison with Higher-Order Solvers
+D-FlowNP has the same computational cost per function evaluation as FlowNP because they use the
+same architecture. For the Euler updates used by FlowNP and D-FlowNP, each integration step
+requires one function evaluation. Midpoint and RK4 require twice and four times as many function
+evaluations per integration step, respectively. D-FlowNP is able to produce high-quality samples
+using only one or a few evaluations, whereas standard FlowNP generally requires substantially more
+evaluations to achieve comparable quality.
+We visualize posterior samples for 1D GP tasks using Euler, Midpoint, and RK4 solvers
+compared against D-FlowNP.
+As illustrated in Figures 21 and 22, sample quality improves as the evaluation budget increases,
+but higher-order solvers can still produce poor samples at their lowest available budgets. One
+Midpoint step requires two function evaluations, and one RK4 step requires four, whereas D-FlowNP
+produces coherent and diverse samples with a single evaluation.
+NFE = 1
+NFE = 2
+NFE = 4
+NFE = 8
+NFE = 16
+NFE = 32
+Figure 21: Comparison of solvers across NFE (Task A). Standard solvers (Euler, Midpoint, RK4) fail
+to capture the GP smoothness and diversity at low NFE, while D-FlowNP remains robust.
+32
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+NFE = 1
+NFE = 2
+NFE = 4
+NFE = 8
+NFE = 16
+NFE = 32
+Figure 22: Comparison of solvers across NFE (Task B). Even higher-order methods like RK4 require
+multiple steps to match the sample quality D-FlowNP achieves in a single step.
+33
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+H
+Evaluation Metrics
+We provide a detailed description of all evaluation metrics used in our experiments. We distinguish
+between settings where ground-truth posterior samples are available (Gaussian Process experiments)
+and settings with only a single ground-truth observation (scientific datasets).
+H.1
+Metrics with Ground-Truth Posterior Samples (GP)
+MMD2 (Maximum Mean Discrepancy) Gretton et al. [2012].
+Lower is better. We measure
+the distance between the distribution of model samples {xi}S
+i=1 and ground-truth posterior samples
+using the squared Maximum Mean Discrepancy (MMD) with an RBF kernel. The kernel bandwidth
+is selected via the median heuristic. MMD captures discrepancies in both mean and higher-order
+statistics, reflecting both sample accuracy and diversity.
+Precision Kynkäänniemi et al. [2019] (k-NN, k = 5).
+Higher is better. Precision measures
+the fraction of model samples that lie within the support of the ground-truth distribution, estimated
+using a k-nearest neighbor (k-NN) manifold. High precision indicates that generated samples are
+realistic and lie on the true data manifold.
+Recall Kynkäänniemi et al. [2019] (k-NN, k = 5).
+Higher is better. Recall measures the
+fraction of ground-truth samples that are covered by the model distribution. High recall indicates
+good posterior coverage, while low recall signals mode collapse.
+H.2
+Metrics with a Single Ground-Truth Observation (Scientific Datasets)
+Calibration Error Gneiting et al. [2007].
+Lower is better. We evaluate uncertainty calibration
+by comparing empirical coverage to nominal coverage levels. For each target point, we compute the
+empirical rank of the ground-truth value among S model samples and estimate the coverage of
+central prediction intervals. The calibration error is defined as the average absolute deviation:
+1
+|A|
+X
+α∈A
+|ˆc(α) −α| ,
+where A = {0.05, 0.10, . . . , 0.95} and ˆc(α) denotes empirical coverage. This metric penalizes both
+under-dispersion (mode collapse) and over-dispersion.
+Coverage–Diversity Score (CDS).
+Lower is better. We define:
+CDS = min
+i
+∥xi −y∥−
+1
+2S2
+X
+i,j
+∥xi −xj∥,
+where y is the ground-truth target. The first term measures coverage (distance of the closest sample
+to the ground truth), while the second term measures diversity (average pairwise sample distance).
+This metric encourages models to produce at least one accurate sample while maintaining sufficient
+diversity. CDS is a heuristic metric designed to jointly capture accuracy and diversity in the absence
+of full posterior samples.
+Coverage (min RMSE).
+Lower is better. We compute the root mean squared error (RMSE) of
+the best sample among S draws:
+min
+i
+RMSE(xi, y).
+This metric reflects the best achievable prediction under the model posterior.
+Diversity (Sample Standard Deviation).
+Descriptive. We measure the average per-target
+standard deviation across S samples, aggregated over all spatial locations. This metric quantifies the
+overall spread of the predicted posterior and is used to detect mode collapse.
+Summary.
+Together, these metrics disentangle distribution matching (MMD, Precision/Recall),
+uncertainty calibration (Calibration Error, Diversity), and best-case accuracy (Coverage), providing
+a comprehensive evaluation of posterior quality.
+34
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+I
+Wall-Clock Inference Analysis
+In addition to the number of function evaluations, we evaluate the efficiency–quality tradeoff with
+respect to actual wall-clock inference time. Figure 23 reports MMD, Precision, and Recall as
+functions of sampling time for the 1D and 2D GP tasks. Times are for drawing 50 posterior samples
+for each of 16 tasks on one NVIDIA RTX 4090 GPU, with all methods measured in the same session;
+the quality metrics are the means over four training runs as in Figures 10 and 11.
+Because FlowNP and D-FlowNP use identical backbone architectures, their cost per function
+evaluation is approximately equal. The advantage of D-FlowNP therefore arises from its ability to
+obtain high-quality samples using substantially fewer evaluations. In both settings, D-FlowNP
+reaches low MMD at considerably lower inference times than standard numerical solvers, confirming
+that its low-NFE advantage translates into a practical latency improvement. On the 1D task,
+D-FlowNP reaches an MMD below 0.05 in 176 ms, whereas the best FlowNP solver needs 1.40 s; on
+the 2D task, one D-FlowNP step (24 ms) is already as accurate as the adaptive dopri5 solver.
+(a) 1D GP metrics versus wall-clock inference time.
+(b) 2D GP metrics versus wall-clock inference time.
+Figure 23: Wall-clock efficiency–quality tradeoffs on the 1D and 2D GP tasks. D-FlowNP reaches
+low MMD while maintaining stable Precision and Recall at substantially lower inference times than
+standard FlowNP solvers, demonstrating that its advantage in function evaluations translates into
+a practical latency improvement. Curves show the mean over four independent training runs and
+shaded bands ±1 standard deviation, as in Figures 10 and 11; many bands are narrower than the
+markers.
+35
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+J
+Bayesian Optimization
+J.1
+Hidden Valley Task
+To showcase the necessity of non-Gaussian posteriors, we introduce the "Hidden Valley" dataset. This
+1D function is explicitly designed to confound Gaussian predictors. It consists of uniform noise
+U[−
+√
+3,
+√
+3] across the domain, except for five specific locations. One of these is randomly chosen as
+the true valley with values in [−2.1, −1.9], while the other four have higher values of [0.4, 0.6]. Until
+the valley is observed, the statistics consist of a mean of 0 and standard deviation of 1 everywhere.
+Consequently, TNP fails completely on this task, performing no better than random search (or even
+worse when using EI). In contrast, D-FlowNP successfully models the complex, multimodal posterior
+required to identify the valley, significantly outperforming the baselines including FlowNP with
+T = 1.
+Figure 24: On standard 1D GP regression tasks with RBF and Matérn-5/2 kernels and on the
+HiddenValley function, D-FlowNP generally outperforms FlowNP at low step counts. While FlowNP
+with 4 steps achieves competitive results, reducing the number of steps to 2 or 1 yields significantly
+higher regret.
+Figure 25: Regret on the Navier Stokes task comparing FlowNP and D-FlowNP across varying
+computational budgets (T ∈{1, 2, 4, 16}). The plots generally show that D-FlowNP maintains lower
+regret at lower step counts compared to the baseline FlowNP, validating that step amortization allows
+for efficient and effective sequential decision-making.
+36
+
+
+IOP Publishing
+Journal vv (yyyy) aaaaaa
+Author et al
+K
+Single-Pass Baselines
+TNP-D and TNP-ND [Nguyen and Grover, 2022] use the same Transformer backbone as the GP
+models of Section 5.3 (dmodel = 128, 8 layers, 8 heads, feed-forward size 256; 1.14 M and 1.58 M
+parameters, compared with 1.71 M for FlowNP and D-FlowNP) and the same training data and
+budget as FlowNP (400,000 steps with batch size 64 on the GP tasks, 200 epochs on Navier-Stokes
+and black-hole imaging); on Navier-Stokes and black-hole imaging they use the backbone of FlowNP
+on these tasks (dmodel = 64, 6 layers, 4 heads, feed-forward size 128). One forward pass per task
+gives a Gaussian predictive distribution over the targets, diagonal for TNP-D and with a full
+covariance for TNP-ND, from which all posterior samples are drawn, so both have NFE= 1. On the
+near-noiseless GP data, training with the reference settings collapsed to the prior, so we add a
+2,000-step linear learning-rate warmup and gradient-norm clipping at 1.0. All baselines are evaluated
+on the same test tasks, context sets, number of samples and metrics as FlowNP and D-FlowNP.
+On the 2D GP task, TNP-ND still collapsed with warmup and clipping, so its predicted standard
+deviation is bounded below by the observation noise (2 × 10−3). Even with these settings, some
+training runs diverged or collapsed to the prior: TNP-D in 1 of 5 runs on the 1D GP and 4 of 7 runs
+on the 2D GP, and TNP-ND in 1 of 5 runs on the 2D GP. We report the successful runs, four for
+every baseline except TNP-D on the 2D GP (three). Figure 26 shows posterior samples of the
+single-pass baselines for a 1D GP task with five context points.
+Figure 26: Posterior samples on a 1D GP test task with five context points (black dots): the exact
+GP posterior, D-FlowNP (T = 1), FlowNP (Euler, T = 1), TNP-D and TNP-ND. The grey band
+is the exact posterior mean ±2 standard deviations. D-FlowNP samples are smooth and cover the
+posterior; one Euler step collapses onto the mean, TNP-D samples are not coherent functions, and
+TNP-ND samples are too narrow.
+37

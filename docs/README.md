@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-08</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-09</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-08 03:27:55 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-09 00:43:21 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日成功精读19篇论文，聚焦因果推断与生物空间转录组预测。</p>
-<p>重点推荐因果效应识别和基于扩散先验的因果发现方法。</p>
-<p>建议关注因果推断新技术，提升数据分析与生物信息学理解。</p>
+<p>今日成功精读19篇论文，聚焦细胞运动追踪与图像理解技术。</p>
+<p>重点推荐《Diffeomorphic Motion Priors》和《CellFluent》，展示了细胞迁移建模与图像生成的前沿方法。</p>
+<p>建议关注细胞行为建模的新算法，提升生物医学图像分析能力。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -83,7 +83,7 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Identification of Causal Effects under Treatment-Assigned-At-Visit Interventions in Continuous Time">Identification of Causal Effects under Treatment-Assigned-At-Visit Interventions in Continuous Time</span></li><li><span class="dpr-home-dashboard-paper-title" title="DAG-PnP: Plug-and-Play Causal Discovery with Diffusion Priors">DAG-PnP: Plug-and-Play Causal Discovery with Diffusion Priors</span></li><li><span class="dpr-home-dashboard-paper-title" title="CrispyDrug: A Causal Framework for Learning Shared Representations of Genetic and Chemical Perturbations">CrispyDrug: A Causal Framework for Learning Shared Representations of Genetic and Chemical Perturbations</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Diffeomorphic Motion Priors For Robust Cell Tracking in Dense, Non-Linear Migration Regimes: A Kalman-LDDMM framework">Diffeomorphic Motion Priors For Robust Cell Tracking in Dense, Non-Linear Migration Regimes: A Kalman-LDDMM framework</span></li><li><span class="dpr-home-dashboard-paper-title" title="CellFluent: Unifying Cell Image Understanding and Generation">CellFluent: Unifying Cell Image Understanding and Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Causal inference with positive-unlabeled treatments">Causal inference with positive-unlabeled treatments</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>6</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>1</strong></span></div>
 </section>
@@ -96,9 +96,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="MMDA-BCST: Micro-Scale Searching Multi-Agent Data Augmentation for Biologically Consistent Spatial Transcriptomics Prediction">MMDA-BCST: Micro-Scale Searching Multi-Agent Data Augmentation for Biologically Consistent Spatial Transcriptomics Prediction</span></li><li><span class="dpr-home-dashboard-paper-title" title="MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping">MRes-PIFM: Physics-Informed Flow Matching for Multi-Resolution Molecular Backmapping</span></li><li><span class="dpr-home-dashboard-paper-title" title="Efficient learning using U-statistics with a valid instrumental variable">Efficient learning using U-statistics with a valid instrumental variable</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A multiscale phenotype-structured model of breast cancer aerotaxis">A multiscale phenotype-structured model of breast cancer aerotaxis</span></li><li><span class="dpr-home-dashboard-paper-title" title="Non-negative DAG Learning from Streaming Data">Non-negative DAG Learning from Streaming Data</span></li><li><span class="dpr-home-dashboard-paper-title" title="Flow Neural Processes: Efficient Probabilistic Inference via Amortized Probability Flows">Flow Neural Processes: Efficient Probabilistic Inference via Amortized Probability Flows</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>7</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>7</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>4</strong></span></div>
 </section>
 </div>
 
