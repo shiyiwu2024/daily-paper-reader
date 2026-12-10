@@ -1,0 +1,2128 @@
+Learning Dynamics to Observe Noise: Goal-Oriented Reconstruction of
+Stochastic PDEs∗
+Bingcheng Hu† and Zhaoxiang Li‡
+Abstract. Reconstructing trajectories of stochastic partial differential equations (SPDEs) requires capturing
+how stochastic forcing shapes each realization. While existing neural operators primarily focus on
+solution approximation, relatively little attention has been devoted to identifying which stochastic in-
+formation is relevant to the solution dynamics. Here, we propose a tangent-aware noise compression
+and operator learning (TANCO) framework for goal-oriented trajectory reconstruction under pre-
+scribed observation budgets. TANCO exploits the tangent dynamics of a learned evolution operator
+to identify informative noise directions and integrates the resulting observations with a structure-
+informed neural operator. Theoretically, we establish linearized observation optimality, perturbation
+bounds for learned observations, and end-to-end reconstruction error bounds, and characterize the
+optimal reconstruction risk in the Gaussian small-noise regime. Across six SPDE benchmark config-
+urations, TANCO consistently achieves superior trajectory reconstruction accuracy compared with
+six neural operator baselines, despite receiving only a reduced representation of the stochastic forc-
+ing. Further experiments demonstrate its observation efficiency and cross-operator transferability
+and support the underlying theoretical analysis. More broadly, this work advances a perspective in
+scientific machine learning where learned operators serve not only to approximate complex dynamics
+but also to determine what information is most valuable for their reconstruction.
+Key words. Stochastic partial differential equations, neural operators, goal-oriented noise observation, tangent
+dynamics, trajectory reconstruction.
+MSC codes. 65C30, 60H15, 68T07, 65D40.
+1. Introduction.
+1.1. Background and Motivation. Stochastic partial differential equations (SPDEs) pro-
+vide a mathematical framework for describing the evolution of complex systems under random
+perturbations, with applications ranging from fluid dynamics and wave propagation to sta-
+tistical physics and interface growth [10, 12, 25, 33]. Unlike deterministic PDEs, the solution
+of an SPDE depends not only on the initial condition but also on the particular realization
+of the stochastic driving process [15, 16]. Accurately resolving this dependence is essential
+for pathwise simulation, uncertainty quantification, and the analysis of stochastic dynamics.
+However, conventional numerical methods often require fine spatiotemporal discretizations,
+making repeated solution evaluations computationally expensive [8, 23].
+These challenges
+motivate the development of data-driven approaches that learn the underlying solution oper-
+ators and enable efficient reconstruction of stochastic solution trajectories.
+Neural operators offer a promising approach to accelerating the solution of SPDEs by
+∗A preprint.
+Funding: This work was supported by the National Natural Science Foundation of China (12671434, 12571391,
+12271366).
+†Department of Mathematics, Shanghai Normal University, Shanghai, China.
+‡Corresponding author.
+Department of Mathematics,
+Shanghai Normal University,
+Shanghai,
+China.
+(zxli@shnu.edu.cn)
+1
+arXiv:2612.09571v1  [math.NA]  6 Dec 2026
+
+
+2
+B. HU AND Z. LI
+learning mappings from initial conditions and stochastic forcing to solution trajectories [36].
+Existing approaches primarily focus on improving the approximation of these mappings, with
+the stochastic forcing typically supplied as a prescribed input. However, as the spatiotemporal
+resolution increases, the discretized stochastic input becomes increasingly high-dimensional,
+introducing an additional challenge beyond operator approximation itself [14, 22, 28, 32, 42].
+In many cases, accurately reconstructing a solution trajectory may not require access to the
+entire realization of the stochastic driving process. This raises a fundamental question that
+motivates the present work: given a limited observation budget, which information about
+the stochastic forcing should be retained to accurately reconstruct the corresponding solution
+trajectory?
+Addressing this question requires distinguishing the statistical importance of stochastic
+inputs from their dynamical relevance. Noise directions with similar statistical significance
+may induce substantially different responses in the solution trajectory [6, 41]. Consequently,
+minimizing the noise approximation error does not necessarily minimize the trajectory recon-
+struction error [2, 35]. This distinction motivates goal-oriented noise observation, in which
+stochastic information is selected according to its influence on the solution dynamics.
+1.2. Related Work.
+Operator learning for stochastic dynamics. Neural operators have emerged as a pow-
+erful paradigm for approximating solution operators of PDEs from data [3]. Representative
+approaches, such as DeepONet [29], FNO [27], and Galerkin Transformer [5], employ differ-
+ent architectural mechanisms to learn mappings between function spaces. Complementary
+developments in operator regression have explored low-rank representations to improve the
+computational efficiency of learning operators from data [39]. This paradigm has subsequently
+been extended to SPDEs by incorporating the mathematical structure of stochastic dynam-
+ics. In particular, Neural SPDEs [36] exploit the mild solution formulation, while NORS [21]
+and DLR-Net [13] leverage regularity structures and latent regularity features to represent
+the interactions between stochastic forcing and nonlinear dynamics. Despite these advances,
+existing studies primarily emphasize the approximation of solution operators given prescribed
+stochastic inputs [4, 37]. The design of stochastic input representations specifically tailored
+to trajectory reconstruction under limited observation budgets remains comparatively less
+explored.
+Numerical approximation under limited stochastic information. In the framework of
+information-based complexity, the numerical approximation of stochastic differential equations
+has been studied under constraints on the available information about the driving process
+[30, 31]. Research in this direction has established lower bounds on approximation errors and
+developed asymptotically optimal algorithms based on adaptive sampling [17], nonuniform
+discretization [32], and linear observations [18].
+While these approaches typically exploit
+equation-specific analytical properties, our work explores a complementary direction in which
+informative noise observations are derived from learned evolution dynamics.
+Goal-oriented dimension reduction and observation design. The goal is to represent
+the inputs in fewer dimensions while preserving the information relevant to specified out-
+puts [6, 38]. Active subspace methods [7, 9] and gradient-based dimension reduction [40, 41]
+achieve this by exploiting the sensitivity of model outputs to input perturbations, while goal-
+
+
+TANCO FOR SPDES
+3
+TANCO
+Learned spectral evolution layer
+State
+State
+Nonlinear feature
+Learned weights
+Σ
+Next state
+Window noise
+Step drive
+iFFT
+FFT
+FFT
+FFT
+Neural Residual
+reconstructed step noise
+1×1 Conv
+Fourier + GELU
+1×1 Conv
++
+Figure 1. TANCO framework.
+oriented experimental design selects observations to reduce uncertainty in quantities of inter-
+est [26]. Building upon these ideas, our work extends the goal-oriented perspective to stochas-
+tic operator learning, where noise observations are constructed from the tangent dynamics of
+a learned evolution operator to minimize a linearized trajectory reconstruction error.
+1.3. Main Contributions. Motivated by the above considerations, we propose TANCO,
+a tangent-aware noise compression and operator learning framework for goal-oriented recon-
+struction of SPDEs under limited noise observations, whose framework is shown in Figure 1.
+The central idea is to exploit learned evolution dynamics not only for solution approximation
+but also for identifying the stochastic information relevant to trajectory reconstruction. By
+integrating dynamics-informed noise observations with a structure-informed neural operator,
+TANCO connects stochastic information acquisition with solution operator learning.
+The
+main contributions are summarized as follows:
+• We develop a tangent-aware noise compression mechanism that identifies informative
+noise directions through the sensitivity of learned evolution dynamics. The resulting
+modewise Gram formulation, together with endpoint anchoring and sensitivity-based
+budget allocation, enables goal-oriented noise observation.
+• We construct an observation-conditioned neural operator that explicitly separates lin-
+ear propagation, nonlinear interactions, and stochastic forcing in the spectral domain.
+The architecture combines an efficiently calibrated spectral evolution layer with a
+lightweight neural residual branch to enhance its representation capacity.
+• We establish the optimality of noise observations for the linearized reconstruction
+objective and derive perturbation bounds for observation subspaces constructed from
+learned dynamics.
+We further characterize the optimal reconstruction risk and its
+nonlinear curvature correction in the Gaussian small-noise regime, together with end-
+to-end reconstruction error bounds.
+• Through four sets of numerical experiments across six SPDE benchmark configura-
+tions, we demonstrate the reconstruction accuracy, observation efficiency, and cross-
+
+
+4
+B. HU AND Z. LI
+operator transferability of TANCO. Furthermore, we provide numerical evidence that
+the learned dynamics accurately recover the noise sensitivity geometry of the reference
+dynamics and that the linearized compression risk closely characterizes its nonlinear
+counterpart.
+1.4. Organization. This paper is organized as follows: Section 2 introduces the prelim-
+inaries and problem formulation; Section 3 presents the TANCO framework, followed by
+theoretical analysis in Section 4; Section 5 reports the numerical experiments; and Section 6
+concludes the main text. Appendices A to E provide additional experimental details and the
+ablation study.
+2. Preliminaries. In this section, we introduce the mathematical preliminaries of stochas-
+tic evolution equations and their associated solution operators, and formulate the operator
+learning problem under limited noise observations.
+Notation. Throughout this paper, ∥· ∥2 denotes the Euclidean norm of a vector and | · |
+the absolute value of a scalar. For a matrix A, ∥A∥op is the operator norm induced by the
+Euclidean norm and ∥A∥F is the Frobenius norm; for an operator, the unsubscripted norm
+∥· ∥denotes the corresponding operator norm. We write E[·] for expectation. For a random
+variable V , ∥V ∥L2 = (E[∥V ∥2
+2])1/2, whereas in the numerical experiments ∥· ∥L2 applied
+to a trajectory denotes the discrete norm over all spatial and temporal grid points.
+The
+weighted trajectory norm is ∥v∥W = ∥Wv∥2, where W stacks the weighted selectors √ωjSj
+of Equation (3.3) block diagonally; this is the norm in which the trajectory error is measured
+in Section 4 and in the risk comparison of Section 5.
+2.1. Stochastic Evolution Equations and Solution Operators. Let H and U be separable
+Hilbert spaces representing the state space and the noise space, respectively. We consider a
+class of stochastic evolution equations of the form
+(2.1)
+du(t) = A(u(t)) dt + B(u(t)) dZ(t),
+t ∈(0, T],
+u(0) = u0,
+where A is a nonlinear drift operator, B characterizes the coupling between the state and the
+stochastic forcing, and Z is a prescribed stochastic driving process on U. Assuming pathwise
+well-posedness, each realization of the driving process Z, together with the initial condition
+u0, uniquely determines a solution trajectory.
+For the periodic domains, we use a Fourier spectral discretization in space, with Fourier
+transforms computed by the fast Fourier transform (FFT). After spatial and temporal dis-
+cretization of Equation (2.1) (see Appendix A for the benchmark configurations), we obtain
+a finite-dimensional stochastic dynamical system of the form
+(2.2)
+uj+1 = Fj(uj, ξj),
+j = 0, . . . , M −1,
+where uj ∈Rn×1 is the discrete state at time tj and ξj ∈Rd×1 is the stochastic input over
+[tj, tj+1]. Both are column vectors. The discretization induces the known numerical evolution
+map
+Fj : Rn×1 × Rd×1 −→Rn×1,
+(uj, ξj) 7−→uj+1.
+
+
+TANCO FOR SPDES
+5
+We consider the discrete dynamics (2.2) over a temporal window of m time steps. Rela-
+beling the time indices locally within each window, we collect the stochastic inputs and the
+corresponding solution states into the vectors
+(2.3)
+ξ = (ξ0; . . . ; ξm−1) ∈Rmd×1,
+u = (u1; . . . ; um) ∈Rmn×1,
+respectively, where u0 denotes the state at the beginning of the window. Semicolons indicate
+vertical stacking of column vectors.
+By recursively applying the discrete evolution map in Equation (2.2) over the temporal
+window, the solution trajectory u can be expressed as a function of the initial state u0 and
+the stochastic input ξ. This naturally defines the window-wise solution operator
+G : Rn×1 × Rmd×1 −→Rmn×1,
+(u0, ξ) 7−→u.
+In the following subsection, we consider the problem of approximating this solution operator
+when only limited observations of the stochastic input are available.
+2.2. Operator Learning Under Limited Noise Observations. We consider the setting in
+which the stochastic input ξ is available to the solution operator only through a finite set of
+observations. Let b denote the observation budget per temporal window, with b < md. We
+introduce an observation operator
+Eb : Rmd×1 −→Rb×1,
+z = Eb(ξ),
+where z is the observation vector encoding information about the underlying stochastic real-
+ization. The observation budget b specifies the number of real-valued coefficients available for
+reconstructing the corresponding solution trajectory.
+Given the initial state u0 and the observation vector z, we seek a parametric solution
+operator
+Gθ : Rn×1 × Rb×1 −→Rmn×1
+such that
+(2.4)
+bu = Gθ(u0, z) ≈G(u0, ξ),
+where θ denotes the learnable parameters. The observation operator Eb maps the full window
+noise to z. The learned solution operator Gθ receives (u0, z). The objective is to reconstruct
+the solution trajectory associated with the particular realization ξ.
+The observation operator and the learned solution operator can thus be jointly designed
+by minimizing the expected pathwise reconstruction error,
+(2.5)
+min
+Eb∈Sb, θ E(u0,ξ)
+hG(u0, ξ) −Gθ
+ u0, Eb(ξ)
+2
+2
+i
+,
+where Sb denotes the admissible class of observation operators under budget b, and the sub-
+script (u0, ξ) indicates that the expectation is taken over the joint distribution of the initial
+
+
+6
+B. HU AND Z. LI
+state and the stochastic input. This formulation couples the identification of noise informa-
+tion relevant to the solution dynamics with the approximation of the solution operator, and
+it is also related to recent studies on low-dimensional structures in neural network approxi-
+mation [34], but explicitly treats the observation subspace as a design variable.
+For long-time prediction, the learned solution operator is applied autoregressively over
+successive temporal windows. Let ξ(q) denote the stochastic input in the qth window. The
+predicted trajectory within this window is given by
+(2.6)
+bu(q) = Gθ
+
+bu(q)
+0 , Eb(ξ(q))
+
+,
+with the initial state of each subsequent window determined by
+bu(q+1)
+0
+= bu(q)
+m ,
+bu(0)
+0
+= u0.
+Here, bu(q)
+m denotes the predicted terminal state of the q-th window. The entire trajectory is thus
+reconstructed from the initial state u0 and a sequence of budget-constrained noise observations.
+To address the budget-constrained operator learning problem formulated above, we develop
+a tangent-aware noise compression and operator learning framework in the following section.
+3. Methodology. In this section, we present TANCO, which integrates tangent-aware
+noise compression with a structure-informed neural operator augmented by a lightweight con-
+volutional residual correction, followed by the corresponding offline calibration and online
+prediction procedures.
+3.1. Tangent-Aware Noise Compression. We begin by designing the noise observation
+operator. Given a budget of b coefficients, which noise directions should be retained to best
+preserve the solution trajectory? Inspired by gradient-based dimension reduction [7, 41], we
+rank directions by the trajectory error incurred when they are discarded. For an orthonormal
+basis U ∈Rmd×b, the observations and the reconstructed noise are
+(3.1)
+z = U⊤ξ,
+eξ = Uz = Pξ,
+P = UU⊤.
+From perturbations to trajectory error. Fix u0 and follow the zero-noise trajectory ¯u0 =
+u0, ¯uj+1 = Fj(¯uj, 0). Let Rj be the derivative of uj with respect to the full window input
+at ξ = 0, and let Ejξ = ξj select the current noise increment. Substituting ξj = Ejξ into
+Equation (2.2) and differentiating at ξ = 0 gives
+(3.2)
+R0 = 0,
+Rj+1 = AjRj + BjEj,
+(Aj, Bj) = (∂uFj, ∂ξFj)(¯uj, 0).
+For a perturbation v, recursion Equation (3.2) gives the state response Rjv at each step. Stack
+the weighted responses √ωjSjRjv into J(u0)v, where Sj selects state components and ωj ≥0
+weights time steps. Summing their squared norms gives
+(3.3)
+∥J(u0)v∥2
+2 = v⊤H(u0)v,
+H(u0) = J(u0)⊤J(u0) =
+m
+X
+j=1
+ωjR⊤
+j S⊤
+j SjRj.
+Weighting only j = m targets the endpoint, while weighting all steps targets the trajectory.
+
+
+TANCO FOR SPDES
+7
+By Equation (3.1), compression discards v = ξ −eξ = Qξ, where Q = I −P. Substituting
+this v into Equation (3.3) and taking the conditional expectation gives
+E
+
+∥J(u0)Qξ∥2
+2 | u0
+
+= tr
+
+QH(u0)Q E[ξξ⊤| u0]
+
+= tr(QH(u0)Q) ,
+where the last equality assumes an identity conditional second moment.
+For N training
+windows, let
+bH = N−1
+N
+X
+i=1
+H(u(i)
+0 ).
+Averaging the preceding identity and using cyclicity of the trace and Q2 = Q yields the
+empirical linearized error
+(3.4)
+tr(Q bHQ) = tr( bHQ) = tr( bH) −tr(U⊤bHU).
+Only the last term depends on U. By Ky Fan maximum principle [11], the b leading eigen-
+vectors of bH maximize the captured trace and hence minimize Equation (3.4).
+Modewise computation. To avoid an md-dimensional eigenproblem, restrict each obser-
+vation direction to one spatial mode. For an orthonormal spatial basis {ϕk}, let Dk = Im ⊗ϕk
+embed the temporal coefficients ξk into the full input, so that ξ = P
+k Dkξk. Setting v = Dkw
+in Equation (3.3) gives the modal response Jkw = JDkw. Averaging its squared norm over
+the same training windows gives the m × m modal Gram matrix
+(3.5)
+bHk = D∗
+k bHDk = 1
+N
+N
+X
+i=1
+Jk(u(i)
+0 )∗Jk(u(i)
+0 ),
+where ∗denotes the conjugate transpose. In modal coordinates, substitute
+U = [D1U1, . . . , DdUd]
+into the captured trace in Equation (3.4). Taking the trace sums the diagonal blocks, so
+Equation (3.5) gives
+(3.6)
+tr(U∗bHU) =
+X
+k
+tr(U∗
+kD∗
+k bHDkUk) =
+X
+k
+tr(U∗
+k bHkUk).
+Each Jk still measures the response across all selected output modes.
+Endpoint anchor and budget allocation. For each retained mode, first reserve the direc-
+tion that determines its linear terminal response. In the modal update yj+1,k = gkyj,k +βkvj,k,
+the physical forcing is vk = Tkξk. Unrolling the update gives the noise contribution at step
+m:
+h⊤
+k Tkξk = (T ∗
+k hk)∗ξk,
+hk = βk(gm−1
+k
+, . . . , gk, 1)⊤.
+When T ∗
+k hk̸ = 0, normalize it to obtain the anchor qk. With this column fixed, maximizing
+the k-th term of Equation (3.6) over the remaining orthonormal columns selects the leading
+eigenvectors of P ⊥
+k bHkP ⊥
+k on q⊥
+k , where P ⊥
+k = Im −qkq∗
+k. A mode with zero linear response
+uses bHk directly.
+
+
+8
+B. HU AND Z. LI
+For uncorrelated modal inputs with conditional second moments σ2
+kIm, a remaining di-
+rection with eigenvalue λk,ℓhas gain σ2
+kλk,ℓ. Count each real mode once (χk = 1) and each
+complex-conjugate pair once (χk = 2). After reserving the anchors, maximize the total gain
+subject to P
+k χkrk ≤b, where rk includes the anchor when present. We enumerate feasible al-
+locations to real modes and fill the remaining budget with the highest-gain complex pairs. Let
+Uk denote the observation basis obtained for the k-th spatial mode. The corresponding noise
+observations and reconstruction are given by zk = U∗
+kξk and eξk = Ukzk, respectively. The
+real-valued representations of these modal observations are then concatenated into a global
+observation vector, which serves as the stochastic input to the learned solution operator in-
+troduced in the following subsection.
+3.2. Observation-Conditioned Neural Operator. With the noise observation operator
+established in Subsection 3.1, we now construct the corresponding solution operator Gθ in
+Equation (2.4).
+As illustrated in Figure 1, the proposed architecture combines a learned
+spectral evolution layer with a lightweight neural residual branch. The former exploits the
+structure of the governing dynamics to approximate the state evolution, while the latter
+compensates for interactions not adequately captured by the spectral representation.
+Learned spectral evolution layer. Given the observation vector z, substituting the recon-
+structed noise eξ = Uz from Equation (3.1) into the physical forcing transformation yields the
+reconstructed driving at the j-th time step,
+(3.7)
+evj = EjLUz,
+where L is the window-wise linear transformation induced by the modal transformations {Tk}k.
+In FNO [27], the spectral convolution transforms latent features to Fourier space, mixes feature
+channels using a learned matrix at each retained low-frequency mode, and maps the result back
+to physical space by the inverse Fourier transform. We adopt this modewise parameterization
+to construct an evolution layer with separate terms for linear state propagation, nonlinear
+interactions, and stochastic forcing. Let F and F−1 denote the discrete Fourier transform and
+its inverse, respectively, and let N denote a prescribed nonlinear feature mapping adapted to
+the governing dynamics. For each spatial mode k, we define
+(3.8)
+sj+1,k = akF(buj)k + b⊤
+k F(N(buj))k +
+1
+X
+r=−1
+ck,rF(evj+r)k + dk,
+where ak, bk, and ck,r are learnable modal weights, and dk is the modal bias. The temporal
+summation incorporates neighboring reconstructed driving terms into the state evolution,
+with zero padding outside the current window. Applying the inverse Fourier transform to
+Equation (3.8) gives the structured spectral evolution operator
+(3.9)
+Mθs(buj, ev; j) = F−1 (sj+1,k)k
+
+,
+where θs = {ak, bk, (ck,r)1
+r=−1, dk}k. Although nonlinear in the input state, this parameteriza-
+tion remains affine in its learnable parameters, allowing their estimation through regularized
+least squares.
+
+
+TANCO FOR SPDES
+9
+Neural residual correction. A lightweight convolutional residual branch learns additional
+nonlinear responses to the reconstructed forcing.
+The reconstructed driving evj in Equa-
+tion (3.7) is first lifted into a latent feature space through a pointwise convolution, followed
+by a Fourier-domain transformation and a nonlinear activation. The resulting features are
+projected back to the state space through another pointwise convolution, yielding the residual
+correction
+(3.10)
+Cθc(evj) = w Pc (σ (Kc(Lc(evj)))) ,
+where Lc and Pc denote the lifting and projection layers implemented by 1×1 convolutions, re-
+spectively, Kc denotes the spectral feature transformation, σ is the GELU activation function,
+and w is the residual scaling factor.
+Observation-conditioned solution operator. Combining the structured spectral evolu-
+tion in Equation (3.9) with the neural residual correction in Equation (3.10), we obtain the
+complete state evolution rule
+(3.11)
+buj+1 = Mθs(buj, ev; j) + Cθc(evj),
+bu0 = u0.
+Starting from the initial state u0, we recursively apply Equation (3.11) over the m time steps
+of the window to construct the observation-conditioned solution operator in Equation (2.4),
+we have
+(3.12)
+Gθ(u0, z) = (bu1; . . . ; bum) ∈Rmn×1,
+where θ = (θs, θc) collects the learnable parameters of both branches. The calibration of these
+parameters and their integration with the noise observation mechanism are described in the
+following subsection.
+3.3. Offline Calibration and Online Prediction. We now describe the offline calibration
+of the evolution operator and the noise observation basis, followed by the online reconstruction
+of solution trajectories under a prescribed observation budget.
+Offline calibration. We first fit the spectral evolution layer to the training trajectories
+using the full recorded driving. In this fit, the forcing features in Equation (3.8) use vj = EjLξ
+at each step. By collecting the modal features in Equation (3.8) and the corresponding target
+states into a design matrix Xk and a target vector yk, respectively, the estimation of the modal
+parameters θs,k reduces to the regularized least-squares problem
+(3.13)
+min
+θs,k
+∥Xkθs,k −yk∥2
+2 + ρ∥Λ1/2
+k
+θs,k∥2
+2,
+where ρ is the regularization parameter and Λk = diag(X∗
+kXk) accounts for differences in the
+magnitudes of the modal features. Solving the corresponding normal equations yields
+(3.14)
+θs,k = (X∗
+kXk + ρΛk)−1 X∗
+kyk,
+provided that the regularized coefficient matrix is nonsingular. We then use the fitted spectral
+map in the zero-noise tangent recursion Equation (3.2) to construct the modal Gram matrices
+
+
+10
+B. HU AND Z. LI
+and select the basis U as in Subsection 3.1. With U fixed, we reconstruct the training drives as
+evj = EjLUU⊤ξ and fit the residual branch to the one-step errors of the spectral predictions,
+(3.15)
+min
+θc
+X
+i,j
+u(i)
+j+1 −Mθs(u(i)
+j , ev(i); j) −Cθc(ev(i)
+j )
+
+2
+2 .
+The observation basis and operator parameters are fixed before online prediction, with hyper-
+parameters selected according to the trajectory reconstruction error on the validation set.
+Online prediction. For each temporal window, the observation operator compresses the
+stochastic input into z = U⊤ξ. Substituting the received observations into Equation (3.7)
+gives the reconstructed driving, which is supplied to the evolution rule Equation (3.11). In
+window q, the network returns the m predicted states bu(q) = Gθ(bu(q)
+0 , z(q)) defined in Equa-
+tion (3.12). Its last state initializes the next window in Equation (2.6). Concatenating these
+window outputs in time gives the full predicted trajectory.
+4. Further Theoretical Analysis. In this section, we establish the theoretical foundations
+of TANCO, addressing the optimality of tangent-aware noise observations, the stability of
+learned sensitivity geometry, and the consistency of linearized compression risk. We further
+characterize the fundamental information limits of trajectory reconstruction and derive end-
+to-end error bounds, including error propagation across successive temporal windows.
+Fix the discretization and window length. Write x = u0 and Yx(ξ) = WG(x, ξ), where
+W stacks the weighted selectors √ωjSj of Equation (3.3) block diagonally. All output errors
+below use this choice of target. Write Jx = DYx(0) for the noise derivative, H = Ex[J∗
+xJx],
+and ∥V ∥L2 = (E[∥V ∥2
+2])1/2. The observation basis is fixed when evaluating risk.
+4.1. Optimality of Tangent-Aware Noise Observations. The budget in Equation (3.1)
+limits how many noise directions a shared linear observation can retain. The first step is
+to identify which directions minimize the linearized trajectory error. The trajectory Gram
+matrix ranks their contributions to that error and gives the residual risk at a given budget.
+Lemma 4.1 (Budget-constrained observation optimality).
+Suppose E[ξξ∗| x] = Ip, p =
+md, and E[∥Jx∥2
+op] < ∞.
+For an orthogonal projector P set Q = I −P and RH(P) =
+E[∥JxQξ∥2
+2]. Then RH(P) = tr(HQ). The minimum over orthogonal projectors of rank at
+most b is P
+i>b λi(H), with the eigenvalues in decreasing order. Projection onto any leading
+b-dimensional eigenspace attains the minimum. The same formula holds for the average of
+the conditional risks over the calibration states with H = bH in Equation (3.4).
+Proof. Conditioning on x gives
+E[∥JxQξ∥2
+2 | x] = tr(QJ∗
+xJxQ).
+Average over x and use Q2 = Q. In an orthonormal eigenbasis {ei}p
+i=1 of H, the captured trace
+is P
+i λiwi with wi = ∥Pei∥2
+2 ∈[0, 1] and P
+i wi = rank P ≤b. Since H is positive semidefinite,
+assigning unit weight to the first b indices maximizes this sum. The corresponding spectral
+projector realizes these weights. Subtracting its captured trace from tr H gives the tail. A
+uniform average over the calibration states gives the empirical claim.
+
+
+TANCO FOR SPDES
+11
+Lemma 4.1 gives the optimum over all shared linear observations under the budget. The
+construction in Equation (3.5) adds a modewise constraint. Real-valued evolution ties con-
+jugate frequencies together, and endpoint anchors reserve directions in selected modes. The
+allocation problem is therefore to distribute the remaining budget among the modes according
+to their marginal gains.
+In the full Fourier basis of Equation (3.5), assume the conditional second moment is block
+diagonal with blocks σ2
+kIm. Fix nonzero anchors qk in the prescribed modes and a budget
+covering them.
+Set Hk = D∗
+kHDk.
+Rank the free directions by decreasing eigenvalue of
+Hk in each unanchored block and of P ⊥
+k HkP ⊥
+k restricted to q⊥
+k in each anchored block. A
+direction with eigenvalue λ has gain χkσ2
+kλ and costs χk real coefficients. These gains and
+costs determine how to allocate the budget left after reserving the anchors.
+Proposition 4.2 (Modewise optimization and endpoint preservation). Among modewise pro-
+jectors respecting conjugate symmetry and the prescribed anchors, retaining the anchors and
+choosing feasible prefixes of the ranked directions with maximum total gain minimizes the lin-
+earized risk. Each anchored linear endpoint is recovered exactly for every input. If the retained
+space instead contains an estimate bak of the endpoint representer ak, then, with Qk = I−UkU∗
+k,
+(4.1)
+E[|a∗
+kQkξk|2] = σ2
+k∥Qkak∥2
+2 ≤σ2
+k∥ak −bak∥2
+2.
+Proof. Write Qk = I −UkU∗
+k. In full modal coordinates the conditional second moment
+of the discarded input has blocks σ2
+kQk. Tracing against the response Gram and averaging
+therefore gives the risk
+X
+k
+σ2
+k tr(HkQk),
+even if H couples output responses from distinct input modes. In an anchored block the
+captured trace splits into the fixed term q∗
+kHkqk and the trace on the chosen subspace of q⊥
+k .
+Applying the weight argument of Lemma 4.1 on that complement yields the optimal prefix
+for each rank. Conjugate blocks of a real evolution have identical spectra and conjugate re-
+tained bases, hence both their gains and real costs are doubled. For fixed real-mode ranks the
+remaining pairs have equal cost, so taking their largest available gains is optimal (within a
+tie, take earlier indices first). Maximizing over the feasible real-mode ranks proves the budget
+claim. Finally the linear endpoint functional has representer T ∗
+k hk in Subsection 3.1. Its inner
+product with Qkξk vanishes because Qkqk = 0. A zero representer gives zero endpoint contri-
+bution for every input. For an estimated anchor, take the second moment of a∗
+kQkξk using the
+modal second moment. Since Qkbak = 0, Qkak = Qk(ak −bak), which proves Equation (4.1).
+4.2. Stability of Learned Sensitivity Geometry. The reference Gram determines the op-
+timal observations. TANCO selects them from a calibrated model, so the relevant question
+is how Gram error affects the resulting observations.
+The reconstruction risk can remain
+near optimal even when individual directions are sensitive to perturbations. Stability of the
+retained subspace also depends on the spectral gap at the budget cutoff.
+Let eJx be the learned tangent, eH = Ex[ eJ∗
+x eJx], and Hc the learned calibration Gram used
+to select observations. Let the root mean square tangent norm be M =
+∥Jx∥op
+
+L2, and
+
+
+12
+B. HU AND Z. LI
+let e =
+∥eJx −Jx∥op
+
+L2, both finite. Set δ = (2M + e)e + ∥Hc −eH∥op. Let P∗and Pc
+maximize the captured trace for H and Hc, respectively, over the same nonempty compact
+class of projectors of rank at most b. How much reconstruction risk does calibration add?
+Theorem 4.3 bounds the excess E = RH(Pc) −RH(P∗) in terms of δ.
+Theorem 4.3 (Sensitivity perturbation and near-optimality).
+The calibration Gram satisfies
+∥Hc −H∥op ≤δ. Under the assumptions of Lemma 4.1, 0 ≤E ≤2bδ. For unrestricted rank-b
+projectors with gap γ = λb(H) −λb+1(H) > 0, the sharper bounds are
+(4.2)
+E ≤min{2bδ, 4bδ2/γ},
+∥Pc −P∗∥F ≤2
+√
+2b δ/γ.
+Proof. With Dx = eJx −Jx, the difference of the Grams at x is J∗
+xDx + D∗
+xJx + D∗
+xDx.
+Submultiplicativity and Cauchy–Schwarz after averaging bound its mean in operator norm by
+2Me + e2. Adding the calibration discrepancy gives δ. Write E = H −Hc. Optimality for Hc
+yields
+tr(H(P∗−Pc)) ≤tr(EP∗) −tr(EPc) ≤2bδ,
+since each projector trace of E is a sum of at most b Rayleigh quotients. Optimality for H
+gives the lower bound. For the gap claim let wi = ∥Pcei∥2
+2 in a decreasing eigenbasis of H.
+Both ranks equal b, so s = P
+i≤b(1 −wi) = P
+i>b wi. The trace loss is at least (λb −λb+1)s,
+and
+∥Pc −P∗∥2
+F = 2b −2 tr(PcP∗) = 2s.
+To recover the second power of δ, keep the projector difference inside the perturbation trace.
+Write dF = ∥Pc −P∗∥F . The self-adjoint matrix P∗−Pc has rank at most 2b. Expanding it in
+its eigenbasis and applying Cauchy–Schwarz to its nonzero eigenvalues bounds | tr(E(P∗−Pc))|
+by δ
+√
+2b dF . Thus γd2
+F /2 ≤E ≤δ
+√
+2b dF . If dF > 0, cancel it and substitute the resulting
+distance bound back into the upper bound for E. For dF = 0 both losses vanish.
+The quadratic order in Equation (4.2) is attained already for one observation in two dimen-
+sions. Take H = diag(γ, 0) and Hc = γuu∗with u = (cos α, sin α)⊤. The two eigenvalues of
+H −Hc are ±γ| sin α|, while projecting onto u loses γ sin2 α = ∥H −Hc∥2
+op/γ. The gap-free
+risk bound permits ties at the budget cutoff. The gap enters when identifying the subspace
+itself, as in the angle comparison in Table 3. For anchored designs the comparison uses the
+same prescribed anchors for both optimizations.
+Stepwise tangent estimate. The tangent error e can itself be bounded from step deriva-
+tives. For a learned and a reference recursion of the form Equation (3.2), evaluate each pair
+of Jacobians along its own zero-noise path from the same x. If tj = ∥eRj −Rj∥op, subtraction
+gives t0 = 0 and
+tj+1 ≤∥eAj∥optj + ∥eAj −Aj∥op∥Rj∥op + ∥eBj −Bj∥op.
+Here ∥Ej∥op = 1. Stacking the weighted responses bounds e2 by P
+j ωj∥Sj∥2
+opEx[t2
+j]. For a
+step using neighboring increments as in Equation (3.8), the last summand in the recursion is
+replaced by the norm of the difference of the two direct derivatives with respect to the full
+window input.
+
+
+TANCO FOR SPDES
+13
+When the learned design preserves the modal ranks. There is a second possible source of
+instability in Proposition 4.2: a small change in a marginal gain can move a pair of coefficients
+to a different mode. Consider the isotropic setting, with the same fixed anchors for the two
+Grams. For each feasible rank vector r, let V (r) be the largest captured trace for H with
+those ranks. If the maximizing vector r∗is unique and its margin over every other vector
+exceeds 2bδ, the learned allocation also equals r∗. Indeed, replacing H by Hc changes each
+projector score by at most bδ, hence changes each maximized score V (r) by at most the same
+amount. Once the ranks agree, the anchor contributions cancel from the reference loss. On
+each anchor complement retaining sk free directions, the compression of Hc −H has norm
+at most δ. Applying Equation (4.2) there bounds the total excess by 4δ2 P
+k χksk/γk, where
+γk > 0 is the local cutoff gap. The sum includes only partially retained free blocks: empty
+and full complements contribute zero. This identifies distinct conditions for stable allocation
+across modes and stable rotation within each mode.
+4.3. Consistency of Linearized Compression Risk. Theorem 4.3 controls the cost of using
+a learned Gram for the linearized objective. To use that result for trajectory reconstruction,
+we need to relate the linearized risk to the nonlinear error incurred by replacing ξ with Pξ.
+For a fixed trajectory map Yx, the two linearizations apply its derivative to the same discarded
+noise Qξ. The Gram design uses DYx(0), while Experiment IV evaluates the derivative of the
+learned evolution at the realized input ξ. These choices correspond to a = 0 and a = ξ in the
+bound below.
+Set v = Qξ, D = Yx(ξ) −Yx(Pξ), and Rnl = ∥D∥2
+L2. For a = 0 or a = ξ, put ra =
+∥DYx(a)v∥L2. Lemma 4.4 compares ra with the nonlinear root mean square error √Rnl using
+the remainder bounds below, where L is the Lipschitz constant of DYx.
+B0 = L
+2
+(∥ξ∥2 + ∥Pξ∥2)∥v∥2
+
+L2,
+Bξ = L
+2 (E[∥v∥4
+2])1/2.
+Lemma 4.4 (Nonlinear compression error bound).
+Assume DYx is L-Lipschitz in operator
+norm on the convex hull of 0, Pξ, ξ almost surely, with deterministic L and E[∥ξ∥4
+2] < ∞. For
+either expansion point with ra < ∞,
+|
+p
+Rnl −ra| ≤Ba,
+|Rnl −r2
+a| ≤2raBa + B2
+a.
+Consequently, under scaling ξ = tη with fixed P, a common L for 0 ≤t ≤1, and the stated
+moments for η, t−2Rnl →E[∥JxQη∥2
+2] as t ↓0.
+Proof. Integrating the derivative on ys = Pξ + sv gives
+D −DYx(a)v =
+Z 1
+0
+(DYx(ys) −DYx(a))v ds.
+For a = 0, convexity of the norm bounds ∥ys∥2 by (1 −s)∥Pξ∥2 + s∥ξ∥2. For a = ξ the
+distance is exactly (1 −s)∥v∥2. Integrating and taking L2 norms bounds the remainder by
+Ba in both cases. The reverse triangle inequality gives the root-risk estimate. Multiplication
+by √Rnl + ra ≤2ra + Ba gives the squared-risk estimate. For ξ = tη, r0 = t∥JxQη∥L2 and
+B0 = O(t2), giving the limit after division by t2 in the squared-risk estimate.
+
+
+14
+B. HU AND Z. LI
+4.4. Approximation and Reconstruction Guarantees. For P = UU∗, the decoder receives
+Z = (x, U∗ξ). Two targets associated with Z play different roles. The conditional mean gives
+the smallest possible prediction error. The projected trajectory Yx(Pξ) gives a target one can
+evaluate by running the reference dynamics on reconstructed noise.
+The nonlinear compression risk measures the error of the projected trajectory. The min-
+imum risk for a decoder depends on how much of the discarded response is predictable from
+Z. For an affine response, this predictability determines how far the minimum risk lies below
+the spectral residual in Lemma 4.1.
+Lemma 4.5 (Conditional-mean risk decomposition).
+For Y = Yx(ξ) ∈L2 let g∗(Z) = E[Y |
+Z]. Every square-integrable observation-conditioned prediction g(Z) satisfies
+∥Y −g(Z)∥2
+L2 = ∥Y −g∗(Z)∥2
+L2 + ∥g∗(Z) −g(Z)∥2
+L2.
+For affine Y = cx + Jxξ under Lemma 4.1, the minimum risk is
+RH(P) −
+JxE[Qξ | Z]
+2
+L2.
+Thus any improvement on the spectral residual comes from predicting the discarded tangent
+response using the retained observations.
+Proof. The conditional inner product of Y −g∗(Z) and g∗(Z) −g(Z) given Z vanishes.
+Expand the squared error and average. The minimum is attained by g∗. In the affine case use
+g(Z) = cx +JxPξ in the decomposition. Its residual is JxQξ and g∗(Z)−g(Z) = JxE[Qξ | Z].
+Substitution gives the second identity.
+The predictable part of the discarded noise in Lemma 4.5 can exhaust the spectral residual.
+For example, let z be standard normal and take ξ = (z, (z2 −1)/
+√
+2) with the identity
+output. Its second moment is I2, so the rank-one linearized risk is one. Yet observing the
+first coordinate determines the entire output. For conditionally standard Gaussian noise, the
+retained and discarded components are independent given x.
+Let η | x ∼N(0, Ip) in real coordinates, Yt = Yx(tη), and ZP = (x, Pη) for 0 < t ≤1.
+RH(P) = tr(HQ) is evaluated for the unit-scale noise η. Define the optimal prediction risk
+over measurable square-integrable predictions by
+Bt(P) = inf
+g E[∥Yt −g(ZP )∥2
+2].
+Put Tx = D2Yx(0) and let τx(Q) = P
+a Tx[a, a], with the sum over an orthonormal basis of
+ran Q. For a square-integrable x-dependent approximation bτx to τx(Q), define the corrected
+decoder gcorr(ZP ) = Yx(tv) + t2bτx/2, where v = Pη. Theorem 4.6 compares both decoders
+with Bt(P) as the noise amplitude t tends to zero.
+Theorem 4.6 (Gaussian small-noise information limit).
+Suppose Yx(0) ∈L2, Ex[∥Jx∥2
+op] <
+∞, and Yx is three times continuously differentiable with uniformly bounded second and third
+noise derivatives. As t ↓0, uniformly over orthogonal projectors P,
+(4.3)
+Bt(P) = t2RH(P) + O(t4),
+inf
+rank P≤b Bt(P) = t2 X
+i>b
+λi(H) + O(t4).
+
+
+TANCO FOR SPDES
+15
+The projected solver has excess risk
+(4.4)
+E[∥Yt −Yx(tPη)∥2
+2] −Bt(P) = 1
+4t4Ex[∥τx(Q)∥2
+2] + O(t5).
+The corrected decoder satisfies
+(4.5)
+E[∥Yt −gcorr(ZP )∥2
+2] −Bt(P) ≤
+ 1
+2t2∥bτx −τx(Q)∥L2 + Ct32,
+where C depends only on the third-derivative bound and the sixth noise moment. The exact
+curvature correction therefore reduces the excess over the information limit to O(t6).
+Proof. Write v = Pη, w = Qη, and let Π denote conditional expectation given ZP , an
+orthogonal projection in output L2. Given x, v and w are independent centered Gaussians on
+their respective subspaces. Taylor expansion gives
+Yt = Yx(0) + tJxη + 1
+2t2Tx[η, η] + rt,
+∥rt∥L2 ≤1
+6t3 sup ∥D3Y ∥(E[∥η∥6
+2])1/2.
+The same bound holds at v since ∥v∥2 ≤∥η∥2.
+By Gaussian independence, ΠTx[η, η] =
+Tx[v, v] + τx(Q) and (I −Π)Jxη = Jxw. In particular the definition of τx(Q) is basis inde-
+pendent. The remaining centered quadratic term 2Tx[v, w] + Tx[w, w] −τx(Q) is even under
+simultaneous sign reversal of (v, w), whereas Jxw is odd. Their expected inner product van-
+ishes. Squaring the L2 norm of (I −Π)Yt therefore gives t2E[∥Jxw∥2
+2] + O(t4). The derivative
+bounds, the Gaussian moments and contractivity of I −Π make the remainder uniform in P.
+Taking the infimum and using Lemma 4.1 gives Equation (4.3).
+For Equation (4.4), apply Π to the expansion and subtract the expansion at v.
+The
+constant and linear terms cancel, leaving
+ΠYt −Yx(tv) = 1
+2t2τx(Q) + OL2(t3).
+By Lemma 4.5 the excess risk is exactly the squared L2 norm of this difference. Expanding
+that square gives the asserted coefficient.
+Finally, subtract t2bτx/2 from the conditional mean correction above. The triangle inequal-
+ity gives ∥ΠYt −gcorr(ZP )∥L2 ≤1
+2t2∥τx(Q) −bτx∥L2 + Ct3. Squaring and applying Lemma 4.5
+yields Equation (4.5).
+For example, take scalar output Y (ξ) = ∥Qξ∥2
+2 with P fixed. The projected solver returns
+zero, whereas the conditional mean equals t2 rank Q. The excess risk is exactly t4(rank Q)2,
+so the fourth-order term in Equation (4.4) can be attained. Combining Equations (4.2)–(4.4),
+the projected solver using the unrestricted learned rank-b design lies within 4bt2δ2/γ + O(t4)
+of the best nonlinear decoder over all shared linear observations of that budget.
+This comparison concerns the reference solver driven by the projected noise. TANCO uses
+calibrated updates with the same projected input. Comparing the two trajectories isolates
+the accumulation of one-step approximation errors within a window.
+Let s0 = x and let sj be the reference states driven by Pξ. Write fj(·, Z) for the learned
+step in Equation (3.11) with this reconstructed drive. For deterministic stepwise Lipschitz
+
+
+16
+B. HU AND Z. LI
+bounds Kj and defect bounds dj, define
+a0 = 0,
+aj+1 = Kjaj + dj,
+A =
+ m
+X
+j=1
+ωj∥Sj∥2
+opa2
+j
+1/2
+.
+Here A accumulates the local defects across the window. To compare with the full trajectory,
+Theorem 4.7 also accounts for the discarded noise.
+Theorem 4.7 (Single-window reconstruction bound). If each fj is Kj-Lipschitz in the state
+on the relevant states and ∥fj(sj, Z) −sj+1∥L2 ≤dj, then gθ(Z) = WGθ(x, U∗ξ) satisfies
+∥gθ(Z) −Yx(Pξ)∥L2 ≤A,
+∥gθ(Z) −Y ∥L2 ≤A +
+p
+Rnl.
+For P = Pc, under the assumptions of Theorem 4.3 and Lemma 4.4, we obtain the end-to-end
+bound
+(4.6)
+∥gθ(Z) −Y ∥L2 ≤A + B0 +
+p
+RH(P∗) + 2bδ.
+Proof. Set ej = ∥buj −sj∥L2. Since bu0 = s0 = x, we have e0 = a0 = 0. Comparing the two
+updates at the same observation Z gives
+ej+1 ≤∥fj(buj, Z) −fj(sj, Z)∥L2 + ∥fj(sj, Z) −sj+1∥L2
+≤Kjej + dj.
+The recursion for aj now gives ej ≤aj by induction. Since W acts on the jth state by √ωjSj,
+∥gθ(Z) −Yx(Pξ)∥2
+L2 =
+m
+X
+j=1
+ωj E[∥Sj(buj −sj)∥2
+2]
+≤
+m
+X
+j=1
+ωj∥Sj∥2
+ope2
+j ≤A2.
+Taking square roots and adding ∥Yx(Pξ) −Y ∥L2 = √Rnl gives the full-trajectory bound by
+the triangle inequality. For P = Pc, apply Lemma 4.4 at a = 0 and then Theorem 4.3 to
+obtain
+p
+Rnl ≤B0 + r0 = B0 +
+p
+RH(Pc) ≤B0 +
+p
+RH(P∗) + 2bδ.
+Substitution gives Equation (4.6).
+In autoregressive rollout, each window inherits the preceding endpoint error.
+Proposition 4.8 (Autoregressive error propagation).
+In Equation (2.6) let the learned end-
+point map in window q be Cq-Lipschitz in its initial state at fixed observation, with determin-
+istic Cq. Let hq bound its L2 endpoint error when started at the true state. From the exact
+initial state, the L2 endpoint error after N windows is at most
+N−1
+X
+q=0
+hq
+N−1
+Y
+i=q+1
+Ci.
+One may take hq from Theorem 4.7 with the endpoint selector and the actual observation
+projector for that window.
+
+
+TANCO FOR SPDES
+17
+Proof. Write xq and bxq for the true and predicted initial states of window q, and Φq(·, zq)
+for its learned endpoint map at the realized observation zq. With eq = ∥bxq −xq∥L2, the rollout
+satisfies
+eq+1 = ∥Φq(bxq, zq) −xq+1∥L2
+≤∥Φq(bxq, zq) −Φq(xq, zq)∥L2 + ∥Φq(xq, zq) −xq+1∥L2
+≤Cqeq + hq.
+Set Dr,N = QN−1
+i=r Ci, with DN,N = 1. Since Dq,N = CqDq+1,N and e0 = 0, summing the
+weighted recursion gives
+eN =
+N−1
+X
+q=0
+(Dq+1,Neq+1 −Dq,Neq) ≤
+N−1
+X
+q=0
+Dq+1,Nhq.
+This argument permits dependent windows.
+The experiments below evaluate the three contributions to the reconstruction bound
+through Gram agreement, nonlinear compression risk, and end-to-end trajectory error.
+5. Numerical Experiments. In this section, we conduct four sets of numerical experiments
+to evaluate TANCO from both empirical and theoretical perspectives. We first assess its end-
+to-end trajectory reconstruction performance under finite observation budgets, followed by
+an investigation of the efficiency and cross-operator transferability of its noise representation.
+We then examine the recovery of the noise sensitivity geometry of the reference dynamics and
+finally validate the linearized compression risk against the actual nonlinear compression risk.
+5.1. Experiment I: End-to-End Path Reconstruction.
+Baselines, benchmarks and implementation details. We evaluate TANCO on six bench-
+mark configurations from SPDEBench [43], spanning four representative SPDEs described
+in Subsection 5.2: the stochastic Korteweg–de Vries (KdV) equation, the two-dimensional
+stochastic Navier–Stokes (NS) equations, the stochastic quantization equation (Φ4
+1), and the
+one-dimensional Kardar–Parisi–Zhang (KPZ) equation. These configurations cover different
+initial conditions, noise covariance structures, and forcing intensities. We compare TANCO
+with six operator learning methods: FNO [27], DLR-Net [13], Galerkin Transformer (GT) [5],
+NSPDE [36], DeepONet [29], and NORS [21]. All methods start from the same true initial
+frame. TANCO encodes the full realized noise in each window of eight saved time steps and
+sends one vector of real coefficients. The decoder reconstructs the drive in the shared basis
+and advances from its own predictions, using an overlapping final window. Each baseline
+receives the full realized noise for the entire trajectory and predicts all frames in one pass.
+Appendix B reports model parameter counts for all six configurations. All experiments are
+conducted on a single NVIDIA GeForce RTX 4090 GPU (24GB). Details of data partitioning
+and model selection are provided in Appendix C.
+Evaluation metrics. We quantify the reconstruction accuracy using the relative L2 error
+over the entire spatiotemporal trajectory, averaged over the test set, which could be defined
+as
+(5.1)
+Rel.L2 =
+1
+Ntest
+Ntest
+X
+i=1
+∥bu(i) −u(i)∥L2
+∥u(i)∥L2
+,
+
+
+18
+B. HU AND Z. LI
+Table 1
+Comparison of TANCO with six operator learning baselines on six SPDE benchmarks. Errors are averaged
+over 180 test trajectories per configuration and reported as the mean ± sample standard deviation across seeds
+100, 200, and 300. Per-window observation budgets are listed in Appendix D. In each column, the lowest mean
+error is shown in bold and the second lowest is underlined.
+KdV
+NS
+Φ4
+1
+KPZ
+Method
+Q-Wiener
+Cylindrical
+Q-Wiener
+σ = 0.1
+σ = 1
+σ = 1, λ = 0.5
+FNO
+6.10e-03
+± 2.65e-04
+6.23e-02
+± 1.44e-03
+9.02e-02
+± 4.38e-02
+3.19e-02
+± 9.58e-04
+1.85e-01
+± 3.25e-03
+1.42e-01
+± 1.28e-03
+DLR-Net
+2.95e-03
+± 2.48e-04
+4.62e-02
+± 1.56e-03
+1.92e-02
+± 2.30e-04
+1.48e-02
+± 1.24e-03
+4.69e-02
+± 4.74e-03
+4.79e-02
+± 2.81e-03
+GT
+1.33e-02
+± 1.19e-03
+9.91e-02
+± 2.41e-04
+3.53e-01
+± 2.70e-03
+8.26e-02
+± 1.31e-03
+4.52e-01
+± 1.21e-02
+4.08e-01
+± 6.37e-03
+NSPDE
+6.91e-01
+± 7.99e-02
+2.52e-01
+± 2.95e-02
+1.36e-01
+± 2.27e-03
+3.03e-02
+± 4.28e-03
+9.30e-02
+± 7.90e-03
+9.30e-02
+± 1.37e-02
+DeepONet
+8.36e-03
+± 8.67e-05
+1.73e-01
+± 8.30e-04
+4.93e-01
+± 2.47e-03
+1.33e-01
+± 9.17e-04
+7.63e-01
+± 3.74e-03
+6.73e-01
+± 4.47e-03
+NORS
+3.66e-03
+± 4.51e-04
+4.00e-02
+± 1.08e-03
+1.94e-02
+± 1.61e-04
+1.88e-02
+± 5.63e-04
+8.77e-02
+± 5.13e-04
+2.49e-02
+± 6.79e-04
+TANCO
+5.63e-06
+± 9.17e-11
+1.39e-03
+± 1.08e-07
+1.64e-02
+± 4.39e-06
+7.09e-03
+± 2.28e-11
+2.56e-02
+± 4.88e-10
+7.92e-03
+± 2.71e-07
+where bu(i) and u(i) denote the reconstructed and reference trajectories respectively, and the
+L2 norm is taken over all spatial and reconstructed temporal grid points.
+Table 1 shows that TANCO achieves the lowest mean relative L2 error across all six
+benchmark configurations. For Q-Wiener KdV, TANCO transmits 132 real coefficients per
+eight steps and achieves a mean whole-trajectory relative L2 error of 5.63×10−6, about 1/524
+of the error of DLR-Net (2.95 × 10−3), the best full-noise baseline. The corresponding error
+reductions relative to the best baselines are a factor of 29 for cylindrical KdV and 14.6% for
+two-dimensional NS.
+These results demonstrate the effectiveness of combining structured spectral evolution with
+dynamics-informed noise observations across diverse stochastic dynamics, with consistently
+small variations across random seeds. An additional ablation study in Appendix E confirms the
+complementary contributions of dynamics-informed observations, neural residual correction,
+and endpoint anchoring.
+5.2. SPDE Benchmarks. The selected benchmarks encompass four classes of SPDEs with
+distinct mathematical structures, including dispersive, fluid, reaction–diffusion, and nonlinear
+growth dynamics. Together, they provide a diverse testbed for investigating the interplay be-
+tween stochastic forcing and nonlinear evolution. We briefly introduce the governing equations
+and their corresponding benchmark configurations below.
+5.2.1. Example 1: Stochastic Korteweg–de Vries Equation. The stochastic Korteweg–
+de Vries (KdV) equation describes nonlinear dispersive wave dynamics under stochastic forc-
+
+
+TANCO FOR SPDES
+19
+ing.
+We consider the equation on the spatial domain Ω= [0, 1) with periodic boundary
+conditions,
+(5.2)
+(
+∂tu + ∂3
+xu = 6u∂xu + σξ,
+(t, x) ∈(0, T] × Ω,
+u(0, x) = u0(x),
+x ∈Ω,
+where the third-order spatial derivative governs wave dispersion, the quadratic nonlinearity
+accounts for nonlinear convection, and ξ denotes the stochastic forcing with intensity σ. We
+consider two benchmark configurations with T = 0.05 and σ = 0.1: one driven by a Q-Wiener
+process with a fixed initial condition, and the other driven by a cylindrical Wiener process with
+varying initial conditions. These configurations allow us to assess trajectory reconstruction
+under different spatial noise correlation structures and initial state variability.
+Figure 2 compares the spatiotemporal reconstructions of TANCO with those of the second-
+best method in each configuration, namely DLR-Net for Q-Wiener noise and NORS for cylin-
+drical noise. While all methods capture the overall wave propagation patterns, TANCO yields
+substantially smaller pointwise errors throughout the spatiotemporal domain, despite using
+reduced noise observations.
+0.00
+0.25
+0.50
+0.75
+Q-Wiener
+Space x
+Ground Truth
+TANCO Prediction
+DLR-Net Prediction
+TANCO Absolute Error
+DLR-Net Absolute Error
+−1.2
+−0.6
+0.0
+0.6
+1.2
+u(t, x)
+10−6
+10−5
+10−4
+10−3
+10−2
+0.00 0.01 0.02 0.03 0.04 0.05
+0.00
+0.25
+0.50
+0.75
+Cylindrical
+Space x
+Ground Truth
+0.00 0.01 0.02 0.03 0.04 0.05
+TANCO Prediction
+0.00 0.01 0.02 0.03 0.04 0.05
+Time t
+NORS Prediction
+0.00 0.01 0.02 0.03 0.04 0.05
+TANCO Absolute Error
+0.00 0.01 0.02 0.03 0.04 0.05
+NORS Absolute Error
+−0.8
+0.0
+0.8
+u(t, x)
+10−6
+10−5
+10−4
+10−3
+10−2
+Figure 2. Spatiotemporal reconstructions and pointwise absolute errors for the stochastic KdV equation
+under Q-Wiener (top) and cylindrical (bottom) noise. Absolute errors are shown on a logarithmic scale.
+5.2.2. Example 2: Two-dimensional Stochastic Navier–Stokes Equation. While the
+KdV equation characterizes nonlinear dispersive wave propagation, we now turn to two-
+dimensional incompressible fluid dynamics governed by the stochastic Navier–Stokes (NS)
+equation. In vorticity form, the equation reads
+(5.3)
+(
+∂tω + u · ∇ω = ν∆ω + f + σξ,
+(t, x) ∈(0, T] × Ω,
+ω(0, x) = ω0(x),
+x ∈Ω,
+where x = (x1, x2) denotes the spatial coordinates, ω is the vorticity, u is the incompressible
+velocity field recovered through the Biot–Savart law, ν is the kinematic viscosity, and f is
+
+
+20
+B. HU AND Z. LI
+the deterministic forcing. We consider the spatial domain Ω= [0, 1)2 with periodic boundary
+conditions and a terminal time of T = 1. Unlike the dispersive KdV equation, the NS equation
+combines nonlinear advection with viscous dissipation under stochastic forcing.
+Figure 3 compares the reconstructed vorticity fields of TANCO and DLR-Net, the second-
+best method for this benchmark. Despite receiving only reduced noise observations, TANCO
+achieves a lower trajectory reconstruction error than DLR-Net, which has access to the full sto-
+chastic forcing. Together with the KdV results, this demonstrates the effectiveness of TANCO
+beyond one-dimensional dispersive dynamics, extending to two-dimensional dissipative fluid
+dynamics.
+0.0
+0.5
+1.0
+t = 0.5
+Space y
+Ground Truth
+TANCO Prediction
+DLR-Net Prediction
+TANCO Absolute Error
+DLR-Net Absolute Error
+0.0
+0.5
+1.0
+0.0
+0.5
+1.0
+t = 1
+Space y
+0.0
+0.5
+1.0 0.0
+0.5
+1.0
+Space x
+0.0
+0.5
+1.0 0.0
+0.5
+1.0
+−0.30
+−0.15
+0.00
+0.15
+0.30
+ω(t, x, y)
+0
+3
+6
+9
+×10−3
+Figure 3. Spatiotemporal reconstructions and pointwise absolute errors for the two-dimensional stochastic
+Navier–Stokes equation at selected time instants.
+5.2.3. Example 3: Dynamical Φ4
+1 Model. The preceding benchmarks cover dispersive
+waves and incompressible flow. We now turn to one-dimensional stochastic reaction–diffusion,
+governed by the stochastic Ginzburg–Landau equation
+(5.4)
+(
+∂tu −∂2
+xu = −u3 + σξ,
+(t, x) ∈(0, T] × Ω,
+u(0, x) = u0(x),
+x ∈Ω,
+where the diffusion term induces spatial smoothing, the cubic nonlinearity governs the local
+self-interaction of the scalar field, and ξ denotes space-time white noise. We consider the
+periodic spatial domain Ω= [0, 1) with a terminal time of T = 0.05.
+The driving noise
+is approximated by a truncated cylindrical Wiener process with truncation degree J = 32.
+Two noise intensities, σ = 0.1 and σ = 1, are considered to investigate the reconstruction
+performance of TANCO under different levels of stochastic forcing.
+Figure 4 compares TANCO with DLR-Net, the second-best method at both noise inten-
+sities. As the noise intensity increases, the solution exhibits more pronounced spatiotemporal
+fluctuations. TANCO accurately reproduces these fluctuations and maintains lower recon-
+struction errors, with a more pronounced advantage in the strongly forced regime. These
+results demonstrate that dynamics-informed noise observations can retain the information
+necessary to reconstruct irregular solution trajectories even under stronger stochastic forcing.
+
+
+TANCO FOR SPDES
+21
+0.00
+0.25
+0.50
+0.75
+σ = 0.1
+Space x
+Ground Truth
+TANCO Prediction
+DLR-Net Prediction
+TANCO Absolute Error
+DLR-Net Absolute Error
+−0.15
+0.00
+0.15
+u(t, x)
+10−6
+10−5
+10−4
+10−3
+10−2
+0.00 0.01 0.02 0.03 0.04 0.05
+0.00
+0.25
+0.50
+0.75
+σ = 1
+Space x
+0.00 0.01 0.02 0.03 0.04 0.050.00 0.01 0.02 0.03 0.04 0.05
+Time t
+0.00 0.01 0.02 0.03 0.04 0.050.00 0.01 0.02 0.03 0.04 0.05
+−0.6
+−0.3
+0.0
+0.3
+0.6
+u(t, x)
+10−6
+10−5
+10−4
+10−3
+10−2
+Figure 4. Spatiotemporal reconstructions and pointwise absolute errors for the dynamical Φ4
+1 model with
+noise intensities σ = 0.1 (top) and σ = 1 (bottom). Absolute errors are shown on a logarithmic scale.
+5.2.4. Example 4: Kardar–Parisi–Zhang Equation. In contrast to the preceding nonsin-
+gular SPDEs, our final benchmark considers the one-dimensional Kardar–Parisi–Zhang (KPZ)
+equation, a prototypical singular SPDE describing stochastic interface growth. The equation
+is formally given by
+(5.5)
+(
+∂th −∂2
+xh = λ(∂xh)2 + σξ,
+(t, x) ∈(0, T] × Ω,
+h(0, x) = h0(x),
+x ∈Ω,
+where h represents the interface height, λ controls the strength of the nonlinear growth term,
+and ξ denotes space-time white noise. The singularity of the gradient-squared term necessi-
+tates renormalization to obtain a well-defined solution. We consider the renormalized KPZ
+dataset from SPDEBench on Ω= [0, 1) with periodic boundary conditions, a terminal time
+of T = 0.05, nonlinear coupling strength λ = 0.5, noise intensity σ = 1, and noise trunca-
+tion degree J = 32. This benchmark extends our investigation of dynamics-informed noise
+observations to singular stochastic dynamics with derivative-dependent nonlinearities.
+Figure 5 compares TANCO with NORS, the second-best method for the KPZ bench-
+mark. Although both methods capture the overall evolution of the solution, TANCO better
+resolves the local spatiotemporal fluctuations and exhibits smaller and more spatially uni-
+form reconstruction errors. Quantitatively, TANCO reduces the relative trajectory error by
+approximately 68% compared with NORS. Together with the preceding results, this demon-
+strates the effectiveness of TANCO across a broad range of stochastic dynamics, extending
+from nonsingular evolution equations to singular SPDEs.
+5.3. Experiment II: Observation Efficiency and Cross-Operator Transfer. Following the
+end-to-end evaluation, we investigate the contribution of dynamics-informed noise observa-
+tions to reconstruction accuracy under limited observation budgets and their transferability
+across operator architectures.
+
+
+22
+B. HU AND Z. LI
+0.00 0.01 0.02 0.03 0.04 0.05
+0.00
+0.25
+0.50
+0.75
+Space x
+Ground Truth
+0.00 0.01 0.02 0.03 0.04 0.05
+TANCO Prediction
+0.00 0.01 0.02 0.03 0.04 0.05
+Time t
+NORS Prediction
+0.00 0.01 0.02 0.03 0.04 0.05
+TANCO Absolute Error
+0.00 0.01 0.02 0.03 0.04 0.05
+NORS Absolute Error
+−0.8
+−0.4
+0.0
+0.4
+0.8
+u(t, x)
+10−6
+10−5
+10−4
+10−3
+10−2
+Figure 5. Spatiotemporal reconstructions and pointwise absolute errors for the renormalized KPZ equation
+with σ = 1 and λ = 0.5. Absolute errors are shown on a logarithmic scale.
+5.3.1. Observation Efficiency. We evaluate TANCO against temporal DCT [1], PCA [20],
+and random orthogonal projection [24] on the two-dimensional stochastic NS benchmark using
+a frozen pretrained FNO. Here, the FNO is separately pretrained on eight-step windows with
+full noise input and serves as a common reconstruction operator for all observation strategies.
+As shown in Figure 6, TANCO achieves comparable accuracy to temporal DCT at the smallest
+budget and outperforms all competing observation strategies at larger budgets. With only
+512 coefficients (25% of the full noise dimension), TANCO achieves lower reconstruction error
+than temporal DCT using twice the budget. At 1,024 coefficients, its mean trajectory error
+differs from that of the full-noise FNO by only 0.19%.
+These results reveal that the statistical importance of noise components does not necessar-
+ily coincide with their importance to the solution dynamics. By exploiting the sensitivity of
+the learned evolution operator, TANCO identifies a compact representation of the stochastic
+forcing that preserves the information relevant to trajectory reconstruction, recovering nearly
+the full-noise accuracy with only half of the original noise dimension.
+To illustrate the effect of different noise representations, Figure 7 compares DCT and
+TANCO within a representative eight-step test window at an observation budget of 512 co-
+efficients. TANCO better preserves the spatiotemporal structure of the realized forcing and
+induces smaller vorticity distortions, particularly at intermediate time steps.
+5.3.2. Cross-Operator Transfer. After having established the observation efficiency of
+TANCO using a fixed FNO, we now examine whether its noise representation retains its
+advantages across different neural operator architectures. We focus on FNO, which shares
+a spectral representation with TANCO, and DLR-Net and NORS, which are the second-
+best methods in several benchmarks in Experiment I. The same TANCO observation basis
+is transferred to each receiving operator and compared with temporal DCT at observation
+budgets of 512 and 1,024 coefficients per window.
+As shown in Table 2, all three operators achieve lower trajectory reconstruction errors with
+TANCO observations at both budgets. The improvements are particularly pronounced at the
+smaller budget, where the errors of FNO, NORS, and DLR-Net are reduced by 28.8%, 31.3%,
+and 5.1%, respectively. These improvements are consistent across all three random seeds.
+The results demonstrate that the benefits of dynamics-informed noise observations extend
+beyond TANCO’s native reconstruction architecture, providing a transferable representation
+of stochastic forcing for existing neural operators.
+
+
+TANCO FOR SPDES
+23
+256
+512
+768
+1,024
+Observation budget (real coefficients per window)
+0.03
+0.05
+0.10
+0.20
+0.40
+Relative L2 trajectory error
+TANCO
+Temporal DCT
+PCA
+Random projection
+Full-noise FNO
+Figure 6. Relative L2 trajectory errors for different noise observation strategies under varying observation
+budgets on the two-dimensional stochastic NS benchmark. The dashed horizontal line represents the full-noise
+FNO error, and shaded regions indicate one standard deviation over three random seeds.
+0
+0.25
+0.5
+0.75
+Step 1
+Space y
+Realized
+Forcing
+TANCO
+Forcing
+Temporal DCT
+Forcing
+TANCO
+Vorticity Residual
+Temporal DCT
+Vorticity Residual
+0
+0.25
+0.5
+0.75
+Step 4
+Space y
+0
+0.25
+0.5
+0.75
+0
+0.25
+0.5
+0.75
+Step 8
+Space y
+0
+0.25
+0.5
+0.75
+0
+0.25
+0.5
+0.75
+Space x
+0
+0.25
+0.5
+0.75
+0
+0.25
+0.5
+0.75
+−4
+−2
+0
+2
+4
+−0.0150
+−0.0075
+0.0000
+0.0075
+0.0150
+Figure 7. Reconstructed forcing fields and induced vorticity differences for temporal DCT and TANCO at
+steps 1, 4, and 8 of a test window, with 512 observation coefficients per window.
+
+
+24
+B. HU AND Z. LI
+Table 2
+Cross-operator transfer on the two-dimensional stochastic NS benchmark. Relative L2 trajectory errors
+are reported as mean ± std. Budgets count real-valued coefficients per window, and reductions are relative to
+temporal DCT.
+512 coefficients (25%)
+1,024 coefficients (50%)
+Method
+DCT
+TANCO
+Reduction
+DCT
+TANCO
+Reduction
+FNO
+4.86e-02
+± 4.32e-03
+3.46e-02
+± 3.42e-03
+↓28.8%
+3.78e-02
+± 3.58e-03
+3.11e-02
+± 2.55e-03
+↓17.9%
+NORS
+4.17e-02
+± 4.60e-04
+2.86e-02
+± 1.02e-03
+↓31.3%
+3.14e-02
+± 8.70e-04
+2.61e-02
+± 1.14e-03
+↓16.8%
+DLR-Net
+1.28e-01
+± 1.60e-02
+1.22e-01
+± 1.53e-02
+↓5.1%
+1.27e-01
+± 1.35e-02
+1.22e-01
+± 1.12e-02
+↓3.9%
+5.4. Experiment III: Sensitivity Geometry Recovery. Having established the effective-
+ness and transferability of dynamics-informed noise observations, we now investigate how
+faithfully the learned evolution operator captures the noise sensitivity geometry of the refer-
+ence discrete dynamics.
+The effectiveness of TANCO relies on the ability of the learned evolution operator to
+capture the sensitivity of the solution trajectory to stochastic forcing. To assess this ability,
+we compare the Gram matrices Glearn and Gref constructed from the learned and reference
+discrete dynamics, respectively. We quantify their agreement using the relative Frobenius
+discrepancy and the principal angles between their leading eigenspaces [19]:
+(5.6)
+εG = ∥Glearn −Gref∥F
+∥Gref∥F
+,
+θi = arccos σi
+ U⊤
+learnUref
+
+,
+where Ulearn and Uref contain the leading m orthonormal eigenvectors of the respective Gram
+matrices, and σi denotes the i-th singular value. These metrics assess whether the learned
+dynamics preserve both the distribution of noise sensitivity and the dominant noise directions
+identified by the reference dynamics.
+Table 3 reports the agreement between the learned and reference Gram matrices across all
+six benchmark configurations. For a consistent comparison, the principal angles are evaluated
+at a fixed subspace dimension of m = 132. The relative Gram discrepancy remains below 6 ×
+10−3 across all benchmarks and below 10−6 for all one-dimensional problems. Moreover, even
+for the two-dimensional NS equation, which exhibits the largest discrepancy, the maximum
+principal angle remains below 0.1◦.
+These results demonstrate that the learned evolution
+operator faithfully captures the noise sensitivity geometry of the reference discrete dynamics,
+preserving both the overall Gram structure and the dominant observation subspaces. This
+close agreement provides a numerical justification for constructing dynamics-informed noise
+observations from learned dynamics rather than directly accessing the reference solver.
+5.5. Experiment IV: Validation of the Linearized Compression Risk. To test the first-
+order approximation of compression risk [41], we run the same learned evolution with the full
+and projected noise. Let Fθ,u0(η) denote the window trajectory obtained from u0 by supplying
+the step drives EjLη to Equation (3.11). Thus Fθ,u0(Pξ) = Gθ(u0, U⊤ξ) for P = UU⊤. For
+
+
+TANCO FOR SPDES
+25
+Table 3
+Agreement between the learned and reference Gram matrices across six SPDE benchmark configurations.
+Principal angles are evaluated at a fixed subspace dimension of m = 132.
+Benchmark
+Gram discrepancy
+Mean angle (◦)
+Max angle (◦)
+KdV (Q-Wiener)
+6.93e-08
+1.48e-05
+1.85e-04
+KdV (Cylindrical)
+2.05e-07
+1.12e-05
+1.11e-04
+2D NS
+5.65e-03
+3.19e-02
+9.08e-02
+Φ4
+1 (σ = 0.1)
+4.14e-09
+9.13e-09
+1.91e-06
+Φ4
+1 (σ = 1)
+1.18e-09
+6.66e-08
+6.50e-06
+KPZ
+4.25e-10
+1.56e-10
+2.69e-09
+each realization, we compare the trajectory difference with its linearization at the full input,
+corresponding to a = ξ in Lemma 4.4. The two mean squared errors are
+(5.7)
+Rlin(P) = E
+
+∥DFθ,u0(ξ)(I −P)ξ∥2
+W
+
+,
+Rnl(P) = E
+
+∥Fθ,u0(ξ) −Fθ,u0(Pξ)∥2
+W
+
+,
+where both risks are evaluated using the same initial states, noise realizations, and evolution
+operator over eight-step windows.
+As shown in Figure 8, the linearized and nonlinear compression risks exhibit nearly iden-
+tical decay profiles across all six benchmark configurations and observation budgets ranging
+from 33 to 256. This agreement persists over several orders of magnitude, despite substantial
+differences in the underlying dynamics and noise intensities. In particular, the close agree-
+ment observed for the strongly forced Φ4
+1 model and the singular KPZ equation demonstrates
+the effectiveness of the first-order approximation even in these nonlinear stochastic systems.
+These results provide numerical evidence that the linearized risk underlying the Gram-based
+observation design reliably characterizes nonlinear compression errors within the considered
+evolution windows.
+6. Discussions and Conclusions. In this work, we have investigated the reconstruction
+of stochastic solution trajectories under limited noise observations, shifting the focus from
+solution operator approximation alone to the identification of dynamically relevant stochas-
+tic information. To this end, we developed TANCO, which integrates tangent-aware noise
+compression with structure-informed operator learning. Our theoretical analysis establishes
+the optimality of the observation design with respect to the linearized reconstruction risk
+and quantifies the near-optimality of observations derived from learned dynamics. We further
+characterize the fundamental reconstruction limits in the Gaussian small-noise regime and
+establish end-to-end reconstruction error bounds. Together, these results provide a math-
+ematical foundation for exploiting learned evolution dynamics to guide goal-oriented noise
+observation.
+The numerical results complement our theoretical findings by demonstrating the effec-
+tiveness of dynamics-informed noise observations across diverse stochastic dynamics. Despite
+receiving only a reduced representation of the stochastic forcing, TANCO consistently achieves
+
+
+26
+B. HU AND Z. LI
+33
+66
+132
+198
+256
+10−11
+10−9
+10−7
+10−5
+KdV Q-Wiener
+33
+66
+132
+198
+256
+10−5
+10−4
+10−3
+10−2
+10−1
+KdV cylindrical
+33
+66
+132
+198
+256
+10−2
+10−1
+2D NS
+33
+66
+132
+198
+256
+10−4
+10−3
+10−2
+Φ4
+1, σ = 0.1
+33
+66
+132
+198
+256
+10−2
+10−1
+100
+Φ4
+1, σ = 1
+33
+66
+132
+198
+256
+10−2
+10−1
+100
+KPZ
+Observation budget m
+Compression risk
+Linearized compression risk
+Nonlinear compression risk
+Figure 8. Comparison of linearized and nonlinear compression risks under varying observation budgets
+across six SPDE benchmark configurations.
+lower trajectory reconstruction errors than the full-noise operator learning baselines. More
+importantly, the improvements in observation efficiency and cross-operator transferability in-
+dicate that the benefits of the proposed noise representation extend beyond a particular re-
+construction architecture. The accurate recovery of noise sensitivity geometry and the close
+agreement between linearized and nonlinear compression risks further support the use of
+learned dynamics for observation design. These findings suggest that improving the quality
+of stochastic information offers a promising route toward accurate and efficient stochastic
+operator learning.
+The goal-oriented perspective developed in this work opens several avenues for further
+research.
+In particular, extending dynamics-informed observation design to more general
+stochastic driving processes and developing adaptive observation mechanisms may further
+broaden the applicability of TANCO. Beyond SPDEs, the underlying principle of exploiting
+learned dynamics to identify informative input directions may also benefit other scientific com-
+puting problems involving high-dimensional inputs and limited information budgets. Broadly,
+this work highlights the potential of scientific machine learning to move beyond solution ap-
+proximation toward the principled design of information acquisition for complex dynamical
+systems.
+Data Availability. The datasets we used in this study are publicly available through
+SPDEBench [43] at https://huggingface.co/SSPDEBench/datasets, and the code is available
+from the corresponding author on request.
+Declaration of AI Use. During the preparation of this manuscript, the authors used
+generative AI tools to assist with academic writing, language refinement, mathematical dis-
+
+
+TANCO FOR SPDES
+27
+cussions, and code development. All AI-assisted content was carefully reviewed and verified
+by the authors. The authors assume responsibility for all content.
+Conflict of interest. The authors declared that they have no conflict of interest.
+Appendix A. Benchmark Discretizations.
+The configurations in Table 1 use the spatial
+grids and time updates described below. The step count in each case refers to the full trajectory
+rollout.
+KdV. We use a one-dimensional FFT on 256 equally spaced points in [0, 1) with ∆x =
+1/256. The learned map advances the state by one saved time interval of ∆t = 0.001 and is
+applied for 50 steps.
+NS. On the 16 × 16 grid of the unit periodic square, we use a two-dimensional FFT and
+Fourier multipliers to recover the velocity and compute the vorticity gradient. We evaluate
+their advection product u · ∇ω on the physical grid. We train a one-step map at ∆t = 0.01,
+fine-tune it in closed loop, and roll it out for 100 steps.
+Φ4
+1. Both noise levels use a discrete sine transform on a grid of 129 points in [0, 1] with
+∆x = 1/128. We evaluate reconstruction errors on the first 128 points. The learned one-step
+map uses ∆t = 0.001 and is applied for 50 steps.
+KPZ. On the 129-point grid in [0, 1] with ∆x = 1/128, we approximate the gradient by
+centered differences and the diffusion operator by a tridiagonal second-difference matrix. Each
+update treats diffusion implicitly and evaluates the squared gradient explicitly at the current
+state. The rollout uses 50 steps of ∆t = 0.001.
+Appendix B. Model Parameter Counts.
+Table 4 reports the total number of parameters
+for each method in the six configurations of Table 1. TANCO has about 0.039M parameters
+in each KdV configuration and 0.059M in 2D NS. The counts for Φ4
+1 are about 0.377M at
+σ = 0.1 and 0.144M at σ = 1, and the KPZ model has about 0.156M. TANCO has the lowest
+parameter count in five of the six configurations.
+Table 4
+Total model parameter counts for the six configurations in Table 1. The lowest parameter count in each
+configuration is highlighted in bold, and the second lowest ones are underlined.
+KdV
+NS
+Φ4
+1
+KPZ
+Method
+Q-Wiener
+Cylindrical
+Q-Wiener
+σ = 0.1
+σ = 1
+σ = 1, λ = 0.5
+FNO
+1.056M
+1.646M
+12.59M
+9.840M
+3.284M
+9.840M
+DLR-Net
+0.264M
+0.264M
+1.052M
+0.264M
+0.264M
+0.264M
+GT
+0.204M
+0.204M
+0.404M
+0.204M
+0.204M
+0.204M
+NSPDE
+2.104M
+2.104M
+8.395M
+6.560M
+6.560M
+6.560M
+DeepONet
+1.738M
+1.738M
+3.376M
+4.395M
+0.919M
+0.909M
+NORS
+1.052M
+1.052M
+4.198M
+1.052M
+1.052M
+4.203M
+TANCO
+0.039M
+0.039M
+0.059M
+0.377M
+0.144M
+0.156M
+Appendix C. Dataset Splits.
+Following the data partitioning protocol of SPDEBench
+[43], we split the 1,200 trajectories in each benchmark configuration into training, validation,
+and test sets of 840, 180, and 180 trajectories, respectively (70%/ 15%/ 15%). The parti-
+
+
+28
+B. HU AND Z. LI
+tion is determined by a fixed random permutation of trajectory indices. Data partitioning is
+performed at the trajectory level prior to temporal window extraction, ensuring that all win-
+dows from the same trajectory remain within a single split. TANCO and all baselines share
+identical data partitions. Model fitting and data-dependent observation basis construction
+are performed exclusively on the training set, while the validation set is used for checkpoint
+and hyperparameter selection. All three runs in the main comparison use random seeds 100,
+200, and 300 with the data partition held fixed. For each run, the test error is obtained by
+averaging the relative L2 trajectory errors over the 180 test trajectories.
+Appendix D. Observation Budgets.
+Table 5 reports counts per window of eight saved
+time steps for the configurations in Table 1. The grid ratio divides the number of scalar noise
+values on the baseline input grid by the number of real coefficients TANCO transmits. For
+Φ4
+1, the grid count uses 128 spatial points and excludes the duplicate periodic endpoint in
+TANCO’s internal representation. In each KdV configuration, the 2,048 grid values represent
+264 effective real noise degrees of freedom, so sending 132 coefficients halves the effective noise
+dimension.
+Table 5
+Noise grid values and transmitted coefficients per eight-step window.
+Configuration
+Grid values
+Coefficients
+Grid ratio
+KdV (Q-Wiener)
+2,048
+132
+15.52×
+KdV (cylindrical)
+2,048
+132
+15.52×
+2D NS (Q-Wiener)
+2,048
+1,024
+2.00×
+Φ4
+1 (σ = 0.1)
+1,024
+192
+5.33×
+Φ4
+1 (σ = 1)
+1,024
+232
+4.41×
+KPZ (σ = 1, λ = 0.5)
+1,032
+256
+4.03×
+Appendix E. Ablation Study.
+We conduct an ablation study on the two-dimensional
+stochastic NS benchmark with a fixed observation budget of 512 real-valued coefficients per
+eight-step window. We individually replace Gram-based observations with anchored temporal
+DCT, remove the neural residual branch, and remove the endpoint anchoring constraint, while
+keeping the spectral decoding backbone and evaluation protocol unchanged.
+As shown in Table 6, the three variants increase the trajectory reconstruction error by
+55.7%, 26.2%, and 7.2%, respectively. Dynamics-informed observations provide the largest
+contribution to reconstruction accuracy, while the lightweight residual CNN with 737 trainable
+parameters further improves performance. Endpoint anchoring reduces both trajectory and
+terminal-state errors, demonstrating its contribution to autoregressive reconstruction.
+REFERENCES
+[1] N. Ahmed, T. Natarajan, and K. R. Rao, Discrete cosine transform, IEEE Transactions on Comput-
+ers, 100 (1974), pp. 90–93.
+[2] A. Attia, A. Alexanderian, and A. K. Saibaba, Goal-oriented optimal design of experiments for
+large-scale bayesian linear inverse problems, Inverse Problems, 34 (2018), p. 095009.
+
+
+TANCO FOR SPDES
+29
+Table 6
+Ablation study of TANCO on the two-dimensional stochastic NS benchmark with a fixed observation budget
+of 512 real-valued coefficients per window. Relative errors are reported as mean ± standard deviation. The last
+column denotes the relative increase in trajectory error compared with the full model.
+Model variant
+Trajectory
+Rel.L2
+Terminal
+Rel.L2
+Error
+increase
+w/o Dynamics-informed Observation
+3.95e-02
+± 3.82e-05
+3.31e-02
+± 7.76e-05
+↑55.7%
+w/o Neural Residual
+3.20e-02
+± 2.30e-06
+3.91e-02
+± 3.62e-06
+↑26.2%
+w/o Endpoint Anchor
+2.72e-02
+± 3.42e-05
+3.07e-02
+± 1.09e-04
+↑7.2%
+TANCO (Full)
+2.54e-02
+± 3.59e-05
+2.77e-02
+± 1.05e-04
+–
+[3] K. Azizzadenesheli, N. Kovachki, Z. Li, M. Liu-Schiaffini, J. Kossaifi, and A. Anandkumar,
+Neural operators for accelerating scientific simulations and design, Nature Reviews Physics, 6 (2024),
+pp. 320–328.
+[4] B. Bahmani, I. G. Kevrekidis, and M. D. Shields, Neural chaos: A spectral stochastic neural operator,
+Journal of Computational Physics, (2025), p. 114233.
+[5] S. Cao, Choose a transformer: Fourier or galerkin, Advances in Neural Information Processing Systems,
+34 (2021), pp. 24924–24940.
+[6] Q. Chen, ´E. Arnaud, R. Baptista, and O. Zahm, Coupled input-output dimension reduction: Appli-
+cation to goal-oriented bayesian experimental design and global sensitivity analysis, SIAM Journal on
+Scientific Computing, 47 (2025), pp. A2403–A2430.
+[7] P. G. Constantine, E. Dow, and Q. Wang, Active subspace methods in theory and practice: applica-
+tions to kriging surfaces, SIAM Journal on Scientific Computing, 36 (2014), pp. A1500–A1524.
+[8] F. Cornalba and J. Fischer, Multilevel monte carlo methods for the dean–kawasaki equation from
+fluctuating hydrodynamics, SIAM Journal on Numerical Analysis, 63 (2025), pp. 262–287.
+[9] C. Cui, K. Zhang, T. Daulbaev, J. Gusak, I. Oseledets, and Z. Zhang, Active subspace of neural
+networks: Structural analysis and universal attacks, SIAM Journal on Mathematics of Data Science,
+2 (2020), pp. 1096–1122.
+[10] A. Debussche and J. Printems, Numerical simulation of the stochastic korteweg–de vries equation,
+Physica D: Nonlinear Phenomena, 134 (1999), pp. 200–226.
+[11] K. Fan, On a theorem of weyl concerning eigenvalues of linear transformations i, Proceedings of the
+National Academy of Sciences, 35 (1949), pp. 652–655.
+[12] F. Flandoli, An introduction to 3d stochastic fluid dynamics, in SPDE in Hydrodynamic:
+Recent
+Progress and Prospects: Lectures given at the CIME Summer School held in Cetraro, Italy August
+29–September 3, 2005, Springer, 2008, pp. 51–150.
+[13] S. Gong, P. Hu, Q. Meng, Y. Wang, R. Zhu, B. Chen, Z. Ma, H. Ni, and T.-Y. Liu, Deep latent
+regularity network for modeling stochastic partial differential equations, in Proceedings of the AAAI
+Conference on Artificial Intelligence, vol. 37, 2023, pp. 7740–7747.
+[14] C. Grigo and P.-S. Koutsourelakis, Bayesian model and dimension reduction for uncertainty propa-
+gation: applications in random media, SIAM/ASA Journal on Uncertainty Quantification, 7 (2019),
+pp. 292–323.
+[15] M. Hairer, Rough stochastic pdes, Communications on Pure and Applied mathematics, 64 (2011),
+pp. 1547–1585.
+[16] M. Hairer, A theory of regularity structures, Invent. math, 198 (2014), pp. 269–504.
+[17] N. Hofmann, T. M¨uller-Gronbach, and K. Ritter, Optimal approximation of stochastic differential
+equations by adaptive step-size control, Math. Comput., 69 (2000), pp. 1017–1034.
+
+
+30
+B. HU AND Z. LI
+[18] N. Hofmann, T. M¨uller-Gronbach, and K. Ritter, Linear vs standard information for scalar sto-
+chastic differential equations, journal of complexity, 18 (2002), pp. 394–414.
+[19] J. T. Holodnak, I. C. Ipsen, and R. C. Smith, A probabilistic subspace bound with application to
+active subspaces, SIAM Journal on Matrix Analysis and Applications, 39 (2018), pp. 1208–1220.
+[20] H. Hotelling, Analysis of a complex of statistical variables into principal components., Journal of Edu-
+cational Psychology, 24 (1933), p. 417.
+[21] P. Hu, Q. Meng, B. Chen, S. Gong, Y. Wang, W. Chen, R. Zhu, Z.-M. Ma, and T.-Y. Liu,
+Neural operator with regularity structure for modeling dynamics driven by spdes, arXiv preprint
+arXiv:2204.06255, (2022).
+[22] A. Jentzen, Higher order pathwise numerical approximations of spdes with additive noise, SIAM Journal
+on Numerical Analysis, 49 (2011), pp. 642–667.
+[23] A. Jentzen and P. E. Kloeden, Overcoming the order barrier in the numerical approximation of sto-
+chastic partial differential equations with additive space–time noise, Proceedings of the Royal Society
+A: Mathematical, Physical and Engineering Sciences, 465 (2009), pp. 649–667.
+[24] W. B. Johnson, J. Lindenstrauss, et al., Extensions of lipschitz mappings into a hilbert space,
+Contemporary Mathematics, 26 (1984), p. 1.
+[25] M. Kardar, G. Parisi, and Y.-C. Zhang, Dynamic scaling of growing interfaces, Physical Review
+Letters, 56 (1986), p. 889.
+[26] M. R. Lee, Modified active subspaces using the average of gradients, SIAM/ASA Journal on Uncertainty
+Quantification, 7 (2019), pp. 53–66.
+[27] Z. Li, N. B. Kovachki, K. Azizzadenesheli, B. liu, K. Bhattacharya, A. Stuart, and A. Anand-
+kumar, Fourier neural operator for parametric partial differential equations, in International Confer-
+ence on Learning Representations, 2021.
+[28] G. J. Lord and A. Petersson, Piecewise linear interpolation of noise in finite element approximations
+of parabolic spdes, SIAM Journal on Numerical Analysis, 63 (2025), pp. 542–563.
+[29] L. Lu, P. Jin, G. Pang, Z. Zhang, and G. E. Karniadakis, Learning nonlinear operators via deeponet
+based on the universal approximation theorem of operators, Nature Machine Intelligence, 3 (2021),
+pp. 218–229.
+[30] T. M¨uller-Gronbach, The optimal uniform approximation of systems of stochastic differential equa-
+tions, The Annals of Applied Probability, 12 (2002), pp. 664–690.
+[31] T. M¨uller-Gronbach and K. Ritter, Minimal errors for strong and weak approximation of stochastic
+differential equations, in Monte Carlo and Quasi-Monte Carlo Methods 2006, Springer, 2006, pp. 53–
+82.
+[32] T. Muller-Gronbach and K. Ritter, Lower bounds and nonuniform time discretization for approxi-
+mation of stochastic heat equations, Foundations of Computational Mathematics, 7 (2007), pp. 135–
+181.
+[33] G. Parisi and W. Yongshi, Perturbation theory without gauge fixing, vol. 7, July, 1980.
+[34] S. Parkinson, G. Ongie, and R. Willett, Relu neural networks with linear layers are biased towards
+single-and multi-index models, SIAM Journal on Mathematics of Data Science, 7 (2025), pp. 1021–
+1052.
+[35] M. B. Salem, F. Bachoc, O. Roustant, F. Gamboa, and L. Tomaso, Gaussian process-based dimen-
+sion reduction for goal-oriented sequential design, SIAM/ASA Journal on uncertainty quantification,
+7 (2019), pp. 1369–1397.
+[36] C. Salvi, M. Lemercier, and A. Gerasimovics, Neural stochastic pdes: Resolution-invariant learn-
+ing of continuous spatiotemporal dynamics, Advances in Neural Information Processing Systems, 35
+(2022), pp. 1333–1344.
+[37] D. Shi, L. Lin, A. Han, L. Thompson, J. M. Hern´andez-Lobato, Z. Wang, and J. Gao, Expanding
+the chaos: Neural operator for stochastic (Partial) differential equations, in Proceedings of the 43rd
+International Conference on Machine Learning, vol. 306 of Proceedings of Machine Learning Research,
+PMLR, 06–11 Jul 2026, pp. 111889–111926.
+[38] A. Spantini, T. Cui, K. Willcox, L. Tenorio, and Y. Marzouk, Goal-oriented optimal approx-
+imations of bayesian linear inverse problems, SIAM Journal on Scientific Computing, 39 (2017),
+pp. S167–S196.
+[39] G. Turri, V. Kostic, P. Novelli, and M. Pontil, A randomized algorithm to solve reduced rank
+
+
+TANCO FOR SPDES
+31
+operator regression, SIAM Journal on Mathematics of Data Science, 8 (2026), pp. 23–45.
+[40] G. Yuan, M. Xu, S. Kpotufe, and D. Hsu, Efficient estimation of the central mean subspace via
+smoothed gradient outer products, SIAM Journal on Mathematics of Data Science, 7 (2025), pp. 1241–
+1264.
+[41] O. Zahm, P. G. Constantine, C. Prieur, and Y. M. Marzouk, Gradient-based dimension reduction
+of multivariate vector-valued functions, SIAM Journal on Scientific Computing, 42 (2020), pp. A534–
+A558.
+[42] Z. Zhang, M. V. Tretyakov, B. Rozovskii, and G. E. Karniadakis, A recursive sparse grid collo-
+cation method for differential equations with white noise, SIAM Journal on Scientific Computing, 36
+(2014), pp. A1652–A1677.
+[43] Y. Zhu, Z. Li, D. Shi, L. Thompson, O. Nash, J. M. Lara Rangel, S. Li, B. Chen, R. Zhu,
+Q. Meng, and H. Ni, SPDEBench: An extensive benchmark for learning stochastic pdes, in Advances
+in Neural Information Processing Systems, 2026.

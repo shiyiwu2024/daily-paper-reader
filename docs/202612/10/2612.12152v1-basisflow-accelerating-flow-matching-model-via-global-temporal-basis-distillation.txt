@@ -1,0 +1,2922 @@
+BasisFlow: Accelerating Flow Matching Model via Global Temporal-Basis
+Distillation
+Yunxiang Liu1
+Shuai Fu1
+Zicheng Duan1
+Yiping Ji1
+Chang Dong1
+Lishan Yang1
+Lin Xiu2
+Johan Verjans1
+Zhibin Liao1
+1Australian Institute for Machine Learning (AIML), Adelaide University
+2Shanghai Jiao Tong University, China
+{yunxiang.liu,zhibin.liao,johan.verjans}@adelaide.edu.au
+Abstract
+Few-step flow-based generative models typically distill a
+teacher model into a student that predicts a shortcut to-
+wards denoised data. However, the misalignment between
+the teacher and student models’ trajectories leads to quality
+degradation of the distilled student model. In this paper, we
+propose basisflow, a distillation framework that comes from
+the analytic expression of the teacher trajectory. Our key
+observation is that teacher velocity residuals, obtained by
+subtracting each trajectory’s initial velocity, admit an ac-
+curate low-rank temporal representation. Using uncentered
+temporal principal component analysis (PCA), we extract a
+compact basis defined over the entire flow-matching trajec-
+tory which shared across samples. Together with the ini-
+tial velocity and trajectory coefficients, this basis provides
+an analytic velocity approximation that can be integrated
+to reconstruct latent states at arbitrary times. BasisFlow
+trains a few-step student to predict these trajectory parame-
+ters and update its estimates across successive evaluations,
+using a multi-interval equation loss and image-level adver-
+sarial supervision. Experiments on LAION-Aesthetic and
+COCO 2014 demonstrate that our framework is compara-
+ble to state-of-the-art (SOTA) methods with less inference
+time. Please see our code for more details.
+1. Introduction
+Flow matching technology [18, 26, 45] has dominated
+diffusion-based visual generation models due to faster gen-
+eration speed without quality degradation, which is brought
+by the velocity target induced by linear interpolation. How-
+ever, they still require a substantial number of function eval-
+uations (NFEs) for reliable sampling.
+To reduce the inference cost,
+several acceleration
+paradigms have been proposed to solve the problems. In-
+cluding training-free methods [15, 27, 36, 43, 44, 47, 49,
+59, 60]. They accelerate sampling without additional train-
+ing but are hard to reduce the inference time to a very
+few steps. To further accelerate sampling, prior work dis-
+tills pretrained diffusion and flow-matching models into stu-
+dents that generate samples with only one or a few network
+evaluations. Progressive trajectory distillation [29, 30, 39]
+compresses the teacher steps into a few student updates with
+several successive rounds of distillation, which is training-
+costly. Consistency distillation [20, 31, 33, 46, 48] trains
+a student to predict the same endpoint from any states,
+which is difficult to optimize due to the high-variance gra-
+dients produced from training loss during the early train-
+ing stage. Distribution-matching [13, 54, 55, 58] trains a
+student model to match the teacher model’s output distri-
+bution with the assistance of training an auxiliary network
+that tracks the evolution of the student score. This is risky,
+as it can lead to a biased generator when the optimization of
+the auxiliary network lags behind. Recently, Policy distilla-
+tion [6] uses a single student evaluation to predict a veloc-
+ity policy, which is numerically integrated over successive
+substeps. Although each policy evaluation is inexpensive,
+reconstructing the trajectory still requires sequential numer-
+ical integration. [12]
+The previous works raise a problem: does any property
+exist in the teacher’s trajectories that we can exploit to de-
+rive an analytic policy to accelerate generation? Prior work
+finds that individual diffusion trajectories lie close to low-
+dimensional subspaces in the space of sampling states (xt).
+For example, Zhou et al. [61] exploit this low-rank structure
+to train a lightweight neural solver, while Chen et al. [5]
+use it to design a sampling schedule. Recently, Gatmiry et
+al. [12] show that the score along a diffusion probability-
+flow ODE can be approximated by low-degree polynomials
+on short time windows, yielding a sampler whose iteration
+complexity is polylogarithmic in the inverse error tolerance.
+Inspired by these results, we study how the teacher’s ve-
+arXiv:2612.12152v1  [cs.CV]  7 Dec 2026
+
+
+(a) Prior distillation
+Direct trajectory distillation
+Consistency Models (CM)
+Distribution matching (DMD)
+pT
+pS
+Policy distillation (π-Flow)
+G
+π
+(b) Global temporal representation with High Reconstruction Precision (Ours)
+Frozen basis 𝜙!,!
+Instance level representation
+In domain (ID)
+v₀
+a₁
+a₂
+a₃
+a₄
+Out-of-Domain (OOD)
+v₀
+a₁
+a₂
+a₃
+a₄
+0
+10
+25
+40
+50
+ID Example
+Teacher
+𝒙!
+"#$
+OOD Example
+Teacher
+(c) Distilling global trajectory coefficients (Ours)
+0
+0
+0
+10
+10
+10
+25
+25
+25
+40
+40
+40
+50
+50
+50
+𝒙!
+"#$
+Reconstruction:
+Current State m
+G
++
+Global (Shared)
+×
+×
+×
+×
+𝝊"!
+(#)
+𝒂"!
+(#)
+𝜙!,#
+𝜙$,#
+𝜙%,#
+𝜙&,#
+∫
+LoRA 🔥
+𝝊! ≈𝝊" + $
+𝐚#𝜙#,!
+%
+#&'
+∫
+𝒙!
+"#$
+ℒ"#$%& + ℒ'() 
+Next state m+1
+𝒂"%
+(#)
+𝒂"&
+(#)
+𝒂"'
+(#)
+Figure 1. Comparison between the conventional distillation methods and the BasisFlow proposed by us. (a) The conventional distillation
+methods, such as trajectory distillation, consistency model, score matching, and π-flow, distill the shortcut path directly through curriculum
+learning, endpoint consistency, score matching between distributions of teacher PT and student PS or learn an iterative policy π that doesn’t
+match the teacher trajectory. (b) BasisFlow learns a low-dimensional representation for each sample–prompt pair in a global basis ϕk,t
+extracted from the teacher’s velocity field via PCA, thus enabling more accurate approximation of the teacher’s trajectories xrec
+t . (c)
+Inputting the latent and condition c (not shown on the figure) at mth step, we use the combination of multi-interval equation loss (Lmulti)
+with GAN loss (LGAN) to teach the student (G) to learn the production and refinement of trajectory coefficients ˆa(m)
+k
+, ˆv(m)
+0
+under the
+global basis ϕk,t (Please see the Sec. 3.4 for details).
+locity varies over the full flow-matching trajectories across
+samples. We observe that after subtracting each trajectory’s
+initial velocity, the remaining velocities can be accurately
+approximated by a small number of temporal basis func-
+tions shared across trajectories. We extract the basis by ap-
+plying the uncentered weighted temporal PCA to a small set
+of teacher trajectories along the temporal dimension t. As
+the consequence, the velocity at any time on ith trajectory
+can be expressed as:
+vi
+t ≈vi
+0 +
+K
+X
+k=1
+ai
+kϕk,t,
+ϕk,0 = 0,
+(1)
+Where vi
+t ∈RD is the teacher velocity along the trajec-
+tory (i), ϕk,t is a scalar basis function shared across the tra-
+jectories over the entire sampling interval (called Global).
+And ai
+k ∈RD is a trajectory coefficient determined by
+input conditions (noise and text prompts) of model. We
+theoretical prove that among all shared temporal subspaces
+of dimension (K), the subspace spanned by the leading K
+modes of population temporal PCA minimizes the expected
+weighted squared reconstruction error for the velocity resid-
+uals over the full sampling interval. Furthermore, under
+the global basis, we derive an exponentially decaying up-
+per bound on this error as K increases.
+The Eq. (1) motivates BasisFlow, a distillation method
+in which the student predicts the initial velocity and trajec-
+tory coefficients for reconstructing the latent at any sam-
+pling time using precomputed basis integrals. We train the
+student to match the teacher’s mean velocities over multi-
+ple intervals and use an auxiliary adversarial loss to im-
+prove perceptual fidelity. On held-out LAION-Aesthetics
+prompts and COCO 2014, BasisFlow achieves comparable
+strong teacher alignment and generation quality with four
+network evaluations without any further sub-iterations.
+We summarize our contribution as follows:
+• By utilizing uncentered weighted temporal PCA, we ex-
+
+
+tract a compact basis shared by teacher velocity residuals,
+enabling accurate reconstruction of entire latent trajecto-
+ries from initial velocities and trajectory coefficients.
+• Based on the observation, we propose BasisFlow, a stu-
+dent distillation framework which predict the initial ve-
+locity and trajectory coefficients supervised by teacher in-
+terval mean velocities with an auxiliary adversarial loss
+under the global basis, enabling direct latent reconstruc-
+tion at any sampling time using precomputed basis inte-
+grals.
+• We prove that population temporal PCA is optimal for
+weighted reconstruction at fixed rank and derive an ex-
+ponentially decaying error bound under temporal regular-
+ity assumptions. Experiments show our method achieves
+comparable performance to SOTA methods with less
+inference time in LAION-Aesthetic and COCO 2014
+datasets.
+2. Related Works
+Accelerating the Diffusion Model
+Accelerating diffu-
+sion model inference is an is a major research focus in im-
+age generation models. The training-free methods propose
+Fast solvers [43, 59, 60] and feature caching [15, 27, 36]
+reduce the cost of diffusion inference with little or no ad-
+ditional training. Distillation can further reduce the num-
+ber of network evaluations by training a few-step student
+from a multi-step teacher. Trajectory-based distillation pro-
+gressively compresses the deterministic sampling dynam-
+ics of a pretrained teacher [39]. Consistency-based meth-
+ods learn mappings of intermediate points on the trajectory
+to the same endpoint or arbitrary points along the trajec-
+tory [20, 31, 33, 38, 46, 48]. Distribution-matching and
+score-based methods instead align the output distribution
+of the student with that of a pretrained diffusion teacher
+[10, 13, 32, 35, 54, 55], and [9, 29, 30] transform itera-
+tive sampling into an approximately point-to-point trans-
+port process from noise to data.
+Adversarial distillation
+introduces discriminative objectives to enhance the fidelity
+of students [23, 34, 40, 41].
+More recently, distillation
+shifted toward hybrid methods for distilling larger gener-
+ation models [4, 7, 13, 14]. Furthermore, a policy-based
+distillation method, π-Flow [6] predicts network-free ve-
+locity policies that support multiple ODE integration sub-
+steps per student network evaluation. It trains these poli-
+cies through on-policy imitation, matching teacher veloci-
+ties at states visited by policy-generated trajectories. Com-
+pare with them, BasisFlow learns a fixed temporal PCA
+basis shared across samples over the full sampling interval
+and distills the trajectory-specific initial velocity and coef-
+ficient vectors, enabling latent-state reconstruction through
+precomputed basis integrals.
+Low-rank Property of Diffusion Trajectory.
+Several
+works have observed that the diffusion trajectory exhibits
+a low-rank structure, and try utilizing this property to accel-
+erate the sampling process. [61] found that a diffusion tra-
+jectory is low-rank via the PCA analysis of sampled points
+along the trajectory. This supports training a lightweight
+predictor to estimate a point on the sampling interval, which
+is equal to the offset of this sampling stride. [5] also re-
+veals the underlying geometric structures which can be ap-
+proximated by 2 to 3 orthogonal bases. Thus proposing a
+unified time scheduler to reduce the sampling steps on the
+flatter interval of the trajectory. [49] also utilizes this prop-
+erty to learn a shared coordinate along sample-dependent
+orthogonal unit bases to correct the directions of recognized
+timesteps by an adaptive search strategy for low NFE infer-
+ence. [1, 2] implicitly map the nonlinear dynamics of diffu-
+sion trajectories into a linear space via a learned Koopman
+operator, thereby enabling accelerated one-step diffusion
+sampling. [8, 28] model the features of future timesteps as
+a polynomial function of historical ones, and predict them
+by Taylor expansion / TC-Pad´e approximation.
+3. Method
+We propose BasisFlow, which accelerates flow-matching
+models by predicting trajectory-specific parameters under
+a shared global temporal basis. Motivated by the compact
+temporal structure of teacher velocity residuals, we extract
+this basis through weighted temporal PCA and reconstruct
+the velocities at every single point of trajectories following
+Eq. (1), and integrate it for generating the image. Then eval-
+uate reconstruction accuracy by mean relative error (MRE)
+and peak signal-to-noise ratio (PSNR), and assess cross-
+domain generalization through principal angles and recon-
+struction with bases learned on other domains. Finally, we
+develop a distillation curriculum combining five-equation
+supervision with an adversarial loss for few-step generation.
+3.1. Preliminaries
+Let t ∈[0, 1] denote the interpolation time, where t = 0
+corresponds to the initial noise and t = 1 to the data.
+A text-conditioned flow-matching teacher model learns the
+conditional-mean velocity field along the latent interpola-
+tion xt = tx1+(1−t)ϵ, where xt ∈RD and ϵ ∼N(0, ID)
+denotes Gaussian noise [26]. We apply classifier-free guid-
+ance (CFG) [17] to the teacher model to steer the latent gen-
+eration process towards the text condition:
+vt := vθT (xt, t, c) = (1 −γ)uθT (xt, t, ∅)
++ γuθT (xt, t, c),
+(2)
+where uθT ∈RD denotes the velocity field predicted by
+the teacher model parameterised by θT , γ is the fixed CFG
+scale, and c and ∅represent the text and null conditions,
+
+
+respectively. CFG strengthens the influence of the text con-
+dition by amplifying the difference between the conditional
+and unconditional velocity predictions.
+3.2. Shared Global Temporal Representation
+Representation and integration.
+We observe that the
+residual rt = vt −v0 can be approximated accurately by
+predicting a set of trajectory-specific parameters over a set
+of shared temporal scalar basis ϕk,t which follows Eq. (1):
+where {ϕk,t}K
+k=1 are the values of K shared scalar-
+valued temporal basis functions at time t.
+The basis is
+learned by weighted temporal PCA from temporal Gram
+matrices summed across teacher residual trajectories, as de-
+scribed in the basis-extraction paragraph below (Eq. (6)).
+Each ak ∈RD is a trajectory coefficient. With the ini-
+tial velocity v0 ∈RD, the representation contains (K +
+1)D sample-dependent values per trajectory. The low-rank
+structure lies along the temporal dimension, with the latent
+dimension D retained. Therefore, we have the latent xt at
+time t by taking advantage of Eq. 1:
+xt = x0 +
+Z t
+0
+vt′dt′
+= ϵ + tv0 +
+K
+X
+k=1
+ak
+t
+X
+0
+ϕk,t.
+(3)
+Therefore, predicting the initial velocity and a small set of
+trajectory coefficients under the shared global temporal ba-
+sis enables the approximation of latent states throughout the
+trajectory. The reconstruction accuracy depends on both the
+basis truncation error and the accuracy of the predicted pa-
+rameters.
+Basis extraction.
+We use uncentered weighted PCA to
+analyze the velocity residual trajectories. In detail, for an
+individual teacher trajectory indexed by n, let Rn ∈RT ×D
+contain residuals rn
+tj at the Euler input times tj ∈[0, 1] in-
+dexed by j ∈{0, . . . , T −1}, i.e.,
+Rn
+j,: = (rn
+tj)⊤,
+(4)
+we weight each row by the time duration ∆tj = tj+1 −
+tj
+> 0 thus we have wj
+= ∆tj/ PT −1
+ℓ=0 ∆tℓ, W =
+diag(w0, . . . , wT −1). These weights come from the teacher
+schedule, which are fixed across samples. For Φ ∈RT ×K
+and An ∈RK×D, where Φjk = ϕk,tj and An
+k,: = (an
+k)⊤,
+we solve the optimization problem:
+min
+Φ,{An}
+N
+X
+n=1
+W1/2(Rn −ΦAn)
+
+2
+F
+s.t.
+Φ⊤WΦ = IK,
+Φ0,: = 0⊤,
+(5)
+where
+∥·∥F
+is
+the
+Frobenius
+norm.
+Let
+G
+=
+P
+n Rn(Rn)⊤, and let UK contain the leading K eigen-
+vectors of W1/2GW1/2. So the weighted temporal PCA
+yields
+Φ⋆= W−1/2UK,
+(An)⋆= (Φ⋆)⊤WRn.
+(6)
+Since all residual trajectories vanish at t = 0, the tempo-
+ral basis functions associated with positive eigenvalues au-
+tomatically satisfy ϕk,0 = 0. The full derivation of Φ is
+shown in Appendix 7.2.
+3.3. Theoretical Guarantees
+We analyze the reconstruction optimality and approxima-
+tion error of the shared temporal basis.
+Let w(t) > 0
+be a fixed integrable temporal weight and define ∥f∥2
+w =
+R 1
+0 w(t)∥f(t)∥2
+2 dt. Then let (c, ϵ) ∼ξ be the input condi-
+tion of the model. Let rξ be the continuous velocity resid-
+ual.
+Reconstruction optimality under the PCA basis.
+As-
+sume the velocity residuals rξ with finite expected energy
+E0 = Eξ∥rξ∥2
+w < ∞. Then for a shared K-dimensional
+subspace S ⊂L2([0, 1], w(t) dt), let PS apply weighted
+orthogonal projection to each latent point. The reconstruc-
+tion error follows:
+EK :=
+min
+dim S=K Eξ∥rξ −PSrξ∥2
+w =
+X
+j>K
+λj,
+(7)
+where λ1
+≥
+λ2
+≥
+· · ·
+≥
+0 are the eigenvalues
+of the continuous-time operator (continuous version of
+W1/2GW1/2). It indicates the PCA minimizes expected
+weighted reconstruction error among shared temporal sub-
+spaces of the same dimension.
+Low-rank approximation.
+We divided the trajectories
+into L windows Tℓwhich are fixed. Assume the derivative
+residuals on every window are bounded. We can then im-
+plement the piecewise Taylor polynomials that span all Tℓto
+define a shared approximation space over the full sampling
+interval. By PCA optimality, its error bound also applies to
+EK for K ≥L:
+EK ≤M 2q2⌊K/L⌋,
+q := max
+ℓ
+∆Tℓ
+ρℓ
+< 1,
+M 2 :=
+L
+X
+ℓ=1
+M 2
+ℓ
+Z
+Tℓ
+w(t) dt.
+(8)
+Where ∆Tℓis the length of window, the constants Mℓ
+and ρℓare the scale and regularity radius within Tℓ, and w(t)
+is the temporal weight, which is the continuous version of
+W. With the partition and regularity constants fixed, a basis
+dimension of O(log(1/ε)) suffices to achieve EK ≤ε2 as
+ε ↓0. Please see in Appendix 8 for a detailed derivation.
+
+
+𝝂"!
+(#)
+𝒂"%
+(#)
+%&'
+(
+∫
+𝒙")!
+𝒙")!"#
+G*$
+🔥
+LoRA 🔥
+Figure 2. Illustration of a student model (Gθs) with m forward
+step. Each forward step predicts an initial velocity (ˆv0) and trajec-
+tory coefficients ({ ˆ
+ak}K
+k=1). Then, integrating them analytically
+to get the next latent as input.
+3.4. Trajectory-Parameter Distillation
+Section 3.2 extracts the Φ by analyzing the teacher trajec-
+tories. According to Eq. 3, to predict xt for each unseen
+sample, we need to estimate the trajectory-specific parame-
+ters v0 and ak. To achieve this, we utilize a student network
+to learn them with the supervision of mean velocities from
+multiple teacher trajectory intervals and the GAN loss to
+improve the fidelity.
+Forward of Student Model.
+The student model’s for-
+ward step is illustrated in Fig. 2. Let tm ∈[0, 1] denote
+the student sampling grid for each of M time points, re-
+ferred to as the sampling anchor. Starting from ˆxt0 = ϵ,
+the student network predicts trajectory parameters ˆp(m) =
+(ˆv(m)
+0
+, {ˆa(m)
+k
+}K
+k=1) at each sampling anchor tm. The esti-
+mated parameters ˆp(m) are then used to reconstruct the next
+latent state ˆxtm+1 following Eq. (3):
+ˆp(m) = (ˆv(m)
+0
+, {ˆa(m)
+k
+}K
+k=1) = GθS(stopgrad(ˆxtm), c) ,
+ˆxm+1 = ϵ + tm+1 · ˆv(m)
+0
++
+K
+X
+k=1
+ˆa(m)
+k
+tm
+X
+0
+ϕk,tm.
+(9)
+Here, GθS denotes the student network parameterized by
+θS.
+At each sampling anchor, the student re-estimates
+the trajectory parameters and reconstructs the next latent
+state using the fixed basis functions. The stopgrad oper-
+ation prevents gradients from propagating through the re-
+constructed latent states across sampling steps, thereby re-
+ducing co-adaptation between successive predictions. We
+adopt M
+= 4 by default based on empirical sample-
+quality comparisons.
+The student network is initialized
+from the pretrained teacher, with trainable LoRA adapters
+and parameter-prediction heads.
+Multi-interval Equation Loss.
+To supervise the model’s
+outputs ˆp(m), we construct training targets from mean ve-
+locities over multiple intervals of the teacher trajectory
+starting from the original noise. Specifically, using the in-
+dex j:
+¯vj = xtj −ϵ
+tj
+,
+¯ϕk,tj =
+Ptj
+0 ϕk,tj
+tj
+.
+(10)
+We define the multi-interval loss by averaging over student
+sampling anchor indices m ∼Uniform{0, . . . , M −1}:
+b¯v
+(m)
+j
+= ˆv(m)
+0
++
+K
+X
+k=1
+¯ϕk,tj ˆa(m)
+k
+,
+Lmulti = Em
+
+
+J
+X
+j=1
+ℓvel
+
+b¯v
+(m)
+j
+, ¯vj
+
+
+.
+(11)
+In our experiments, we use the combination of squared Eu-
+clidean loss and cosine loss as: ℓvel(a, b) = ∥a −b∥2
+2 −
+cosine(a, b).
+Adversarial supervision.
+On each training iteration, we
+sample one sampling anchor as Multi-interval Equation
+Loss does. Then we decode the endpoint image X(m)
+fake pre-
+dicted from ˆp(m) using the VAE decoder. Following Sense-
+Flow [13], let the input conditions follows (c, ϵ) ∼ξ,
+we train a discriminator which inputs real / fake image
+Xreal/Xfake, real-reference features xref, text condition
+c by hinge loss:
+Ld = EXreal,xref ,c[1 −D(Xreal, xref, c)]+
++ Eξ,xref ,m[1 + D(stopgrad(X(m)
+fake), xref, c)]+.
+(12)
+where [z]+ = max(0, z).
+The generator’s (student
+model) learning objective uses the anchor-dependent sig-
+nal weighting αtm which follows αtm = (tm −1)2, so that
+the output from earlier anchor points gains more from GAN
+loss.
+Lg = −Eξ,xref ,m
+h
+αtmD(X(m)
+fake, xref, c)
+i
+.
+(13)
+Training curriculum.
+We first distill the student using
+only Lmulti, then introduce adversarial supervision with a
+linear ramp followed by a fixed weight:
+LS(q) = Lmulti + λadv(q)Lg.
+(14)
+4. Experiments
+4.1. Experiment Setup
+Implementation Details.
+We initialize the student back-
+bone from pretrained SANA-1.6B [52] with CFG scale
+γ = 4.5 and train LoRA adapters and a trajectory predic-
+tion head with a frozen temporal basis. Unless otherwise
+specified, the student uses K = 4 temporal basis functions
+and four network evaluations (4 NFE). Additional training
+details are provided in Appendix 9.
+
+
+Dataset and Benchmarks.
+We follow the [58] to dis-
+till the model on LAIONaesthetic-6.5+ [42], a subset
+of LAION-5B containing approximately 625K image–text
+pairs with English captions and predicted aesthetic scores
+of at least 6.5. For evaluation, we pick 5,000 images that
+are not included in the training set. Moreover, like DMD2
+[54], we use the 30k prompt from COCO2014 [24].
+Evaluation Metrics.
+We use FID-T [16], KID-T [3], and
+CMMD T [19] to compare student and teacher output distri-
+butions. LPIPS-T [57] measures the perceptual distance be-
+tween student and teacher images generated from the same
+prompt and initial noise. On COCO 2014, we also report
+FID against real images. Furthermore, we test the inference
+speed of the student model on one RTX-5090 GPU and re-
+port the result as (ms per image). We report the mean rank
+of each method’s metric ranks within each dataset. We also
+evaluate Aesthetic Score [42], PickScore [21], HPSv2 [51],
+ImageReward [53], CLIP Score [37], VQAScore [25], Uni-
+fiedReward [50], and TerraVis [11] in Appendix 10 provides
+further quantitative results on beautifulness, human prefer-
+ence, and the consistency between image and text prompts.
+4.2. Emperical Study of the Global Temporal Basis
+Evidence for compactness and sharing.
+We collect
+6,000 SANA trajectories [52] using prompts from 4
+datasets: LAIONaesthetic-6.5+ [42], COCO2014 [24], Par-
+tiPrompts [56], and MJHQ30k [22] with 50 teacher sam-
+pling steps per trajectory. We fit the temporal basis on 5,000
+trajectories and keep it fixed. Then we obtain oracle rep-
+resentations by projecting each complete held-out velocity
+residual trajectory onto this fixed basis. As shown in Fig. 3a,
+the first few temporal basis functions capture most of the
+residual energy, which supports a compact temporal repre-
+sentation shared across trajectories.
+Furthermore, we compute the mean relative error of the
+reconstructed residual and the endpoint latent as well as the
+peak signal-to-noise ratio (PSNR) of the outcome image on
+4 datasets. As Figs. 3b to 3d shows, first of all, only a small
+number of bases K achieve the low reconstruction error and
+high rebuilt quality. Second, the four datasets show sim-
+ilar trends in each of the three plots, which suggests that
+the temporal bases learned from different datasets may span
+similar subspaces.
+Transfer across text domains.
+We further evaluate
+whether the global temporal basis sharing across prompts
+from different datasets.
+To verify it, we compare their
+weighted principal angles and exchange independently fit-
+ted bases across domains.
+In the basis-swap evaluation,
+each basis remains frozen, and coefficients are recomputed
+by full-trajectory projection on the evaluation domain. Fig-
+ure 4 shows that exchanging bases changes reconstruction
+errors only modestly relative to using a basis fitted in the
+evaluation domain. This supports transfer of the shared rep-
+resentation across the tested prompt domains; it does not
+establish generalization to arbitrary prompts or teachers.
+4.3. Comparison Study
+We compare BasisFlow with seven distillation baselines at
+a matched budget of four network evaluations, using the
+50-NFE SANA-1.6B teacher as the reference for teacher-
+alignment metrics. In Tab. 1, BasisFlow and π-Flow share
+the best mean metric rank on both LAION-Aesthetic (1.50)
+and COCO 2014 (1.80).
+LAION-Aesthetic.
+BasisFlow achieves the lowest KID-T
+(0.740 vs. 0.966) and CMMD-T (0.0135 vs. 0.0228), reduc-
+tions of 23.4% and 40.8% relative to π-Flow, respectively.
+The lower scores indicate that BasisFlow’s generated-image
+distribution more closely matches the teacher’s in both In-
+ception and CLIP image feature spaces [3, 19].
+COCO 2014.
+BasisFlow achieves the lowest FID (18.60
+vs. 19.58 for π-Flow), which indicates closer agreement
+with the distribution of real COCO images in Inception fea-
+ture space. It also achieves a lower KID-T than π-Flow
+(0.451 vs. 0.464). π-Flow leads on FID-T and LPIPS-T on
+both datasets and on CMMD-T on COCO 2014.
+Inference efficiency.
+Due to the fact that for each evalua-
+tion, the Basisflow predicts the initial velocity and trajectory
+coefficients. With precomputed cumulative basis values, a
+single analytic update gives the latent at the next sampling
+time (Fig. 2). The final latent is decoded into an image. π-
+Flow [6] advances the latent by numerically integrating its
+predicted velocity policy over successive substeps. At four
+NFEs, BasisFlow records the lowest reported inference time
+in Tab. 1, 460 ms versus 547 ms for π-Flow, a 15.9% reduc-
+tion.
+4.4. Abalation Study
+Importance of Multi-equation interval loss and GAN
+loss.
+We evaluate the contributions of the multi-interval
+equation loss Lmulti and GAN loss Lg using three train-
+ing settings: (A) GAN loss only, (B) multi-interval equation
+loss only, and (C) both losses. As shown in Tab. 2, these set-
+tings yield FID-T scores of 205.81, 49.16, and 4.05, respec-
+tively. The combined objective therefore achieves substan-
+tially better distributional alignment with the teacher than
+either loss alone.
+Figure 5 illustrates the differences in reconstruction
+quality. The GAN-only experiment produces a collapsed
+outcome image compared to the teacher, showing the insta-
+bility of GAN loss. Similarly, using only Lmulti recovers
+the coarse image structure but leaves noticeable errors in
+
+
+(a) Cumulative eigenvalue Ratios.
+(b) Residual MRE.
+(c) Endpoint MRE.
+(d) Image PSNR.
+Figure 3. Oracle reconstruction under a shared temporal basis. (a) Cumulative eigenvalue ratios of the weighted residual second-moment
+matrix W1/2GW1/2 computed on the fit set. (b) Velocity-residual mean relative error (MRE), averaging ∥Ri
+rec −Ri∥F/∥Ri∥F across
+evaluated trajectories. (c) Endpoint-latent MRE relative to the original Euler rollout. (d) PSNR between images decoded from the original
+and reconstructed endpoints. The PCA basis is fitted once and frozen for held-out evaluation, and the reconstruction uses coefficients
+projected from each complete teacher trajectory.
+(a) Temporal basis overlap.
+(b) Cross-domain reconstruction error.
+Teacher
+LAION
+COCO
+Parti
+HJHQ
+HJHQ
+Parti
+COCO
+LAION
+(c) Cross-domain reconstruction examples.
+Figure 4. Temporal basis overlap and cross-domain oracle reconstruction. (a) Pairwise overlap between temporal subspaces fitted on
+different prompt domains is measured by the cosine of two bases; the higher value indicates the impacter overlap. (b) Each column
+evaluates one domain using bases fitted on the domains listed by row, measured by reconstruction MRE. The annotations show relative
+changes from the diagonal error of the diagonal one, which presents the in-domain reconstruction MRE. (c) The images reconstructed from
+the same teacher trajectory look nearly identical across temporal bases fitted on different prompt domains.
+appearance and detail, suggesting that the student has not
+attained the parameter accuracy required for faithful recon-
+struction. However, joint training produces an image closer
+to the teacher, supporting the complementary roles of the
+two losses: Lmulti guides trajectory reconstruction, while
+Lg provides perceptual refinement.
+Number of Supervisions of Multi-interval Equation
+Loss.
+To test the effect of model performance under dif-
+ferent numbers of supervisions j contained in the multi-
+interval equation loss, we vary the number of intervals in the
+multi-interval equation loss and evaluate the distilled stu-
+dent using FID-T on COCO 2014. Let E1 be the teacher’s
+instantaneous velocity at the initial noise state. E2–E5 is
+mean velocities over increasingly long intervals that share
+the same starting time, with E5 spanning the full trajec-
+tory. Starting from all five intervals, we cumulatively re-
+move E1 through E4 while keeping the endpoint and adver-
+sarial losses. As shown in Tab. 3, removing E1 lowers FID-
+T from 4.31 to 4.05. Removing E2 as well yields a similar
+score of 4.11, while further removing E3 and E4 raises FID-
+T to 5.08 and 6.06, respectively. Because the loss averages
+over the retained constraints, removing E1 shifts weight to-
+ward the four interval targets, which directly supervise la-
+tent displacements which help explain the initial improve-
+ment. However, more removals leave fewer constraints on
+intermediate latent states, which is insufficient to supervise
+multiple coefficients produced by student.
+Number of Rank K.
+We vary the number of temporal
+coefficient vectors (K). As shown in Tab. 4, COCO FID-
+T varies non-monotonically with (K), but the overall spread
+is modest (4.01–4.31) due to the highest eigenvalue ratio
+of the first basis shown in Fig. 3a. Predicting fewer coeffi-
+cients may make it easier for the student to learn the domi-
+nant temporal basis. But we use (K=4) due to more accurate
+oracle trajectory reconstruction.
+
+
+Table 1. Quality and teacher alignment of 4-NFE SANA-1.6B students. Metrics ending in -T use teacher outputs as the reference. LPIPS-T
+pairs outputs by prompt and initial noise. COCO FID uses real images. KID-T is scaled by 103. Rank is the mean metric rank per dataset.
+We use re-evaluated baseline scores where available. Bold marks the best value in each column.
+Method
+NFE ↓
+Speed
+(ms)
+LAION-Aesthetic Held-out 5K
+COCO 2014 (30K)
+FID-T ↓
+KID-T ↓
+CMMD-T ↓
+LPIPS-T ↓
+Rank ↓
+FID-T ↓
+FID ↓
+KID-T ↓
+CMMD-T ↓
+LPIPS-T ↓
+Rank ↓
+SDXL-Lightning [23]
+4
+475
+25.39
+7.396
+0.1682
+0.563
+7.00
+13.58
+20.00
+4.436
+0.1536
+0.566
+5.40
+LADD [40]
+4
+471
+21.37
+3.928
+0.1266
+0.667
+6.50
+9.00
+23.41
+1.909
+0.0574
+0.656
+6.00
+AYF (FastGen) [38]
+4
+473
+14.87
+1.950
+0.0538
+0.475
+4.00
+15.36
+19.03
+5.435
+0.1388
+0.498
+5.00
+MFD [58]
+4
+464
+23.19
+6.205
+0.2206
+0.528
+6.50
+23.46
+24.88
+10.571
+0.4615
+0.577
+7.40
+SenseFlow [13]
+4
+474
+14.88
+2.376
+0.0413
+0.643
+5.00
+6.11
+20.61
+1.151
+0.0509
+0.643
+4.80
+DMD2 [54]
+4
+473
+12.96
+1.164
+0.0323
+0.647
+4.00
+4.16
+21.19
+0.444
+0.0193
+0.641
+3.80
+π-Flow [6]
+4
+547
+10.91
+0.966
+0.0228
+0.380
+1.50
+3.18
+19.58
+0.464
+0.0165
+0.415
+1.80
+BasisFlow (ours)
+4
+460
+11.27
+0.740
+0.0135
+0.402
+1.50
+4.05
+18.60
+0.451
+0.0181
+0.437
+1.80
+Table 2. Ablation of the multi-equation interval loss and GAN loss
+using 30K prompts from COCO 2014. Checkmarks indicate the
+losses enabled. FID-T (↓) measures the distributional alignment
+between teacher and student outputs.
+Lmulti
+Lg
+FID-T ↓
+–
+✓
+205.81
+✓
+–
+49.16
+✓
+✓
+4.05
+(a) Lg
+(b) Lmulti
+(c) Lmulti + Lg
+(d) teacher
+Figure 5. Qualitative comparison of student outputs trained with
+different loss configurations. (a) Training with the GAN loss alone
+is prone to collapse.
+(b) With the multi-interval equation loss
+alone, the student struggles to predict trajectory parameters ac-
+curately enough for faithful reconstruction. (c) Combining Lmulti
+and Lg improves image quality: Lmulti guides coarse trajectory
+reconstruction, while Lg provides perceptual refinement.
+Table 3. Outcome of Cumulative removal of number of supervised
+intervals j of Lmulti on COCO 2014. E1 is the velocity at the
+beginning of the trajectory. And E5 is the mean velocity of the
+whole trajectory.
+Supervision Intervals
+FID-T ↓
+E1–E5
+4.31
+E2–E5
+4.05
+E3–E5
+4.11
+E4–E5
+5.08
+E5
+6.06
+Table 4.
+Effect of the number of temporal basis functions on
+COCO 2014. The K = 4 reference reuses the E2–E5 model from
+Tab. 3.
+Basis dimension K
+1
+2
+3
+4
+FID-T ↓
+4.01
+4.31
+4.15
+4.05
+5. Discussion and Conclusion
+We introduced BasisFlow, a distillation framework that ex-
+ploits the global low-rank temporal structure of the velocity
+field and reparameterizes each trajectory as a linear combi-
+nation of shared global temporal basis functions, weighted
+by a small set of trajectory-specific parameters. Then we
+utilize it to train a student to predict the initial velocity and
+trajectory coefficients using multi-interval velocity super-
+vision and an adversarial loss. The student integrates this
+representation analytically and refines its estimates at suc-
+cessive sampling steps. The experiment on the student from
+SANA-1.6B achieves comparable best performance with
+the SOTA method, with faster inference speed. However,
+to further improve the performance of BasisFlow, we need
+to explore alternative ways to measure velocity errors in the
+multi-interval equation loss.
+
+
+6. LLM Usage Statement
+The authors used Anthropic Claude and OpenAI Codex
+to implement research code according to the authors’
+plans.
+OpenAI Codex assisted in developing and
+drafting detailed proofs for the theoretical results, fol-
+lowing the authors’ proof outlines.
+It also assisted
+in revising the initial manuscript and producing fig-
+ures and tables according to the authors’ specifications
+for their design and layout.
+The authors take respon-
+sibility for the final manuscript and its scientific claims.
+References
+[1] Hanru Bai, Weiyang Ding, and Difan Zou.
+Hierarchical
+koopman diffusion: Fast generation with interpretable diffu-
+sion trajectory. Advances in Neural Information Processing
+Systems, 38:87345–87379, 2026. 3
+[2] Nimrod Berman, Ilan Naiman, Moshe Eliasof, Hedi Zisling,
+and Omri Azencot. One-step offline distillation of diffusion-
+based models via koopman modeling. Advances in Neural
+Information Processing Systems, 38:14776–14811, 2026. 3
+[3] Mikołaj Bi´nkowski, Danica J Sutherland, Michael Arbel, and
+Arthur Gretton. Demystifying mmd gans. arXiv preprint
+arXiv:1801.01401, 2018. 6
+[4] Clement Chadebec, Onur Tasar, Eyal Benaroche, and Ben-
+jamin Aubin. Flash diffusion: Accelerating any conditional
+diffusion model for few steps image generation. In Proceed-
+ings of the AAAI Conference on Artificial Intelligence, pages
+15686–15695, 2025. 3
+[5] Defang Chen, Zhenyu Zhou, Can Wang, Chunhua Shen, and
+Siwei Lyu. On the trajectory regularity of ode-based diffu-
+sion sampling. arXiv preprint arXiv:2405.11326, 2024. 1,
+3
+[6] Hansheng Chen, Kai Zhang, Hao Tan, Leonidas Guibas,
+Gordon Wetzstein, and Sai Bi. pi-flow: Policy-based few-
+step generation via imitation distillation.
+In International
+Conference on Learning Representations, pages 151521–
+151547, 2026. 1, 3, 6, 8
+[7] Junsong Chen, Shuchen Xue, Yuyang Zhao, Jincheng Yu,
+Sayak Paul, Junyu Chen, Han Cai, Song Han, and Enze Xie.
+Sana-sprint: One-step diffusion with continuous-time con-
+sistency distillation. In 2025 IEEE/CVF International Con-
+ference on Computer Vision (ICCV), pages 16185–16195.
+IEEE, 2025. 3
+[8] Benlei Cui, Shaoxuan He, Bukun Huang, Zhizeng Ye, Yun-
+yun Sun, Longtao Huang, Hui Xue, Yang Yang, Jingqun
+Tang, Zhou Zhao, et al. Tc-pad\’e: Trajectory-consistent
+pad\’e approximation for diffusion acceleration.
+arXiv
+preprint arXiv:2603.02943, 2026. 3
+[9] Quan Dao, Hao Phung, Trung Tuan Dao, Dimitris N
+Metaxas, and Anh Tran. Self-corrected flow distillation for
+consistent one-step and few-step image generation. In Pro-
+ceedings of the AAAI Conference on Artificial Intelligence,
+pages 2654–2662, 2025. 3
+[10] Xiangyu Fan, Zesong Qiu, Zhuguanyu Wu, Fanzhou Wang,
+Zhiqian Lin, Tianxiang Ren, Dahua Lin, Ruihao Gong, and
+Lei Yang. Phased DMD: Few-step distribution matching dis-
+tillation via score matching within subintervals, 2025. 3
+[11] Shuai Fu, Jing Gu, Jian Zhou, Zicheng Duan, Gengze
+Zhou, and Qi Wu. Terravis: Towards evaluation of world-
+grounded visual consistency in text-to-image generation via
+mllm workflows. arXiv preprint arXiv:2610.02959, 2026. 6
+[12] Khashayar Gatmiry, Sitan Chen, and Adil Salim.
+High-
+accuracy and dimension-free sampling with diffusions. arXiv
+preprint arXiv:2601.10708, 2026. 1
+[13] Xingtong Ge, Xin Zhang, Tongda Xu, Yi Zhang, Xinjie
+Zhang, Yan Wang, and Jun Zhang. Senseflow: Scaling distri-
+bution matching for flow-based text-to-image distillation. In
+The Fourteenth International Conference on Learning Rep-
+resentations, 2026. 1, 3, 5, 8
+[14] Yuchao Gu, Guian Fang, Yuxin Jiang, Weijia Mao, Song
+Han, Han Cai, and Mike Zheng Shou. Anyflow: Any-step
+video diffusion model with on-policy flow map distillation.
+In European Conference on Computer Vision, pages 163–
+181. Springer, 2026. 3
+[15] Yasaman Haghighi and Alexandre Alahi.
+Sencache: Ac-
+celerating diffusion model inference via sensitivity-aware
+caching. arXiv preprint arXiv:2602.24208, 2026. 1, 3
+[16] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner,
+Bernhard Nessler, and Sepp Hochreiter. Gans trained by a
+two time-scale update rule converge to a local nash equilib-
+rium. Advances in neural information processing systems,
+30, 2017. 6
+[17] Jonathan Ho and Tim Salimans.
+Classifier-free diffusion
+guidance. arXiv preprint arXiv:2207.12598, 2022. 3
+[18] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising dif-
+fusion probabilistic models. Advances in neural information
+processing systems, 33:6840–6851, 2020. 1
+[19] Sadeep Jayasumana, Srikumar Ramalingam, Andreas Veit,
+Daniel Glasner, Ayan Chakrabarti, and Sanjiv Kumar. Re-
+thinking fid: Towards a better evaluation metric for image
+generation.
+In 2024 IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 9307–9315.
+IEEE, 2024. 6
+[20] Dongjun Kim, Chieh-Hsin Lai, WeiHsiang Liao, Naoki Mu-
+rata, Yuhta Takida, Toshimitsu Uesaka, Yutong He, Yuki
+Mitsufuji, and Stefano Ermon. Consistency trajectory mod-
+els: Learning probability flow ode trajectory of diffusion.
+In International Conference on Learning Representations,
+pages 44493–44525, 2024. 1, 3
+[21] Yuval Kirstain, Adam Polyak, Uriel Singer, Shahbuland Ma-
+tiana, Joe Penna, and Omer Levy.
+Pick-a-pic: An open
+dataset of user preferences for text-to-image generation. Ad-
+vances in neural information processing systems, 36:36652–
+36663, 2023. 6
+[22] Daiqing Li, Aleks Kamko, Ehsan Akhgari, Ali Sabet, Lin-
+miao Xu, and Suhail Doshi. Playground v2. 5: Three in-
+sights towards enhancing aesthetic quality in text-to-image
+generation. arXiv preprint arXiv:2402.17245, 2024. 6
+[23] Shanchuan Lin, Anran Wang, and Xiao Yang.
+Sdxl-
+lightning:
+Progressive adversarial diffusion distillation.
+arXiv preprint arXiv:2402.13929, 2024. 3, 8
+[24] Tsung-Yi Lin, Michael Maire, Serge Belongie, James Hays,
+Pietro Perona, Deva Ramanan, Piotr Doll´ar, and C Lawrence
+
+
+Zitnick. Microsoft coco: Common objects in context. In
+European conference on computer vision, pages 740–755.
+Springer, 2014. 6
+[25] Zhiqiu Lin, Deepak Pathak, Baiqi Li, Jiayao Li, Xide Xia,
+Graham Neubig, Pengchuan Zhang, and Deva Ramanan.
+Evaluating text-to-visual generation with image-to-text gen-
+eration. In European Conference on Computer Vision, pages
+366–384. Springer, 2024. 6
+[26] Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximil-
+ian Nickel, and Matt Le. Flow matching for generative mod-
+eling. arXiv preprint arXiv:2210.02747, 2022. 1, 3
+[27] Feng Liu, Shiwei Zhang, Xiaofeng Wang, Yujie Wei, Hao-
+nan Qiu, Yuzhong Zhao, Yingya Zhang, Qixiang Ye, and
+Fang Wan.
+Timestep embedding tells: It’s time to cache
+for video diffusion model. In 2025 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+7353–7363. IEEE, 2025. 1, 3
+[28] Jiacheng Liu, Chang Zou, Yuanhuiyi Lyu, Junjie Chen, and
+Linfeng Zhang. From reusing to forecasting: Accelerating
+diffusion models with taylorseers. In 2025 IEEE/CVF In-
+ternational Conference on Computer Vision (ICCV), pages
+15853–15863. IEEE, 2025. 3
+[29] Xingchao Liu, Chengyue Gong, and Qiang Liu.
+Flow
+straight and fast: Learning to generate and transfer data with
+rectified flow. In International Conference on Learning Rep-
+resentations, 2023. 1, 3
+[30] Xingchao Liu, Xiwen Zhang, Jianzhu Ma, Jian Peng, et al.
+Instaflow: One step is enough for high-quality diffusion-
+based text-to-image generation. In The twelfth international
+conference on learning representations, 2023. 1, 3
+[31] Cheng Lu and Yang Song.
+Simplifying, stabilizing and
+scaling continuous-time consistency models, 2025.
+URL
+https://arxiv. org/abs/2410.11081, 2025. 1, 3
+[32] Yanzuo Lu, Yuxi Ren, Xin Xia, Shanchuan Lin, Xing Wang,
+Xuefeng Xiao, Andy J Ma, Xiaohua Xie, and Jian-Huang
+Lai.
+Adversarial distribution matching for diffusion dis-
+tillation towards efficient image and video synthesis.
+In
+2025 IEEE/CVF International Conference on Computer Vi-
+sion (ICCV), pages 16818–16829. IEEE, 2025. 3
+[33] Simian Luo, Yiqin Tan, Longbo Huang, Jian Li, and Hang
+Zhao.
+Latent consistency models:
+Synthesizing high-
+resolution images with few-step inference. arXiv preprint
+arXiv:2310.04378, 2023. 1, 3
+[34] Yihong Luo, Xiaolong Chen, Xinghua Qu, Tianyang Hu, and
+Jing Tang. You only sample once: Taming one-step text-to-
+image synthesis by self-cooperative diffusion gans. In In-
+ternational Conference on Learning Representations, pages
+89196–89217, 2025. 3
+[35] Yihong Luo, Tianyang Hu, Jiacheng Sun, Yujun Cai,
+and Jing Tang.
+Learning few-step diffusion models by
+trajectory distribution matching (2025).
+arXiv preprint
+arXiv:2503.06674, 2025. 3
+[36] Xinyin Ma, Gongfan Fang, and Xinchao Wang. Deepcache:
+Accelerating diffusion models for free. In 2024 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 15762–15772. IEEE, 2024. 1, 3
+[37] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya
+Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry,
+Amanda Askell, Pamela Mishkin, Jack Clark, et al. Learning
+transferable visual models from natural language supervi-
+sion. In International conference on machine learning, pages
+8748–8763. PmLR, 2021. 6
+[38] Amirmojtaba Sabour, Sanja Fidler, and Karsten Kreis. Align
+your flow: Scaling continuous-time flow map distillation,
+2025. URL https://arxiv. org/abs/2506.14603, 2025. 3, 8
+[39] Tim Salimans and Jonathan Ho.
+Progressive distillation
+for fast sampling of diffusion models.
+arXiv preprint
+arXiv:2202.00512, 2022. 1, 3
+[40] Axel Sauer, Frederic Boesel, Tim Dockhorn, Andreas
+Blattmann, Patrick Esser, and Robin Rombach. Fast high-
+resolution image synthesis with latent adversarial diffusion
+distillation. In SIGGRAPH Asia 2024 Conference Papers,
+pages 1–11, 2024. 3, 8
+[41] Axel Sauer, Dominik Lorenz, Andreas Blattmann, and Robin
+Rombach. Adversarial diffusion distillation. In European
+Conference on Computer Vision, pages 87–103. Springer,
+2024. 3
+[42] Christoph Schuhmann, Romain Beaumont, Richard Vencu,
+Cade Gordon,
+Ross Wightman,
+Mehdi Cherti,
+Theo
+Coombes, Aarush Katta, Clayton Mullis, Mitchell Worts-
+man, et al. Laion-5b: An open large-scale dataset for training
+next generation image-text models. Advances in neural in-
+formation processing systems, 35:25278–25294, 2022. 6
+[43] Neta Shaul, Juan Perez, Ricky TQ Chen, Ali Thabet, Albert
+Pumarola, and Yaron Lipman. Bespoke solvers for genera-
+tive flow models. In International Conference on Learning
+Representations, pages 12510–12546, 2024. 1, 3
+[44] Neta Shaul, Uriel Singer, Ricky TQ Chen, Matthew Le,
+Ali Thabet, Albert Pumarola, and Yaron Lipman. Bespoke
+non-stationary solvers for fast sampling of diffusion and
+flow models (2024). URL https://arxiv. org/abs/2403.01329,
+2024. 1
+[45] Yang Song, Jascha Sohl-Dickstein, Diederik P Kingma, Ab-
+hishek Kumar, Stefano Ermon, and Ben Poole. Score-based
+generative modeling through stochastic differential equa-
+tions. arXiv preprint arXiv:2011.13456, 2020. 1
+[46] Yang Song, Prafulla Dhariwal, Mark Chen, and Ilya
+Sutskever.
+Consistency
+models.
+arXiv
+preprint
+arXiv:2303.01469, 2023. 1, 3
+[47] Zheng Tan, Weizhen Wang, Andrea Bertozzi, and Ernest
+Ryu. Stork: Faster diffusion and flow matching sampling
+by resolving both stiffness and structure-dependence. In In-
+ternational Conference on Learning Representations, pages
+75478–75506, 2026. 1
+[48] Fu-Yun Wang, Zhaoyang Huang, Alexander W Bergman,
+Dazhong Shen, Peng Gao, Michael Lingelbach, Keqiang
+Sun, Weikang Bian, Guanglu Song, Yu Liu, et al. Phased
+consistency models. Advances in neural information pro-
+cessing systems, 37:83951–84009, 2024. 1, 3
+[49] Shuai Wang, Zexian Li, Tianhui Song, Xubin Li, Tiezheng
+Ge,
+Bo Zheng,
+Limin Wang,
+et al.
+Differentiable
+solver search for fast diffusion sampling.
+arXiv preprint
+arXiv:2505.21114, 2025. 1, 3
+[50] Yibin Wang, Yuhang Zang, Hao Li, Cheng Jin, and Jiaqi
+Wang. Unified reward model for multimodal understanding
+and generation. arXiv preprint arXiv:2503.05236, 2025. 6
+
+
+[51] Xiaoshi Wu, Yiming Hao, Keqiang Sun, Yixiong Chen, Feng
+Zhu, Rui Zhao, and Hongsheng Li. Human preference score
+v2: A solid benchmark for evaluating human preferences of
+text-to-image synthesis. arXiv preprint arXiv:2306.09341,
+2023. 6
+[52] Enze Xie, Junsong Chen, Junyu Chen, Han Cai, Haotian
+Tang, Yujun Lin, Zhekai Zhang, Muyang Li, Ligeng Zhu,
+Yao Lu, et al. Sana: Efficient high-resolution text-to-image
+synthesis with linear diffusion transformers.
+In The Thir-
+teenth International Conference on Learning Representa-
+tions, 2025. 5, 6
+[53] Jiazheng Xu, Xiao Liu, Yuchen Wu, Yuxuan Tong, Qinkai
+Li, Ming Ding, Jie Tang, and Yuxiao Dong.
+ImageRe-
+ward: Learning and evaluating human preferences for text-
+to-image generation.
+In Advances in Neural Information
+Processing Systems, pages 15903–15935, 2023. 6
+[54] Tianwei Yin, Micha¨el Gharbi, Taesung Park, Richard Zhang,
+Eli Shechtman, Fredo Durand, and William T Freeman. Im-
+proved distribution matching distillation for fast image syn-
+thesis. Advances in neural information processing systems,
+37:47455–47487, 2024. 1, 3, 6, 8
+[55] Tianwei Yin, Micha¨el Gharbi, Richard Zhang, Eli Shecht-
+man, Fredo Durand, William T Freeman, and Taesung Park.
+One-step diffusion with distribution matching distillation. In
+2024 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 6613–6623. IEEE, 2024. 1,
+3
+[56] Jiahui Yu, Yuanzhong Xu, Jing Yu Koh, Thang Luong, Gun-
+jan Baid, Zirui Wang, Vijay Vasudevan, Alexander Ku, Yin-
+fei Yang, Burcu Karagol Ayan, et al.
+Scaling autoregres-
+sive models for content-rich text-to-image generation. arXiv
+preprint arXiv:2206.10789, 2(3):5, 2022. 6
+[57] Richard Zhang, Phillip Isola, Alexei A Efros, Eli Shechtman,
+and Oliver Wang. The unreasonable effectiveness of deep
+features as a perceptual metric. In 2018 IEEE/CVF confer-
+ence on computer vision and pattern recognition, pages 586–
+595. IEEE, 2018. 6
+[58] An Zhao, Shengyuan Zhang, Zhongjian Sun, Yixiang Zhou,
+Zejian Li, Ling Yang, Tianrun Chen, and Lingyun Sun.
+Mean flow distillation: Robust and stable distillation for flow
+matching models. arXiv preprint arXiv:2606.11155, 2026. 1,
+6, 8
+[59] Wenliang Zhao, Minglei Shi, Xumin Yu, Jie Zhou, and Jiwen
+Lu. Flowturbo: Towards real-time flow-based image gener-
+ation with velocity refiner. Advances in Neural Information
+Processing Systems, 37:4148–4176, 2024. 1, 3
+[60] Kaiwen Zheng, Cheng Lu, Jianfei Chen, and Jun Zhu. Dpm-
+solver-v3: Improved diffusion ode solver with empirical
+model statistics. Advances in Neural Information Process-
+ing Systems, 36:55502–55542, 2023. 1, 3
+[61] Zhenyu Zhou, Defang Chen, Can Wang, and Chun Chen.
+Fast ode-based sampling for diffusion models in around 5
+steps. In 2024 IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), pages 7777–7786. IEEE,
+2024. 1, 3
+
+
+BasisFlow: Accelerating Flow Matching Model via Global Temporal-Basis
+Distillation
+Supplementary Material
+7. Derivation of the Temporal Basis
+This section derives the shared temporal basis used in our
+method while retaining sample-specific coefficient vectors.
+We define the sampled residual trajectories in Sec. 7.1, in-
+troduce their shared low-rank representation in Sec. 7.2, for-
+mulate the weighted objective in Sec. 7.3, and derive the
+optimal basis and coefficients in Sec. 7.4.
+7.1. Problem Definition
+Assume we sample the pretrained diffusion model at the
+unified discrete time grid:
+0 = t0 < t1 < · · · < tT = 1,
+(15)
+For each of N teacher trajectories, we evaluate velocities
+at the T Euler input times t0, . . . , tT −1:
+vi
+tj ∈RD,
+i = 1, . . . , N,
+j = 0, . . . , T −1
+(16)
+Here D is the latent dimension. We anchor each velocity
+trajectory by subtracting its initial velocity at t0, giving the
+residual rows:
+Ri
+j,: = (vi
+tj −vi
+t0)⊤,
+Ri ∈RT ×D
+(17)
+We seek a shared temporal basis Φ with entries Φjk =
+ϕk,tj such that:
+vi
+tj ≈vi
+t0 +
+K
+X
+k=1
+ai
+kϕk,tj,
+ai
+k ∈RD
+(18)
+with the anchoring constraint:
+ϕk,0 = 0
+(19)
+7.2. Velocity Dynamics under the Basis Decomposi-
+tion
+We stack the residual rows to form Ri:
+Ri =
+
+
+Ri
+0,:
+Ri
+1,:
+...
+Ri
+T −1,:
+
+∈RT ×D
+(20)
+The rows of Eq. (20) describe the velocity residuals of
+trajectory i over the sampled times. We make the following
+assumption:
+Assumption 1 (Low-rank Representation Approximation).
+For every trajectory i, the residual matrix can be approx-
+imated using the same temporal basis Φ ∈RT ×K and a
+sample-specific coefficient matrix Ai ∈RK×D, whose rows
+satisfy (Ai)k,: = (ai
+k)⊤:
+Ri ≈ΦAi ∈RT ×D,
+K ≪T
+(21)
+According to Assumption 1, we project the residuals into
+the shared subspace spanned by the temporal basis:
+span(Φ) ⊗RD
+(22)
+7.3. Learning the Weighted Low-rank Objective
+Following the teacher schedule in Eq. (5), let ∆tj = tj+1 −
+tj > 0. The normalized positive temporal weights and their
+diagonal matrix are:
+wj =
+∆tj
+PT −1
+ℓ=0 ∆tℓ
+,
+W = diag(w0, . . . , wT −1) ≻0.
+(23)
+We then jointly learn a W-orthonormal basis Φ and
+the corresponding sample-specific coefficients {Ai}N
+i=1 by
+solving the following weighted low-rank approximation
+problem:
+min
+Φ,{Ai}N
+i=1
+N
+X
+i=1
+W1/2  Ri −ΦAi
+2
+F
+s.t.
+Φ⊤WΦ = IK,
+Φ0,: = 0⊤.
+(24)
+7.4. Solving the Weighted Low-rank Approxima-
+tion Problem
+We denote the weighted Frobenius norm as:
+∥X∥2
+W,F := ∥W1/2X∥2
+F.
+(25)
+Fix any feasible temporal basis Φ in Eq. (24). The coef-
+ficient estimation then decouples across trajectories into the
+following weighted least-squares problems:
+(Ai)⋆= arg min
+A
+∥Ri −ΦA∥2
+W,F.
+(26)
+The normal equations for Eq. (26) are:
+Φ⊤WΦ(Ai)⋆= Φ⊤WRi.
+(27)
+Then we get the closed-form solution of (Ai)⋆as:
+
+
+(Ai)⋆= (Φ⊤WΦ)−1Φ⊤WRi
+= Φ⊤WRi.
+(28)
+We define the aggregated temporal Gram matrix of the
+residuals as:
+G :=
+N
+X
+i=1
+Ri(Ri)⊤
+G ∈RT ×T .
+(29)
+For the optimization problem Eq. (24), we can rewrite it
+as:
+J (Φ, {Ai}N
+i=1) =
+N
+X
+i=1
+∥Ri −ΦAi∥2
+W,F
+(30)
+For a single sample, we have:
+J i = tr
+
+(Ri −ΦAi)⊤W(Ri −ΦAi)
+
+= tr
+ (Ri)⊤WRi
+−2 tr
+ (Ai)⊤Φ⊤WRi
++ tr
+ (Ai)⊤Φ⊤WΦAi
+.
+(31)
+Substituting Eq. (28) into Eq. (31) gives:
+J i = tr
+ (Ri)⊤WRi
+−2 tr
+ (Ai)⊤(Ai)⋆
++ tr
+ (Ai)⊤Φ⊤WΦAi
+.
+(32)
+Using Φ⊤WΦ = IK, we obtain:
+J i = tr
+ (Ri)⊤WRi
+−2 tr
+ (Ai)⊤(Ai)⋆
++ tr
+ (Ai)⊤Ai
+= tr
+ (Ri)⊤WRi
++ ∥Ai −(Ai)⋆∥2
+F −∥(Ai)⋆∥2
+F.
+(33)
+The minimum of Eq. (33) is attained at Ai = (Ai)⋆,
+giving:
+J i
+⋆:= tr
+ (Ri)⊤WRi
+−∥(Ai)⋆∥2
+F
+= tr
+ (Ri)⊤WRi
+−tr
+ (Ai)⋆⊤(Ai)⋆
+.
+(34)
+Substituting Eq. (28) into Eq. (34) gives:
+J i
+⋆= tr
+ (Ri)⊤WRi
+−tr
+ Φ⊤WRi(Ri)⊤WΦ
+
+.
+(35)
+Next, considering all samples, we have:
+J⋆=
+N
+X
+i=1
+J i
+⋆
+=
+N
+X
+i=1
+tr
+ (Ri)⊤WRi
+−
+N
+X
+i=1
+tr
+ Φ⊤WRi(Ri)⊤WΦ
+
+.
+(36)
+Substituting Eq. (29) into Eq. (36) yields:
+J⋆= tr(WG) −tr
+ Φ⊤WGWΦ
+
+(37)
+Therefore, minimizing Eq. (24) is equivalent to the fol-
+lowing trace maximization:
+max
+Φ
+tr
+ Φ⊤WGWΦ
+
+s.t.
+Φ⊤WΦ = IK,
+Φ0,: = 0⊤.
+(38)
+Let
+Q = W1/2Φ,
+eG = W1/2GW1/2.
+(39)
+With this change of variables, Eq. (38) becomes:
+max
+Q
+tr
+
+Q⊤eGQ
+
+s.t.
+Q⊤Q = IK,
+Q0,: = 0⊤.
+(40)
+Let eG have the eigendecomposition
+eGU = UΛ,
+U⊤U = IT ,
+Λ = diag(λ1, . . . , λT ),
+λ1 ≥· · · ≥λT ≥0.
+(41)
+From Eq. (41), we find the leading K eigenvectors attain
+the trace maximum PK
+k=1 λk. Since the residuals have zero
+first rows and W is diagonal, eG has a zero first row and
+column, so for 1 ≤K ≤T −1 these eigenvectors can be
+chosen with zero first coordinate and hence satisfy the an-
+choring constraint. Thus Eq. (40) is solved, and the optimal
+temporal basis is:
+Φ⋆= W−1/2U:,1:K.
+(42)
+Substituting Eq. (42) into Eq. (28) gives the optimal
+sample-specific coefficient matrices:
+(Ai)⋆= (Φ⋆)⊤WRi.
+(43)
+
+
+Combining Eqs. (37), (42) and (43), the minimum recon-
+struction error on the sampled trajectories is
+Jmin(K) = tr(WG) −
+K
+X
+k=1
+λk
+=
+T
+X
+k=K+1
+λk.
+This establishes optimality among shared temporal sub-
+spaces of a fixed dimension K.
+Reconstruction-error
+bounds under temporal regularity assumptions are derived
+in Sec. 8.4.
+8. Optimality and Low-Rank Approximation
+of Shared Global Temporal Basis
+In this section, we first study the shared temporal represen-
+tation in continuous time by treating each teacher velocity
+residual as a function over the full sampling interval [0, 1].
+Then we establish the reconstruction optimality of temporal
+PCA under finite expected residual energy, and derive the
+bounds of low-rank approximation under additional tempo-
+ral regularity assumptions. Therefore, we are able to relate
+the formulation to discrete weighted PCA and analyze the
+oracle reconstruction risk of a frozen basis estimated from
+finitely many teacher trajectories.
+8.1. Teacher Trajectory Definition
+Assume the model input is:
+ξ := (ϵ, c) ∼Pξ,
+(44)
+where Pξ is the joint distribution of the initial noise and
+condition, with ϵ ∼N(0, ID) and c ∼Pc. Denoting Ccond
+for the conditioning space, the teacher velocity field is:
+vθT : RD × [0, 1] × Ccond −→RD.
+(45)
+Let xξ be a teacher trajectory on [0, 1], which satisfies:
+d
+dtxξ(t) = vξ(t)
+= vθT (xξ(t), t, c),
+xξ(0) = ϵ.
+(46)
+Then we define the anchored velocity residual rξ(t) ∈
+RD as:
+rξ(t) := vξ(t) −vξ(0),
+rξ(0) = 0.
+(47)
+Then we denote the dth dimension of rξ(t) as:
+rξ,d(t) := [rξ(t)]d ∈R,
+d = 1, . . . , D.
+(48)
+8.2. Weighted Reconstruction Error
+Let w : [0, 1] →(0, ∞) be a fixed measurable temporal
+weight with Ω:=
+R 1
+0 w(t) dt < ∞. For scalar temporal
+functions, we have:
+H := L2([0, 1], w(t) dt; R),
+⟨f, g⟩w :=
+Z 1
+0
+w(t)f(t)g(t) dt,
+∥f∥2
+w := ⟨f, f⟩w.
+(49)
+Here H is the space of scalar functions with finite
+weighted energy.
+As a consquene, for function f
+=
+(f1, . . . , fD), we define the energies as:
+∥f∥2
+w = ∥f∥2
+HD :=
+D
+X
+d=1
+∥fd∥2
+w
+=
+Z 1
+0
+w(t)∥f(t)∥2
+2 dt.
+(50)
+Assumption 2 (Finite Expected Residual Energy). The
+residual rξ(t) is jointly measurable in the input ξ and time
+t, and
+E0 := Eξ∼Pξ∥rξ∥2
+w < ∞.
+(51)
+We then define the temporal second-moment kernel be-
+tween two times of sampling, and the operator C as:
+k(t, s) := Eξ
+
+rξ(t)⊤rξ(s)
+
+,
+(Cf)(t) :=
+Z 1
+0
+k(t, s)w(s)f(s) ds,
+f ∈H.
+(52)
+Then, for a finite-dimensional temporal subspace S ⊂
+H, let PS denote the weighted orthogonal projection. Then
+we have the reconstruction error as the weighted norm of
+the closest approximation of rξ under the subspace S:
+E(S) := Eξ∥rξ −PSrξ∥2
+w.
+(53)
+Lemma 8.1 (Energy and Projection Identities). Under As-
+sumption 2, we get tr(C) = E0. If {ψk}m
+k=1 is a weighted-
+orthonormal basis of S, then we have:
+E(S) = E0 −Eξ∥PSrξ∥2
+w
+= E0 −
+m
+X
+k=1
+⟨ψk, Cψk⟩w.
+(54)
+Thus minimizing reconstruction error is equivalent to
+maximizing the residual energy captured by the temporal
+subspace.
+Proof. The Cauchy–Schwarz inequality and Assumption 2
+ensure that Eq. (52) defines a bounded operator on H with
+∥Cf∥w ≤E0∥f∥w. So for f, g ∈H, we have:
+
+
+⟨f, Cg⟩w = Eξ
+D
+X
+d=1
+⟨f, rξ,d⟩w⟨rξ,d, g⟩w.
+(55)
+Then for an orthonormal basis {ej} of H, we have:
+X
+j
+⟨ej, Cej⟩w = Eξ
+D
+X
+d=1
+X
+j
+|⟨ej, rξ,d⟩w|2
+= Eξ
+D
+X
+d=1
+∥rξ,d∥2
+w = E0.
+(56)
+Equation
+55
+shows
+⟨f, Cg⟩w
+=
+⟨g, Cf⟩w
+and
+⟨f, Cf⟩w ≥0. With Eq. (56), we establish that C is pos-
+itive, self-adjoint, and trace class with trace E0.
+Next, we compute the energy captured by a fixed shared
+subspace S. Let {ψk}m
+k=1 be its weighted-orthonormal ba-
+sis. For each dimension d, orthogonal projection gives:
+PSrξ,d =
+m
+X
+k=1
+ψk⟨ψk, rξ,d⟩w.
+(57)
+The basis functions have weighted norm equal to one and
+are mutually orthogonal. Thus we have:
+∥PSrξ∥2
+w =
+D
+X
+d=1
+
+m
+X
+k=1
+ψk⟨ψk, rξ,d⟩w
+
+2
+w
+=
+D
+X
+d=1
+m
+X
+k=1
+|⟨ψk, rξ,d⟩w|2.
+(58)
+Applying Eq. (55) with f = g = ψk and summing over
+k yields:
+Eξ∥PSrξ∥2
+w =
+m
+X
+k=1
+Eξ
+D
+X
+d=1
+|⟨ψk, rξ,d⟩w|2
+=
+m
+X
+k=1
+⟨ψk, Cψk⟩w.
+(59)
+Finally, because rξ,d −PSrξ,d is orthogonal to every
+function in S, we have:
+∥rξ,d∥2
+w = ∥rξ,d −PSrξ,d∥2
+w + ∥PSrξ,d∥2
+w.
+(60)
+Summing over d and taking expectations gives
+E(S) = E0 −Eξ∥PSrξ∥2
+w
+= E0 −
+m
+X
+k=1
+⟨ψk, Cψk⟩w,
+which proves Eq. (54).
+8.3. Optimal Shared Temporal Subspace
+Let λ1 ≥λ2 ≥· · · ≥0 denote the eigenvalues of the con-
+tinuous operator C with weighted-orthonormal eigenfunc-
+tions ϕj. If fewer than K eigenvalues are positive, pad the
+sequence with zeros and complete the eigenfunctions with
+weighted-orthonormal eigenfunctions with padded indices.
+Then set S0 = {0} and E0 = E0. We have:
+Lemma 8.2 (Optimal Shared Temporal Subspace). Under
+Assumption 2, for any integer K ≥1, the shared subspace
+SK = span{ϕ1, . . . , ϕK} satisfies
+EK := E(SK) =
+min
+S⊂H
+dim S=K
+E(S)
+=
+X
+j>K
+λj.
+(61)
+For every input, its oracle coefficients and reconstructed ve-
+locity are
+a⋆
+ξ,k =
+Z 1
+0
+w(t)ϕk(t)rξ(t) dt ∈RD,
+vξ(t) = vξ(0) +
+K
+X
+k=1
+ϕk(t)a⋆
+ξ,k.
+(62)
+Proof. Let S ⊂H be any K-dimensional subspace with
+a weighted-orthonormal basis {ψk}K
+k=1.
+For each j, we
+define θj := PK
+k=1 |⟨ψk, ϕj⟩w|2 as the squared weighted
+norm of the projection of ϕj onto S. According to Bessel’s
+inequality, we have 0 ≤θj ≤1 and P
+j θj ≤K. By us-
+ing the spectral decomposition of C and the nonincreasing
+ordering of its eigenvalues, we have:
+K
+X
+k=1
+⟨ψk, Cψk⟩w =
+X
+j
+λjθj
+≤
+K
+X
+j=1
+(λj −λK)θj + KλK
+≤
+K
+X
+j=1
+λj.
+(63)
+Equality for Eq. (63) is attained by S = SK. Combining
+Lemma 8.1 with P
+j λj = E0 proves Eq. (61).
+For the coefficient, the weighted orthonormality gives
+PSKrξ = PK
+k=1 ϕka⋆
+ξ,k. And rξ −PSKrξ is orthogonal to
+SK. Consequently, for arbitrary vectors b1, . . . , bK ∈RD
+we have:
+
+
+rξ −
+K
+X
+k=1
+ϕkbk
+
+2
+w
+= ∥rξ −PSKrξ∥2
+w
++
+K
+X
+k=1
+∥bk −a⋆
+ξ,k∥2
+2.
+(64)
+Therefore, Eq. (62) minimizes reconstruction error under
+the fixed basis.
+8.4. Global Low-Rank Approximation Bounds
+Given a partition 0 = t0 < · · · < tL = 1 shared across
+teacher trajectories, we define the disjoint windows Tℓ=
+[tℓ−1, tℓ) for ℓ< L and TL = [tL−1, 1]. thus get the disjoint
+windows as: ∆Tℓ:= tℓ−tℓ−1 and ωℓ:=
+R
+Tℓw(t) dt. Then,
+for an integer ν ≥1, let r(ν)
+ξ (t) := ∂ν
+t rξ(t) be the νth
+time derivative, and set r(0)
+ξ
+:= rξ. All residuals and time
+derivatives used below are measurable functions of (ξ, t).
+Assumption 3 (Finite-order regularity). Given ν ≥1, we
+assume the expectation of the upper bound energy of the
+residual rξ on each window is bounded, which is shown as:
+B2
+ℓ,ν := Eξ sup
+t∈Tℓ
+∥r(ν)
+ξ (t)∥2
+2 < ∞,
+ℓ= 1, . . . , L. (65)
+Lemma 8.3 (Global error bound). Under Assumptions 2
+and 3, we have the error ELν
+ELν =
+X
+j>Lν
+λj
+≤
+L
+X
+ℓ=1
+ωℓ
+(∆Tℓ)2ν
+(ν!)2
+B2
+ℓ,ν.
+(66)
+Proof. Let PL,ν be the shared scalar temporal space whose
+functions are polynomials of degree at most ν −1 on each
+window, so:
+dim PL,ν = Lν.
+(67)
+Here the polynomials determine the function values on
+the disjoint windows. For a trajectory ξ, we approximate
+the residual on each window by its Taylor polynomial at the
+window’s left endpoint, which is shown as:
+Tξ(t) :=
+ν−1
+X
+r=0
+r(r)
+ξ (tℓ−1)
+r!
+(t −tℓ−1)r,
+t ∈Tℓ.
+(68)
+The integral form of the Taylor equation is:
+rξ(t)−Tξ(t) =
+1
+(ν −1)!
+Z t
+tℓ−1
+(t−s)ν−1r(ν)
+ξ (s) ds. (69)
+Taking norms and integrating the scalar factor. we have:
+∥rξ(t) −Tξ(t)∥≤
+(t −tℓ−1)ν
+ν!
+sup
+u∈Tℓ
+∥r(ν)
+ξ (u)∥2.
+(70)
+After squaring, integrating with weight w, we take the
+exptecation as:
+Eξ
+Z
+Tℓ
+w(t)∥rξ(t) −Tξ(t)∥2
+2 dt
+≤ωℓ
+(∆Tℓ)2ν
+(ν!)2
+B2
+ℓ,ν.
+(71)
+Each coordinate of Tξ belongs to PL,ν. Orthogonal pro-
+jection gives the best approximation within this space, while
+population PCA gives the best shared space of the same di-
+mension. As a result:
+ELν ≤E(PL,ν) ≤Eξ∥rξ −Tξ∥2
+w.
+(72)
+From Eq. (72), we have:
+ELν ≤
+L
+X
+ℓ=1
+ωℓ
+(∆Tℓ)2ν
+(ν!)2
+B2
+ℓ,ν.
+(73)
+Combining with Eq. (61), we complete the proof.
+Finite-smoothness.
+Suppose the the residual has contin-
+uous time derivatives up to order ν on [0, 1]. For K ≥ν, if
+L = ⌊K/ν⌋. Under Assumption 2, applying the preceding
+error bound to the whole interval, we get:
+EK ≤ΩB2
+ν
+(ν!)2
+K
+ν
+−2ν
+= O(K−2ν),
+Ω:=
+Z 1
+0
+w(t) dt.
+(74)
+Assumption 4 (All-order factorial derivative bound). Keep
+the partition fixed and assume Assumption 3 holds for every
+integer ν ≥1. For each window, there are constants 0 ≤
+Mℓ< ∞and ∆Tℓ< ρℓ< ∞which are independent of the
+derivative order ν, such that
+Bℓ,ν ≤Mℓν!ρ−ν
+ℓ,
+ν ≥1.
+(75)
+This condition controls how the derivative bounds grow
+with their order. Then we have:
+Corollary 8.4 (Exponential error bound and logarithmic ba-
+sis dimension). Under Assumptions 2 and 4, define M ≥0
+and q by
+q := max
+ℓ
+∆Tℓ
+ρℓ
+∈(0, 1),
+M 2 :=
+L
+X
+ℓ=1
+ωℓM 2
+ℓ.
+(76)
+
+
+For every integer K ≥L, we have:
+EK ≤M 2q2⌊K/L⌋.
+(77)
+If M > 0 and 0 < ε < M, a sufficient condition for
+E1/2
+K
+≤ε is:
+K ≥L max
+
+1,
+log(M/ε)
+| log q|
+
+.
+(78)
+Thus, with the partition and regularity constants fixed,
+we have:
+Kε := min{K ∈N : EK ≤ε2}
+= O(log(1/ε)),
+ε ↓0,
+(79)
+Proof. Substituting Eq. (75) into Eq. (73), we have:
+ELν ≤
+L
+X
+ℓ=1
+ωℓM 2
+ℓ
+∆Tℓ
+ρℓ
+2ν
+≤M 2q2ν.
+(80)
+For K ≥L, let ν = ⌊K/L⌋≥1. Increasing the sub-
+space dimension doesn’t increase the minimum reconstruc-
+tion error, so
+EK ≤ELν ≤M 2q2ν = M 2q2⌊K/L⌋.
+(81)
+For E0 > 0, a relative squared-error tolerance δ ∈(0, 1)
+for which δ = ε2
+E0 , then we have:
+rmin(δ) := min{K ∈N0 : EK ≤δE0}
+= O(log(1/δ)),
+δ ↓0.
+(82)
+8.5. Discrete Weighted PCA and Empirical Estima-
+tion
+We now connect the continuous representation to the sam-
+pled trajectories used in practice. Denoting the scheduling
+time grid 0 = t0 < · · · < tT = 1 with T Euler updates.
+Then, let Rξ ∈RT ×D within each row (Rξ)j,: =
+rξ(tj)⊤, and define Zξ := W1/2Rξ. Assume these sam-
+ples are measurable and Eξ∥Zξ∥2
+F < ∞.
+For a basis
+Φ ∈RT ×K which satisfy Φ⊤WΦ = IK and initial-time
+anchoring, with 1 ≤K ≤T −1, the oracle coefficients are
+A⋆
+ξ = Φ⊤WRξ.
+(83)
+Then, for the windows in Sec. 8.4, we define ωℓ,T :=
+P
+j:tj∈Tℓwj. Under the assumption 3, sampled polynomi-
+als from PL,ν form an anchored comparison space of di-
+mension at most Lν. Then from the discrete PCA optimal-
+ity and Eq. (70), we have:
+T
+X
+j=Lν+1
+λT,j ≤
+L
+X
+ℓ=1
+ωℓ,T
+(∆Tℓ)2ν
+(ν!)2
+B2
+ℓ,ν.
+(84)
+For N teacher inputs, write Rn := Rξn. Their empirical
+second-moment matrix and learned basis are
+bGN = 1
+N W1/2
+ N
+X
+n=1
+Rn(Rn)⊤
+!
+W1/2,
+bΦK = W−1/2 bUK,
+(85)
+where bUK contains the leading K orthonormal eigen-
+vectors. Since bGN = N −1W1/2GW1/2, the factor 1/N
+changes eigenvalues but not the learned subspace. With the
+same choice of eigenvectors, bUK and bΦK coincide with
+UK and Φ⋆in the main text respectively.
+8.6. Reconstruction Risk on Unseen Trajectories
+Next we analysis the error bounds of oracle reconstruction
+on an unseen trajectory after fitting and freezing the basis.
+let the input be:
+SN = (ξ1, . . . , ξN),
+ξn
+i.i.d.
+∼Pξ
+(86)
+then let ξ⋆∼Pξ be independent of SN. For a rank-K
+Euclidean orthogonal projector P in whitened coordinates,
+we define:
+ET (P) := Eξ⋆∥(IT −P)W1/2Rξ⋆∥2
+F
+= tr(GT ) −tr(PGT ).
+(87)
+The expectation is conditional on the training sample
+when P is learned.
+For P = W1/2ΦΦ⊤W1/2, this
+is exactly the weighted reconstruction risk of the W-
+orthonormal basis Φ.
+Then, let UT,K be the leading K orthonormal eigenvec-
+tors of GT , and denote PT,K = UT,KU⊤
+T,K and bPK =
+bUK bU⊤
+K for the population and empirical projectors. Both
+of them use the anchored eigenvector in Sec. 7.4.
+Here
+∥A∥op denotes the largest singular value of A. then we
+have:
+Proposition 8.5 (Reconstruction Error of the Learned Ba-
+sis). For every training sample:
+0 ≤ET (bPK) −ET (PT,K)
+≤2K∥bGN −GT ∥op.
+(88)
+If VT := Eξ∥ZξZ⊤
+ξ −GT ∥2
+F < ∞, then
+ESN ET (bPK) ≤
+X
+j>K
+λT,j + 2K
+p
+VT /N.
+(89)
+Proof. Let ∆:= bGN −GT . Population PCA optimality
+gives ET (PT,K) = P
+j>K λT,j.And empirical PCA opti-
+mality leads to:
+
+
+ET (bPK) −ET (PT,K) ≤tr[(bPK −PT,K)∆]
+≤2K∥∆∥op,
+because | tr(P∆)| ≤K∥∆∥op for rank-K projector.
+Which proves Eq. (88).
+For the expectation bound, let Yn := ZξnZ⊤
+ξn −GT ,
+so ∆= N −1 P
+n Yn. These matrices are independent and
+centered. Their cross terms therefore vanish and we have:
+ESN ∥∆∥2
+F =
+1
+N 2
+N
+X
+n=1
+E∥Yn∥2
+F = VT
+N .
+(90)
+Since ∥∆∥op
+≤
+∥∆∥F,
+Cauchy–Schwarz yields
+ESN ∥∆∥op ≤
+p
+VT /N. Taking expectations in Eq. (88)
+and adding the population spectral tail proves Eq. (89).
+9. Implementation details.
+Student architecture.
+We fine-tune the model with rank-
+256 LoRA adapters to the query, key, and value projec-
+tions of the SANA-1.6B backbone. The trajectory predic-
+tion head uses six shared residual blocks followed by a
+two-block initial-velocity branch and a six-block coefficient
+branch. The coefficient branch has four separate output con-
+volutions corresponding to four temporal basis functions.
+Optimization.
+We optimize the LoRA adapters and pre-
+diction head with AdamW using (β1, β2) = (0.9, 0.95) and
+zero weight decay. The LoRA learning rate warms up to
+5 × 10−5 after 1,000 student updates and then stays con-
+stant. The head learning rate warms up to 3×10−4 over 500
+updates and then follows a cosine schedule toward 3×10−5.
+We clip the gradient norms of the adapters and head to 1 and
+5, respectively. All reported results for the main checkpoint
+use EMA weights with a decay rate of 0.999.
+Supervision and training schedule.
+We use four-step
+multi-anchor training from the first update, with sampling
+times (0, 1
+4, 1
+2, 3
+4, 1) in the generation-time convention. At
+each update, we distribute 24 paired trajectories evenly
+across the four starting anchors.
+The multi-interval loss
+Lmulti applies the four interval constraints (E2–E5) to the
+prediction from the initial noise. The endpoint loss Lend
+compares the terminal latent reconstructed from each se-
+lected anchor with the corresponding teacher endpoint. We
+weight the two losses by 0.375 each.
+After 8,500 student updates, we warm up the discrimi-
+nator for 500 updates with the student frozen. We then take
+five discriminator updates per student update and linearly
+increase the student-side adversarial weight from 0 to 2 over
+1,000 student updates. The weight stays at 2 for the rest of
+training. The final checkpoint uses 12,000 student updates
+and 18,000 discriminator updates.
+10. Additional Quantitative Results
+10.1. Further Comparision Studys
+As shown in Table Tab. 5, we further evaluate the perfor-
+mance of the distilled student model by quantitatively mea-
+suring the results via the dimensions of human preference,
+image-text alignment, and world consistency. We not only
+report the test evaluation score, but also report the gap in
+evaluation score between the teacher and student model
+which is denoted as ∆. From the table We find that although
+Basisflow failed to achieve the highest scores and the high-
+est rank along these dimensions, it shows high consistency
+with the teacher model on human preference and image-
+text alignment on the LAION dataset. However, Basisflow
+doesn’t show the advantage on the COCO-2014 dataset.
+Since from the Sec. 4.2, we show the high reconstruction
+accuracy of the teacher trajectory by the Basis; the problem
+comes from the domain shift brought by the GAN loss.
+10.2. Abalation Study: Timing of GAN Loss Intro-
+duction
+We
+investigate
+the
+effect
+of
+introducing
+ad-
+versarial
+supervision
+at
+different
+training
+stages.
+We
+vary
+the
+GAN
+start
+step
+T
+over
+{0, 500, 1000, 2000, 3000, 4000, 6000, 8000, 8500, 10000}
+while keeping the student-update budget fixed at 12,000.
+All schedules are evaluated using on COCO 2014 30k.
+As shown in Fig. 6, delaying GAN training substan-
+tially reduces discriminator updates, thus improving the
+training efficiency, whereas COCO FID-T varies non-
+monotonically. Starting at step 8,500 requires 18,000 dis-
+criminator updates, compared with 60,500 when starting at
+step 0; they have only a 0.02 difference on FID-T with the
+70% training time reduction. In contrast, starting at step
+1,000 uses 55,500 discriminator updates and yields FID-T
+5.47, showing that more adversarial training does not nec-
+essarily improve teacher alignment. These results motivate
+the 8.5k schedule as a practical trade-off between teacher
+alignment and training cost.
+11. Qualitative Results
+Additional qualitative results on LAION prompts and
+COCO prompts are shown in Fig. 7 and Fig. 8. The First
+column shows the generated images by the teacher model,
+and the second one is our Basisflow model in 4 steps.
+And the rest columns show the outcome images produced
+by other competitors. We find that the distilled Basisflow
+shows good quality with the strongest alignment with the
+teacher model compared with other models.
+
+
+Table 5. Additional evaluation across four dimensions. The SANA-1.6B teacher uses 50 sampling steps with CFG scale 4.5 and is included
+as a reference. Gray parentheses below each student score show the absolute teacher gap ∆= |s −sT| (↓) between the score of teacher
+and student. The Rank cell gives the mean raw-score rank on the first line and the mean ∆rank in parentheses on the second. Bold marks
+the best student scores and lowest mean ranks. The Basisflow
+Aesthetic quality
+Human preference
+Image–text alignment
+World consistency
+Method
+Aesthetic
+Score ↑
+Mean
+Rank ↓PickScore ↑
+HPSv2 ↑
+ImageReward ↑UnifiedReward ↑
+Mean
+Rank ↓CLIPScore ↑VQAScore ↑
+Mean
+Rank ↓
+TerraVis ↑
+Mean
+Rank ↓
+LAION-Aesthetic Held-out 5K
+Teacher (50-step)
+6.42
+19.91
+24.44
+0.62
+2.93
+0.24
+0.72
+0.397
+SDXL-Lightning
+6.35
+(∆=0.07)
+8.00
+(7.00)
+19.17
+(∆=0.74)
+23.63
+(∆=0.81)
+0.33
+(∆=0.29)
+2.71
+(∆=0.22)
+7.25
+(7.25)
+0.23
+(∆=0.01)
+0.69
+(∆=0.03)
+7.50
+(7.00)
+0.413
+(∆=0.016)
+2.00
+(2.00)
+π-Flow
+6.40
+(∆=0.02)
+6.00
+(2.50)
+19.86
+(∆=0.05)
+23.99
+(∆=0.45)
+0.55
+(∆=0.07)
+2.92
+(∆=0.01)
+4.50
+(3.88)
+0.24
+(∆=0.00)
+0.73
+(∆=0.01)
+1.00
+(3.00)
+0.377
+(∆=0.020)
+4.00
+(3.00)
+MFD
+6.40
+(∆=0.02)
+7.00
+(2.50)
+19.26
+(∆=0.65)
+23.20
+(∆=1.24)
+0.18
+(∆=0.44)
+2.67
+(∆=0.26)
+7.75
+(7.75)
+0.23
+(∆=0.01)
+0.71
+(∆=0.01)
+6.50
+(5.00)
+0.282
+(∆=0.115)
+7.00
+(7.00)
+LADD
+6.47
+(∆=0.05)
+4.00
+(4.00)
+19.34
+(∆=0.57)
+24.25
+(∆=0.19)
+0.62
+(∆=0.00)
+2.85
+(∆=0.08)
+4.25
+(3.75)
+0.23
+(∆=0.01)
+0.69
+(∆=0.03)
+6.50
+(7.00)
+0.209
+(∆=0.188)
+8.00
+(8.00)
+SenseFlow
+6.53
+(∆=0.11)
+1.00
+(8.00)
+20.06
+(∆=0.15)
+24.13
+(∆=0.31)
+0.63
+(∆=0.01)
+2.94
+(∆=0.01)
+2.00
+(3.25)
+0.24
+(∆=0.00)
+0.71
+(∆=0.01)
+3.50
+(3.00)
+0.468
+(∆=0.071)
+1.00
+(6.00)
+AYF (FastGen)
+6.42
+(∆=0.00)
+5.00
+(1.00)
+19.47
+(∆=0.44)
+23.83
+(∆=0.61)
+0.46
+(∆=0.16)
+2.79
+(∆=0.14)
+5.75
+(5.75)
+0.23
+(∆=0.01)
+0.70
+(∆=0.02)
+5.50
+(6.25)
+0.396
+(∆=0.001)
+3.00
+(1.00)
+DMD2
+6.48
+(∆=0.06)
+3.00
+(5.50)
+19.90
+(∆=0.01)
+24.58
+(∆=0.14)
+0.67
+(∆=0.05)
+2.94
+(∆=0.01)
+1.50
+(2.38)
+0.24
+(∆=0.00)
+0.71
+(∆=0.01)
+3.50
+(3.00)
+0.358
+(∆=0.039)
+5.00
+(4.00)
+BasisFlow (ours)
+6.48
+(∆=0.06)
+2.00
+(5.50)
+19.87
+(∆=0.04)
+24.39
+(∆=0.05)
+0.61
+(∆=0.01)
+2.92
+(∆=0.01)
+3.00
+(2.00)
+0.24
+(∆=0.00)
+0.72
+(∆=0.00)
+2.00
+(1.75)
+0.340
+(∆=0.057)
+6.00
+(5.00)
+COCO 2014 (30K)
+Teacher (50-step)
+5.80
+22.78
+29.84
+1.02
+2.93
+0.27
+0.89
+0.075
+SDXL-Lightning
+5.81
+(∆=0.01)
+4.00
+(3.00)
+21.87
+(∆=0.91)
+28.74
+(∆=1.10)
+0.68
+(∆=0.34)
+3.67
+(∆=0.74)
+6.25
+(5.50)
+0.26
+(∆=0.01)
+0.85
+(∆=0.04)
+6.00
+(5.50)
+0.063
+(∆=0.012)
+6.00
+(5.00)
+π-Flow
+5.76
+(∆=0.04)
+8.00
+(6.00)
+22.61
+(∆=0.17)
+29.51
+(∆=0.33)
+0.96
+(∆=0.06)
+3.95
+(∆=1.02)
+2.25
+(4.00)
+0.27
+(∆=0.00)
+0.88
+(∆=0.01)
+1.00
+(1.25)
+0.080
+(∆=0.005)
+2.00
+(3.00)
+MFD
+5.99
+(∆=0.19)
+1.00
+(8.00)
+21.58
+(∆=1.20)
+27.66
+(∆=2.18)
+0.42
+(∆=0.60)
+3.49
+(∆=0.56)
+8.00
+(6.25)
+0.25
+(∆=0.02)
+0.82
+(∆=0.07)
+8.00
+(8.00)
+0.060
+(∆=0.015)
+7.00
+(6.00)
+LADD
+5.85
+(∆=0.05)
+2.00
+(7.00)
+22.29
+(∆=0.49)
+29.58
+(∆=0.26)
+0.87
+(∆=0.15)
+3.82
+(∆=0.89)
+4.25
+(4.00)
+0.26
+(∆=0.01)
+0.86
+(∆=0.03)
+5.00
+(4.75)
+0.023
+(∆=0.052)
+8.00
+(8.00)
+SenseFlow
+5.80
+(∆=0.00)
+6.00
+(1.00)
+22.75
+(∆=0.03)
+29.27
+(∆=0.57)
+0.91
+(∆=0.11)
+3.92
+(∆=0.99)
+3.00
+(3.88)
+0.26
+(∆=0.01)
+0.87
+(∆=0.02)
+3.50
+(4.00)
+0.116
+(∆=0.041)
+1.00
+(7.00)
+AYF (FastGen)
+5.79
+(∆=0.01)
+7.00
+(3.00)
+21.88
+(∆=0.90)
+28.36
+(∆=1.48)
+0.63
+(∆=0.39)
+3.63
+(∆=0.70)
+6.75
+(5.50)
+0.26
+(∆=0.01)
+0.85
+(∆=0.04)
+7.00
+(5.50)
+0.079
+(∆=0.004)
+3.00
+(1.50)
+DMD2
+5.82
+(∆=0.02)
+3.00
+(5.00)
+22.75
+(∆=0.03)
+29.89
+(∆=0.05)
+0.94
+(∆=0.08)
+3.94
+(∆=1.01)
+1.75
+(2.88)
+0.26
+(∆=0.01)
+0.87
+(∆=0.02)
+3.50
+(4.00)
+0.071
+(∆=0.004)
+4.00
+(1.50)
+BasisFlow (ours)
+5.81
+(∆=0.01)
+5.00
+(3.00)
+22.54
+(∆=0.24)
+29.56
+(∆=0.28)
+0.89
+(∆=0.13)
+3.90
+(∆=0.97)
+3.75
+(4.00)
+0.26
+(∆=0.01)
+0.88
+(∆=0.01)
+2.00
+(3.00)
+0.068
+(∆=0.007)
+5.00
+(4.00)
+12. Limitations and Future Directions
+While
+BasisFlow
+demonstrates
+the
+effectiveness
+of
+temporal-basis distillation, several directions remain to be
+explored: (1) evaluating its generalizability across more
+teacher models. (2) investigating alternative standard tem-
+poral bases, such as Chebyshev and Legendre polynomials.
+(3) developing more effective optimization strategies to
+eliminate the need for adversarial supervision. (4) extend-
+ing the proposed framework to other generative modalities,
+including video, audio, and 3D asset generation.
+Figure 6. Effect of GAN introduction timing on teacher alignment
+and discriminator-update cost reported as FID-T and training it-
+erations. Every student receives 12,000 updates. Starting GAN
+training at step 8.5k reduces discriminator updates by 70.2% rela-
+tive to starting at step 0, with a FID-T difference of 0.02.
+
+
+Teacher
+BasisFlow
+(Ours)
+π-Flow
+SenseFlow
+MFD
+DMD2
+AYF
+LADD
+SDXL
+Lightning
+Figure 7. Qualitative Comparison on LAION prompts; the Basisflow shows higher alignment with the teacher
+
+
+Teacher
+BasisFlow
+(Ours)
+π-Flow
+SenseFlow
+MFD
+DMD2
+LADD
+SDXL
+Lightning
+Figure 8. Qualitative comparison on COCO prompts.

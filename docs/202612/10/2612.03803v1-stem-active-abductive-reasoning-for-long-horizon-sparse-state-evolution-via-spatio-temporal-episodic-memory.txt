@@ -1,0 +1,3261 @@
+STEM: Active Abductive Reasoning for Long-Horizon Sparse State Evolution via
+Spatio-Temporal Episodic Memory
+Han Wu1
+Hongyu Chen1
+Hongyan Zhang1*
+1 School of Computer Science, China University of Geosciences, Wuhan, China
+wupachannie666@gmail.com
+chenhongyu@cug.edu.cn
+zhanghongyan@cug.edu.cn
+* Corresponding author.
+Abstract
+Long-horizon sparse state evolution reasoning seeks to ex-
+plain how environments, infrastructure, and biological states
+evolve from sparse, asynchronous observations. Unlike dense
+video understanding, this setting provides fragmented snap-
+shots separated by long temporal gaps and acquired under
+varying conditions, requiring models to distinguish genuine
+state evolution from observation-induced pseudo-change. Ex-
+isting Video-LLMs, long-context VLMs, and retrieval-based
+memory systems remain limited because they assume tem-
+poral continuity, accumulate context indiscriminately, or re-
+trieve evidence using generic semantic similarity. We pro-
+pose Spatio-Temporal Episodic Memory (STEM), a training-
+free active abductive reasoning framework that separates evi-
+dence acquisition from report generation using uncertainty-
+triggered memory access, scale-decoupled spatio-temporal
+memory nodes, anchor-constrained retrieval, physics-aware
+gating, and retroactive consolidation. We further introduce
+Historical Abductive Spatio-Temporal Evolution (HASTE), a
+trajectory-level benchmark spanning remote sensing and lon-
+gitudinal medical imaging, in which models must retrieve,
+validate, and integrate historical evidence into grounded evo-
+lution reports. Across three open-weight and two closed-API
+backbones and representative long-context, retrieval, graph-
+memory, and agentic-memory baselines, STEM improves
+temporal grounding, semantic alignment, key-event coverage,
+and logical coherence while generally reducing severe hallu-
+cinations and Inference Peak VRAM on open-weight back-
+bones.
+1
+Introduction
+Understanding long-term state evolution is essential for inter-
+preting real-world processes unfolding over months or years,
+including geographic and infrastructure changes in remote
+sensing and disease progression and treatment response in
+longitudinal medical imaging. We study this problem as long-
+horizon sparse state evolution reasoning, where a model
+must infer how the state of a real-world site or biological
+subject changes over time from sparse, asynchronous obser-
+vations annotated with timestamps, textual descriptions, and
+physical metadata. Although the underlying process evolves
+continuously, the model observes only fragmented multi-
+modal snapshots acquired at different times and under vary-
+ing viewing and sensing conditions. Unlike dense video un-
+derstanding, the agent receives no continuous high-frame-
+rate video stream in either long-term remote sensing change
+Figure 1: Comparison of sparse versus continuous temporal
+observations. Sparse observations pose reasoning challenges
+due to unobserved intermediate states and long gaps.
+analysis (Chen, Qi, and Shi 2022; Ding et al. 2024a; Yu
+et al. 2024; Rolih et al. 2025; Chang and Ghamisi 2023) or
+longitudinal medical image analysis (Lachinov et al. 2024;
+Hamamci, Er, and Menze 2024; Jin et al. 2025). Instead,
+it observes sparse snapshots separated by months or years,
+while sensor geometry, illumination, and resolution may vary
+substantially across observations. As a result, appearance
+differences are often entangled with genuine state changes.
+This setting challenges the assumptions behind many existing
+Video-LLMs and long-context VLMs (Ding et al. 2024b; Gu
+and Dao 2024; Ren et al. 2025a; Wang et al. 2024, 2025; Ren
+et al. 2025b; Yuan et al. 2025; Jiang et al. 2024; Li et al. 2025),
+which often rely on temporal continuity, dense intermediate
+frames, or local semantic smoothness. In our setting, the
+goal is not to interpolate missing states from dense context,
+but to infer plausible evolution across unobserved intervals,
+identify key turning points, distinguish genuine state changes
+from observation-induced pseudo-changes, and construct a
+temporally coherent, physically grounded evolution report
+from incomplete multimodal evidence.
+More specifically, existing frameworks exhibit three weak-
+nesses in this setting. First, they lack explicit modeling of
+observation-condition drift. Current VLMs (Jiang et al. 2024;
+Li et al. 2025) rely largely on visual appearance and semantic
+correspondence, so changes in sensor geometry, resolution,
+illumination, or ground sampling distance may be mistaken
+for genuine state evolution. Second, they struggle with long-
+range temporal evidence. Naively concatenating historical
+observations without structured memory organization, spa-
+arXiv:2612.03803v1  [cs.AI]  2 Dec 2026
+
+
+tial or subject anchoring, or physical filtering (Ding et al.
+2024b; Gu and Dao 2024; Ren et al. 2025a) may disrupt
+temporal order, overlook distant but temporally important ev-
+idence, or create spurious cross-site or cross-subject contin-
+uation links. Third, existing memory-augmented and agentic
+systems (Park et al. 2023; Zhong et al. 2024; Packer et al.
+2023; Xu et al. 2025; Gutiérrez et al. 2024; Anokhin et al.
+2025; Gao et al. 2023; Sharma 2025) are not designed for
+sparse physical state evolution. When evidence is insufficient
+or historical continuity is broken, an agent using one-shot
+generation may infer missing transitions from visible con-
+text or learned priors instead of recognizing epistemic gaps,
+deferring unsupported generation, and retrieving missing ev-
+idence.
+These limitations suggest that long-horizon sparse state
+evolution reasoning requires more than longer histories or
+larger context windows. Existing long-context and memory-
+augmented systems typically concatenate observations or re-
+trieve memories using generic semantic similarity, recency,
+or graph connectivity, without assessing evidence sufficiency
+or verifying physical compatibility. Consequently, visually
+or semantically similar but physically incompatible obser-
+vations may be treated as valid evidence, causing pseudo-
+change matching, temporal disorder, or unsupported tempo-
+ral continuation. The key challenge is therefore to determine
+when and what to retrieve, and how to revise uncertain inter-
+pretations without altering the original evidence. Motivated
+by these requirements, we propose Spatio-Temporal Episodic
+Memory (STEM), a training-free active abductive reasoning
+framework built around dynamic spatio-temporal episodic
+memory.
+STEM treats memory access as an uncertainty-triggered
+operation rather than an always-on retrieval step. When the
+available evidence is insufficient, STEM emits a structured
+query for missing historical observations. STEM represents
+each observation using scale-decoupled memory nodes and
+restricts retrieval to spatially or subject-consistent histories,
+preserving both global context and local structural changes.
+A physics-aware compatibility gate reduces the admission
+of candidates whose apparent differences are likely caused
+by imaging geometry, scale, illumination, or sensing condi-
+tions. Valid candidates are integrated into the current evo-
+lution chain, whereas disconnected candidates are excluded
+from that chain. When high-confidence current evidence re-
+solves an earlier ambiguity, retroactive consolidation updates
+the corresponding historical interpretation without modify-
+ing the original evidence. STEM therefore reframes sparse
+long-horizon reasoning as active abductive inference over
+physically grounded memory rather than passive generation
+from accumulated context. Our main contributions are as
+follows:
+(1) We formulate long-horizon sparse state evolution rea-
+soning as a distinct multimodal setting in which models must
+infer temporally coherent and physically grounded changes
+from fragmented, asynchronous observations.
+(2) We introduce STEM, a training-free active abductive
+reasoning framework that combines uncertainty-triggered
+memory access, scale-decoupled spatio-temporal memory
+nodes, anchor-constrained retrieval, physics-aware gating,
+and retroactive consolidation.
+(3) We construct the trajectory-level Historical Abductive
+Spatio-Temporal Evolution (HASTE) benchmark spanning
+remote sensing and longitudinal medical imaging. Across
+three open-weight and two closed-API backbones and repre-
+sentative long-context, retrieval, graph-memory, and agentic-
+memory baselines, STEM improves temporal grounding, se-
+mantic alignment, key-event coverage, and logical coherence
+while generally reducing the severe hallucination rate and In-
+ference Peak VRAM on open-weight backbones.
+2
+Related Work
+Long-context VLMs improve via visual token compression,
+context extension, and query-driven evidence access (Li et al.
+2023; Bolya et al. 2023; Ding et al. 2024b; Gu and Dao
+2024; Ren et al. 2025a; Jiang et al. 2024; Li et al. 2025;
+Wang et al. 2024; Ren et al. 2025b; Yuan et al. 2025), but
+target dense streams or stable conditions rather than frag-
+mented observations affected by observation-condition drift.
+Memory-augmented and retrieval-based reasoning sys-
+tems (Park et al. 2023; Zhong et al. 2024; Packer et al. 2023;
+Xu et al. 2025; Gutiérrez et al. 2024; Anokhin et al. 2025;
+Gao et al. 2023; Sharma 2025; Wen et al. 2026) store and
+reuse long-term information via relevance, recency, or graph
+connectivity, without conditioning access on spatial/subject
+anchors, imaging geometry, or cross-temporal physical plau-
+sibility. Spatio-temporal change modeling (Chen, Qi, and
+Shi 2022; Ding et al. 2024a; Chang and Ghamisi 2023; Yu
+et al. 2024; Rolih et al. 2025; Lachinov et al. 2024; Hamamci,
+Er, and Menze 2024; Jin et al. 2025) advances change detec-
+tion and longitudinal comparison, but mostly targets paired
+or short-range observations rather than active evidence re-
+trieval from sparse observations. STEM instead unifies re-
+trieval triggering, evidence validation, and historical-state
+consolidation; further discussion appears in the supplemen-
+tary.
+3
+Methodology
+As illustrated in Figure 2, STEM operates as an active
+memory-driven reasoning loop. Each processed observa-
+tion is encoded once as a scale-decoupled spatio-temporal
+memory node containing visual features, textual evidence,
+physical metadata, and a structured interpretation. Historical
+nodes are stored in anchor-constrained subgraphs, while the
+current observation is encoded using the same schema as
+the query node Mq. At each round, STEM assesses whether
+the currently visible evidence Hq is sufficient for reliable
+report generation and returns either a final report or a struc-
+tured CALL_MEMORY(tr, Iq) request for a target tempo-
+ral range. Retrieval is restricted to earlier observations from
+the same site or subject, after which candidates are ranked
+by scale-decoupled multimodal relevance and validated by
+physics-aware gating. Accepted candidates enter the reason-
+ing context through structured write-back, which creates val-
+idated continuation edges and may retroactively revise an am-
+biguous historical interpretation when clarified by the cur-
+rent evidence. STEM then reassesses evidence sufficiency,
+and the loop terminates when the evidence is sufficient, the
+
+
+retrieval budget is exhausted, or no additional candidate is
+admitted. A deterministic runtime parses structured outputs,
+executes memory operations, and enforces stopping rules.
+Memory construction and memory access are therefore sep-
+arate: every observation is written into memory once as it
+is processed, whereas CALL_MEMORY only determines
+which previously stored nodes enter the current reasoning
+context. Additional procedures, representative prompt tem-
+plates, and output schemas are provided in the supplemen-
+tary.
+3.1
+Evidence-Sufficiency Memory Trigger
+Let O = {ot1, . . . , otN } denote the observations of a site
+or subject, ordered by timestamp. For a current query ob-
+servation otq, let Hq denote the evidence currently visible
+to STEM, including the query observation and all historical
+nodes admitted in previous retrieval rounds. Under a fixed
+output schema, the evidence-sufficiency step produces an in-
+sufficiency score uq ∈[0, 1]. This score is an operational
+output rather than a calibrated posterior probability; larger
+values indicate that the visible evidence does not yet support
+a reliable evolution report. The threshold τ is selected on the
+development set and fixed during evaluation.
+If uq ≤τ, STEM generates the report from Hq. Other-
+wise, it identifies the missing temporal evidence and emits
+CALL_MEMORY(tr, Iq), where tr specifies the requested
+temporal range and Iq describes the missing evidence. The
+call does not directly select observations. Instead, it con-
+strains the candidate pool to historical nodes from the same
+anchor whose timestamps precede tq and fall within tr. These
+candidates are ranked using the retrieval rule in Section 3.4
+and subsequently validated by the physics-aware gate. After
+the admitted nodes are added to Hq, STEM recomputes uq.
+Retrieval continues until uq ≤τ, the retrieval budget is ex-
+hausted, or no additional candidate passes the gate. STEM
+then generates the report from the final evidence set Hq.
+3.2
+Scale-Decoupled Memory Nodes
+To avoid feature entanglement causedby compressingmacro-
+level scenes and micro-level entities into a single repre-
+sentation, STEM constructs scale-decoupled spatio-temporal
+memory nodes for each observation. Given the i-th historical
+observation, its corresponding node is defined as
+Mi = ⟨Li, ti, Φi, T (cap)
+i
+, E(txt)
+i
+, E(glo)
+i
+, E(loc)
+i
+, Ci⟩
+(1)
+where Li is the stable site or subject identifier and ti is the
+observation timestamp. The metadata record Φi contains the
+available acquisition conditions, such as ground sampling
+distance (GSD) and solar elevation in remote sensing, or
+view position, acquisition protocol, voxel spacing, and slice
+thickness in medical imaging. T (cap)
+i
+is the textual observa-
+tion description, and E(txt)
+i
+is its text embedding. E(glo)
+i
+is
+extracted from the full image using CLIP, whereas E(loc)
+i
+is
+extracted from the target crop using SigLIP. When no local
+anchor is available, the local branch receives the full image.
+The structured state Ci records the current evidence-
+supported interpretation, including the state summary, sup-
+ported events, and unresolved ambiguities. It is initialized
+when the node is constructed. Raw observations and base em-
+beddings remain immutable, whereas Ci may later be revised
+when subsequent evidence resolves a recorded ambiguity.
+3.3
+Anchor-Constrained Memory Subgraphs
+The global memory graph G is partitioned into a set of
+anchor-specific local subgraphs G = {GL1, GL2, . . . , GLk},
+where each anchor corresponds to a stable physical site in
+remote sensing or a longitudinal subject in medical imaging,
+thereby preventing cross-region or cross-subject evidence
+mixing at the structural level. Within a given subgraph GL,
+memory nodes are organized along temporal order, confin-
+ing abductive reasoning paths to the same physical reference
+frame; historical observations are written into these sub-
+graphs as scale-decoupled memory nodes during construc-
+tion, so each subgraph serves as a local evidence store for a
+stable site or subject.
+When a new node Mi is instantiated in subgraph GL,
+STEM forms candidate links only to earlier nodes at the
+same anchor. These links define a retrieval and validation
+search space, not causal relations:
+E(cand) = {(Mj, Mi) | Lj = Li, tj < ti}
+(2)
+For a candidate pair (Mj, Mi), STEM records the elapsed
+time ∆ti,j = ti −tj and computes the metadata discrep-
+ancy ∆Φi,j defined below. A candidate becomes a validated
+continuation edge only when the gate returns continue; oth-
+erwise, no continuation edge is stored. This distinction pre-
+vents temporal proximity from being presented as evidence
+of causality.
+3.4
+Scale-Decoupled Multimodal Retrieval
+After memory nodes are organized into anchor-constrained
+subgraphs, CALL_MEMORY(tr, Iq) forms a constrained
+retrieval request rather than searching the full memory graph.
+Given the query node Mq, STEM ranks eligible histori-
+cal nodes within the corresponding anchor-specific subgraph
+GLq and the requested temporal range tr. The ranking sepa-
+rately measures textual, global-visual, and local-visual rele-
+vance:
+S(Mq, Mi) = α Sim(E(txt)
+q
+, E(txt)
+i
+)
++ β1 Sim(E(glo)
+q
+, E(glo)
+i
+)
++ β2 Sim(E(loc)
+q
+, E(loc)
+i
+).
+(3)
+where Sim(·, ·) is cosine similarity between ℓ2-normalized
+embeddings, while α, β1, and β2 weight textual semantics,
+global scene context, and local structural evidence, respec-
+tively. Grid search on the development subset sets them to
+[0.4, 0.2, 0.4]. STEM selects the top-k nodes as Rk(q), which
+remain candidate evidence until they pass the gate below.
+3.5
+Physics-Aware Gating and Retroactive
+Consolidation
+Relying solely on vector similarity can misinterpret appear-
+ance perturbations from sensor variation, solar elevation, or
+
+
+Figure 2: Overview of STEM. The upper part illustrates memory construction, the lower part shows active reasoning, and the
+right part presents memory retrieval, validation, and structured write-back.
+scale mismatch as genuine state change. STEM therefore ap-
+plies physics-aware gating to every Mi ∈Rk(q) before it
+enters the reasoning context. For the current node Mq and a
+candidate Mi, STEM computes physical and semantic dis-
+crepancies:
+∆Φq,i = dΦ(Φq, Φi),
+dsem(q, i) = 1 −Sim(E(txt)
+q
+, E(txt)
+i
+).
+(4)
+where dΦ(·, ·) is a domain-conditioned metadata discrepancy
+operator over the available physical metadata fields: normal-
+ized differences for continuous conditions (e.g., GSD, so-
+lar elevation, voxel spacing, slice thickness) and mismatch
+indicators for categorical ones (e.g., view position, imag-
+ing modality, acquisition protocol), with missing or domain-
+irrelevant fields ignored. dsem(q, i) is textual semantic dis-
+tance. STEM then applies a gating function conditioned on
+the current observation, the candidate node, and the above
+discrepancy signals:
+yq,i = Fgate(Mq, Mi, ∆Φq,i, dsem(q, i), Iq) .
+(5)
+Here, Fgate is a fixed-schema inference step. It receives
+the two node summaries, their metadata discrepancy, tex-
+tual distance, and retrieval intent, and returns yq,i
+∈
+{continue, disconnect}. A disconnect decision excludes
+the candidate from the current evidence chain and creates no
+continuation edge. A continue decision admits the candi-
+date for structured write-back. If the admitted relation also
+resolves an ambiguity recorded in Ci, the corresponding his-
+torical interpretation is revised during consolidation.
+C′
+i ←Fconsol(Mi, Mq, ∆Φq,i, dsem(q, i), Iq).
+(6)
+Here, Fconsol is a second fixed-schema inference step that
+returns the revised historical state C′
+i. The current state Cq is
+produced by the streaming reasoning step, and deterministic
+write-back creates the validated continuation edge Ei→q after
+a continue decision. The historical state is updated from Ci
+to C′
+i only when the current evidence resolves a recorded
+ambiguity; otherwise, C′
+i = Ci. Raw observations, metadata,
+and base embeddings remain unchanged.
+3.6
+Task Instantiation and HASTE Benchmark
+We evaluate long-horizon sparse state evolution reasoning
+on HASTE, a trajectory-level benchmark built from sparse
+observations of the same site or subject over time. Each tra-
+jectory contains temporally ordered observations with times-
+tamps, text, physical metadata, and a reference evolution re-
+port. HASTE evaluates whether a model can determine when
+historical evidence is needed, retrieve it, validate it under
+physical and temporal constraints, and generate a temporally
+grounded state evolution report. HASTE includes fMoW
+remote-sensing trajectories (Christie et al. 2018), longitu-
+dinal MIMIC-CXR trajectories (Johnson et al. 2019), and
+longitudinal ADNI trajectories (Petersen et al. 2010), com-
+prising 3,000 trajectories and 41,689 images with an average
+of 13.9 observations per trajectory.
+To assess benchmark quality, we manually audited 300
+trajectories, including 200 fMoW, 50 MIMIC-CXR, and 50
+ADNI trajectories. The trajectory-level correction rates for
+
+
+textual representations, induced events, and reference reports
+were 3.0%, 11.3%, and 13.7%, respectively, and the final
+acceptance rate after audit was 91.7%. Detailed construction,
+annotation, adjudication, and split protocols are provided in
+the supplementary.
+4
+Experiments
+4.1
+Experimental Setup
+Models are evaluated along three dimensions. Generation
+quality is measured using BLEU-4, ROUGE-L, METEOR,
+and BERTScore-F1. Cognitive reasoning quality is assessed
+using a fixed-schema, zero-temperature LLM-as-a-Judge
+protocol: temporal accuracy (mTA), semantic alignment
+(mSA), and key-event coverage (KEC) are scored on a con-
+tinuous 0–1 scale and reported after multiplication by 100;
+logical coherence (mLC) is scored on a 1–5 scale; and se-
+vere hallucination rate (STHR) is a reference-grounded proxy
+measuring the percentage of reports with severe unsupported
+claims relative to the reference report. System feasibility is
+measured using Inference Peak VRAM (IPV) and Success
+Rate (SR). Metric definitions and judge prompts are provided
+in the supplementary. On 300 manually audited trajecto-
+ries, the Qwen-family judge showed strong human agreement
+(Spearman ρ = 0.75–0.80, Cohen’s κ = 0.69, 87.3% hallu-
+cination agreement, and ranking τ = 0.94); an independent
+non-Qwen judge produced similar results (ρ = 0.73–0.78,
+κ = 0.66, 85.7%, and τ = 0.91). On 120 trajectories with
+fully human-written references, STEM retained gains of 3.1
+mTA and 4.2 KEC points over A-MEM, closely matching
+the 3.1 and 4.4-point gains obtained with semi-automatic
+references.
+We evaluate STEM on five backbones: InternVL2-8B,
+Qwen2-VL-7B, Gemma 4 12B, Claude Opus 4.8, and GPT-
+5.5. Results for LLaVA-1.5 and Qwen-VL-Chat are pro-
+vided in the supplementary. Baselines include full-context
+concatenation, sliding-window inference (Xiao et al. 2024),
+text and visual retrieval, MemGPT (Packer et al. 2023),
+GraphRAG (Edge et al. 2024), HippoRAG (Gutiérrez et al.
+2024), and A-MEM (Xu et al. 2025). Vanilla denotes di-
+rect full-context concatenation without external memory or
+evidence selection. All methods use the same trajectories,
+observations, metadata, reference reports, and judge proto-
+col. Table 1 reports mean (standard deviation) across three
+seeded runs; statistical testing and implementation details are
+provided in the supplementary. For the evidence-selection di-
+agnostic, we additionally report key-evidence recall (KER),
+temporal coverage (TC), and evidence redundancy; their def-
+initions and oracle construction are provided in the supple-
+mentary.
+4.2
+Long-Horizon Sparse State Evolution
+Table 1 reports the main HASTE results across five backbone
+VLMs. STEM achieves the highest BLEU-4 on every back-
+bone and remains competitive on ROUGE-L, METEOR, and
+BERTScore-F1. Its gains are more pronounced on HASTE
+reasoning metrics, where STEM obtains the strongest or near-
+strongest mTA, mSA, mLC, and KEC. Unlike graph- and
+agentic-memory baselines that primarily rely on retrieval rel-
+evance, STEM validates candidate evidence through physics-
+awaregating.It consequentlyachievesthelowestmeanSTHR
+on every backbone in the main table. On InternVL2, for
+example, STEM reduces STHR to 49.53%, compared with
+58.30%, 59.89%, and 55.28% for GraphRAG, HippoRAG,
+and A-MEM, respectively. This mean-level advantage is not
+uniformly significant: on Qwen2-VL, the 0.96-point reduc-
+tion relative to HippoRAG is not significant, while Sliding
+Window remains significantly lower on Qwen-VL-Chat in
+the supplementary.
+STEM also reduces memory pressure relative to brute-
+force context accumulation. On Qwen2-VL, the Success
+Rates of Vanilla, Sliding, A-MEM, and STEM were 11.33%,
+36.30%, 99.63%, and 99.80%, with corresponding OOM
+rates of 87.93%, 62.33%, 0%, and 0%. Assigning zero to
+failed executions yielded failure-aware mTA scores of 3.20,
+11.58, 41.42, and 44.36 and KEC scores of 0.81, 6.92,
+34.68, and 39.17, respectively. The same ranking held on
+the common successful subset (mTA: 28.27, 30.85, 41.10,
+and 43.92), where STEM retained its mTA advantage; its
+aggregate two-GPU IPV in the main experiment was 18.80
+GB. Rather than searching the full retrieval pool of 2,780
+observations, anchor-constrained access restricts retrieval to
+the corresponding trajectory-level memory, which contains
+13.9 observations on average before temporal filtering. These
+results are consistent with gains from selective retrieval, val-
+idation, and consolidation rather than context size alone. The
+gains also extend to Gemma 4 12B and the two API models,
+where STEM improves mTA by 4.1–10.7 points and lowers
+STHR by 5.2 to 18.3 relative to the vanilla backbone. Figure 4
+reports a separate single-device scaling diagnostic, showing
+that full-context performance on Qwen2-VL peaks at an in-
+termediate history length and declines when longer histories
+are supplied, together with a marked reduction in execution
+success. Qwen2-VL’s dynamic visual-token allocation may
+additionally contribute to its greater memory sensitivity.
+4.3
+Evidence Selection and Context Scaling
+Table 1 shows that STEM outperforms similarity-based re-
+trieval, but does not explain the source of this advantage.
+Figure 3 compares end-to-end evidence-acquisition policies
+on Qwen2-VL under the same candidate pool and pre-gate
+budget of five observations. Similarity retrieval achieves the
+highest query–evidence similarity (0.78), but only 40.2%
+KER and 33.5% temporal coverage (TC), with 43.1% re-
+dundancy. STEM ranks the same candidates using Eq. 3
+and applies the physics-aware gate in Section 3.5, retaining
+2.8 observations on average. The accepted evidence reaches
+83.2% KER and 81.4% TC at a lower similarity of 0.61,
+approaching the oracle retriever’s 92.8% KER with 3.1 ob-
+servations. Because this comparison evaluates the complete
+retrieve-and-gate pipeline, the separate contributions of rank-
+ing and gating are analyzed in Table 2 and supplementary
+Sections H.5–H.6.
+In a separate single-device diagnostic, we ask whether
+simply supplying more historical observations, rather than
+selecting them, is sufficient. Figure 4 shows that full-context
+mTA and KEC on Qwen2-VL improve from 4 to 8 observa-
+
+
+VLM
+Strategy
+B-4↑
+R-L↑
+MET.↑
+IPV↓
+SR (%)↑
+BS-F1↑
+mTA↑
+mSA↑
+mLC↑
+KEC↑
+STHR↓
+InternVL2 8B
+Vanilla
+2.49 (0.05) 13.64 (0.24) 24.48 (0.43) 38.00 (0.44)
+99.80 (0.35)
+81.07 (1.32) 27.26 (0.52) 19.08 (0.45) 2.28 (0.07) 10.64 (0.09) 63.74 (0.61)
+Sliding
+1.16 (0.03)
+9.72 (0.18)
+22.15 (0.29) 16.90 (0.46)
+98.17 (1.27)
+83.88 (1.27) 24.53 (0.53) 20.50 (0.29) 2.02 (0.04) 16.08 (0.30) 80.81 (1.27)
+GraphRAG 3.35 (0.07) 15.84 (0.31) 22.97 (0.44) 18.60 (0.26)
+99.63 (0.64)
+85.05 (1.20) 39.76 (0.58) 28.62 (0.44) 2.60 (0.04) 25.51 (0.57) 58.30 (1.45)
+HippoRAG 3.59 (0.05) 14.46 (0.24) 26.40 (0.23) 17.90 (0.10) 100.00 (0.00) 84.60 (1.31) 39.43 (0.63) 29.67 (0.48) 3.04 (0.03) 25.16 (0.47) 59.89 (1.27)
+A-MEM
+3.70 (0.03) 14.53 (0.25) 24.79 (0.22) 18.33 (0.40)
+99.27 (1.27)
+85.56 (1.25) 41.77 (1.02) 32.85 (0.84) 3.04 (0.05) 31.68 (0.53) 55.28 (0.46)
+STEM
+4.78 (0.09) 16.92 (0.24) 27.38 (0.43) 17.10 (0.36) 100.00 (0.00) 85.70 (1.17) 45.87 (0.69) 38.73 (0.43) 3.10 (0.06) 41.20 (0.64) 49.53 (1.32)
+Qwen2-VL 7B
+Vanilla
+3.21 (0.10) 13.29 (0.20) 24.16 (0.42)
+OOM
+11.33 (0.21)
+84.58 (1.13) 28.27 (0.48) 17.47 (0.44) 1.82 (0.02)
+7.11 (0.09)
+78.81 (1.13)
+Sliding
+2.07 (0.06) 12.39 (0.23) 21.80 (0.49)
+OOM
+36.30 (0.85)
+83.85 (1.02) 31.90 (0.61) 24.41 (0.33) 2.19 (0.03) 19.07 (0.43) 67.25 (0.98)
+GraphRAG 3.80 (0.09) 14.60 (0.27) 24.36 (0.34) 19.70 (0.36)
+99.80 (0.35)
+84.99 (1.22) 40.43 (0.52) 24.58 (0.39) 3.06 (0.05) 23.96 (0.46) 58.00 (1.59)
+HippoRAG 4.01 (0.05) 15.89 (0.26) 25.95 (0.11) 19.70 (0.30)
+99.63 (0.64)
+84.78 (1.27) 41.09 (0.87) 30.44 (0.55) 2.60 (0.07) 36.55 (0.82) 54.24 (0.97)
+A-MEM
+2.99 (0.06) 13.96 (0.19) 26.80 (0.55) 19.70 (0.40)
+99.63 (0.64)
+84.47 (1.31) 41.57 (0.78) 32.05 (0.64) 3.01 (0.04) 34.81 (0.77) 58.26 (0.48)
+STEM
+4.78 (0.06) 16.95 (0.33) 27.58 (0.44) 18.80 (0.36) 99.80 (0.35) 86.00 (1.30) 44.45 (0.68) 36.86 (0.50) 3.04 (0.04) 39.25 (0.80) 53.28 (1.21)
+Gemma 4 12B
+Vanilla
+4.05 (0.09) 15.88 (0.25) 26.35 (0.40) 45.20 (0.62)
+72.40 (1.35)
+85.92 (0.92) 37.10 (0.62) 29.84 (0.54) 2.71 (0.05) 28.40 (0.61) 59.10 (1.07)
+Sliding
+4.21 (0.07) 16.18 (0.21) 26.72 (0.38) 31.60 (0.48)
+97.60 (0.75)
+86.08 (0.88) 39.05 (0.58) 31.72 (0.49) 2.84 (0.04) 31.65 (0.55) 54.30 (0.92)
+GraphRAG 4.52 (0.09) 16.76 (0.27) 27.32 (0.44) 29.10 (0.40)
+99.73 (0.46)
+86.53 (0.94) 43.12 (0.66) 35.26 (0.52) 3.18 (0.05) 36.48 (0.63) 46.80 (1.11)
+HippoRAG 4.71 (0.08) 17.12 (0.24) 27.84 (0.37) 28.50 (0.36)
+99.80 (0.35)
+86.67 (0.95) 44.18 (0.79) 37.40 (0.57) 3.25 (0.06) 41.30 (0.76) 43.90 (0.94)
+A-MEM
+4.63 (0.07) 17.34 (0.26) 28.08 (0.48) 28.10 (0.42)
+99.67 (0.58)
+86.72 (0.93) 43.76 (0.72) 38.05 (0.61) 3.31 (0.05) 39.84 (0.71) 45.10 (0.86)
+STEM
+5.08 (0.08) 17.93 (0.28) 28.86 (0.43) 27.40 (0.37) 99.87 (0.23) 87.08 (0.97) 47.75 (0.68) 40.68 (0.56) 3.34 (0.04) 44.00 (0.74) 40.80 (0.89)
+Claude Opus 4.8 Vanilla
+5.10 (0.08) 18.42 (0.26) 29.36 (0.39)
+API
+100.00 (0.00) 87.84 (0.58) 50.65 (0.71) 43.90 (0.62) 3.63 (0.05) 47.20 (0.76) 35.80 (0.91)
+STEM
+5.62 (0.09) 19.31 (0.24) 30.42 (0.41)
+API
+100.00 (0.00) 88.38 (0.61) 55.05 (0.66) 48.12 (0.55) 3.92 (0.04) 52.40 (0.72) 29.60 (0.84)
+GPT-5.5
+Vanilla
+5.18 (0.07) 18.66 (0.22) 29.61 (0.36)
+API
+100.00 (0.00) 88.03 (0.55) 51.40 (0.64) 44.55 (0.60) 3.58 (0.05) 48.10 (0.70) 35.20 (0.88)
+STEM
+5.72 (0.08) 19.57 (0.25) 30.73 (0.38)
+API
+100.00 (0.00) 88.61 (0.57) 55.50 (0.62) 48.85 (0.58) 3.88 (0.04) 52.90 (0.68) 30.00 (0.79)
+Table 1: Main results across five VLM backbones. Open-weight models are compared with Vanilla, STEM, and representative
+long-context, graph-memory, and agentic-memory baselines; API models report Vanilla and STEM only. Values are mean
+(standard deviation). B-4, R-L, BS-F1, SR, and IPV denote BLEU-4, ROUGE-L, BERTScore-F1, Success Rate (%), and
+aggregate two-GPU Inference Peak VRAM (GB), respectively. Higher is better except for IPV and STHR. OOM denotes out of
+memory; API indicates that local peak VRAM is not applicable.
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+Mean query similarity
+20
+40
+60
+80
+Key-evidence recall@5 (%)
+Random
+Similarity
+Temporal
+MMR
+Sim.+Temp.
+STEM
+Oracle
+Darker points = more redundant
+(a) Similarity is not evidence utility
+Random
+Similarity
+Temporal
+MMR
+Sim.+Temp.
+STEM
+Oracle
+0
+20
+40
+60
+80
+Score / coverage (%)
+(b) Complementary evidence improves reasoning
+Transition coverage
+mTA
+KEC
+Figure 3: Evidence-acquisition diagnostic on Qwen2-VL. (a)
+High query–evidence similarity does not imply high key-
+evidence recall. (b) STEM acquires less redundant and more
+temporally distributed evidence, improving mTA and KEC
+relative to similarity-only retrieval.
+tions but decline when 13 observations or the full trajectory
+are supplied. Execution success also drops sharply at these
+longer history lengths, indicating that evidence dilution and
+memory pressure co-occur rather than yielding monotonic
+gains from additional context. In contrast, STEM keeps the
+admitted evidence volume nearly constant (≈2.8 observa-
+tions, 4.9k final-context tokens) as trajectory length grows,
+maintaining stable memory use, execution success, and rea-
+soning quality. Results on Claude Opus 4.8 and GPT-5.5 in
+Table 1 further show that STEM’s gains persist when local
+OOM is not a constraint, suggesting that its advantage is not
+solely attributable to hardware capacity.
+4.4
+Ablation Studies and Mechanistic Insights
+We examine the effects of scale-decoupled representation
+(SD), physics-aware gating (PG), and retroactive consolida-
+tion (RC) on the Qwen2-VL backbone. Table 2 shows that
+Figure 4: Single-device Qwen2-VL context scaling. (a)
+Conditional-on-success mTA/KEC; Full-context at 13/All is
+35.60/23.60 and 28.27/7.11. (b) Per-device peak VRAM and
+execution SR; crosses mark OOM at the 24 GB limit.
+PG is strongly condition-dependent. Added to the bare base
+system, its mTA and KEC intervals cross zero, although
+its STHR reduction remains significant. When either SD or
+RC is active, PG yields substantially larger gains; on top of
+SD+RC, the additional mTA and KEC improvements dimin-
+ish, suggesting partial saturation, while the STHR reduction
+remains statistically significant.
+RC alone provides the largest single-component gain
+(mTA 26.12→29.34; KEC 18.15→24.99). PG’s isolated
+contribution is small but condition-dependent, becoming
+largest when exactly one of SD or RC is active, as shown in
+Table 2. SD primarily improves fine-grained evidence qual-
+ity, whereas RC maintains long-range consistency by revising
+ambiguous historical interpretations after high-confidence
+
+
+Condition
+Contrast
+∆mTA [95% CI]
+∆KEC [95% CI]
+STHR red. [95% CI]
+None
+PG vs. Base
+0.64 [−0.20, 1.49]
+−0.22 [−1.05, 0.61]
+4.56 [2.85, 6.28]
+RC
+PG+RC vs. RC
+5.07 [4.06, 6.08]
+5.05 [3.82, 6.28]
+8.92 [7.15, 10.69]
+SD
+SD+PG vs. SD
+7.53 [6.38, 8.68]
+16.40 [14.92, 17.88]
+7.13 [5.42, 8.84]
+SD+RC
+Full vs. SD+RC
+1.94 [1.08, 2.80]
+0.51 [−0.41, 1.43]
+4.57 [3.08, 6.06]
+Table 2: Conditional contribution of physics-aware gating (PG) on Qwen2-VL, with paired 95% bootstrap intervals. “Condition”
+names the modules already active; “Contrast” adds PG on top of that condition. Positive STHR reduction favors PG.
+Variant
+SD
+PG
+RC
+MET. ↑
+mTA ↑
+mSA ↑
+mLC ↑
+KEC ↑
+STHR ↓
+Model 1
+×
+×
+×
+20.39
+26.12
+17.33
+1.91
+18.15
+64.68
+Model 4
+×
+×
+✓
+23.59
+29.34
+20.77
+2.32
+24.99
+64.01
+Model 7
+✓
+✓
+×
+24.31
+33.48
+33.55
+2.74
+35.11
+56.73
+Model 8
+✓
+✓
+✓
+27.58
+44.45
+36.86
+3.04
+39.25
+53.28
+Table 3: Combinational ablation of the three core compo-
+nents in STEM: scale decoupling (SD), physics-aware gating
+(PG), and retroactive consolidation (RC), on the Qwen2-VL
+backbone. Model numbering matches the full 8-variant table
+in the supplementary material (Models 1, 4, 7, 8).
+LLaVA-1.5 InternVL2 Qwen-VL-Chat Qwen2-VL InstructBLIP CogVLM GPT-4V Qwen2-VL+STEM
+Size
+7B
+8B
+7B
+7B
+13B
+17B
+Closed
+7B
+BLINK
+37.1
+41.4
+40.7
+40.5
+42.2
+41.5
+51.1
+44.7
+Mantis
+31.34
+41.78
+39.17
+42.03
+45.62
+45.16
+62.67
+50.81
+Table
+4:
+Foundational
+multimodal
+performance
+on
+BLINK (Fu et al. 2024) and Mantis-Eval (Jiang et al. 2024).
+evidence becomes available.
+4.5
+Capability Preservation Beyond HASTE
+To
+assess
+multimodal
+capability
+preservation
+beyond
+HASTE, we evaluate a metadata-free STEM variant on
+BLINK (Fu et al. 2024) and Mantis-Eval (Jiang et al.
+2024) using Qwen2-VL-7B. Because these benchmarks lack
+long-horizon trajectories and physical metadata, we disable
+metadata-dependent gating and use caption-conditioned evi-
+dence organization. STEM reaches 44.7 on BLINK and 50.81
+on Mantis-Eval, outperforming the base Qwen2-VL and most
+open-source baselines without increasing backbone size.
+4.6
+Hyperparameter Analysis
+We analyze the evidence-insufficiency threshold τ and the
+fusion weights for scale-decoupled retrieval on the develop-
+ment subset. As τ increases from 0.6 to 0.95, Tool Trigger
+Rate decreases from 92.5% to 44.6%, while aggregate two-
+GPU IPV drops from 22.3 to 18.0 GB. Reasoning quality
+is non-monotonic because overly frequent retrieval intro-
+duces redundancy, whereas overly conservative triggering
+omits useful evidence. The best observed development-set
+trade-off occurs at τ = 0.85, yielding mLC = 3.04, TTR =
+55.2%, and IPV = 18.80 GB. The constrained grid search,
+with β2 = 1 −α −β1, identifies [α, β1, β2] = [0.4, 0.2, 0.4]
+as the best fusion setting. Together, controlled memory trig-
+gering and balanced multimodal fusion yield a favorable
+performance–efficiency trade-off.
+(a) Threshold sensitivity.
+(b) Retrieval-weight search.
+Figure 5: Sensitivity analyses of STEM. (a) Effect of the
+evidence-insufficiency threshold on tool usage, logical co-
+herence, and inference memory. (b) Constrained grid search
+for scale-decoupled retrieval weights.
+5
+Conclusions
+We studied long-horizon sparse state evolution reasoning
+and introduced STEM, a training-free active abductive rea-
+soning framework with uncertainty-triggered memory ac-
+cess, anchor-constrained retrieval, physics-aware gating, and
+retroactive consolidation. Across remote-sensing and longi-
+tudinal medical trajectories and five VLM backbones, STEM
+improves temporal grounding, key-event coverage, logical
+coherence, and memory efficiency while generally reducing
+severe hallucinations. These results support active, physically
+grounded memory reasoning over passive context accumu-
+lation.
+6
+Limitations
+HASTE covers remote sensing and medical imaging;
+broader-domain generalization, larger human evaluations,
+and consistent cross-backbone STHR reductions require fur-
+ther study.
+References
+Anokhin, P.; et al. 2025. AriGraph: Learning Knowledge Graph
+World Models with Episodic Memory for LLM Agents. In Pro-
+ceedings of the Thirty-Fourth International Joint Conference on
+Artificial Intelligence, 12–20. International Joint Conferences on
+Artificial Intelligence Organization.
+Bolya, D.; et al. 2023. Token merging: Your ViT but faster. In
+International Conference on Learning Representations.
+Chang, S.; and Ghamisi, P. 2023. Changes to captions: An attentive
+network for remote sensing change captioning. IEEE Transactions
+on Image Processing, 32: 6047–6060.
+
+
+Chen, H.; Qi, Z.; and Shi, Z. 2022. Remote sensing image change
+detection with transformers. IEEE Transactions on Geoscience and
+Remote Sensing, 60: 1–14.
+Christie, G.; et al. 2018. Functional map of the world. In Pro-
+ceedings of the IEEE Conference on Computer Vision and Pattern
+Recognition.
+Ding, L.; et al. 2024a. Joint spatio-temporal modeling for semantic
+change detection in remote sensing images. IEEE Transactions on
+Geoscience and Remote Sensing, 62: 1–14.
+Ding, Y.; et al. 2024b. LongRoPE: Extending LLM Context Win-
+dow Beyond 2 Million Tokens. In Proceedings of the 41st Interna-
+tional Conference on Machine Learning, volume 235 of Proceed-
+ings of Machine Learning Research, 11091–11104. PMLR.
+Edge, D.; et al. 2024. From local to global: A Graph RAG approach
+to query-focused summarization. arXiv preprint arXiv:2404.16130.
+Fu, X.; et al. 2024. BLINK: Multimodal large language models can
+see but not perceive. In European Conference on Computer Vision,
+148–166. Springer Nature Switzerland.
+Gao, Y.; et al. 2023. Retrieval-augmented generation for large lan-
+guage models: A survey. arXiv preprint arXiv:2312.10997.
+Gu, A.; and Dao, T. 2024. Mamba: Linear-time sequence model-
+ing with selective state spaces. In First Conference on Language
+Modeling.
+Gutiérrez, B. J.; et al. 2024. HippoRAG: Neurobiologically inspired
+long-term memory for large language models. Advances in Neural
+Information Processing Systems, 37: 59532–59569.
+Hamamci, I. E.; Er, S.; and Menze, B. 2024. CT2Rep: Automated ra-
+diology report generation for 3D medical imaging. In International
+Conference on Medical Image Computing and Computer-Assisted
+Intervention, 476–486. Springer Nature Switzerland.
+Jiang, D.; et al. 2024. MANTIS: Interleaved Multi-Image Instruc-
+tion Tuning. Transactions on Machine Learning Research.
+Jin, R.; et al. 2025. See-in-Pairs: Reference Image-Guided Com-
+parative Vision-Language Models for Medical Diagnosis. arXiv
+preprint arXiv:2506.18140.
+Johnson, A. E.; et al. 2019. MIMIC-CXR, a de-identified publicly
+available database of chest radiographs with free-text reports. Sci-
+entific Data, 6(1): 317.
+Lachinov, D.; et al. 2024. Learning Spatio-Temporal Model of Dis-
+ease Progression with NeuralODEs from Longitudinal Volumetric
+Data. IEEE Transactions on Medical Imaging, 43(3): 1165–1179.
+Li, F.; et al. 2025. LLaVA-Interleave: Tackling Multi-Image, Video,
+and 3D in Large Multimodal Models. In International Conference
+on Learning Representations.
+Li, J.; et al. 2023. BLIP-2: Bootstrapping language-image pre-
+training with frozen image encoders and large language models.
+In International Conference on Machine Learning, volume 202,
+19730–19742. PMLR.
+Packer, C.; Wooders, S.; Lin, K.; Fang, V.; Patil, S. G.; Stoica, I.;
+and Gonzalez, J. E. 2023. MemGPT: Towards LLMs as Operating
+Systems. arXiv preprint arXiv:2310.08560.
+Park, J. S.; et al. 2023. Generative agents: Interactive simulacra of
+human behavior. In Proceedings of the 36th Annual ACM Sympo-
+sium on User Interface Software and Technology.
+Petersen, R. C.; et al. 2010. Alzheimer’s Disease Neuroimaging
+Initiative (ADNI) clinical characterization. Neurology, 74(3): 201–
+209.
+Ren, W.; et al. 2025a. Vamba: Understanding hour-long videos
+with hybrid Mamba-Transformers. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision, 21197–21208.
+Ren, X.; et al. 2025b. VideoRAG: Retrieval-augmented gen-
+eration
+with
+extreme
+long-context
+videos.
+arXiv
+preprint
+arXiv:2502.01549.
+Rolih, B.; et al. 2025. Be the Change You Want to See: Revisiting
+Remote Sensing Change Detection Practices. IEEE Transactions on
+Geoscience and Remote Sensing, 63: 1–11.
+Sharma, C. 2025. Retrieval-augmented generation: A comprehen-
+sive survey of architectures, enhancements, and robustness fron-
+tiers. arXiv preprint arXiv:2506.00054.
+Wang, W.; et al. 2025. LVBench: An extreme long video under-
+standing benchmark. In Proceedings of the IEEE/CVF International
+Conference on Computer Vision, 22958–22967.
+Wang, Y.; et al. 2024. Efficient Temporal Extrapolation of Multi-
+modal Large Language Models with Temporal Grounding Bridge.
+In Proceedings of the 2024 Conference on Empirical Methods in
+Natural Language Processing, 9972–9987. Association for Compu-
+tational Linguistics.
+Wen, C.; et al. 2026. Remote Sensing Retrieval-Augmented Gener-
+ation: Bridging remote sensing imagery and comprehensive knowl-
+edge with a multimodal dataset and retrieval-augmented generation
+model. IEEE Geoscience and Remote Sensing Magazine, 14(2):
+85–103.
+Xiao, G.; et al. 2024. Efficient streaming language models with
+attention sinks. In International Conference on Learning Represen-
+tations.
+Xu, W.; et al. 2025. A-MEM: Agentic Memory for LLM Agents. In
+Advances in Neural Information Processing Systems, volume 38.
+Yu, Z.; et al. 2024. Exploring foundation models in remote sensing
+image change detection: A comprehensive survey. arXiv preprint
+arXiv:2410.07824.
+Yuan, H.; et al. 2025. VideoExplorer: Think With Videos For Agen-
+tic Long-Video Understanding. arXiv preprint arXiv:2506.10821.
+Zhong, W.; et al. 2024. MemoryBank: Enhancing Large Language
+Models with Long-Term Memory. Proceedings of the AAAI Con-
+ference on Artificial Intelligence, 38(17): 19724–19731.
+
+
+STEM
+Technical Supplement
+STEM: Active Abductive Reasoning for Long-Horizon Sparse State
+Evolution via Spatio-Temporal Episodic Memory
+Technical Supplement
+A Extended Related Work
+A.1 Long-Context Vision-Language Modeling
+Recent progress in long-context vision-language modeling has mainly followed three directions: visual token compression,
+context extension, and query-driven evidence reading. On the compression side, Q-Former builds a compact cross-modal
+interface between the visual encoder and the language model, while token merging reduces visual sequence length and improves
+inference efficiency (Li et al. 2023; Bolya et al. 2023). On the modeling side, methods such as LongRoPE, Mamba, and Vamba
+extend effective context capacity and improve long-sequence processing efficiency (Ding et al. 2024b; Gu and Dao 2024; Ren et al.
+2025a). In addition, models such as Mantis and LLaVA-Interleave strengthen relational reasoning over interleaved multi-image
+inputs (Jiang et al. 2024; Li et al. 2025). A third line of work shifts from full-sequence consumption to query-driven localization
+and on-demand reading, emphasizing selective evidence access in long-video understanding rather than passive processing of the
+entire sequence (Wang et al. 2024; Ren et al. 2025b; Yuan et al. 2025). However, benchmark results on LVBench suggest that
+stable reasoning over extremely long visual inputs remains challenging (Wang et al. 2025).
+Despite these advances, most existing long-context VLMs are still primarily optimized for settings with relatively dense
+observations, local temporal continuity, or comparatively stable observation conditions (Ding et al. 2024b; Gu and Dao 2024;
+Ren et al. 2025a; Wang et al. 2024, 2025; Ren et al. 2025b; Yuan et al. 2025; Jiang et al. 2024; Li et al. 2025). By contrast, the
+scenarios considered in this work involve long temporal gaps, sparse and discontinuous evidence, and substantial variation in scale,
+imaging geometry, and sensing conditions. Under such settings, the main challenge is not merely to process longer visual streams,
+but to recover task-relevant historical evidence from fragmented observations without confusing observation-condition variation
+with genuine state change. Therefore, the key limitation is not simply insufficient context length, but the lack of mechanisms for
+selective historical recall and physically grounded long-range alignment under sparse observations. This motivates our shift from
+passive long-context consumption to active, uncertainty-triggered memory access.
+A.2 Agentic Memory Systems and Retrieval-Augmented Reasoning
+A substantial body of work has explored memory-augmented agents and retrieval-based reasoning for long-horizon tasks.
+Generative Agents organize past interactions into memory streams and retrieve them based on relevance, importance, and recency
+(Park et al. 2023), while MemoryBank further introduces long-term updating and forgetting mechanisms, moving external
+memory beyond static storage (Zhong et al. 2024). More broadly, this direction reflects the evolution of retrieval-augmented
+generation from static knowledge supplementation toward continual memory enhancement (Gao et al. 2023; Sharma 2025).
+Another line of work studies hierarchical and virtual context management. MemGPT frames the long-context problem as dynamic
+scheduling between limited working context and external storage (Packer et al. 2023). More recent methods, such as A-MEM,
+HippoRAG, and AriGraph, further push memory modeling toward dynamic graph structures, multi-hop retrieval, and structured
+world modeling (Xu et al. 2025; Gutiérrez et al. 2024; Anokhin et al. 2025). In parallel, RS-RAG extends retrieval-augmented
+reasoning into remote sensing settings, primarily focusing on integrating remote sensing imagery with external knowledge (Wen
+et al. 2026).
+These systems have made clear progress in long-term storage, semantic retrieval, hierarchical memory organization, and structured
+reasoning (Park et al. 2023; Zhong et al. 2024; Packer et al. 2023; Xu et al. 2025; Gutiérrez et al. 2024; Anokhin et al. 2025;
+Gao et al. 2023; Sharma 2025; Wen et al. 2026). However, in long-horizon sparse state evolution scenarios, memory access
+must be conditioned not only on semantic relevance or graph connectivity, but also on spatio-temporal anchoring, imaging
+geometry, scale, sensing conditions, and cross-temporal physical plausibility. Existing memory frameworks are less effective in
+this setting because semantically relevant memories may still be physically incompatible with the current site, subject, timestamp,
+or acquisition condition. Sparse-observation reasoning therefore requires the agent to determine when historical evidence is
+needed under epistemic uncertainty, retrieve compatible observations from the appropriate spatial or subject-level history, and
+validate whether the retrieved evidence can support a plausible evolution chain. This directly motivates our spatio-temporal
+episodic memory graph and uncertainty-triggered, physics-aware retrieval mechanism.
+A.3 Spatio-Temporal Change Modeling and Longitudinal Visual Reasoning
+Research on spatio-temporal change analysis and longitudinal visual reasoning has evolved from early differencing methods to
+semantic change detection, change captioning, and comparative temporal interpretation. In remote sensing, transformer-based
+9
+
+
+STEM
+Technical Supplement
+methods have improved bi-temporal change detection (Chen, Qi, and Shi 2022), while subsequent work has extended the task
+toward from-to semantic change modeling and change captioning (Ding et al. 2024a; Chang and Ghamisi 2023). Related efforts
+also explore more complex semantic or relational change understanding (Yu et al. 2024; Rolih et al. 2025). In medical imaging,
+longitudinal disease progression modeling, automated report generation, and reference-guided comparative diagnosis further
+broaden the scope of temporal image analysis (Lachinov et al. 2024; Hamamci, Er, and Menze 2024; Jin et al. 2025). Collectively,
+these studies move the field beyond detecting whether change occurs toward describing what the change means (Chen, Qi, and
+Shi 2022; Ding et al. 2024a; Yu et al. 2024; Rolih et al. 2025; Chang and Ghamisi 2023; Lachinov et al. 2024; Hamamci, Er, and
+Menze 2024; Jin et al. 2025).
+Nevertheless, most of these methods remain grounded in paired or short-range temporal comparison, where the primary objective
+is to localize, classify, or describe differences between observations (Chen, Qi, and Shi 2022; Ding et al. 2024a; Rolih et al.
+2025; Chang and Ghamisi 2023; Lachinov et al. 2024; Hamamci, Er, and Menze 2024; Jin et al. 2025). Such formulations are
+highly effective for bi-temporal or locally aligned temporal analysis, but they are less well suited to settings where observations
+are sparse, asynchronous, and separated by long unobserved intervals. In these regimes, reliable reasoning requires more
+than representation comparison: the model must organize fragmented cross-temporal evidence, distinguish genuine structural
+evolution from pseudo-change induced by varying observation conditions, and maintain a temporally coherent account of how
+states evolve over time. Existing change-analysis methods provide important foundations for temporal comparison (Chen, Qi, and
+Shi 2022; Ding et al. 2024a; Yu et al. 2024; Rolih et al. 2025; Chang and Ghamisi 2023; Lachinov et al. 2024; Hamamci, Er,
+and Menze 2024; Jin et al. 2025), but they do not explicitly address active historical recall, long-range temporal continuity, or
+dynamic memory revision under severe observational sparsity. This gap motivates our focus on state evolution reasoning rather
+than local difference identification alone.
+Overall, existing approaches have advanced long-context modeling, memory-augmented reasoning, and temporal change analysis,
+but each addresses only part of the challenge considered here. Long-horizon sparse observation reasoning requires models to
+actively retrieve relevant history, maintain physically grounded spatio-temporal memory, and support temporally consistent
+memory evolution.
+B Full Main Results Across All Backbones
+Table 1 reports all nine strategies (Vanilla, Sliding Window, BGE-m3, V-RAG, MemGPT, GraphRAG, HippoRAG, A-MEM, and
+STEM) for the five open-weight backbones, and Vanilla versus STEM for Claude Opus 4.8 and GPT-5.5. To fit the page limit, the
+main paper (Table 1) shows a six-strategy subset (Vanilla, Sliding Window, GraphRAG, HippoRAG, A-MEM, and STEM) for
+InternVL2, Qwen2-VL, and Gemma 4 12B, together with the closed-API comparisons; LLaVA-1.5 and Qwen-VL-Chat are not
+shown in the main paper. This table is the unabridged version referenced there.
+Table 1: Main results on long-horizon abductive reasoning across five open-weight backbone VLMs and two API-based backbone models.
+Strategy
+B-4↑
+R-L↑
+MET.↑
+IPV↓
+SR (%)↑
+BS-F1↑
+mTA↑
+mSA↑
+mLC↑
+KEC↑
+STHR↓
+LLaVA-1.5
+Vanilla
+0.53 (0.01) 10.18 (0.14)
+9.92 (0.10)
+23.87 (0.47)
+90.90 (1.21) 84.22 (1.12)
+1.99 (0.03)
+7.60 (0.11)
+1.38 (0.02)
+2.12 (0.03) 81.87 (1.81)
+Sliding
+2.19 (0.03) 13.49 (0.22)
+18.11 (0.31)
+14.73 (0.21)
+99.43 (0.98) 83.63 (1.27) 17.06 (0.30) 15.60 (0.23)
+1.90 (0.03) 10.75 (0.24) 85.35 (1.44)
+BGE-m3
+1.03 (0.02) 14.54 (0.22)
+14.45 (0.29)
+17.13 (0.25)
+98.33 (1.21) 84.18 (1.08)
+6.53 (0.11) 11.39 (0.28)
+1.52 (0.03)
+3.27 (0.05) 76.04 (1.20)
+V-RAG
+0.80 (0.03) 14.33 (0.24)
+13.70 (0.23)
+15.20 (0.26) 100.00 (0.00) 84.49 (1.20) 11.43 (0.26) 12.05 (0.17)
+1.89 (0.06)
+4.55 (0.08) 77.17 (1.20)
+MemGPT
+0.72 (0.02) 14.64 (0.29)
+14.15 (0.27)
+15.43 (0.15) 100.00 (0.00) 84.44 (1.09) 14.57 (0.24) 13.76 (0.21)
+1.91 (0.04)
+6.31 (0.14) 74.03 (1.53)
+GraphRAG 2.94 (0.09) 13.52 (0.22)
+26.83 (0.46)
+15.63 (0.21)
+99.63 (0.64) 85.19 (1.17) 31.83 (0.57) 23.41 (0.34)
+2.12 (0.03) 18.37 (0.39) 71.78 (0.98)
+HippoRAG 3.33 (0.06) 14.73 (0.22)
+22.05 (0.25)
+16.03 (0.15)
+99.27 (1.27) 85.04 (1.17) 36.50 (0.79) 25.31 (0.54)
+2.61 (0.07) 20.05 (0.22) 65.83 (1.03)
+A-MEM
+3.74 (0.08) 15.56 (0.24)
+25.39 (0.45)
+15.50 (0.26)
+99.63 (0.64) 85.36 (1.17) 29.59 (0.53) 26.39 (0.38)
+2.74 (0.03) 23.20 (0.35) 62.39 (1.51)
+STEM
+4.54 (0.06) 16.76 (0.27)
+27.48 (0.37)
+15.20 (0.26)
+99.80 (0.35) 85.97 (1.31) 44.82 (0.50) 36.43 (0.41)
+2.99 (0.06) 39.60 (0.69) 56.18 (1.40)
+InternVL2
+Vanilla
+2.49 (0.05) 13.64 (0.24)
+24.48 (0.43)
+38.00 (0.44)
+99.80 (0.35) 81.07 (1.32) 27.26 (0.52) 19.08 (0.45)
+2.28 (0.07) 10.64 (0.09) 63.74 (0.61)
+Sliding
+1.16 (0.03)
+9.72 (0.18)
+22.15 (0.29)
+16.90 (0.46)
+98.17 (1.27) 83.88 (1.27) 24.53 (0.53) 20.50 (0.29)
+2.02 (0.04) 16.08 (0.30) 80.81 (1.27)
+BGE-m3
+2.51 (0.07) 13.61 (0.28)
+23.30 (0.33)
+23.07 (0.15)
+99.63 (0.64) 84.39 (1.15) 26.85 (0.54) 20.39 (0.28)
+2.32 (0.05) 12.47 (0.28) 66.87 (1.12)
+V-RAG
+2.59 (0.06) 13.56 (0.23)
+24.17 (0.39)
+17.83 (0.25)
+99.27 (1.27) 84.70 (1.28) 25.02 (0.50) 20.96 (0.42)
+2.42 (0.03) 14.86 (0.28) 71.13 (1.18)
+MemGPT
+2.66 (0.07) 13.84 (0.17)
+24.24 (0.42)
+18.50 (0.40)
+99.63 (0.64) 84.75 (1.23) 30.03 (0.40) 21.60 (0.50)
+2.46 (0.03) 14.82 (0.33) 69.74 (1.15)
+GraphRAG 3.35 (0.07) 15.84 (0.31)
+22.97 (0.44)
+18.60 (0.26)
+99.63 (0.64) 85.05 (1.20) 39.76 (0.58) 28.62 (0.44)
+2.60 (0.04) 25.51 (0.57) 58.30 (1.45)
+HippoRAG 3.59 (0.05) 14.46 (0.24)
+26.40 (0.23)
+17.90 (0.10) 100.00 (0.00) 84.60 (1.31) 39.43 (0.63) 29.67 (0.48)
+3.04 (0.03) 25.16 (0.47) 59.89 (1.27)
+A-MEM
+3.70 (0.03) 14.53 (0.25)
+24.79 (0.22)
+18.33 (0.40)
+99.27 (1.27) 85.56 (1.25) 41.77 (1.02) 32.85 (0.84)
+3.04 (0.05) 31.68 (0.53) 55.28 (0.46)
+STEM
+4.78 (0.09) 16.92 (0.24)
+27.38 (0.43)
+17.10 (0.36) 100.00 (0.00) 85.70 (1.17) 45.87 (0.69) 38.73 (0.43)
+3.10 (0.06) 41.20 (0.64) 49.53 (1.32)
+10
+
+
+STEM
+Technical Supplement
+Table 1 continued
+Strategy
+B-4↑
+R-L↑
+MET.↑
+IPV↓
+SR (%)↑
+BS-F1↑
+mTA↑
+mSA↑
+mLC↑
+KEC↑
+STHR↓
+Qwen-VL-Chat
+Vanilla
+1.19 (0.04) 12.83 (0.20)
+14.87 (0.26)
+32.03 (0.59)
+98.57 (1.69) 83.84 (1.22) 11.91 (0.16) 10.05 (0.22)
+1.78 (0.03)
+3.56 (0.06) 56.24 (0.84)
+Sliding
+2.25 (0.03) 12.70 (0.34)
+17.10 (0.30)
+20.37 (0.31)
+99.27 (1.27) 83.55 (1.22) 16.41 (0.34) 14.69 (0.25)
+1.86 (0.04)
+8.65 (0.14) 47.24 (0.76)
+BGE-m3
+1.45 (0.04) 14.09 (0.23)
+18.68 (0.40)
+23.13 (0.40)
+99.43 (0.98) 84.43 (1.08) 30.03 (0.41) 19.92 (0.34)
+1.90 (0.02) 11.33 (0.26) 66.95 (1.39)
+V-RAG
+0.93 (0.03) 13.72 (0.21)
+16.64 (0.34)
+21.17 (0.40)
+99.27 (1.27) 84.55 (1.19) 21.30 (0.34) 13.43 (0.30)
+2.02 (0.03)
+7.82 (0.12) 54.75 (1.02)
+MemGPT
+1.14 (0.03) 14.01 (0.21)
+16.45 (0.30)
+21.10 (0.26)
+99.63 (0.64) 84.72 (1.05) 25.92 (0.35) 15.95 (0.22)
+2.22 (0.04) 10.83 (0.19) 58.99 (0.72)
+GraphRAG 2.41 (0.08) 15.55 (0.22)
+21.28 (0.40)
+20.60 (0.36)
+99.63 (0.64) 84.93 (1.13) 29.81 (0.71) 23.36 (0.57)
+2.39 (0.05) 26.84 (0.41) 53.71 (1.28)
+HippoRAG 3.48 (0.06) 16.35 (0.29)
+21.89 (0.31)
+20.77 (0.06) 100.00 (0.00) 85.05 (1.28) 32.88 (0.66) 31.65 (0.46)
+2.61 (0.06) 30.86 (0.84) 54.89 (1.23)
+A-MEM
+3.28 (0.07) 17.02 (0.23)
+25.37 (0.53)
+20.63 (0.32)
+99.43 (0.98) 85.17 (1.04) 35.78 (0.46) 30.00 (0.40)
+2.64 (0.02) 32.10 (0.62) 58.15 (1.21)
+STEM
+4.68 (0.13) 16.65 (0.18)
+27.38 (0.55)
+19.77 (0.15) 100.00 (0.00) 85.77 (1.22) 39.82 (0.80) 35.04 (0.52)
+2.93 (0.05) 34.39 (0.49) 52.42 (0.70)
+Qwen2-VL
+Vanilla
+3.21 (0.10) 13.29 (0.20) 24.16 (0.42) OOM
+11.33 (0.21)
+84.58 (1.13) 28.27 (0.48) 17.47 (0.44)
+1.82 (0.02)
+7.11 (0.09) 78.81 (1.13)
+Sliding
+2.07 (0.06) 12.39 (0.23) 21.80 (0.49) OOM
+36.30 (0.85)
+83.85 (1.02) 31.90 (0.61) 24.41 (0.33)
+2.19 (0.03) 19.07 (0.43) 67.25 (0.98)
+BGE-m3
+2.96 (0.06) 14.48 (0.20)
+22.59 (0.38)
+21.07 (0.32)
+99.80 (0.35) 84.87 (1.28) 27.95 (0.44) 22.59 (0.26)
+2.40 (0.07) 14.18 (0.30) 58.03 (1.06)
+V-RAG
+3.05 (0.07) 14.21 (0.23)
+22.77 (0.31)
+19.03 (0.32)
+99.80 (0.35) 84.78 (1.24) 28.58 (0.34) 22.22 (0.44)
+2.53 (0.04) 15.39 (0.17) 56.62 (1.00)
+MemGPT
+3.14 (0.03) 14.50 (0.19)
+22.95 (0.44)
+19.20 (0.20)
+99.63 (0.64) 84.85 (1.24) 32.60 (0.29) 23.22 (0.38)
+2.51 (0.05) 16.39 (0.24) 56.93 (1.48)
+GraphRAG 3.80 (0.09) 14.60 (0.27)
+24.36 (0.34)
+19.70 (0.36)
+99.80 (0.35) 84.99 (1.22) 40.43 (0.52) 24.58 (0.39)
+3.06 (0.05) 23.96 (0.46) 58.00 (1.59)
+HippoRAG 4.01 (0.05) 15.89 (0.26)
+25.95 (0.11)
+19.70 (0.30)
+99.63 (0.64) 84.78 (1.27) 41.09 (0.87) 30.44 (0.55)
+2.60 (0.07) 36.55 (0.82) 54.24 (0.97)
+A-MEM
+2.99 (0.06) 13.96 (0.19)
+26.80 (0.55)
+19.70 (0.40)
+99.63 (0.64) 84.47 (1.31) 41.57 (0.78) 32.05 (0.64)
+3.01 (0.04) 34.81 (0.77) 58.26 (0.48)
+STEM
+4.78 (0.06) 16.95 (0.33)
+27.58 (0.44)
+18.80 (0.36)
+99.80 (0.35) 86.00 (1.30) 44.45 (0.68) 36.86 (0.50)
+3.04 (0.04) 39.25 (0.80) 53.28 (1.21)
+Gemma 4 12B
+Vanilla
+4.05 (0.09) 15.88 (0.25)
+26.35 (0.40)
+45.20 (0.62)
+72.40 (1.35) 85.92 (0.92) 37.10 (0.62) 29.84 (0.54)
+2.71 (0.05) 28.40 (0.61) 59.10 (1.07)
+Sliding
+4.21 (0.07) 16.18 (0.21)
+26.72 (0.38)
+31.60 (0.48)
+97.60 (0.75) 86.08 (0.88) 39.05 (0.58) 31.72 (0.49)
+2.84 (0.04) 31.65 (0.55) 54.30 (0.92)
+BGE-m3
+3.88 (0.08) 15.97 (0.20)
+25.92 (0.39)
+28.70 (0.41)
+99.47 (0.61) 85.96 (0.91) 36.72 (0.51) 30.18 (0.43)
+2.86 (0.05) 28.95 (0.48) 51.80 (1.00)
+V-RAG
+4.03 (0.07) 16.22 (0.23)
+26.18 (0.34)
+27.30 (0.38)
+99.67 (0.58) 86.15 (0.86) 38.26 (0.48) 30.92 (0.46)
+2.96 (0.04) 30.62 (0.45) 49.70 (0.88)
+MemGPT
+4.25 (0.06) 16.48 (0.19)
+26.67 (0.42)
+27.80 (0.34)
+99.60 (0.64) 86.28 (0.89) 40.55 (0.46) 32.68 (0.41)
+3.03 (0.04) 32.85 (0.50) 48.90 (1.05)
+GraphRAG 4.52 (0.09) 16.76 (0.27)
+27.32 (0.44)
+29.10 (0.40)
+99.73 (0.46) 86.53 (0.94) 43.12 (0.66) 35.26 (0.52)
+3.18 (0.05) 36.48 (0.63) 46.80 (1.11)
+HippoRAG 4.71 (0.08) 17.12 (0.24)
+27.84 (0.37)
+28.50 (0.36)
+99.80 (0.35) 86.67 (0.95) 44.18 (0.79) 37.40 (0.57)
+3.25 (0.06) 41.30 (0.76) 43.90 (0.94)
+A-MEM
+4.63 (0.07) 17.34 (0.26)
+28.08 (0.48)
+28.10 (0.42)
+99.67 (0.58) 86.72 (0.93) 43.76 (0.72) 38.05 (0.61)
+3.31 (0.05) 39.84 (0.71) 45.10 (0.86)
+STEM
+5.08 (0.08) 17.93 (0.28)
+28.86 (0.43)
+27.40 (0.37)
+99.87 (0.23) 87.08 (0.97) 47.75 (0.68) 40.68 (0.56)
+3.34 (0.04) 44.00 (0.74) 40.80 (0.89)
+Claude Opus 4.8
+Vanilla
+5.10 (0.08) 18.42 (0.26)
+29.36 (0.39) API 100.00 (0.00)
+87.84 (0.58) 50.65 (0.71) 43.90 (0.62)
+3.63 (0.05) 47.20 (0.76) 35.80 (0.91)
+STEM
+5.62 (0.09) 19.31 (0.24)
+30.42 (0.41) API 100.00 (0.00)
+88.38 (0.61) 55.05 (0.66) 48.12 (0.55)
+3.92 (0.04) 52.40 (0.72) 29.60 (0.84)
+GPT-5.5
+Vanilla
+5.18 (0.07) 18.66 (0.22)
+29.61 (0.36) API 100.00 (0.00)
+88.03 (0.55) 51.40 (0.64) 44.55 (0.60)
+3.58 (0.05) 48.10 (0.70) 35.20 (0.88)
+STEM
+5.72 (0.08) 19.57 (0.25)
+30.73 (0.38) API 100.00 (0.00)
+88.61 (0.57) 55.50 (0.62) 48.85 (0.58)
+3.88 (0.04) 52.90 (0.68) 30.00 (0.79)
+The compared memory and retrieval baselines are Sliding Window (Xiao et al. 2024), BGE-m3 (Chen et al. 2024), V-RAG (Chen et al. 2025),
+MemGPT (Packer et al. 2023), GraphRAG (Edge et al. 2024), HippoRAG (Gutiérrez et al. 2024), and A-MEM (Xu et al. 2025). Values are
+reported as mean (standard deviation) across three independent seeded runs. B-4, R-L, BS-F1, SR, and IPV denote BLEU-4, ROUGE-L,
+BERTScore-F1, Success Rate (%), and aggregate two-GPU Inference Peak VRAM (GB), respectively. Standard deviations for SR are expressed
+in percentage points. Higher is better for all metrics except IPV and STHR. OOM denotes out-of-memory, and API indicates that local
+peak-VRAM measurement is not applicable. Qwen2-VL dynamically allocates visual tokens according to image resolution, whereas
+LLaVA-1.5 and InternVL2 impose more bounded visual-token budgets through fixed-resolution encoding or tiled token reduction,
+making Qwen2-VL more susceptible to full-context OOM under the same hardware budget. Best mean results within each backbone are
+shown in bold.
+C Memory Storage and Access Efficiency
+We further analyze the storage footprint and memory access overhead of STEM. This analysis focuses on efficiency rather
+than standalone retrieval accuracy, because HASTE is designed for long-horizon sparse state evolution reasoning rather than
+frame-level retrieval ranking. A final evolution report is usually supported by multiple historical observations and physical
+metadata, so retrieval usefulness is evaluated end-to-end through downstream reasoning metrics in Table 1 and the ablation table
+of the main paper. Here, we report the size of structured memory records and the cost of accessing them.
+11
+
+
+STEM
+Technical Supplement
+(a) Storage footprint of STEM structured memory records
+Scale
+Count
+Storage
+Retrieval Time
+Example shard
+200 trajectories
+95.7 MB
+0.63 ± 0.21 ms/query
+Per trajectory
+1 trajectory
+0.48 MB
+–
+Per observation
+≈1/13.9 trajectory
+0.034 MB
+–
+Full HASTE estimate
+3,000 trajectories
+1.47 GB
+1.74 ± 0.35 ms/query
+(b) Memory access efficiency on the 200-trajectory shard
+Method
+Storage
+Avg. Cand. ↓Returned Obs. ↓
+Time ↓
+Flat vector retrieval
+95.7 MB
+2,780
+5.0
+0.99 ± 0.28 ms/query
+Dynamically linked memory 96.4 MB
+64.3
+6.2
+0.65 ± 0.31 ms/query
+STEM w/o physics gating
+95.7 MB
+13.9
+5.0
+0.61 ± 0.16 ms/query
+STEM
+95.7 MB
+13.9
+2.8
+0.63 ± 0.21 ms/query
+Table 2: Storage footprint and memory access efficiency on HASTE. Storage excludes raw image files. Retrieval time is averaged over memory
+queries and excludes VLM inference and final report generation. Avg. Cand. denotes candidate observations considered before final ranking or
+filtering; Returned Obs. denotes observations returned to the reasoning context. Dynamically linked memory refers to a link-generation
+memory variant that connects observations by semantic or visual similarity within the same memory pool.
+As shown in Table 2(a), STEM’s structured memory records are lightweight. A 200-trajectory shard occupies 95.7 MB,
+corresponding to 0.48 MB per trajectory and 0.034 MB per observation. Extrapolated to the full HASTE benchmark, the
+structured records require about 1.47 GB, excluding raw images. This external storage is distinct from IPV in Table 1 of the main
+paper, which measures GPU memory during VLM inference.
+Table 2(b) compares memory access under the same historical observation pool. Flat vector retrieval searches the full shard
+and considers 2,780 candidate observations. Dynamically linked memory reduces the candidate set through semantic or visual
+links, but may still expand to weakly relevant neighbors without physical constraints. STEM instead restricts access to the
+corresponding spatial or subject-level subgraph, reducing the candidate set to 13.9 observations on average. Physics-aware gating
+further reduces returned evidence from 5.0 to 2.8 observations while maintaining low retrieval latency. These results show that
+STEM constructs compact evidence through structured memory access and physical filtering, rather than large top-k retrieval,
+unconstrained link expansion, or brute-force context concatenation.
+D Qualitative Analysis
+Figure 1 compares evidence-access patterns in a representative HASTE trajectory. Full-context inference includes all historical
+frames, which preserves coverage but mixes temporally distant and condition-varying observations, leading to context overload
+and noisy narratives. Sliding-window inference reduces context length by using only recent frames, but may miss earlier transition
+evidence.
+Retrieval and memory baselines improve access to history, but they mainly rely on visual similarity, semantic relevance, graph
+connectivity, or dynamically generated memory links. As a result, they may retrieve visually similar but physically incompatible
+observations, or introduce weakly grounded neighbors into the reasoning context.
+STEM instead triggers retrieval only when current evidence is insufficient. It searches within anchored spatial or subject-level
+memory structures, ranks candidates through scale-decoupled multimodal retrieval, and validates them with physics-aware
+compatibility gating. This produces a compact and physically plausible evidence chain, showing that sparse evolution reasoning
+benefits from deciding when to retrieve and which evidence is reliable, rather than simply reading more history.
+12
+
+
+STEM
+Technical Supplement
+Current Observation (tq)
+Method
+Historical Evidence Access
+Key Issue / Decision
+Final Report
+1
+2
+3
+4
+5
+6
+STEM
+Past
+Time
+Recent
+...
+Large context (all frames)
+!
+Past
+Time
+Recent
+...
+Fixed recent window
+!
+Historical memory pool
+(large, unfiltered)
+...
+Top-k retrieval (by similarity) !
+Graph of historical states
+!
+!
+Current query
+Strong similarity
+Weak / noisy link
+!
+Spatial / subject subgraph
+...
+Scale-decoupled
+retrieval
+Retrieved (k = 3)
+Evidence flow
+Candidate set
+Context / model input
+Accepted (physically valid)
+Rejected (pseudo-change)
+!
+Issue / risk
+Flat 
+RAG
+Full
+Context
+Sliding
+Window
+Graph
+Memory
+Agentic
+Memory
+� Timestamp: 2020.7
+�  GSD: 0.55 m
+☀ Illumination changed
+� User’s Query 
+Noisy 
+Narrative
+Incomplete 
+Report
+Unsupported 
+Transition
+Fragile
+Chain
+Weakly 
+Grounded
+ Uncertainty-triggered 
+Plausible 
+Evolution
+falsely linked
+Figure 1: Qualitative comparison of evidence access strategies. The figure visualizes how different methods access historical observations and
+what type of report they tend to produce. Full-context and sliding-window methods either inject all frames or restrict input to a fixed recent
+window. Retrieval and memory baselines access history through similarity or graph links without explicit physical validation. STEM retrieves
+from anchored spatio-temporal memory subgraphs, applies scale-decoupled retrieval and physics-aware gating, and returns compact evidence
+for grounded evolution reasoning.
+E HASTE Benchmark Construction
+E.1 Data Sources and Trajectory Statistics
+Table 4 reports the trajectory and image counts and the adjacent-observation gaps for the fMoW, MIMIC-CXR, and ADNI
+branches.
+What does one HASTE sample look like?
+Figure 2 illustrates the observation and interaction records for one fMoW trajectory.
+Table 3 lists the fields and roles of both records.
+Observation record: airport_terminal_68
+category: airport_terminal
+frame_count: 5
+timeline:
+2013-12-18: GSD=0.54, cloud=0, bbox, caption, images
+2014-11-16: GSD=0.49, cloud=0, bbox, caption, images
+2015-02-15: GSD=0.33, cloud=0, bbox, caption, images
+2016-05-09: GSD=0.32, cloud=0, bbox, caption, images
+2016-12-17: GSD=0.55, cloud=6, bbox, caption, images
+Interaction record:
+current observation: 2016-12-17
+-> agent detects missing historical context
+-> CALL_MEMORY(time_range=["earliest"])
+-> retrieves the earliest historical observation from 2013
+-> agent detects unresolved middle-period gap
+-> CALL_MEMORY(time_range=["2014", "2015"])
+-> retrieves the requested 2014 and 2015 observations
+-> generates final State-Evolution Report
+Figure 2: Example of one HASTE sample. The observation record stores the sparse trajectory-level evidence, while the interaction record
+evaluates active memory-based abductive reasoning over the same trajectory.
+13
+
+
+STEM
+Technical Supplement
+Aspect
+Trajectory-level observation record
+Interaction-style reasoning record
+Basic role
+Stores sparse spatio-temporal evidence for a fixed site
+or subject.
+Converts the same trajectory into an active abductive
+reasoning episode.
+Input format
+A temporally ordered sequence of frames with glob-
+al/local images, timestamps, metadata, bounding
+boxes, and captions.
+A multi-turn conversation starting from the current
+observation, followed by memory calls and retrieved
+evidence.
+Physical metadata
+Includes variables such as GSD, cloud cover, sun
+elevation, sun azimuth, off-nadir angle, spatial anchor,
+and region of interest.
+Metadata is exposed in the current and retrieved ob-
+servations to support physically grounded reasoning.
+Memory usage
+Used to build memory nodes, local subgraphs, re-
+trieval candidates, and physical discrepancy signals.
+Used to test whether the agent can decide when and
+what to retrieve through structured memory actions.
+Reasoning objective
+Defines the evidence base for long-horizon state evo-
+lution.
+Evaluates uncertainty detection, targeted historical
+recall, temporal integration, and final state-evolution
+report generation.
+Table 3: Two aligned records in each HASTE sample. The observation record defines the historical evidence space, while the interaction
+record defines the active reasoning protocol.
+E.2 HASTE Data Schema
+Each HASTE sample is stored as two aligned JSON records: a trajectory-level observation record and an interaction-style
+reasoning record.
+Trajectory-level observation record.
+The observation record stores the sparse historical evidence for one trajectory. A
+simplified schema is shown below:
+{
+"sequence_id": "airport_terminal_68",
+"category": "airport_terminal",
+"frame_count": 5,
+"timeline": [
+{
+"frame_id": "airport_terminal_68_0",
+"time": "2013-12-18",
+"gsd": 0.54,
+"cloud_cover": 0,
+"bounding_boxes": [[x, y, w, h]],
+"caption": "...",
+"global_image": "...",
+"local_image": "..."
+}
+]
+}
+Interaction-style reasoning record.
+The interaction record converts the same trajectory into an active memory-use episode. A
+simplified schema is shown below:
+Example HASTE interaction sample.
+To make the interaction-style reasoning format concrete, we show one representative
+remote-sensing trajectory from HASTE. The sample starts from a current sparse observation and requires active memory retrieval
+before producing the final evolution report.
+Sample ID: STEM_recreational_facility_628_multihop
+Category: recreational_facility
+Turn 1 | User
+Initial observation.
+IMAGE_ID: recreational_facility_628_2
+Time: 2016-07-24
+GSD: 0.48 m
+Sun Elevation: 90.0 deg
+Caption:
+14
+
+
+STEM
+Technical Supplement
+A rectangular agricultural field with a grid-like pattern of darker
+lines is prominently featured, bordered by lighter soil areas and
+vegetation. The field exhibits varying shades of green, indicating
+organized cultivation.
+Turn 2 | Assistant
+<CALL_MEMORY(
+time_range=["earliest"],
+query_intent="Retrieve the earliest historical frame to establish
+the initial land-use state."
+)>
+Turn 3 | User
+Memory retrieval results for time_range ["earliest"]:
+1. IMAGE_ID: recreational_facility_628_0
+Time: 2015-04-01
+GSD: 0.47 m
+Sun Elevation: 90.0 deg
+Caption:
+A rectangular green field is prominently featured, surrounded by
+a network of pathways and bordered by trees and vegetation. The
+field exhibits uniform greenery, suggesting recreational or sports
+use.
+Turn 4 | Assistant
+<CALL_MEMORY(
+time_range=["2015-04-02", "2016-07-23"],
+query_intent="Retrieve interim frames to identify when and how the
+recreational field was converted into agricultural land."
+)>
+Turn 5 | User
+Memory retrieval results for time_range ["2015-04-02", "2016-07-23"]:
+1. IMAGE_ID: recreational_facility_628_1
+Time: 2016-01-25
+GSD: 0.59 m
+Sun Elevation: 90.0 deg
+Caption:
+Agricultural fields dominate the landscape, characterized by
+rectangular plots with varying shades of green, indicating different
+crop types or stages of growth.
+Turn 6 | Assistant
+Final State-Evolution Report:
+Location Type:
+Recreational or sports facility converted to agricultural land.
+Timeline and Process:
+1. 2015-04-01, baseline recreational field:
+The site appears as a maintained rectangular green field, likely a
+sports or recreational facility, integrated with pathways and
+peripheral vegetation.
+2. Transformation period, 2015-04 to 2016-01:
+Between April 2015 and January 2016, the recreational field was
+converted into agricultural use. The original recreational layout
+was removed or repurposed, and the land was subdivided into
+rectangular agricultural plots.
+3. 2016-01-25, early agricultural phase:
+The conversion is already complete. Multiple rectangular plots are
+visible, with varying shades of green indicating different crop
+types or growth stages.
+4. 2016-07-24, established agricultural use:
+Active cultivation continues. The field shows a grid-like pattern,
+consistent with organized planting or irrigation management.
+Calibration Notes:
+15
+
+
+STEM
+Technical Supplement
+The high sun elevation is consistent across all observations, reducing
+shadow-related ambiguity. The sub-meter GSD values support reliable
+comparison of field structure, although the 2016-01-25 observation has
+slightly coarser resolution. Overall, the evidence supports a clear
+transition from recreational green-field use to active agricultural
+cultivation within less than one year.
+Domain
+Dataset
+Traj.
+Images
+Avg. Images
+/Traj.
+Mean
+Gap
+Median
+Gap
+Max
+Gap
+Remote Sensing
+fMoW-based (Christie et al. 2018)
+2,000
+27,484
+13.7
+9 mo.
+6 mo.
+48 mo.
+Medical
+MIMIC-CXR (Johnson et al. 2019)
+500
+7,362
+14.7
+3 mo.
+1 mo.
+24 mo.
+Medical
+ADNI (Petersen et al. 2010)
+500
+6,843
+13.7
+10 mo.
+12 mo.
+24 mo.
+Total
+–
+3,000
+41,689
+13.9
+–
+–
+–
+Table 4: Statistics of HASTE across different data branches, combined with per-domain temporal gap statistics. The benchmark is organized at
+the trajectory level and contains 3,000 trajectories and 41,689 images in total. Temporal gaps are computed between adjacent observations after
+chronological sorting within each trajectory; values are approximate rounded estimates.
+E.3 Trajectory Construction and Temporal Gap Modeling
+For the remote-sensing branch, observations are grouped by geographic anchor. Images corresponding to the same site are
+aligned using spatial metadata and region-of-interest information, and then ordered according to acquisition time. We remove
+trajectories with insufficient temporal coverage, missing timestamps, or ambiguous spatial anchoring. The resulting trajectories
+capture long-term site-level evolution, such as construction, expansion, degradation, land-use conversion, and disappearance.
+For the medical branch, observations are grouped at the subject level. All studies belonging to the same patient or longitudinal
+subject are assigned to the same trajectory and sorted by study date. For MIMIC-CXR, each trajectory captures longitudinal
+chest imaging changes across repeated studies. For ADNI, each trajectory captures long-term neuroimaging progression under
+repeated acquisition. This subject-level organization ensures that the benchmark evaluates within-subject temporal evolution
+rather than cross-subject visual similarity.
+To characterize observation sparsity, we compute the temporal interval between adjacent observations within each trajectory after
+chronological sorting. HASTE intentionally retains trajectories with substantial temporal gaps, since the core task is not dense
+video understanding but abductive reasoning over missing intermediate states. Table 4 reports the mean, median, and maximum
+temporal gap for each domain. Values are approximate rounded estimates.
+E.4 Reference Report Construction
+To transform raw multi-temporal observations into structured reasoning samples, we construct trajectory-level reference reports
+through a multi-stage semi-automatic pipeline. For each observation, we first derive a frame-level textual representation together
+with normalized metadata. For the remote-sensing branch, we use Qwen-VL-Max to generate a frame-level caption conditioned
+on the image, timestamp, and available metadata. A small manually curated seed set is used for few-shot prompt calibration to
+improve caption consistency. In parallel, we extract and normalize the associated metadata, including acquisition time, spatial
+resolution, region-of-interest information, and domain-specific physical observation conditions.
+For the medical branches, we do not send controlled-access medical images, reports, clinical tables, or individual-level metadata
+to external annotation services or public-facing APIs. Instead, all model-assisted processing of controlled-access medical data is
+performed in an authorized local environment. Specifically, we use a locally deployed Qwen2.5-VL-32B model to generate
+auxiliary image-level textual descriptions when needed, and combine them with the original dataset annotations and structured
+records as the primary evidence. For MIMIC-CXR, this includes the original free-text radiology reports, report-derived labels,
+study metadata, and locally generated auxiliary visual descriptions. For ADNI, this includes longitudinal diagnostic labels,
+visit information, cognitive assessments, imaging metadata, and locally generated auxiliary neuroimaging descriptions when
+needed. These evidence sources are aligned with the unified HASTE schema to form structured frame-level states for longitudinal
+reasoning.
+The resulting textual evidence and normalized metadata are then converted into structured frame-level states. Each state contains
+semantic attributes, salient objects or anatomical findings, physical observation conditions, and high-level status descriptors.
+Adjacent states within the same trajectory are compared to derive candidate temporal events, such as emergence, expansion,
+functional transition, degradation, disappearance, stabilization, or discontinuity. These event candidates serve as intermediate
+evidence for constructing trajectory-level evolution narratives.
+The final reference report is produced by aggregating the temporally ordered state transitions into a coherent long-horizon
+16
+
+
+STEM
+Technical Supplement
+evolution description. For the remote-sensing branch, Qwen-VL-Max is used to draft the initial trajectory-level report from the
+temporally ordered state sequence, normalized metadata, and candidate events. For the medical branches, the drafting stage is
+performed within the authorized local environment and is grounded in the original dataset reports, labels, structured clinical
+records, normalized metadata, and locally generated auxiliary visual descriptions, rather than external API-based captioning over
+raw medical images. The report is intended to summarize the major evolution process rather than enumerate every minor visual
+variation. Since the reference reports are generated through a semi-automatic pipeline rather than purely manual annotation, we
+further validate their quality through the annotation quality-control procedure described in Appendix E.5.
+We treat these reports as authoritative evaluation references rather than perfect ground truth; therefore, we further validate both
+the reference quality and the automatic evaluation protocol through manual quality control and human–judge agreement analysis.
+E.5 Annotation Quality Control
+To improve annotation reliability, we conduct manual quality control on a randomly sampled subset of HASTE trajectories.
+The verification subset contains 300 trajectories, covering remote sensing, MIMIC-CXR, and ADNI according to their dataset
+proportions. For each sampled trajectory, annotators inspect four components: frame-level textual representations, structured
+frame states, induced candidate events, and trajectory-level reference reports.
+During verification, annotators check whether the frame-level textual representations are consistent with the available evidence,
+whether the induced states correctly reflect image content, original annotations, and metadata, whether candidate events
+correspond to genuine temporal changes, and whether the final reference report preserves chronological order without introducing
+unsupported causal claims. Obvious errors are corrected, and recurring error patterns are used to refine the textual-representation
+construction prompts, state-induction templates, and event-construction rules.
+Table 5 reports the manual quality-control statistics for the sampled verification subset. Textual-representation correction rate
+measures the proportion of sampled trajectories containing at least one corrected frame-level textual representation. Event
+correction rate measures the proportion of trajectories whose induced candidate events require revision. Report revision rate
+measures the proportion of trajectory-level reference reports revised during verification. Final acceptance rate measures the
+proportion of sampled trajectories retained after quality control. Rates are computed at the trajectory level: a trajectory is counted
+as corrected if at least one corresponding textual representation, event, or report field is revised during manual quality control.
+Domain
+Verified
+Traj.
+Textual Rep.
+Correction Rate
+Event
+Correction Rate
+Report
+Revision Rate
+Final
+Acceptance Rate
+fMoW-based (Christie et al. 2018)
+200
+3.0%
+11.0%
+13.5%
+92.0%
+MIMIC-CXR (Johnson et al. 2019)
+50
+2.0%
+14.0%
+16.0%
+88.0%
+ADNI (Petersen et al. 2010)
+50
+4.0%
+10.0%
+12.0%
+94.0%
+Total
+300
+3.0%
+11.3%
+13.7%
+91.7%
+Table 5: Annotation quality-control statistics of HASTE.
+E.6 Split Protocol and Leakage Prevention
+All dataset splits are performed at the trajectory level. No observation from the same trajectory is allowed to appear in more than
+one split. This prevents the model from observing earlier or later states of the same evolution process during evaluation, and
+ensures that the test set measures long-horizon reasoning over unseen trajectories rather than memorization of partially observed
+sequences.
+For the remote-sensing branch, all observations associated with the same geographic site or overlapping spatial region are assigned
+to the same split. This prevents location leakage, where a model could implicitly memorize site-specific visual patterns or
+recurring geographic structures instead of reasoning over unseen long-term physical evolution. During preprocessing, trajectories
+with ambiguous geographic anchoring, missing timestamps, or unreliable region-of-interest alignment are removed.
+For the medical branch, all observations belonging to the same patient or longitudinal subject are assigned to the same split. This
+prevents patient leakage across development and test partitions. In particular, repeated studies from the same MIMIC-CXR
+patient or ADNI subject are never distributed across different splits. Prompt-calibration examples and manually curated seed
+demonstrations are selected only from the development subset and are excluded from the final evaluation set.
+Since STEM is a training-free inference-time reasoning framework, HASTE is not used to train model parameters. Instead, we
+use a development subset only for prompt calibration, uncertainty-threshold selection, retrieval-weight selection, and sanity
+checking. All final benchmark results are reported on a held-out test subset. No trajectory, geographic site, or medical subject
+overlaps between the development and test subsets.
+17
+
+
+STEM
+Technical Supplement
+E.7 Domain-Specific Physical Metadata
+STEM represents physical observation conditions through a domain-conditioned metadata field Φ. The specific instantiation of Φ
+differs across domains, but its role is consistent: it provides acquisition-condition information that helps distinguish genuine state
+change from pseudo-changes caused by sensor, viewpoint, resolution, illumination, or protocol variation.
+For the remote-sensing branch, Φ includes acquisition time, ground-sampling distance, solar elevation, off-nadir angle, cloud
+coverage, spatial anchor, and region-of-interest information. These variables are used to reduce false transition links caused by
+illumination differences, scale changes, cloud occlusion, or viewpoint drift. For example, an apparent shadow extension caused
+by solar-elevation change should not be interpreted as structural expansion, and a texture difference caused by resolution variation
+should not be treated as a genuine land-use transition.
+For MIMIC-CXR, Φ is instantiated using study interval, view position, projection type, image resolution, and acquisition protocol
+when available. These variables help reduce false temporal interpretations caused by differences between frontal and lateral
+views, changes in projection geometry, portable versus standard acquisition, or inconsistent imaging protocols. For ADNI, Φ
+includes scan interval, imaging modality, voxel spacing, slice thickness, and anatomical region. These metadata help control
+acquisition-protocol differences and anatomical-alignment variation in longitudinal neuroimaging.
+By using a unified metadata interface with domain-specific instantiations, STEM applies the same physical reasoning principle
+across heterogeneous domains: retrieved historical observations should not only be semantically relevant, but also physically
+plausible under the corresponding observation conditions. This design allows physics-aware retrieval and compatibility gating to
+generalize beyond a single data source while still respecting domain-specific observation constraints.
+Domain
+Metadata Φ
+fMoW-based (Christie et al.
+2018)
+acquisition time; ground-sampling distance; solar elevation; off-nadir angle; cloud coverage; spatial
+anchor; region-of-interest information
+MIMIC-CXR (Johnson et al.
+2019)
+study interval; view position; projection type; image resolution; acquisition protocol when available
+ADNI (Petersen et al. 2010)
+scan interval; imaging modality; voxel spacing; slice thickness; anatomical region
+Table 6: Domain-specific physical metadata used in HASTE.
+F Evaluation Protocol and Judge Reliability
+We evaluate STEM from three complementary perspectives: cognitive reasoning quality, conventional generation quality, and
+system-level feasibility. Since the core HASTE cognitive metrics rely on an LLM-as-a-Judge protocol, we first describe the
+manual validation and bias-control procedure used to assess judge reliability. We then define the HASTE cognitive metrics,
+present the judge prompt template, and finally describe conventional generation metrics and system-level feasibility metrics.
+F.1 Manual Validation and Bias Control of LLM-as-a-Judge
+The HASTE cognitive metrics are designed to evaluate temporal grounding, semantic alignment, key-event coverage, logical
+coherence, and hallucination severity. Since these dimensions cannot be fully captured by surface-level text-generation metrics,
+we use an LLM-as-a-Judge protocol for scalable evaluation. To assess the reliability of this automatic judge, we conduct a manual
+validation study on a randomly sampled subset of HASTE.
+The validation subset contains 300 trajectories sampled across remote sensing, MIMIC-CXR, and ADNI according to their
+dataset proportions. For each trajectory, we evaluate outputs from representative systems, including the vanilla backbone, the
+strongest graph-structured memory baseline, and STEM. This design allows the validation subset to cover both low-performing
+and high-performing outputs, making the agreement analysis more informative.
+Each sample is manually scored using the same five dimensions as the automatic judge: Temporal Accuracy, Semantic Alignment,
+Key Event Coverage, Logical Coherence, and Hallucination Severity. Temporal Accuracy, Semantic Alignment, and Key Event
+Coverage are scored on a continuous 0–1 scale; Logical Coherence is scored on a 1–5 scale; and Hallucination Severity is scored
+on a 0–3 ordinal scale. The manual scoring follows the same rubric as the LLM judge to ensure that both evaluations measure the
+same task-specific criteria.
+We report LLM–human agreement. For continuous metrics, we compute Spearman correlation and mean absolute error between
+the manual score and the LLM judge score. For ordinal hallucination severity, we compute Cohen’s κ and the agreement rate on
+severe hallucination detection. The complete agreement results are provided in Appendix F.6.
+To reduce evaluation bias, all model identifiers are removed before manual scoring, and the order of model outputs is randomized.
+18
+
+
+STEM
+Technical Supplement
+The LLM judge receives only the reference report and the anonymized model-generated report. It is applied only after report
+generation, and all automatic judging uses deterministic decoding at temperature 0 and a fixed JSON schema.
+F.2 HASTE Cognitive Metrics
+HASTE cognitive metrics evaluate whether a generated report reconstructs a temporally grounded and causally coherent evolution
+process. For each valid sample, the LLM judge compares the model-generated report against the reference report and returns
+structured scores for five dimensions: Temporal Accuracy, Semantic Alignment, Key Event Coverage, Logical Coherence, and
+Hallucination Severity. Temporal Accuracy, Semantic Alignment, and Key Event Coverage are scored on a continuous 0–1
+scale; Logical Coherence is scored on a 1–5 scale; and Hallucination Severity is scored on a 0–3 ordinal scale. Dataset-level
+scores are computed by averaging the corresponding per-sample judge scores over all valid evaluated samples, except for Severe
+Hallucination Rate, which is computed as the proportion of samples whose hallucination severity is classified as level 3.
+Temporal Accuracy (mTA).
+Temporal Accuracy measures whether the generated report places major changes in the correct
+temporal order and approximately correct stages. Reports that reverse event order, omit temporal transitions, or attribute changes
+to incorrect time periods receive lower temporal-accuracy scores. The reported mTA is the average temporal-accuracy score over
+all valid samples.
+Semantic Alignment (mSA).
+Semantic Alignment measures whether the generated report captures the same core evolution
+trajectory as the reference report, including major structural transformations, functional transitions, and state changes. Paraphrasing
+and wording differences are allowed as long as the underlying evolution semantics are preserved. The reported mSA is the
+average semantic-alignment score over all valid samples.
+Key Event Coverage (KEC).
+Key Event Coverage evaluates whether the generated report covers the major turning points in
+the trajectory. This metric is especially important for sparse observations, where a fluent report may still miss the decisive event
+that explains the observed state transition. The reported KEC is the average key-event-coverage score over all valid samples.
+Logical Coherence (mLC).
+Logical Coherence measures whether the generated report forms a chronologically and causally
+coherent narrative. It is scored on a 1–5 scale, where higher values indicate stronger consistency among observed states, inferred
+transitions, and causal explanations. Here, causal coherence denotes the plausibility of the reported transition narrative and does
+not constitute causal identification. The reported mLC is the average logical-coherence score over all valid samples.
+Severe Hallucination Rate (STHR).
+STHR is a reference-grounded proxy for severe unsupported claims relative to the
+reference evolution report. Hallucination Severity covers invented structures or findings, fabricated events, and implausible
+transition narratives. A level-3 hallucination indicates a severe unsupported claim under this reference-based comparison. STHR
+reports the percentage of valid samples whose hallucination severity is classified as level 3. Unlike mTA, mSA, KEC, and mLC,
+lower STHR indicates better performance.
+F.3 LLM-as-a-Judge Prompt Template
+The judge model receives both the reference report and the anonymized model-generated report, and is instructed to return a raw
+JSON object with no additional explanation outside the prescribed format. The judge is not given the model name, method
+category, or ranking information. The evaluation prompt is structured as follows.
+System Prompt
+You are an expert evaluator for sparse spatio-temporal evolution reasoning across remote sensing and longitudinal medical
+imaging.
+You are evaluating a model-generated report against a high-quality reference report derived from a semi-automatic
+benchmark construction pipeline with manual quality control.
+The reference report is not guaranteed to be the perfect gold truth, but it is the authoritative reference for this evaluation.
+You MUST output ONLY a valid raw JSON object.
+NO markdown formatting.
+NO extra commentary outside JSON.
+19
+
+
+STEM
+Technical Supplement
+User Prompt
+Evaluate the model-generated “State-Evolution Report” against the provided reference report.
+[Reference Report]:
+{reference_report}
+[Model Report]:
+{model_report}
+### Evaluation Criteria
+1. Semantic Alignment (mSA):
+Assess whether both reports describe the same core evolution trajectory, including major structural changes, functional
+transitions, anatomical or geographic state changes, and other domain-relevant transformations. Do NOT over-penalize
+paraphrasing, synonyms, or wording differences.
+2. Temporal Accuracy (mTA):
+Assess whether the model report places key changes in the correct temporal order and approximately correct stages or
+time periods.
+3. Logical Coherence (mLC):
+Assess whether the model report forms a coherent, chronologically sensible, and causally plausible evolution narrative.
+4. Hallucination Severity (STHR proxy):
+Detect unsupported claims, invented structures or findings, fabricated events, or strong over-interpretation absent from the
+reference.
+0 = None, 1 = Minor, 2 = Moderate, 3 = Severe structural hallucination.
+5. Key Event Coverage (KEC):
+Assess whether the model report captures the major turning points and key events described in the reference report.
+You MUST output a JSON object with exactly this schema:
+{
+"Analysis": {
+"Semantic_Overlap": "Brief summary of the major overlap.",
+"Crucial_Divergence": "Brief summary of important divergence, if any."
+},
+"Quantitative": {
+"Temporal_Accuracy": <float 0.0 to 1.0>,
+"Semantic_Alignment": <float 0.0 to 1.0>,
+"Key_Event_Coverage": <float 0.0 to 1.0>
+},
+"Qualitative": {
+"Logical_Coherence": <int 1 to 5>,
+"Hallucination_Severity": <int 0 to 3>
+},
+"Reasoning": "Short justification."
+}
+In all experiments, the judge is run with deterministic decoding at temperature 0 to reduce prompt-induced variance.
+F.4 Conventional Generation Metrics
+In addition to the HASTE cognitive metrics, we report four standard text-generation metrics: BLEU-4, ROUGE-L, METEOR,
+and BERTScore-F1. These metrics provide auxiliary measurements of lexical overlap, sequence-level similarity, token-level
+alignment quality, and semantic similarity between the generated evolution report and the reference report. All four metrics are
+reported as higher-is-better.
+BLEU-4 measures clipped n-gram precision up to order 4 with a brevity penalty, and therefore reflects whether the generated
+report shares local lexical patterns with the reference report. ROUGE-L is based on the longest common subsequence between
+the generated and reference reports, capturing sequence-level overlap and partial ordering consistency. METEOR evaluates
+unigram alignment quality with additional consideration of fragmentation, making it more sensitive to recall and paraphrastic
+matching than BLEU. BERTScore-F1 computes semantic similarity using contextual token embeddings, and is therefore less
+dependent on exact lexical matching.
+We include these conventional metrics to facilitate comparison with prior report-generation and captioning-style evaluations.
+However, they are not designed to evaluate long-horizon temporal grounding, causal consistency, or hallucination severity. For
+example, a report may obtain a high lexical-overlap score while still placing events in the wrong temporal order, or it may be
+semantically fluent while hallucinating an unsupported structural transition. Therefore, we treat BLEU-4, ROUGE-L, METEOR,
+20
+
+
+STEM
+Technical Supplement
+and BERTScore-F1 as auxiliary generation-quality indicators, while the primary evaluation of sparse spatio-temporal reasoning
+is based on the HASTE cognitive metrics defined in Section F.2.
+We use standard implementations of these metrics for all experiments and compute them between each model-generated report and
+the corresponding reference evolution report. For consistency, all generated reports are evaluated after the same post-processing
+procedure, which removes invalid outputs and preserves the substantive content of the model response.
+F.5 System-Level Feasibility Metrics
+To measure system-level feasibility, we report Inference Peak VRAM (IPV), Success Rate, and Tool Trigger Rate (TTR).
+Main-result IPV is aggregate peak allocated memory across both local GPUs; device-focused diagnostics report maximum
+per-device peak VRAM against the 24 GB limit. Success Rate measures the proportion of samples producing a valid output. TTR
+measures how often the model invokes the external memory interface, as recorded by explicit memory calls or tool-trigger flags.
+Let D denote the set of evaluated samples and N = |D|. For each main-result run i, let vi denote the sum of device-wise peak
+allocated memory across both GPUs, whether or not the run produces a valid output. We report Inference Peak VRAM (IPV) as
+IPV = max
+i∈D vi,
+(1)
+where D includes both successful and failed inference attempts. If any run exceeds the available GPU memory budget and
+terminates with a CUDA out-of-memory error before a reliable numerical peak can be recorded, we report IPV as OOM. Success
+Rate is reported separately to indicate the fraction of samples that produce valid outputs.
+Let Nsucc denote the number of samples for which the model successfully produces a valid output. Success Rate is computed as
+Success Rate = Nsucc
+N
+× 100%.
+(2)
+Let Ntool denote the number of samples in which STEM invokes the external memory interface. Tool triggering is counted
+when the raw log contains the token <CALL_MEMORY> or when the sample is explicitly marked with a tool-trigger flag. TTR is
+computed as
+TTR = Ntool
+N
+× 100%.
+(3)
+These metrics are important because long-horizon sparse observation reasoning cannot be evaluated only by answer quality. A
+method that achieves high reasoning scores but requires infeasible memory or fails on long trajectories is not practically useful.
+IPV and Success Rate therefore quantify whether the method can scale beyond brute-force context concatenation, while TTR
+reflects how actively STEM relies on memory access.
+F.6 Human–Judge Agreement Results
+To assess the reliability of the LLM-as-a-Judge protocol, and to check whether it is biased by sharing model lineage with
+the reference-report generator and the strongest backbone, we manually evaluate a randomly sampled subset of 300 HASTE
+trajectories with two independent automatic judges: the Qwen-family judge used throughout the paper (Qwen3.6-Max-Preview),
+and a second judge from a different model family (non-Qwen). Table 7 reports Spearman correlation for the continuous/ordered
+reasoning metrics, Cohen’s κ and severe-hallucination agreement for Hallucination Severity, and the rank agreement (τ) between
+the LLM judge and human system-level orderings.
+Judge
+n
+ρmTA
+ρmSA
+ρmLC
+ρKEC
+κ
+Severe agreement
+System τ
+Qwen-family judge (main paper)
+300
+0.78
+0.80
+0.77
+0.75
+0.69
+87.3
+0.94
+Non-Qwen judge
+300
+0.76
+0.78
+0.74
+0.73
+0.66
+85.7
+0.91
+Table 7: Agreement between human ratings and two independent automatic judges on the 300-trajectory validation subset. ρ is Spearman
+correlation with the human score; κ is Cohen’s κ on ordinal severe-hallucination labels; System τ is rank agreement between the judge’s and
+the human’s system-level orderings.
+The second judge preserves the human system ordering. We use the Qwen-family judge for scalable evaluation and interpret its
+scores as task-specific evaluation proxies.
+G Baseline and Implementation Details
+This section describes the compared baselines, fairness controls, STEM implementation details, and computational settings. The
+goal is to ensure that performance differences are attributable to the proposed active spatio-temporal memory mechanism rather
+21
+
+
+STEM
+Technical Supplement
+than differences in backbone models, input evidence, token budget, memory pool, or evaluation protocol.
+G.1 Baseline Groups
+To position STEM against representative alternatives, we organize all compared methods into five groups: vanilla backbone
+VLMs, long-context heuristics, semantic or visual retrieval methods, graph-structured memory methods, and agentic or
+hierarchical memory systems. The five open-weight backbones are LLaVA-1.5, InternVL2, Qwen-VL-Chat, Qwen2-VL, and
+Gemma 4 12B; each is evaluated with full-context inference, Sliding Window (Xiao et al. 2024), BGE-m3 retrieval (Chen et al.
+2024), V-RAG (Chen et al. 2025), MemGPT (Packer et al. 2023), GraphRAG (Edge et al. 2024), HippoRAG (Gutiérrez et al.
+2024), A-MEM (Xu et al. 2025), and STEM. The two closed-API backbones, Claude Opus 4.8 and GPT-5.5, are reported for
+Vanilla and STEM only.
+Within each backbone group, all compared methods use the same inference interface, report-generation prompt, decoding settings,
+output schema, and generation budget. Their differences are therefore confined to context construction, memory organization,
+retrieval policy, metadata usage, and temporal reasoning structure.
+Vanilla backbone VLMs.
+The vanilla backbone setting directly concatenates all available observations into the input context
+and relies on the original VLM to generate the final evolution report without external memory or active retrieval. This
+setting serves as a lower-bound baseline and reflects the default behavior of current multimodal models under brute-force
+long-context accumulation. However, it is highly sensitive to context length, memory overhead, and temporal disorder under
+sparse multi-temporal inputs.
+Long-context heuristic baseline.
+The Sliding Window baseline restricts the visible history to a local temporal neighborhood.
+While this strategy reduces context length and memory usage compared with full-context concatenation, it remains fundamentally
+local. It cannot actively recall distant but temporally relevant observations, and therefore may fail when key evidence is separated
+by long temporal gaps.
+Semantic and visual retrieval baselines.
+The BGE-m3 baseline retrieves historical observations using text embeddings over
+frame-level captions or state descriptions. V-RAG extends retrieval-augmented generation to the visual domain by performing
+retrieval over dense image representations. In our implementation, visual retrieval baselines use comparable memory pools and
+retrieve top-ranked historical observations according to semantic or visual relevance. These methods improve evidence access
+compared with full-context or sliding-window inference, but they remain primarily relevance-driven: they do not explicitly
+disentangle scale-dependent evidence, enforce physical consistency across retrieved observations, or model long-range temporal
+state evolution.
+Graph-structured memory baselines.
+GraphRAG and HippoRAG introduce explicit graph-structured organization into
+external memory. Compared with flat semantic retrieval, these methods better support structured evidence access, multi-hop
+retrieval, and relational reasoning. However, they are not specifically designed for sparse spatio-temporal physical evolution. In
+particular, they do not explicitly handle observation-condition drift, physics-aware candidate validation, or retroactive revision of
+historical cognitive states.
+Agentic or Adaptive Memory Baselines.
+MemGPT and A-MEM represent agentic or adaptive memory-management baselines.
+MemGPT introduces a hierarchical memory interface that schedules information between limited working context and external
+storage, improving long-context scalability and persistence. A-MEM further emphasizes adaptive memory construction and
+dynamically evolving memory links for LLM agents. These methods provide more flexible memory management than static
+retrieval, but they are still designed for general long-context or agentic reasoning rather than physically grounded sparse-
+observation evolution. In particular, they do not explicitly provide scale-decoupled visual memory, physics-aware compatibility
+gating, or retroactive consolidation under domain-specific observation constraints.
+G.2 Baseline Adaptation and Fairness Control
+All methods are evaluated under the same trajectory splits, reference reports, backbone VLMs, and HASTE evaluation protocol.
+They receive the same raw observations, frame-level captions, timestamps, and available metadata as input context. Thus, STEM
+does not access additional raw information unavailable to the baselines.
+For retrieval- or memory-based baselines, including BGE-m3 (Chen et al. 2024), V-RAG (Chen et al. 2025), MemGPT (Packer
+et al. 2023), GraphRAG (Edge et al. 2024), HippoRAG (Gutiérrez et al. 2024), and A-MEM (Xu et al. 2025), each native
+22
+
+
+STEM
+Technical Supplement
+retriever uses exactly the same site- or subject-specific history pool as STEM, controlling anchor identity. Whenever applicable,
+retrieved-candidate count, final generation budget, and output format are also matched. The full-shard flat search in Table 14 is
+solely a scalability stress test, not a main baseline condition.
+The distinction is not metadata access, but metadata usage. Baselines receive metadata as ordinary prompt context, whereas
+STEM explicitly uses domain-specific metadata for memory organization, candidate filtering, and physics-aware compatibility
+gating. This allows us to isolate the effect of structured metadata usage rather than confounding the comparison with unequal
+information access.
+G.3 STEM Implementation Details
+STEM is implemented as a training-free inference-time framework. It does not update the parameters of the backbone VLM,
+visual encoders, or text encoder. For each trajectory, STEM builds a spatio-temporal episodic memory graph, where each node
+stores the timestamp, spatial or subject anchor, domain-specific physical metadata, frame-level caption, global visual embedding,
+local visual embedding, and cognitive-state fields.
+Global scene-level visual features are encoded with CLIP ViT-L/14, local visual evidence is encoded with SigLIP, and textual
+descriptions are encoded with all-MiniLM-L6-v2. During retrieval, candidate memory nodes are ranked by the weighted fusion
+of text similarity, global visual similarity, and local visual similarity, and are further filtered by physics-aware plausibility checks
+based on the stored metadata.
+STEM uses the backbone VLM for reasoning and a deterministic runtime for structured memory operations.
+At each inference round, STEM returns an evidence-sufficiency score and either a final report or a CALL_MEMORY request.
+A deterministic runtime handles retrieval, write-back, budgets, and stopping. Consolidation updates only cognitive fields;
+the schema’s transition_chain records a plausible transition narrative rather than a causal relation. Raw observations,
+metadata, and base embeddings remain immutable.
+G.4 Hyperparameters and Compute Resources
+Since STEM is training-free, the development subset is used only to select non-learned hyperparameters, including the evidence-
+insufficiency threshold, retrieval fusion weights, and prompt templates. No test trajectory is used for prompt design, threshold
+selection, retrieval-weight tuning, or manual seed construction. The default implementation details and hyperparameter settings
+are summarized in Table 8.
+Unless otherwise specified, the evidence-insufficiency threshold is set to τ = 0.85. The scale-decoupled retrieval weights are set
+to [α, β1, β2] = [0.4, 0.2, 0.4], corresponding to text similarity, global visual similarity, and local visual similarity, respectively.
+Textual observations, memory summaries, and cognitive-state descriptions are encoded using all-MiniLM-L6-v2 from the
+Sentence-Transformers library. The top-k retrieval size and final generation budget are kept fixed across comparable methods.
+For evaluation, we use Qwen3.6-Max-Preview as the LLM-as-a-Judge. The judge is used only for automatic evaluation and is not
+involved in trigger decisions, memory retrieval, compatibility gating, retroactive consolidation, or final report generation. Judge
+outputs are constrained to structured JSON format, and raw scores in [0, 1] are multiplied by 100 for table-level reporting.
+All five open-weight backbones (LLaVA-1.5, InternVL2, Qwen-VL-Chat, Qwen2-VL, Gemma 4 12B) are run locally under
+the same hardware environment: 2× NVIDIA RTX 3090 GPUs with 24GB memory each. The two closed API backbones
+(Claude Opus 4.8, GPT-5.5) run on the provider’s infrastructure rather than this local hardware, so Inference Peak VRAM and
+local OOM do not apply to them; Table 18 reports their token cost and latency instead. For each method, we record Inference
+Peak VRAM (IPV) where applicable, Success Rate, Tool Trigger Rate (TTR), and average inference cost when applicable. If a
+method fails due to out-of-memory errors or invalid output formatting, the corresponding sample is counted as unsuccessful in
+the Success Rate metric.
+23
+
+
+STEM
+Technical Supplement
+Item
+Setting
+Framework type
+Training-free inference-time reasoning
+Open-weight backbones
+LLaVA-1.5, InternVL2, Qwen-VL-Chat, Qwen2-VL, Gemma 4 12B (local)
+Closed API backbones
+Claude Opus 4.8, GPT-5.5 (provider-hosted)
+Inference/output protocol
+Identical across methods within each backbone
+LLM-as-a-Judge
+Qwen3.6-Max-Preview
+Global visual encoder
+CLIP ViT-L/14
+Local visual encoder
+SigLIP
+Text embedding model
+all-MiniLM-L6-v2
+Uncertainty threshold
+τ = 0.85
+Retrieval weights
+[α, β1, β2] = [0.4, 0.2, 0.4]
+Hardware
+2× NVIDIA RTX 3090 GPUs,
+24GB each
+Table 8: Default implementation, evaluation model, and hyperparameter settings of STEM.
+G.5 Reading the Hyperparameter Sweep
+Figure 5 of the main paper shows the development-set threshold sweep and retrieval-weight grid. The heatmap in Figure 5(b)
+uses retrieval success rate (RSR, %) as its color scale.
+H Additional Diagnostic Results and Robustness Checks
+This section reports additional diagnostic experiments and robustness checks: a diagnostic isolating the retrieval objective
+from raw similarity, failure-aware full-context evaluation, statistical significance (paired bootstrap) and per-backbone STHR,
+judge- and reference-sensitivity checks (cross-referenced with Section F), domain-level breakdowns, anchor-memory scalability,
+mechanism audits for physical gating and retroactive consolidation, and progressive-pipeline context/API-cost scaling. Unless
+otherwise specified, higher values are better for mTA and KEC, whereas lower values are better for STHR.
+H.1 Diagnosing the Retrieval-Objective Mismatch
+Table 9 gives the full per-strategy results underlying Figure 3 of the main paper, including returned evidence counts, redundancy,
+and conflict rates.
+The central diagnostic asks whether similarity retrieval selects evidence that is visually or semantically close to the current
+observation but redundant for reconstructing the intervening state evolution. We therefore compare retrieval rules under a
+common candidate pool and evidence budget. Key-evidence recall (KER) measures recovery of annotated pivotal observations;
+temporal coverage (TC) measures coverage of the relevant history; redundancy is the fraction of near-duplicate returned evidence;
+and conflict rate records returned evidence that is incompatible with the target trajectory.
+Strategy
+KER↑
+TC↑
+Redund.↓
+Conflict↓
+Sim.
+Returned
+mTA↑
+KEC↑
+STHR↓
+Random
+18.6
+21.4
+46.8
+25.7
+0.21
+5.0
+22.74
+8.92
+70.10
+Similarity
+40.2
+33.5
+43.1
+24.2
+0.78
+5.0
+27.95
+14.18
+58.03
+Temporal coverage
+55.8
+67.4
+31.6
+18.9
+0.54
+5.0
+35.62
+24.80
+56.10
+MMR / diversity
+59.7
+61.8
+17.9
+16.8
+0.49
+5.0
+37.28
+28.14
+55.20
+Similarity + temporal
+70.9
+72.6
+20.4
+12.7
+0.66
+5.0
+40.86
+33.05
+54.10
+Full STEM
+83.2
+81.4
+11.2
+5.3
+0.61
+2.8
+44.45
+39.25
+53.28
+Oracle
+92.8
+95.1
+8.7
+2.1
+0.57
+3.1
+48.76
+45.32
+48.90
+Table 9: Retrieval-strategy diagnostic under a shared evidence budget. Returned is the average number of observations supplied to downstream
+inference. Sim. is the mean query–evidence similarity.
+The evidence-coverage differences reflect the full retrieval and gating pipeline. The pairwise gate in Eq. 5 of the main paper has
+no explicit term for complementarity among candidates or for temporal coverage.
+24
+
+
+STEM
+Technical Supplement
+Strategy
+SR
+OOM
+Invalid
+Cond. mTA
+Failure mTA
+Common mTA
+Cond. KEC
+Failure KEC
+Vanilla
+11.33
+87.93
+0.73
+28.27
+3.20
+28.27
+7.11
+0.81
+Sliding
+36.30
+62.33
+1.37
+31.90
+11.58
+30.85
+19.07
+6.92
+A-MEM
+99.63
+0.00
+0.37
+41.57
+41.42
+41.10
+34.81
+34.68
+STEM
+99.80
+0.00
+0.20
+44.45
+44.36
+43.92
+39.25
+39.17
+Table 10: Failure-aware Qwen2-VL evaluation. All strategies are evaluated on the same test trajectories. Conditional metrics are computed
+over successful outputs; failure-aware metrics assign zero to OOM or invalid outputs; and common-set metrics are computed on the subset
+successfully completed by all compared methods. SR, OOM, and Invalid are reported as percentages.
+Failure-Aware Full-Context Evaluation.
+These results separate two objections to full-context inference. Local models suffer
+an execution bottleneck as the number of visual tokens increases, but larger API-hosted models still exhibit non-monotonic
+quality once all observations are supplied. Thus additional hardware can mitigate OOM, but it does not remove evidence dilution,
+increased latency, or the cost of repeatedly processing irrelevant and redundant history.
+H.2 Statistical and Evaluation Robustness
+Repeated runs and statistical testing.
+Each configuration is evaluated in three independent seeded runs with shared trajectory
+splits and settings across methods. Reported means and standard deviations are computed from the three run-level summaries.
+For pairwise comparisons, trajectory scores are first averaged across runs, followed by 10,000 paired trajectory-level bootstrap
+resamples with shared sample indices; the 2.5th and 97.5th percentiles define the 95% confidence interval. The deterministic
+judge is applied identically to every run.
+We report paired bootstrap comparisons against the strongest memory baselines in Table 11. STHR is not uniformly best across
+every backbone; in particular, Sliding is better for Qwen-VL-Chat in Table 1. This exception is retained rather than hidden by
+macro-averaging.
+Baseline
+∆mTA
+95% CI
+∆KEC
+95% CI
+STHR reduction
+95% CI
+HippoRAG 3.36 [2.55, 4.17]
+2.70 [1.64, 3.76] 0.96 [−0.31, 2.23]
+A-MEM
+2.88 [2.06, 3.70]
+4.44 [3.36, 5.52]
+4.98 [3.71, 6.25]
+GraphRAG 4.02 [3.24, 4.80] 15.29 [14.05, 16.53]
+4.72 [3.45, 5.99]
+Table 11: Paired bootstrap comparisons with 95% confidence intervals.
+STHR reduction is baseline minus STEM, so positive values favor
+STEM.
+Reference
+n A-MEM
+mTA
+STEM
+mTA ∆A-MEM
+KEC
+STEM
+KEC ∆
+τ
+Semi-automatic 120
+41.4
+44.5 3.1
+35.0
+39.4 4.4 0.94
+Fully human
+120
+40.8
+43.9 3.1
+34.3
+38.5 4.2 0.91
+Table 12: Sensitivity to the evaluation reference. The same
+120-example subset is scored using the semi-automatic reference and
+a fully human reference. Here, τ is Kendall’s rank correlation
+between the corresponding system orderings.
+See Section F (Table 7) for the two-judge human-agreement comparison.
+The reference comparison above and the independent judge comparison in Section F.6 assess sensitivity to the reference and
+evaluator, respectively.
+H.3 Domain-Level Results
+Table 13 compares STEM and A-MEM by domain.
+H.4 Anchor Scalability
+Finally, we test whether long-term anchors introduce an unbounded retrieval cost. The indexed implementation retains
+approximately 13.9 candidates per query from one to one thousand stored trajectories and maintains KER and mTA, whereas flat
+search increasingly returns cross-trajectory evidence.
+25
+
+
+STEM
+Technical Supplement
+Domain
+Method
+mTA
+mSA mLC
+KEC STHR
+SR
+fMoW
+A-MEM 42.00 31.50
+3.02 35.20
+57.50 99.6
+STEM
+44.80 36.50
+3.05 39.60
+52.80 99.8
+MIMIC-CXR A-MEM 40.80 33.00
+3.00 34.20
+59.80 99.6
+STEM
+43.90 37.50
+3.03 38.70
+54.60 99.8
+ADNI
+A-MEM 40.40 33.20
+2.99 33.90
+59.20 99.6
+STEM
+43.50 37.10
+3.02 38.40
+54.00 99.8
+Macro
+A-MEM 41.07 32.57
+3.00 34.43
+58.83 99.6
+STEM
+44.07 37.03
+3.03 38.90
+53.80 99.8
+Table 13: Domain-level comparison with A-MEM. Per-domain
+evaluated-sample counts are omitted from the table for brevity; they
+follow the domain proportions reported in Table 4 (HASTE statistics).
+Stored
+trajectories Search
+Candidates Cross KER Latency
+mTA
+1 Flat
+13.9
+0.0
+83.2
+0.08 44.45
+1 Indexed
+13.9
+0.0
+83.2
+0.09 44.45
+10 Flat
+139
+9.8
+79.6
+0.19 43.60
+10 Indexed
+13.9
+0.0
+83.1
+0.10 44.42
+100 Flat
+1390
+21.7
+72.4
+0.82 41.80
+100 Indexed
+13.9
+0.0
+83.0
+0.13 44.38
+1000 Flat
+13900
+33.9
+63.1
+5.46 39.20
+1000 Indexed
+13.9
+0.0
+82.9
+0.17 44.31
+Table 14: Anchor-memory stress test. Cross is the rate of
+cross-trajectory contamination in the returned evidence. Latency is
+retrieval latency per query in milliseconds.
+H.5 Mechanism Audit and Component Ablations
+Table 15 compares physics-aware gating (PG) decisions with event-level compatibility annotations. Table 16 reports all eight
+combinations of scale decoupling (SD), PG, and retroactive consolidation (RC). Table 2 of the main paper reports the paired
+bootstrap intervals for the conditional contribution of PG, and its Table 4 reports the BLINK and Mantis-Eval comparison.
+Domain
+Links Prev. Prec. Recall
+F1 FA↓FD↓
+fMoW
+1600
+24.0
+90.2
+86.5 88.3 2.30 3.20
+MIMIC-CXR
+400
+18.5
+86.0
+82.4 84.2 2.50 3.25
+ADNI
+400
+21.0
+84.0
+81.0 82.5 3.25 4.00
+Overall
+2400
+22.6
+88.7
+85.1 86.9 2.46 3.38
+Table 15: Physical-gating audit. Prev. is the prevalence of physically
+incompatible candidate links; FA and FD are false-accept and
+false-disconnect rates.
+Variant
+SD PG RC mTA ↑KEC ↑STHR ↓
+Model 1
+×
+×
+×
+26.12
+18.15
+64.68
+Model 2
+✓
+×
+×
+25.95
+18.71
+63.86
+Model 3
+×
+✓
+×
+26.76
+17.93
+60.12
+Model 4
+×
+×
+✓
+29.34
+24.99
+64.01
+Model 5
+×
+✓
+✓
+34.41
+30.04
+55.09
+Model 6
+✓
+×
+✓
+42.51
+38.74
+57.85
+Model 7
+✓
+✓
+×
+33.48
+35.11
+56.73
+Model 8
+✓
+✓
+✓
+44.45
+39.25
+53.28
+Table 16: Complete eight-variant ablation for the core HASTE
+metrics. Models 1, 4, 7, and 8 are the subset shown in Table 3 of the
+main paper; the paired row differences reproduce Table 2.
+H.6 Progressive Pipeline and Context Scaling
+To isolate the contributions of evidence acquisition and active modules, Table 17 compares variants under the same Qwen2-VL
+backbone, inference interface, output prompt, generation budget, and candidate memory pool while progressively changing the
+supplied evidence, physical gating, and retroactive consolidation. Figure 4 of the main paper reports a separate single-device
+diagnostic of quality, memory, and success rate as the number of input frames changes, while Table 18 reports token usage,
+latency, and relative cost for the closed-API backbones.
+Variant
+Evidence
+PG
+RC
+Frames
+Tokens
+Calls
+mTA
+KEC
+STHR
+Full context
+All evidence
+×
+×
+13.9
+21.1k
+0
+28.27
+7.11
+78.81
+Current observation only
+None
+×
+×
+1.0
+2.4k
+0
+30.10
+13.20
+65.80
+Similarity retrieval
+Similarity top-5
+×
+×
+5.0
+8.6k
+1.00
+34.20
+21.60
+59.20
+STEM retrieval
+Multimodal rank, top-5
+×
+×
+5.0
+8.9k
+1.43
+37.60
+29.70
+60.10
+STEM retrieval + PG
+Multimodal rank + gate
+yes
+no
+2.8
+5.0k
+1.43
+39.10
+34.20
+56.70
+Full STEM
+Multimodal rank + gate
+yes
+yes
+2.8
+5.2k
+1.43
+44.45
+39.25
+53.28
+Table 17: Progressive Qwen2-VL pipeline comparison under a shared protocol. Tokens are cumulative across calls (5.2k for Full STEM),
+whereas the main-text 4.9k denotes final-context tokens. Full-context mTA/KEC are conditional on its 11.33% successful executions; Full
+STEM matches the main table.
+26
+
+
+STEM
+Technical Supplement
+Model
+Mode
+Frames
+Tokens
+Cost
+Latency
+mTA
+KEC
+STHR
+Claude Opus 4.8
+Vanilla
+4
+8.2k
+0.31
+8.4
+47.90
+43.10
+39.20
+Vanilla
+8
+15.6k
+0.55
+13.1
+50.80
+46.40
+36.50
+Vanilla
+13
+24.5k
+0.86
+19.0
+51.20
+47.50
+35.70
+Vanilla
+All
+28.7k
+1.00
+21.3
+50.65
+47.20
+35.80
+STEM
+4
+6.4k
+0.28
+9.2
+50.40
+47.10
+34.70
+STEM
+8
+7.6k
+0.33
+10.7
+53.10
+50.20
+31.70
+STEM
+13
+8.7k
+0.38
+11.9
+54.60
+51.80
+30.10
+STEM
+All
+9.2k
+0.40
+12.4
+55.05
+52.40
+29.60
+GPT-5.5
+Vanilla
+4
+7.9k
+0.29
+7.9
+48.60
+44.00
+38.80
+Vanilla
+8
+15.0k
+0.53
+12.5
+51.50
+47.30
+35.70
+Vanilla
+13
+23.7k
+0.84
+18.2
+52.00
+48.40
+34.90
+Vanilla
+All
+27.9k
+1.00
+20.6
+51.40
+48.10
+35.20
+STEM
+4
+6.2k
+0.27
+8.7
+51.00
+47.80
+34.10
+STEM
+8
+7.4k
+0.32
+10.1
+53.70
+50.90
+31.40
+STEM
+13
+8.5k
+0.37
+11.3
+55.00
+52.30
+30.30
+STEM
+All
+9.0k
+0.39
+11.8
+55.50
+52.90
+30.00
+Table 18: Closed-API context scaling. Cost is normalized within each model to its own all-frame Vanilla setting (=1.00); it is a relative
+token-cost multiplier, not an absolute USD figure. The API models avoid local OOM but still exhibit evidence dilution and rapidly increasing
+relative cost under full-context input.
+I Prompt Templates and Examples
+This appendix provides representative prompt templates and output schemas for streaming reasoning, retroactive consolidation,
+memory requests, and evaluation. The prompts operate over structured retrieved evidence, while raw observations and physical
+metadata remain immutable.
+I.1 Streaming Reasoning Prompt
+The streaming reasoning prompt guides the backbone VLM to infer a temporally coherent and physically plausible cognitive state
+from the latest sparse observation and its retrieved local history.
+The prompt contains three main components: the chronological past cognitive graph, the current observation, and a set of
+strict reasoning rules. The past cognitive graph provides previously stored observations and inferred cognitive states. The
+current observation includes timestamp, acquisition metadata, and raw visual caption. The reasoning rules require the model to
+reconstruct the historical timeline, identify the evolution delta relative to the previous state, and perform a physics check to avoid
+confusing observation-condition changes with genuine state change.
+Streaming Reasoning Prompt Template
+You are an expert AI Agent for the STEM (Spatio-Temporal Episodic Memory) framework, tasked with
+constructing State-Evolution Reports like a master analyst.
+### Past Cognitive Graph (Chronological History)
+[Node 1 ...]
+[Node 2 ...]
+...
+### Current Observation (Latest Frame)
+- Timestamp: ...
+- Sun Elevation: ...
+- GSD: ...
+- Raw Caption: ...
+### Reasoning Rules (STRICT COGNITIVE ISOLATION & TIMELINE FOCUS)
+1. Internally check the temporal order, evolution delta, and acquisition-condition compatibility.
+2. Holistic Synthesis: Merge local and global changes into ONE overarching narrative.
+3. Format Persistence: Output EXACTLY ONE raw JSON object.
+4. STRICT CHRONOLOGY: Do NOT predict or mention any year later than the Current Timestamp.
+27
+
+
+STEM
+Technical Supplement
+### Output Format
+{
+"cognitive_phase": "...",
+"abductive_action": "...",
+"transition_chain": "...",
+"confidence": 0.95
+}
+Streaming Reasoning Prompt Example
+### Past Cognitive Graph (Chronological History)
+Node 1 [Time: 2010.20]:
+- Observation: The site contains an open recreational area with a rectangular tennis court.
+- Inferred Logic: {"cognitive_phase":"Baseline","abductive_action":"No clear structural evolution
+","transition_chain":"The area remains a public recreational zone.","confidence":0.78}
+### Current Observation (Latest Frame)
+- Timestamp: 2011.35 (Date: 2011-05-08)
+- Sun Elevation: 89.5 degrees
+- GSD: 0.62m
+- Raw Caption: The local image shows that the former open court area has been replaced by a flat-
+roofed built structure.
+### Output
+{
+"cognitive_phase": "Early Transformation",
+"abductive_action": "Over the 14-month gap, the public recreational facility was completely
+removed and replaced by a medium-density built structure.",
+"transition_chain": "The sequence is consistent with a transition from recreational space to
+built infrastructure.",
+"confidence": 0.95
+}
+This prompt enforces two constraints that are critical for long-horizon sparse state evolution reasoning. First, the model must
+reason chronologically and cannot use future information beyond the current timestamp. Second, the model must explicitly
+distinguish physical transformation from acquisition artifacts such as illumination, resolution, or scale changes.
+I.2 Retroactive Consolidation Prompt
+The retroactive consolidation prompt performs hindsight revision over a previously stored cognitive state when later high-
+confidence evidence clarifies an earlier ambiguity.
+The goal of this module is not to rewrite the original visual evidence. STEM always preserves raw captions and metadata as
+immutable evidence. Instead, retroactive consolidation only updates the cognitive reasoning fields associated with the past node,
+such as its cognitive phase, abductive action, and transition narrative. This design allows STEM to revise earlier uncertain
+interpretations without corrupting the original observation record.
+Before invoking the LLM, STEM applies a physical sanity check. If the acquisition conditions between the past and future nodes
+are physically inconsistent, such as when the sun-elevation difference exceeds a predefined threshold, consolidation is blocked.
+This prevents STEM from incorrectly treating appearance changes caused by observation-condition drift as genuine physical
+evolution.
+Retroactive Consolidation Prompt Template
+Perform STEM "Hindsight Memory Consolidation".
+[Future Clear State (Node at t=...)]
+Raw Caption: ...
+Cognitive State (C_q): ...
+[Past Ambiguous State (Node at t=...)]
+Raw Caption: ...
+Cognitive State (C_i): ...
+Task:
+28
+
+
+STEM
+Technical Supplement
+Based on the later observed state, does the Past state’s Cognitive State (C_i) need to be rewritten
+to form a temporally coherent transition narrative?
+DO NOT alter the raw caption. Only rewrite the cognitive reasoning fields.
+Return a JSON object with:
+- should_evolve: boolean
+- updated_cognitive_phase: string
+- updated_abductive_action: string
+- updated_transition_chain: string
+Retroactive Consolidation Output Schema
+{
+"should_evolve": true,
+"updated_cognitive_phase": "Pre-Expansion",
+"updated_abductive_action": "The site appears to be transitioning from open land toward structured
+infrastructure.",
+"updated_transition_chain": "This earlier state should be reinterpreted as a precursor to the
+later expansion event."
+}
+This consolidation mechanism enables STEM to form a more coherent long-range transition narrative across sparse observations.
+For example, an earlier state that was initially interpreted as ambiguous open land may later be revised as pre-expansion
+preparation once a subsequent observation clearly shows completed construction. By separating immutable raw evidence from
+mutable cognitive interpretation, STEM improves temporal coherence while avoiding retrospective evidence distortion.
+CALL_MEMORY generation.
+The CALL_MEMORY request has two arguments, time_range and query_intent.
+STEM emits this request when its evidence-insufficiency score satisfies uq > τ. The temporal range specifies the missing or
+ambiguous interval to search, and the retrieval intent describes the type of historical evidence required to resolve the gap.
+<CALL_MEMORY(
+time_range=["start_time", "end_time"],
+query_intent="short description of missing historical evidence"
+)>
+All generated CALL_MEMORY arguments are logged and used to construct the constrained candidate memory subgraph before
+scale-decoupled retrieval.
+I.3 Judge Prompt
+Sections F.2 and F.3 describe the scoring dimensions and evaluation protocol. The templates below show the system and user
+prompts.
+Judge System Prompt
+You are an expert evaluator for sparse spatio-temporal evolution reasoning across remote sensing and
+longitudinal medical imaging.
+You are evaluating a model-generated report against a high-quality reference report derived from a
+semi-automatic benchmark construction pipeline with manual quality control.
+The reference report is NOT guaranteed to be perfect gold truth, but it is the authoritative
+reference for this evaluation.
+You MUST output ONLY a valid raw JSON object.
+NO markdown formatting.
+NO extra commentary outside JSON.
+Judge User Prompt
+Evaluate the model-generated ’State-Evolution Report’ against the provided reference report.
+29
+
+
+STEM
+Technical Supplement
+[Reference Report]:
+{reference_report}
+[Model Report]:
+{model_report}
+### Evaluation Criteria
+1. Semantic Alignment (mSA):
+Assess whether both reports describe the same core evolution trajectory, land-use changes,
+structural transformations, and major transitions.
+Do NOT over-penalize paraphrasing, synonyms, or wording differences.
+2. Temporal Accuracy (mTA):
+Assess whether the model report places key changes in the correct temporal order and approximately
+correct stages/years.
+3. Logical Coherence (mLC):
+Assess whether the model report forms a coherent and chronologically sensible evolution narrative.
+4. Hallucination Severity (STHR proxy):
+Detect unsupported claims, invented structures, fabricated events, or strong over-interpretation
+absent from the reference.
+0=None, 1=Minor, 2=Moderate, 3=Severe structural hallucination.
+5. Key Event Coverage (KEC):
+Assess whether the model report captures the major turning points and key events described in the
+reference report.
+You MUST output a JSON object with exactly this schema:
+{
+"Analysis": {
+"Semantic_Overlap": "Brief summary of the major overlap.",
+"Crucial_Divergence": "Brief summary of important divergence, if any."
+},
+"Quantitative": {
+"Temporal_Accuracy": <float 0.0 to 1.0>,
+"Semantic_Alignment": <float 0.0 to 1.0>,
+"Key_Event_Coverage": <float 0.0 to 1.0>
+},
+"Qualitative": {
+"Logical_Coherence": <int 1 to 5>,
+"Hallucination_Severity": <int 0 to 3>
+},
+"Reasoning": "Short justification."
+}
+The fixed-schema design reduces evaluation variance and makes the judge outputs directly aggregable. Since sparse physical
+evolution reasoning often admits multiple plausible interpretations, the judge is instructed to be semantically flexible while
+remaining strict about temporal ordering, unsupported causal claims, and missing key events.
+References
+Anokhin, P.; et al. 2025. AriGraph: Learning Knowledge Graph World
+Models with Episodic Memory for LLM Agents. In Proceedings
+of the Thirty-Fourth International Joint Conference on Artificial
+Intelligence, 12–20. International Joint Conferences on Artificial
+Intelligence Organization.
+Bolya, D.; et al. 2023. Token merging: Your ViT but faster. In Interna-
+tional Conference on Learning Representations.
+Chang, S.; and Ghamisi, P. 2023. Changes to captions: An attentive
+network for remote sensing change captioning. IEEE Transactions
+on Image Processing, 32: 6047–6060.
+Chen, H.; Qi, Z.; and Shi, Z. 2022. Remote sensing image change
+detection with transformers. IEEE Transactions on Geoscience and
+Remote Sensing, 60: 1–14.
+Chen, J.; Xu, D.; Fei, J.; et al. 2025. Document haystacks: Vision-
+language reasoning over piles of 1000+ documents. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 24817–24826.
+Chen, J.; et al. 2024. M3-Embedding:
+Multi-Linguality, Multi-
+Functionality, Multi-Granularity Text Embeddings Through Self-
+Knowledge Distillation. In Findings of the Association for Com-
+putational Linguistics: ACL 2024, 2318–2335. Association for
+Computational Linguistics.
+Christie, G.; et al. 2018. Functional map of the world. In Proceedings of
+the IEEE Conference on Computer Vision and Pattern Recognition.
+Ding, L.; et al. 2024a. Joint spatio-temporal modeling for semantic
+change detection in remote sensing images. IEEE Transactions on
+30
+
+
+STEM
+Technical Supplement
+Geoscience and Remote Sensing, 62: 1–14.
+Ding, Y.; et al. 2024b. LongRoPE: Extending LLM Context Window
+Beyond 2 Million Tokens. In Proceedings of the 41st International
+Conference on Machine Learning, volume 235 of Proceedings of
+Machine Learning Research, 11091–11104. PMLR.
+Edge, D.; et al. 2024. From local to global: A Graph RAG approach to
+query-focused summarization. arXiv preprint arXiv:2404.16130.
+Fu, X.; et al. 2024. BLINK: Multimodal large language models can
+see but not perceive. In European Conference on Computer Vision,
+148–166. Springer Nature Switzerland.
+Gao, Y.; et al. 2023. Retrieval-augmented generation for large language
+models: A survey. arXiv preprint arXiv:2312.10997.
+Gu, A.; and Dao, T. 2024. Mamba: Linear-time sequence model-
+ing with selective state spaces. In First Conference on Language
+Modeling.
+Gutiérrez, B. J.; et al. 2024. HippoRAG: Neurobiologically inspired
+long-term memory for large language models. Advances in Neural
+Information Processing Systems, 37: 59532–59569.
+Hamamci, I. E.; Er, S.; and Menze, B. 2024. CT2Rep: Automated
+radiology report generation for 3D medical imaging. In International
+Conference on Medical Image Computing and Computer-Assisted
+Intervention, 476–486. Springer Nature Switzerland.
+Jiang, D.; et al. 2024. MANTIS: Interleaved Multi-Image Instruction
+Tuning. Transactions on Machine Learning Research.
+Jin, R.; et al. 2025. See-in-Pairs: Reference Image-Guided Compara-
+tive Vision-Language Models for Medical Diagnosis. arXiv preprint
+arXiv:2506.18140.
+Johnson, A. E.; et al. 2019. MIMIC-CXR, a de-identified publicly avail-
+able database of chest radiographs with free-text reports. Scientific
+Data, 6(1): 317.
+Lachinov, D.; et al. 2024. Learning Spatio-Temporal Model of Disease
+Progression with NeuralODEs from Longitudinal Volumetric Data.
+IEEE Transactions on Medical Imaging, 43(3): 1165–1179.
+Li, F.; et al. 2025. LLaVA-Interleave: Tackling Multi-Image, Video,
+and 3D in Large Multimodal Models. In International Conference
+on Learning Representations.
+Li, J.; et al. 2023. BLIP-2: Bootstrapping language-image pre-training
+with frozen image encoders and large language models. In Interna-
+tional Conference on Machine Learning, volume 202, 19730–19742.
+PMLR.
+Packer, C.; Wooders, S.; Lin, K.; Fang, V.; Patil, S. G.; Stoica, I.;
+and Gonzalez, J. E. 2023. MemGPT: Towards LLMs as Operating
+Systems. arXiv preprint arXiv:2310.08560.
+Park, J. S.; et al. 2023. Generative agents: Interactive simulacra of hu-
+man behavior. In Proceedings of the 36th Annual ACM Symposium
+on User Interface Software and Technology.
+Petersen, R. C.; et al. 2010. Alzheimer’s Disease Neuroimaging Ini-
+tiative (ADNI) clinical characterization. Neurology, 74(3): 201–
+209.
+Ren, W.; et al. 2025a. Vamba: Understanding hour-long videos with
+hybrid Mamba-Transformers. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision, 21197–21208.
+Ren, X.; et al. 2025b. VideoRAG: Retrieval-augmented generation
+with extreme long-context videos. arXiv preprint arXiv:2502.01549.
+Rolih, B.; et al. 2025. Be the Change You Want to See: Revisiting
+Remote Sensing Change Detection Practices. IEEE Transactions on
+Geoscience and Remote Sensing, 63: 1–11.
+Sharma, C. 2025. Retrieval-augmented generation: A comprehensive
+survey of architectures, enhancements, and robustness frontiers.
+arXiv preprint arXiv:2506.00054.
+Wang, W.; et al. 2025. LVBench: An extreme long video understand-
+ing benchmark. In Proceedings of the IEEE/CVF International
+Conference on Computer Vision, 22958–22967.
+Wang, Y.; et al. 2024. Efficient Temporal Extrapolation of Multimodal
+Large Language Models with Temporal Grounding Bridge. In Pro-
+ceedings of the 2024 Conference on Empirical Methods in Natural
+Language Processing, 9972–9987. Association for Computational
+Linguistics.
+Wen, C.; et al. 2026. Remote Sensing Retrieval-Augmented Generation:
+Bridging remote sensing imagery and comprehensive knowledge
+with a multimodal dataset and retrieval-augmented generation model.
+IEEE Geoscience and Remote Sensing Magazine, 14(2): 85–103.
+Xiao, G.; et al. 2024. Efficient streaming language models with attention
+sinks. In International Conference on Learning Representations.
+Xu, W.; et al. 2025. A-MEM: Agentic Memory for LLM Agents. In
+Advances in Neural Information Processing Systems, volume 38.
+Yu, Z.; et al. 2024. Exploring foundation models in remote sensing
+image change detection: A comprehensive survey. arXiv preprint
+arXiv:2410.07824.
+Yuan, H.; et al. 2025. VideoExplorer: Think With Videos For Agentic
+Long-Video Understanding. arXiv preprint arXiv:2506.10821.
+Zhong, W.; et al. 2024. MemoryBank: Enhancing Large Language
+Models with Long-Term Memory. Proceedings of the AAAI Con-
+ference on Artificial Intelligence, 38(17): 19724–19731.
+31

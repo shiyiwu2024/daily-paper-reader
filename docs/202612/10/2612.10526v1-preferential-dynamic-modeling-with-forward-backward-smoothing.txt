@@ -1,0 +1,3107 @@
+Preferential dynamic modeling with
+forward-backward smoothing
+Omid G. Sani1,†
+Mohammad Hosseini1,†
+Trisha Jha1,†
+Maryam M. Shanechi1,2,3,*
+1Ming Hsieh Department of Electrical and Computer Engineering
+2Thomas Lord Department of Computer Science
+3Alfred E. Mann Department of Biomedical Engineering
+Viterbi School of Engineering, University of Southern California, Los Angeles, CA, USA
+Abstract
+Estimating a secondary signal (e.g., behavior) from neural activity is central to
+both causal online decoding and non-causal offline inference. These involve three
+distinct estimation problems (one-step-ahead prediction, filtering, and smoothing)
+that differ in which observations are available for the estimation of each time
+step. However, existing two-signal latent state-space models typically target only
+a subset; e.g., Preferential Subspace Identification (PSID) targets one-step-ahead
+prediction. Here, we analytically extend PSID beyond causal prediction to support
+optimal filtering and smoothing of the secondary signal. We show that the presence
+of a secondary signal in PSID increases identifiability, allowing us to uniquely learn
+the quantities needed for the optimal Kalman update via reduced-rank regression,
+yielding our first contribution, PSID with filtering. We next design a forward-
+backward construction for smoothing, yielding our second contribution, PSID with
+smoothing. In simulations, we validate that both PSID with filtering and smoothing
+reach ideal performance. In non-human primate motor cortex data, PSID with
+smoothing consistently improves over PSID with filtering, which improves over
+one-step-ahead prediction with standard PSID. Finally, we show that the connection
+between PSID and its RNN-based nonlinear counterpart DPAD extends naturally
+to smoothing: applying our forward-backward formulation to DPAD yields DPAD
+with smoothing, which achieves competitive performance with leading methods
+on the Neural Latents Benchmark (NLB) in behavior decoding, held-out neural
+prediction, and forecasting across three datasets. Overall, this work provides a
+family of methods for prediction, filtering, and smoothing in the two-signal setting,
+spanning causal online decoding to offline inference, with theoretical grounding in
+linear and empirical validation in nonlinear settings.
+1
+Introduction
+Understanding the relationship between neural activity and behavior is a critical goal in neuroscience
+and neurotechnology. A key challenge is accurate estimation of a secondary signal, such as behavior,
+from neural activity over time. While system identification methods provide principled approaches to
+model the temporal dynamics of neural signals, estimating a secondary signal from neural observations
+presents unique challenges that depend on the temporal information available. Specifically, one-step-
+ahead prediction estimates the secondary signal at time k given neural observations up to time k −1,
+filtering estimates it given observations up to the current time k, and smoothing estimates it given
+observations over an entire time window up to some future time N (Appendix A.1). While these
+†These authors contributed equally (see Author Contributions).
+*Corresponding author: shanechi@usc.edu
+40th Conference on Neural Information Processing Systems (NeurIPS 2026).
+arXiv:2612.10526v1  [cs.LG]  7 Dec 2026
+
+
+three estimation problems have well-established solutions for directly observable states, extending
+them to latent variable models with a secondary signal is nontrivial and has received limited attention.
+There are fundamental differences between filtering and smoothing in two-signal system identification
+compared to one-signal scenarios. In the one-signal scenario, which is tackled by methods such as
+subspace identification (SID) [Van Overschee and De Moor, 1996], filtered or smoothed predictions
+of the observed signal itself are not of interest, because the sample to be predicted is already
+observed, making the observation its own optimal estimate (under standard Gaussian state space
+model assumptions). When such smoothed predictions are of interest in the one-signal setting, e.g.,
+in LFADS [Pandarinath et al., 2018], they often rely on inductive biases that aim to estimate an
+underlying latent process rather than the specific observed signal. In contrast, in two-signal settings
+where a secondary signal such as behavior or held-out neural activity must be estimated from primary
+neural observations (tackled by methods such as PSID [Sani et al., 2021], DPAD [Sani et al., 2024],
+TNDM [Hurwitz et al., 2021], or Ctrl-TNDM [Kudryashova et al., 2025]), filtering and smoothing
+become interesting even at the level of predicting the exact realized secondary signal. However, none
+of these methods aims to address all three types of estimation problems in the two-signal setting.
+While PSID [Sani et al., 2021] and subsequently DPAD [Sani et al., 2024] have aimed to achieve
+optimal causal prediction of the secondary signal (i.e., one-step-ahead prediction), neither aims to
+support optimal filtering (same-step prediction) or smoothing (all-time prediction). On the other hand,
+while TNDM [Hurwitz et al., 2021] and Ctrl-TNDM (or BAND) [Kudryashova et al., 2025] address
+the smoothing problem, they are based on sequential autoencoders, which rely on observing the data
+for a trial to estimate the initial latent state for that trial, and thus do not, as formulated, support
+causal one-step-ahead prediction or same-step filtering within the samples of their observed trial data.
+Our work bridges this gap within the PSID–DPAD framework by: (i) analytically extending PSID to
+derive optimal filtering and smoothing estimators for the secondary signal, and (ii) demonstrating that
+the same forward-backward principle transfers to the nonlinear setting via an application to DPAD.
+To enable filtering, we derive a Kalman-style update step yielding the optimal filtered estimate through
+a new gain parameter learned via reduced-rank regression. Building upon this filtering framework,
+we extend PSID to support smoothing via a forward-backward design in which the backward model
+captures the residual of the secondary signal not predicted by the forward model. To illustrate that the
+same principle applies beyond linear models, using a bidirectional RNN architecture, we apply the
+forward-backward design to DPAD, a nonlinear extension of PSID that uses numerical optimization
+and effectively recovers the PSID solution in the special case of linear models. We discuss how these
+extensions relate to existing methods in Section 2.
+We provide derivations for the extensions of PSID and empirically validate them through extensive
+simulations and in real data. In simulations, our extended PSID method reaches ideal filtering and
+smoothing performance, matching that of the true model parameters. We further evaluate extended
+PSID on real non-human primate motor cortical data [O’Doherty et al., 2020], where again filtering
+and smoothing yield substantial improvements in behavior decoding accuracy. Finally, we apply the
+forward-backward principle to DPAD and evaluate on the Neural Latents Benchmark (NLB), where
+it achieves competitive performance with leading nonlinear methods, illustrating that the principle
+transfers to the nonlinear deep learning setting (Section 4.4).
+In summary, our contributions are: (i) We prove that the two-signal setting increases the identifiability
+of the Kalman gain Kf, enabling learning of the readout CzKf needed for optimal filtering of
+the secondary signal (Section 3.4.2). (ii) Building on this, we derive PSID with filtering, with a
+formal optimality proof (Theorem 1). (iii) We develop PSID with smoothing, a forward-backward
+construction proven to yield optimal smoothed estimates (Theorem 2, Section 3.4.3). (iv) We show
+that the connection between PSID and DPAD has a natural parallel in our smoothing extensions of
+both methods: DPAD with smoothing relates to PSID with smoothing in the same way that DPAD
+relates to PSID, and applying the same forward-backward principle to DPAD achieves competitive
+benchmark performance (Section 3.5).
+2
+Related work
+Our work addresses the intersection of several methodological challenges, making it partially related
+to multiple prior methods: 1) PSID [Sani et al., 2021]: addresses prioritized learning for two-signal
+system identification but only targets one-step-ahead prediction; the same holds for PGLDM, which
+2
+
+
+extends PSID to generalized linear processes [Oganesian et al., 2024]. By extending PSID to include
+filtering and smoothing, we address this limitation. 2) DPAD [Sani et al., 2024]: extends PSID’s
+dissociation and prioritization of shared dynamics to nonlinear modeling, but only targets prediction.
+We apply the forward-backward principle to DPAD to show that the PSID–DPAD connection extends
+naturally to the smoothing setting. 3) IPSID and BRAID [Vahidi et al., 2024, 2025]: extensions of
+PSID and DPAD, respectively, that learn intrinsic behaviorally relevant dynamics in the presence of
+measured external inputs. 4) SBIND [Hosseini and Shanechi, 2025]: extension of DPAD to learning
+behaviorally relevant spatiotemporal dynamics from neural imaging and behavioral data, targeting
+causal prediction. 5) Linear NDM: traditional one-signal neural dynamic modeling (NDM) methods
+such as subspace identification [Van Overschee and De Moor, 1996], which are a special case of
+PSID and a baseline for it in Sani et al. [2021]. 6) LFADS [Pandarinath et al., 2018]: a one-signal
+non-causal method based on a sequential autoencoder that aims to infer single-trial latent neural state
+evolutions. 7) AutoLFADS [Keshtkaran et al., 2022]: an extension of LFADS that uses population-
+based training [Jaderberg et al., 2017] for hyperparameter optimization, leading to better results.
+8) TNDM [Hurwitz et al., 2021]: a two-signal extension of LFADS that dissociates behaviorally
+relevant dynamics into separate latent states. 9) Ctrl-TNDM (or BAND) [Kudryashova et al., 2025]:
+a two-signal extension of TNDM that aligns behavior and neural dynamics via a prior over the
+behavior latent state. 10) DFINE [Abbaspourazad et al., 2024]: jointly learns nonlinear manifold
+embeddings and linear latent dynamics and thus supports prediction, filtering, and smoothing, but
+does not dissociate and prioritize the dynamics relevant to a secondary signal in a dedicated first
+stage as done in PSID and DPAD. Other related works study cross-population neural dynamics by
+separating shared from population-specific activity or characterizing interactions across regions [Jha
+et al., 2025, 2026, Soroushmojdehi et al., 2026, Asadi et al., 2025].
+3
+Methods
+3.1
+Model formulation for linear methods
+We model the temporal dynamics of two time series yk ∈Rny and zk ∈Rnz in terms of the latent
+state xs
+k ∈Rnx as:
+( xs
+k+1
+=
+A
+xs
+k
++
+wk
+yk
+=
+Cy
+xs
+k
++
+vk
+zk
+=
+Cz
+xs
+k
++
+ϵk
+(1)
+where wk ∈Rnx and vk ∈Rny are white Gaussian noises with the following cross-correlation:
+E
+(
+wk
+vk
+ 
+wk
+vk
+T )
+=
+ Q
+S
+ST
+R
+
+.
+(2)
+ϵk ∈Rnz is a general random process representing the dynamics of zk that are not encoded in yk.
+As such, we only assume that ϵk is zero-mean and independent of xs
+k and the other noises (wk and
+vk). This is known as the stochastic form formulation for a latent state space model (Appendix A.3).
+3.2
+Kalman filtering and the predictor form
+Given (A, Cy, Q, R, S), the Kalman filter computes the minimum-variance state estimates using
+a causal prediction-update recursion. For a thorough formulation of the Kalman filter, please see
+Appendix A.2 (equations 13-14). At steady state, a compact recursive formulation that combines the
+prediction and update steps can be written as:
+ˆxk+1|k = (A −KCy)ˆxk|k−1 + Kyk
+(3)
+where K is the Kalman gain, and ˆxk|k−1 is the Kalman predicted state at time k, given all prior
+observations y0:k−1. It is important to note that the total Kalman gain K is a combination of two
+different gains for the prediction and update steps, i.e., K ≜AKf +Kv. As long as only the one-step
+ahead prediction ˆxk|k−1 is of interest, we do not need to know the individual gains Kf and Kv, as
+can be seen from equation 3. However, if filtering (ˆxk|k) is of interest, we need to know the individual
+gains Kf and Kv, which as we will explain has ramifications in terms of system identification.
+This formulation is also the basis for an alternative but equivalent formulation for the state-space
+model from equation 1, known as the predictor form, which is given by:
+3
+
+
+
+xk+1
+=
+A xk
++
+K(yk −Cyxk)
+yk
+=
+Cyxk
++
+ek
+(4)
+where xk ≜ˆxk|k−1. Next, we will briefly review the key concepts related to our derivation; for
+details see Appendix A.3, Van Overschee and De Moor [1996], and Katayama [2006].
+The mapping from stochastic to predictor form is unique (up to a similarity transform) and can be
+obtained via the Kalman filter; the reverse mapping is non-unique due to redundancy of (Q, R, S) (see
+Faurre’s theorem in Appendix A.3). Practically, this implies (A, Cy, K, Σe) are uniquely identifiable
+from y, while (Q, R, S) are not. Critically, this is not a limitation of system identification, but rather
+a fundamental characteristic of the latent state-space model. That is, (A, Cy, K, Σe) are all external
+characteristics of the system in the sense that they affect its measurable properties (e.g., 2nd order
+statistics of y), but (Q, R, S) are internal characteristics meaning that they do not uniquely affect the
+behavior of the system (see Appendix A.7). Of note, the total Kalman gain K is uniquely identifiable,
+while the individual gains Kf and Kv are not. This has major implications for model identifiability
+and the distinction between optimal prediction and optimal filtering/smoothing.
+3.3
+Kalman smoothing
+Kalman smoothing is the optimal estimation of the latent state xs
+k given all observations up to N
+(Appendix A.5). Two equivalent formulations are relevant: (i) the RTS smoother (equations 34-36),
+which updates ˆxk|k directly using a backward recursion (equation 34); and (ii) the forward-backward
+two-filter formulation (equations 37-40), which runs a filter on the observations y in the reverse
+direction (from N to 1) and fuses its states with those of the standard forward Kalman filter via a
+weighted average. Our formulation of PSID with smoothing is motivated by the forward-backward
+two-filter formulation. Critically, in both Kalman smoothing formulations, the smoother relies on
+the Kf parameter, which as discussed in the previous section, is not uniquely identifiable in the
+one-signal setting. As we will discuss below, the identifiability changes when two signals are present,
+which forms the basis of our extensions of PSID for filtering and smoothing.
+3.4
+Extending PSID
+3.4.1
+A review of PSID
+Preferential Subspace Identification (PSID) is a system identification method designed to model the
+dynamics of two time series, yk ∈Rny and zk ∈Rnz, where zk is not expected to be measured
+during inference. PSID models the dynamics of the primary signal yk while prioritizing and
+dissociating dynamics that are relevant to the secondary signal zk. The formulation of PSID is similar
+to equation 1 (or its predictor form equivalent 4), except that the latent state is split into two parts:
+xk = [ˆx(1)
+k ; ˆx(2)
+k ]. PSID operates in two stages. In the first stage, dynamics that are shared between
+the two time series (i.e., captured by ˆx(1)
+k ) are extracted via a projection of future behavior zk onto
+corresponding past neural activity yk. Any residual neural dynamics are explained using additional
+latent states ˆx(2)
+k
+in an optional second stage (details in Appendix A.8).
+The identifiability logic underlying both of our extensions can be summarized in four steps (Ap-
+pendix A.7): (1) in the one-signal setting, the predictor-form parameters (A, Cy, K, Σe) are uniquely
+identifiable, whereas Kf is not because y depends only on the total gain K = AKf + Kv; (2)
+optimal filtering and smoothing require Kf rather than only K, which is why one-signal subspace
+identification and standard PSID do not provide optimal filtering or smoothing; (3) once a secondary
+signal z is present, models that are equivalent for y are no longer equivalent for z, as they differ
+in Kf and in CzKf, which determines the filtered estimate of z; and (4) consequently, CzKf is
+identifiable from (y, z) and can be learned directly from data, even though Kf itself and (Q, R, S)
+remain non-identifiable in general.
+3.4.2
+PSID with filtering
+To derive PSID with optimal filtering, our key idea is to select the parameter Kf among all possible
+solutions of system identification that yields the best filtered estimate of the secondary time series zk.
+4
+
+
+In other words, we want to solve the following error minimization over all training samples
+arg min
+Kf
+X
+k
+∥zk −ˆzk∥2
+2,
+(5)
+where ˆzk = Cz ˆxk|k, and ˆxk|k is computed using Kf. Critically, obtaining CzKf is sufficient for
+implementing the optimal filter for predicting zk from yk, without the need to learn Kf separately:
+ˆzk|k = Cz ˆxk|k = Cz(ˆxk|k−1 + Kf(yk −Cy ˆxk|k−1)) = ˆzk|k−1 + CzKf(yk −ˆyk|k−1).
+(6)
+Thus, we can instead solve for (see Theorem 1; proof in Appendix A.8.3)
+arg min
+CzKf
+X
+k
+˜zk|k−1 −CzKf ˜yk|k−1
+
+2
+2 ,
+s.t.
+rank(CzKf) ≤min(nx, ny, nz)
+(7)
+where ˜zk|k−1 ≜zk −ˆzk|k−1 and ˜yk|k−1 ≜yk −ˆyk|k−1 are the one-step-ahead prediction errors.
+Of note, we use reduced rank regression or RRR [Izenman, 1975] to solve the above optimization,
+subject to the provided rank condition, because it can be shown that the rank of CzKf can at most be
+min(nx, ny, nz) (Figure 1a). We discuss a more general version of this optimization in Appendix
+A.8.2 and the exact learning of Kf itself in Appendix A.8.4. As a cautionary baseline, simply shifting
+z in time during training is not equivalent to optimal filtering when S̸ = 0 (Appendix A.18.2).
+Theorem 1 (PSID with filtering). Consider the model of equation 1 and its associated Kalman
+predictor, and let CzKf be the asymptotic solution of equation 7 or its general form in Appendix A.8.2.
+Then equation 6 gives the linear minimum variance unbiased estimate of zk given y0:k. If ϵk is
+Gaussian, it is also the minimum variance unbiased estimate.
+Proof sketch. The Kalman innovation is uncorrelated with the predicted state, so the optimal filtered
+estimate splits into the predicted estimate plus a regression of the secondary-signal prediction error
+onto the primary innovation. The sample covariances in equation 7 converge to the corresponding
+population covariances, yielding the optimal update gain (Appendix A.8.3).
+3.4.3
+PSID with Smoothing
+Inspired by the two-filter formulation for Kalman smoothers, we recognize that PSID learns the
+optimal filter in one direction. To apply a smoother, we further need to learn the optimal filter to
+predict residual data in the opposite direction. In effect, we are learning the forward and backward
+filters of the forward-backward smoother separately and directly from data. It should be noted that
+the backward model learned in PSID smoothing is different from the backward representation of the
+stochastic model (equation 19), which is explained in Appendix A.4.
+More concretely, PSID with smoothing proceeds as follows (Figure 1b):
+1. Apply PSID with filtering, which, as explained in the previous section, consists of PSID for
+prediction plus reduced rank regression to learn CzKf.
+2. Compute the filtered estimate of the secondary time series ˆzk|k using this learned model.
+3. Subtract ˆzk|k from the secondary time series to find the residual secondary time series:
+˜zk|k = zk −ˆzk|k.
+(8)
+4. Similarly, compute ˆyk|k = ˆyk|k−1 + CyKf(yk −ˆyk|k−1) using the forward PSID model’s Kf
+and subtract it from the primary time series to find the residual primary time series (any valid Kf
+works, since the residual spans the same future-residual subspace; see Appendix A.8.5):
+˜yk|k = yk −ˆyk|k.
+(9)
+5. Apply PSID with filtering in the opposite time direction and on the residual primary and secondary
+signals ˜yk|k and ˜zk|k as our new primary and secondary signals. This gives us a new model in the
+reverse time direction.
+The final prediction from this smoothing PSID, i.e., ˆzk|N, is the sum of the predictions from the
+forward and backward filters
+ˆzk|N = ˆzk|k + ˆ˜zk|k,
+(10)
+5
+
+
+where ˆzk|k and ˆ˜zk|k are the forward and backward PSID filtered estimates for sample k, respectively
+(Figure 1b). This formulation resembles the forward-backward Kalman smoothing formulation
+(equation 40), which, in contrast, combines the forward and backward predictions using a weighted
+sum. See Appendix A.8.5 for the proof that this yields optimal smoothed estimates.
+Theorem 2 (PSID with smoothing). Consider the model of equation 1, and assume that PSID with
+filtering achieves optimal filtering for both the forward and the time-reversed residual pass. Then
+equation 10 gives the linear minimum variance unbiased smoothed estimate of zk given y0:N, where
+ˆ˜zk|k is the backward filtered estimate of ˜zk|k obtained from ˜yk:N|k:N. If ϵk is Gaussian, it is also the
+minimum variance unbiased estimate.
+Proof sketch. The observation space decomposes into two orthogonal subspaces: the past/current
+observations and the future observations orthogonalized against that past. The forward pass projects
+onto the first, and the backward residual pass computes the remaining projection under the stated
+optimality assumption. Summing these projections gives equation 10 (Appendix A.8.5).
+In standard two-filter Kalman smoothing, the forward and backward filters estimate the same latent
+state from different portions of the data, requiring an inverse-uncertainty-weighted combination
+(equation 48). In contrast, under the conditions of Theorem 2, training the backward model on
+the residuals ˜yk|k and ˜zk|k makes its target orthogonal to the forward estimate, so the two passes
+estimate orthogonal components of zk and combine as an unweighted sum (Appendix A.8.6; see
+Appendix A.19 and Table 4 for a non-residual ablation).
+a
+PSID with filtering
+PSID
+Kalman Predictor
+RRR
+Primary
+signals
+Secondary
+signals
+y1:N, z1:N
+y1:N
+˜y1:N|0:N−1, ˜z1:N|0:N−1
+(prediction residuals)
+{A, Cy, Cz, K, Σy}forward
+ˆy1|0 . . . ˆyN|N−1, ˆz1|0 . . . ˆzN|N−1
+(one-step-ahead estimates)
+{CzKf}forward
+and ˆz1|1 . . . ˆzN|N (filtered estimates)
+b
+PSID with filtering
+˜yN:1|N:1, ˜zN:1|N:1
+(time-reversed
+filtering residuals)
+{A, Cy, Cz, K, Σy}backward
+and {CzKf}backward
+and ˆ˜zN|N . . . ˆ˜z1|1 (backward
+filtered estimates of residual)
+Figure 1: (a) Diagram of PSID with filtering. The method consists of three main steps: (1) Regular
+PSID learns the predictor-form forward model parameters (where noise statistics are represented via
+K and Σy rather than {Q, R, S}; Appendix A.10) from input signals, (2) a Kalman predictor uses
+the learned model to make one-step-ahead predictions, and (3) Reduced Rank Regression (RRR)
+learns updated CzKf parameters to produce optimal filtered estimates of the behavior signals. (b)
+Diagram of PSID with smoothing. The method first applies PSID with filtering as in (a), and obtains
+the filtered residuals of the primary and secondary signals, i.e., ˜y1:N|1:N and ˜z1:N|1:N. Next, these
+residuals are reversed in time, i.e., ˜yN:1|N:1 and ˜zN:1|N:1, and passed to PSID with filtering to learn
+the parameters of the backward model.
+3.5
+The Forward-Backward Principle in the Nonlinear Setting
+We apply the forward–backward smoothing principle to DPAD (Dissociative Prioritized Analysis
+of Dynamics), which is an RNN-based nonlinear two-signal state-space model that is structurally
+connected to PSID [Sani et al., 2024]. Like PSID, DPAD is a state-space model that prioritizes
+learning behaviorally relevant dynamics, but it does so via numerical optimization, which allows it to
+learn nonlinear mappings and latent recursions. The forward-pass inference model is given by
+xk+1 = A′(xk) + K(yk),
+ˆyk = Cy(xk),
+ˆzk = Cz(xk),
+(11)
+6
+
+
+where A′, K, Cy, and Cz are nonlinear mappings implemented as multi-layer perceptrons (MLPs),
+in contrast to the analogous linear mappings in PSID. Notably, this formulation is a generalized
+form of the predictor form representation from equation 4 (avoiding non-identifiable (Q, R, S) noise
+parameters) and directly provides an inference model for causal estimation within an observed
+window, i.e., one-step-ahead prediction [Sani et al., 2024]. It learns an input-driven recursion A′ that,
+for fixed model parameters, makes the inferred state a deterministic function of the observed inputs
+and initialization. In the linear case, A′ ≜A−KCy, and DPAD can represent the optimal steady-state
+Kalman predictor underlying PSID (Appendix A.9). In the general nonlinear case, however, DPAD
+does not explicitly learn the autonomous dynamics A. Forecasting beyond the observed window
+requires learning autonomous forward dynamics [Vahidi et al., 2025].
+To incorporate smoothing, we implement a bidirectional RNN architecture, which is the natural
+analog of the forward-backward construction in PSID, and refer to this as DPAD with smoothing. The
+model consists of a forward and a backward RNN that are trained simultaneously. The forward RNN
+processes the input time-series y1:N. The backward RNN is initialized with the final latent state of
+the forward RNN and processes the time-reversed input sequence yN:1. At each time step k, the
+latent states from the forward pass (xfwd
+k
+) and the backward pass (xbwd
+k
+) are concatenated to form a
+smoothed state, xsmooth
+k
+= [xfwd
+k
+; xbwd
+k
+]. This concatenated state is then used by readout networks
+Cz and Cy to predict the secondary or primary time series, respectively:
+ˆzk|N
+DPAD = Cz
+
+[ xfwd
+k
+, xbwd
+k
+]
+
+, ˆyk|N
+DPAD = Cy
+
+[ xfwd
+k
+, xbwd
+k
+]
+
+,
+(12)
+Overall, the training and inference procedure is as in the base DPAD, except that the encoder RNNs
+are bidirectional, the final estimation is non-causal and aware of the complete sequence of primary
+time series and thus performs smoothing. Similar to our PSID extension, we focus on the first stage
+of the method, where dynamics relevant to the secondary signal are extracted [Sani et al., 2024].
+This optimization is performed in two steps: first, learning the bidirectional RNN and readout Cz
+by predicting zk, and second, learning the readout Cy to predict yk from the extracted smoothed
+states xsmooth
+k
+. Full model training details, hyperparameter selection, ensemble model details, and
+the adaptation for held-out neural prediction are reported in Appendix A.14. After training, we enable
+forecasting beyond the observed window by freezing DPAD with smoothing and fitting autonomous
+forward dynamics and forecasting readouts (detailed in Appendix A.15). We report DPAD with
+smoothing results on three NLB datasets [Pei et al., 2021], along with other baselines in Section 4.4.
+We emphasize three levels of support across our methods (detailed in Appendix A.11): (i) proved
+optimality for linear PSID, where Theorems 1 and 2 establish asymptotic LMVU (and Gaussian
+MVU) filtering and smoothing; (ii) representational capacity for linear DPAD, whose bidirectional
+readout can represent the steady-state two-filter Kalman smoother (equation 48; Appendices A.5.1
+and A.9), without guaranteeing that numerical optimization recovers it; and (iii) empirical validation
+for general nonlinear DPAD, where no optimality claim is made (Figure 4; Table 1).
+3.6
+Evaluation metrics
+To validate our extensions of PSID in simulations, we generate realizations from 50 random models
+and evaluate performance using two metrics. First, we confirm that the learned model parameters
+match the optimal parameters known from ground truth simulated models by computing normalized
+errors as described in Appendix A.17. Second, we confirm that the obtained filtered and smoothed
+estimates of the secondary signal using the primary signal reach the optimal values that we would
+obtain from the true model that simulated the data. We use cross-validation and set aside test data
+distinct from the training data. We then compute the coefficient of determination (R2) between the
+predicted and true time series of the secondary signal on the test data.
+3.7
+Neural datasets and preprocessing
+We also evaluate our extensions of PSID and DPAD on several publicly available datasets: Sabes
+[O’Doherty et al., 2020] and three motor cortex datasets from the NLB (Area2_Bump, MC_Maze,
+and MC_RTT) [Pei et al., 2021]. For the Sabes dataset, we analyzed smoothed spikes, raw local field
+potential (LFP) and LFP power bands from 7 sessions. Neural features and behavior are z-scored,
+and decoding performance is evaluated using session-wise cross-validation on held-out test data. Full
+dataset and preprocessing details are provided in Appendix A.12.
+7
+
+
+0.25 0.50 0.75 1.00
+0.2
+0.4
+0.6
+0.8
+1.0
+Prediction
+0.4
+0.6
+0.8
+1.0
+0.4
+0.6
+0.8
+1.0
+Filtering
+0.4
+0.6
+0.8
+1.0
+0.4
+0.6
+0.8
+1.0
+Smoothing
+Ideal (R2)
+a
+Learned PSID model
+(R2)
+Ideal (R2)
+b
+Ideal (R2)
+c
+Figure 2: Estimation performance of the secondary signal for (a) One-step-ahead prediction (k|k −1),
+(b) Filtering (k|k), and (c) Smoothing (k|N), for true models versus the models learned using our
+extended PSID method. Each point represents one simulated model with random parameters.
+4
+Results
+4.1
+Validation of PSID with filtering
+As noted in Section 3.6, we simulated 50 random models and performed PSID with filtering. For
+all identifiable parameters of PSID with filtering, including the CzKf parameter, as the number of
+training samples increases, the error converges to smaller and smaller values (Figure 5). Specifically,
+in this simulation, with a million training samples, the average normalized error for all identifiable
+parameters converged to below 1%. Kf is an example of a non-identifiable parameter, for which as
+expected the error does not converge to zero (Figure 5, see Appendix A.17 for more details).
+4.2
+Validation of filtering and smoothing PSID in terms of estimating behavior
+Next, we compared filtered estimates of the secondary signal zk given by the learned and true models,
+with the true secondary signal, and quantified each similarity on test data using the coefficient of
+determination (R2). Figure 2b shows that learned models closely match the filtering performance of
+the true models, similar to those obtained for the one-step-ahead predictions from PSID (Figure 2a).
+Similarly, we used the learned and true models to compute smoothed estimates and compared them
+with the true secondary signal using R2. The learned models again closely match the true-model
+performance (Figure 2c), confirming optimal smoothing, while outperforming ablations that use
+time-shifted training, standard PSID parameters in a Kalman filter or smoother, or a non-residual
+backward pass (Table 4; Appendix A.18.2).
+4.3
+Validation of filtering and smoothing PSID in real neural-behavioral data
+After establishing the filtering and smoothing capabilities of PSID on simulated linear systems, we
+validated the approach on real non-human primate neural-behavioral data from the Sabes dataset
+[O’Doherty et al., 2020]. For each neural modality (spikes, raw LFP, LFP powers), we modeled
+neural activity and behavior using PSID under prediction, filtering, and smoothing settings.
+We compared PSID with linear neural dynamical modeling (NDM), which first fits a linear state-space
+model to neural activity without considering behavior, and then learns a mapping to behavior. To learn
+this state-space model, we use the standard subspace identification algorithm (SID) [Van Overschee
+and De Moor, 1996]. Since linear NDM does not explicitly use behavior to learn the neural states, it
+may less accurately learn the behaviorally relevant neural dynamics that PSID explicitly prioritizes.
+For both PSID and linear NDM, we used a horizon parameter of i = 15 for all analyses.
+We first looked at the cross-validated behavior decoding accuracy across state dimensions among
+powers of 2 up to 16 (Figure 8). Then, we compared the peak accuracy (Figure 3), defined as
+the decoding accuracy at the latent state dimension where each method reaches within 3% of its
+maximum decoding accuracy in the training data across all latent state dimensions.
+Across all three modalities and both methods, we found that filtering had significantly higher decoding
+accuracy than one-step-ahead prediction. Additionally, smoothing had significantly higher decoding
+accuracy than both one-step-ahead prediction and filtering. Moreover, across all modalities, PSID
+consistently outperformed its linear NDM counterparts, highlighting the importance of PSID’s
+prioritized modeling of behaviorally relevant neural dynamics.
+8
+
+
+Prediction
+Filtering
+Smoothing
+Spikes
+Raw LFP
+LFP bands
+a
+b
+c
+PSID
+NDM
+0.0
+0.2
+0.4
+0.6
+0.8
+Decoding CC
+PSID
+NDM
+0.0
+0.2
+0.4
+0.6
+Decoding CC
+PSID
+NDM
+0.0
+0.2
+0.4
+0.6
+Decoding CC
+*********
+*********
+*********
+*********
+*********
+*********
+Figure 3: Peak cross-validated decoding correlation coefficient (CC) achieved by PSID and linear
+NDM for prediction, filtering, and smoothing with (a) spikes, (b) raw LFP, and (c) LFP power band
+activity. Bars and whiskers show the mean and s.e.m. Asterisks denote significance in one-sided
+Wilcoxon signed-rank tests (N = 35 session-folds; ∗P < 0.05, ∗∗P < 0.005, ∗∗∗P < 0.0005).
+a
+1
+4
+16
+64
+0.0
+0.5
+1.0
+vel R²
+Area2_Bump
+1
+4
+16
+64
+0.0
+0.5
+1.0
+MC_Maze
+1
+4
+16
+64
+0.00
+0.35
+0.70
+MC_RTT
+1
+4
+16
+64
+Latent Dimension (
+) 
+n x
+0.00
+0.15
+0.30
+co-bps
+1
+4
+16
+64
+0.00
+0.15
+0.30
+1
+4
+16
+64
+0.0
+0.1
+0.2
+DPAD
+DPAD Smoothing
+NDM Smoothing
+b
+Nonlinear
+| |        |      |        |    |      | 
+|        |      ||      |    |         |
+|                    |           | 
+|     | |          | | | |    |              
+| ||    |      |      |   ||    ||     | 
+|   | |        | |         |         | |
+| |     |    |                     |   | 
+|     | |                     | |      |      
+Behavior
+Held-in neurons
+Held-out neurons
+Figure 4: Comparison of DPAD with smoothing, DPAD, and nonlinear NDM with smoothing across
+the datasets and tasks. (a) NLB challenge setup: models use held-in neuronal activity to predict
+behavior and held-out neural activity. (b) Behavior decoding (R2, top panels) and held-out neural
+prediction (co-bps, bottom panels) performances across datasets. Smoothing consistently improves
+performance, demonstrating the benefit of combining nonlinear modeling with smoothing.
+4.4
+Nonlinear Evaluation on the Neural Latents Benchmark
+We evaluated our bidirectional adaptation of DPAD, i.e., DPAD with smoothing, on the NLB datasets
+to assess its performance in the nonlinear deep learning setting. We compared DPAD, DPAD with
+smoothing, and nonlinear NDM with smoothing (same nonlinear architecture as DPAD, without
+prioritization of the secondary signal) across all three datasets for behavior decoding and held-out
+neural prediction tasks. Leveraging information from all time points in a trial, DPAD with smoothing
+consistently outperforms the causal DPAD model across tasks and datasets (Figure 4). In contrast,
+while nonlinear NDM with smoothing also benefits from smoothing, it lacks prioritized modeling of
+the secondary signal and is consistently inferior to DPAD with smoothing. These results highlight
+that smoothing alone is not sufficient—combining smoothing with prioritized modeling, as in DPAD
+with smoothing, provides the largest performance gains for both behavior decoding and held-out
+neural prediction.
+We next compared DPAD with smoothing against other methods on the official NLB leaderboard. We
+also evaluated an ensemble version of DPAD with smoothing constructed by averaging the predictions
+of the top-performing models selected on the validation set (details in Appendix A.14). Table 1 shows
+behavior decoding (R2) and held-out neural prediction (co-smoothing bits per spike, co-bps). As
+baselines, we include LangevinFlow [Song et al., 2025] and Ctrl-TNDM (BAND), which are the
+current top-performers on the leaderboard, along with several other methods (see Appendix A.13
+for a summary). Overall, DPAD with smoothing achieves competitive performance: it outperforms
+all methods in behavior decoding on MC_RTT, and reaches near-competitive performance on the
+remaining datasets and tasks. In contrast, averaging predictions across multiple models proved
+beneficial primarily for the noisier held-out neural prediction task (co-bps). Moreover, motivated by
+BRAID [Vahidi et al., 2025], we also fit downstream forecasters on frozen DPAD with smoothing
+states; the validation-selected ensemble achieves the second-highest forecasting performance (fp-bps)
+9
+
+
+among the NLB leaderboard entries on all three datasets (Appendix A.15.1, Table 3). Together, these
+results show that combining the forward-backward principle with prioritized nonlinear modeling
+yields competitive performance in estimation and downstream autonomous forecasting.
+Table 1: Performance on the Neural Latents Benchmark (NLB). Bold: best result in the table.
+Underline: second best result. Asterisk: top result on NLB leaderboard as of Nov 2026. Parentheses:
+difference between ensemble DPAD with smoothing and the leaderboard leader.
+Area2_Bump
+MC_Maze
+MC_RTT
+Method
+vel R2 ↑
+co-bps ↑
+vel R2 ↑
+co-bps ↑
+vel R2 ↑
+co-bps ↑
+GPFA
+0.6094
+0.1791
+0.6613
+0.2463
+0.5263
+0.1769
+SLDS
+0.6967
+0.1816
+0.7944
+0.2117
+0.5365
+0.1662
+AutoLFADS
+0.8565
+0.2542
+0.8906
+0.3554
+0.6105
+0.1976
+NDT
+0.8623
+0.2624
+0.8897
+0.3597
+0.6100
+0.1643
+MINT
+0.8803
+0.2718
+0.9005
+0.3295
+0.6547
+0.2008
+NDT3
+-
+-
+0.8065
+0.2775
+0.5077
+0.1695
+Ctrl-TNDM (BAND)
+0.8892*
+0.2477
+0.9252*
+0.3537
+0.6718*
+0.1920
+LangevinFlow
+0.8810
+0.2881*
+0.9000
+0.3650*
+0.6652
+0.2010*
+DPAD Smoothing
+0.8664
+0.2353
+0.9230
+0.3206
+0.7101
+0.1784
+DPAD Smoothing
+with Ensemble
+0.8664
+(-0.0228)
+0.2586
+(-0.0295)
+0.9230
+(-0.0022)
+0.3493
+(-0.0157)
+0.7101
+(+0.0383)
+0.1944
+(-0.0066)
+5
+Discussion
+Summary
+We developed analytical extensions of PSID that enable optimal filtering (ˆzk|k) and
+optimal smoothing (ˆzk|N) of a secondary signal from a primary time series, and introduced a nonlinear
+DPAD variant that supports smoothing. Results in simulations and real neural datasets validated our
+extended methods, providing a comprehensive framework for linear and nonlinear modeling for all
+three types of estimation: prediction, filtering, and smoothing.
+Identifiability limitations and open questions
+We provided theoretical derivations for our exten-
+sions of PSID, including why the two-signal modeling scenario increases identifiability of certain
+model parameters, leading to optimal filtering/smoothing. However, despite the additional visibility
+afforded by a secondary time series, not all internal parameters can be learned uniquely because they
+do not all affect the secondary signal. In cases where they do, we explained how the exact Kf can be
+identified (Appendix A.8.4). Identifying the associated (Q, R, S) noise statistics for the stochastic
+form that give a particular Kf is an interesting follow-up problem. Moreover, our optimality results
+are confined to the linear setting. While the nonlinear extension is motivated structurally and validated
+empirically, establishing theoretical guarantees for general nonlinear dynamic modeling remains an
+open problem. Further directions include learning single models that work across subjects or tasks [Ye
+et al., 2023, Hosseini et al., 2026, Azizeddin et al., 2026, Oganesian et al., 2025, Erturk et al., 2025],
+and extending the present filtering and smoothing methods to input-driven settings [Vahidi et al., 2024,
+2025, Kramer et al., 2022, Sharafi et al., 2026], to multimodal neural data [Abbaspourazad et al.,
+2021, Ahmadipour et al., 2024, Erturk and Shanechi, 2025], or to switching systems [Linderman
+et al., 2017, Song et al., 2022, Song and Shanechi, 2023].
+Causal versus non-causal use cases
+The three estimation problems differ in the observations used
+(ˆzk|k−1 uses y0:k−1, ˆzk|k uses y0:k, and ˆzk|N uses y0:N): prediction and filtering are causal and
+can run recursively in real time, whereas smoothing is non-causal and suited for offline processing
+once complete data (e.g., a trial) has been measured (see Appendix A.16 for computational costs and
+fixed-lag considerations). For PSID, the forward pass of PSID with smoothing is PSID with filtering
+(Section 3.4.3), so a single fit provides both the optimal causal filter and the offline smoother. In
+contrast, DPAD with smoothing jointly trains its forward and backward RNNs with readouts on the
+concatenated state (equation 12); the forward RNN is not optimized as a standalone causal decoder.
+Instead, the causal counterpart, standard DPAD (Figure 4), needs to be trained separately.
+10
+
+
+Code Availability
+Code for the proposed PSID and DPAD extensions is available at https://github.com/
+ShanechiLab/PyPSID and https://github.com/ShanechiLab/DPAD.
+Author Contributions
+O.G.S. and M.M.S. conceptualized the research. O.G.S. developed the new PSID and DPAD
+algorithms in this work and performed the simulation analyses. M.H. performed all the analyses on
+NLB, starting from an NLB analysis codebase by O.G.S. M.H. also implemented a PyTorch version
+of DPAD. T.J. performed all the PSID analyses in real data. O.G.S., M.H., T.J., and M.M.S. wrote
+the paper.
+Acknowledgments and Disclosure of Funding
+This work was supported, in part, by National Institutes of Health (NIH) grants R01MH123770,
+R61MH135407, and RF1DA056402, National Science Foundation (NSF) CRCNS program award
+IIS-2113271, the One Mind Rising Star Award, and the Foundation for OCD Research (FFOR).
+Finally, we thank all members of NSEIP Lab for their helpful comments, discussions, and feedback
+throughout this work.
+References
+H. Abbaspourazad, M. Choudhury, Y. T. Wong, B. Pesaran, and M. M. Shanechi. Multiscale low-dimensional
+motor cortical state dynamics predict naturalistic reach-and-grasp behavior. Nature communications, 12(1):
+607, 2021.
+H. Abbaspourazad, E. Erturk, B. Pesaran, and M. M. Shanechi. Dynamical flexible inference of nonlinear latent
+factors and structures in neural population activity. Nature Biomedical Engineering, 8(1):85–108, 2024.
+P. Ahmadipour, O. G. Sani, B. Pesaran, and M. M. Shanechi. Multimodal subspace identification for modeling
+discrete-continuous spiking and field potential population activity. Journal of Neural Engineering, 21(2):
+026001, 2024.
+B. D. Anderson and J. B. Moore. Optimal Filtering. Courier Corporation, 2012.
+M. Asadi, S. Javadzadeh, R. Soroushmojdehi, S. A. S. Mousavi, and T. Sanger. BACE: Behavior-adaptive
+connectivity estimation for interpretable graphs of neural dynamics. bioRxiv, 2025. doi: 10.1101/2025.10.21.
+683776. URL https://www.biorxiv.org/content/10.1101/2025.10.21.683776. Preprint.
+K. J. Åström and B. Wittenmark. Computer-Controlled Systems: Theory and Design, Third Edition. Courier
+Corporation, June 2013. ISBN 978-0-486-28404-0.
+P. Azizeddin, O. Sharafi, and M. M. Shanechi. Multimodal LLMs can learn to read brain signals: A vision–
+language model for unified multi-task EEG decoding, 2026. URL https://arxiv.org/abs/2610.09355.
+R. H. Byrd, P. Lu, J. Nocedal, and C. Zhu. A limited memory algorithm for bound constrained optimization.
+SIAM Journal on scientific computing, 16(5):1190–1208, 1995.
+E. Erturk and M. Shanechi. Dynamical modeling of nonlinear latent factors in multiscale neural activity with real-
+time inference. In D. Belgrave, C. Zhang, H. Lin, R. Pascanu, P. Koniusz, M. Ghassemi, and N. Chen, editors,
+Advances in Neural Information Processing Systems, volume 38, Main Conference, pages 27538–27577.
+Curran Associates, Inc., 2025. doi: 10.52202/085713-0927. URL https://proceedings.neurips.cc/
+paper_files/paper/2025/file/27e41a1f72811ce319f33e945cb45e6c-Paper-Conference.pdf.
+E. Erturk, S. Hashemi, and M. Shanechi.
+Cross-modal representational knowledge distillation for en-
+hanced spike-informed LFP modeling.
+In D. Belgrave, C. Zhang, H. Lin, R. Pascanu, P. Ko-
+niusz, M. Ghassemi, and N. Chen, editors, Advances in Neural Information Processing Systems,
+volume 38, Main Conference, pages 53711–53756. Curran Associates, Inc., 2025.
+doi:
+10.
+52202/085713-1792.
+URL https://proceedings.neurips.cc/paper_files/paper/2025/file/
+4d69c1c057a8bd570ba4a7b71aae8331-Paper-Conference.pdf.
+11
+
+
+D. Fraser and J. Potter. The optimum linear smoother as a combination of two optimum linear filters. IEEE
+Transactions on Automatic Control, 14(4):387–390, Aug. 1969. ISSN 1558-2523. doi: 10.1109/TAC.1969.
+1099196. URL https://ieeexplore.ieee.org/document/1099196.
+M. Hosseini, E. Erturk, S. Hashemi, and M. M. Shanechi. Cross-subject modeling for widefield calcium imaging
+via atlas-aligned spatiotemporal tokenization. In Forty-third International Conference on Machine Learning,
+2026. URL https://openreview.net/forum?id=pZq2RMptsQ.
+S. M. Hosseini and M. Shanechi. Dynamical modeling of behaviorally relevant spatiotemporal patterns in
+neural imaging data. In Proceedings of the 42nd International Conference on Machine Learning, volume
+267 of Proceedings of Machine Learning Research, pages 23846–23872. PMLR, 2025. URL https:
+//proceedings.mlr.press/v267/hosseini25a.html.
+C. Hurwitz,
+A. Srivastava,
+K. Xu,
+J. Jude,
+M. Perich,
+L. Miller,
+and M. Hennig.
+Tar-
+geted neural dynamical modeling.
+In Advances in Neural Information Processing Systems, vol-
+ume 34, pages 29379–29392, 2021.
+URL https://proceedings.neurips.cc/paper/2021/hash/
+f5cfbc876972bd0d031c8abc37344c28-Abstract.html.
+A. J. Izenman. Reduced-rank regression for the multivariate linear model. Journal of Multivariate Analysis,
+5(2):248–264, June 1975. ISSN 0047-259X. doi: 10.1016/0047-259X(75)90042-1. URL http://www.
+sciencedirect.com/science/article/pii/0047259X75900421.
+M. Jaderberg, V. Dalibard, S. Osindero, W. M. Czarnecki, J. Donahue, A. Razavi, O. Vinyals, T. Green,
+I. Dunning, K. Simonyan, C. Fernando, and K. Kavukcuoglu. Population Based Training of Neural Networks,
+Nov. 2017. URL http://arxiv.org/abs/1711.09846.
+T. Jha, O. G. Sani, B. Pesaran, and M. M. Shanechi. Prioritized learning of cross-population neural dynamics.
+Journal of Neural Engineering, 2025. ISSN 1741-2552. doi: 10.1088/1741-2552/ade569. URL http:
+//iopscience.iop.org/article/10.1088/1741-2552/ade569.
+T. Jha, D. Song, and M. M. Shanechi. Prioritized nonlinear modeling of shared dynamics across neural
+populations. Journal of Neural Engineering, 23(5):056054, 2026.
+T. Katayama. Subspace Methods for System Identification. Springer Science & Business Media, Mar. 2006.
+ISBN 978-1-84628-158-7. URL https://link.springer.com/book/10.1007%2F1-84628-158-X.
+M. R. Keshtkaran, A. R. Sedler, R. H. Chowdhury, R. Tandon, D. Basrai, S. L. Nguyen, H. Sohn, M. Jazayeri,
+L. E. Miller, and C. Pandarinath. A large-scale neural network training framework for generalized estimation
+of single-trial population dynamics. Nature Methods, 19:1572–1577, Nov. 2022. ISSN 1548-7105. doi:
+10.1038/s41592-022-01675-0. URL https://www.nature.com/articles/s41592-022-01675-0.
+G. Kitagawa. A Note on the Relation Between Balenzela’s Algorithm for Two-Filter Formula for Smoothing
+and Information Filter, June 2023. URL https://arxiv.org/abs/2306.12184v1.
+D. Kramer, P. L. Bommer, C. Tombolini, G. Koppe, and D. Durstewitz. Reconstructing nonlinear dynamical
+systems from multi-modal time series. In Proceedings of the 39th International Conference on Machine
+Learning, volume 162 of Proceedings of Machine Learning Research, pages 11613–11633. PMLR, 2022.
+URL https://proceedings.mlr.press/v162/kramer22a.html.
+N. Kudryashova, C. Hurwitz, M. G. Perich, and M. H. Hennig. BAND: Behavior-Aligned Neural Dynamics
+is all you need to capture motor corrections, Mar. 2025. URL https://www.biorxiv.org/content/10.
+1101/2025.03.21.644350v1.
+S. Linderman, M. Johnson, A. Miller, R. Adams, D. Blei, and L. Paninski. Bayesian Learning and Inference in
+Recurrent Switching Linear Dynamical Systems. In Artificial Intelligence and Statistics, pages 914–922, Apr.
+2017. URL http://proceedings.mlr.press/v54/linderman17a.html.
+J. E. O’Doherty, M. M. B. Cardoso, J. G. Makin, and P. N. Sabes. Nonhuman Primate Reaching with Multichannel
+Sensorimotor Cortex Electrophysiology, May 2020. URL https://zenodo.org/record/3854034#.Xz_
+iqpNKhuU.
+L. L. Oganesian, O. G. Sani, and M. Shanechi. Spectral learning of shared dynamics between generalized-linear
+processes. In A. Globerson, L. Mackey, D. Belgrave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang, editors,
+Advances in Neural Information Processing Systems, volume 37, pages 89150–89183. Curran Associates, Inc.,
+2024. doi: 10.52202/079017-2829. URL https://proceedings.neurips.cc/paper_files/paper/
+2024/file/a267f6a1ea2bc9e0ec15ed4af7d5ae3f-Paper-Conference.pdf.
+12
+
+
+L. L. Oganesian, S. Hashemi, and M. Shanechi.
+BaRISTA: Brain scale informed spatiotemporal rep-
+resentation of human intracranial neural activity.
+In D. Belgrave, C. Zhang, H. Lin, R. Pascanu,
+P. Koniusz, M. Ghassemi, and N. Chen, editors, Advances in Neural Information Processing Sys-
+tems, volume 38, Main Conference, pages 167161–167194. Curran Associates, Inc., 2025.
+doi: 10.
+52202/085713-5573.
+URL https://proceedings.neurips.cc/paper_files/paper/2025/file/
+f42926b257ef16923f08bbf3b59fe214-Paper-Conference.pdf.
+C. Pandarinath, D. J. O’Shea, J. Collins, R. Jozefowicz, S. D. Stavisky, J. C. Kao, E. M. Trautmann, M. T.
+Kaufman, S. I. Ryu, L. R. Hochberg, J. M. Henderson, K. V. Shenoy, L. F. Abbott, and D. Sussillo. Inferring
+single-trial neural population dynamics using sequential auto-encoders. Nature Methods, 15(10):805–815, Oct.
+2018. ISSN 1548-7105. doi: 10.1038/s41592-018-0109-9. URL https://www.nature.com/articles/
+s41592-018-0109-9.
+F. Pei, J. Ye, D. Zoltowski, A. Wu, R. H. Chowdhury, H. Sohn, J. E. O’Doherty, K. V. Shenoy, M. T. Kaufman,
+M. Churchland, M. Jazayeri, L. E. Miller, J. Pillow, I. M. Park, E. L. Dyer, and C. Pandarinath. Neural
+Latents Benchmark ’21: Evaluating latent variable models of neural population activity. In Advances in
+Neural Information Processing Systems (NeurIPS), Track on Datasets and Benchmarks, Sept. 2021. URL
+http://arxiv.org/abs/2109.04463.
+S. M. Perkins, E. A. Amematsro, J. P. Cunningham, Q. Wang, and M. M. Churchland. An emerging view
+of neural geometry in motor cortex supports high-performance decoding, July 2024. URL https://www.
+biorxiv.org/content/10.1101/2023.04.05.535396v3.
+H. E. Rauch, F. Tung, and C. T. Striebel. Maximum likelihood estimates of linear dynamic systems. AIAA Journal,
+3(8):1445–1450, 1965. ISSN 0001-1452. doi: 10.2514/3.3166. URL https://doi.org/10.2514/3.3166.
+O. G. Sani, H. Abbaspourazad, Y. T. Wong, B. Pesaran, and M. M. Shanechi. Modeling behaviorally relevant
+neural dynamics enabled by preferential subspace identification. Nature Neuroscience, 24(1):140–149, Jan.
+2021. ISSN 1546-1726. doi: 10.1038/s41593-020-00733-0. URL https://www.nature.com/articles/
+s41593-020-00733-0.
+O. G. Sani, B. Pesaran, and M. M. Shanechi. Dissociative and prioritized modeling of behaviorally relevant neural
+dynamics using recurrent neural networks. Nature Neuroscience, pages 1–13, Sept. 2024. ISSN 1546-1726.
+doi: 10.1038/s41593-024-01731-2. URL https://www.nature.com/articles/s41593-024-01731-2.
+A. M. Schäfer and H. G. Zimmermann. Recurrent Neural Networks Are Universal Approximators. In S. D.
+Kollias, A. Stafylopatis, W. Duch, and E. Oja, editors, Artificial Neural Networks – ICANN 2006, Lecture
+Notes in Computer Science, pages 632–640, Berlin, Heidelberg, 2006. Springer. ISBN 978-3-540-38627-8.
+doi: 10.1007/11840817_66.
+O. Sharafi, T. Silliman, H. Mokhtari Dowlatabad, G. Niu, S. T. Walston, J.-M. C. Bouteiller, K. K. Gokoffski,
+and G. Lazzi. Population-scale analysis of frequency-dependent calcium dynamics in retinal ganglion cells
+under electric field stimulation. Scientific Reports, 16(1):18948, 2026. doi: 10.1038/s41598-026-49531-x.
+URL https://doi.org/10.1038/s41598-026-49531-x.
+C. Y. Song and M. M. Shanechi. Unsupervised learning of stationary and switching dynamical system models
+from Poisson observations. Journal of Neural Engineering, 20(6):066029, 2023.
+C. Y. Song, H.-L. Hsieh, B. Pesaran, and M. M. Shanechi. Modeling and inference methods for switching
+regime-dependent dynamical systems with multiscale neural observations. Journal of Neural Engineering, 19
+(6):066019, 2022.
+Y. Song, T. A. Keller, Y. Yue, P. Perona, and M. Welling. Langevin Flows for Modeling Neural Latent Dynamics,
+July 2025. URL http://arxiv.org/abs/2507.11531.
+R. Soroushmojdehi, S. Javadzadeh, M. Asadi, and T. D. Sanger. SPIRE: Shared-private representation learning
+for continuous multi-region LFP under perturbation, 2026. URL https://arxiv.org/abs/2510.25023.
+P. Vahidi, O. G. Sani, and M. M. Shanechi. Modeling and dissociation of intrinsic and input-driven neural popu-
+lation dynamics underlying behavior. Proceedings of the National Academy of Sciences, 121(7):e2212887121,
+2024. doi: 10.1073/pnas.2212887121. URL https://doi.org/10.1073/pnas.2212887121.
+P. Vahidi, O. G. Sani, and M. Shanechi. BRAID: Input-driven nonlinear dynamical modeling of neural-
+behavioral data. In The Thirteenth International Conference on Learning Representations, 2025. URL
+https://openreview.net/forum?id=3usdM1AuI3.
+P. Van Overschee and B. De Moor.
+Subspace Identification for Linear Systems.
+Springer US, Boston,
+MA, 1996. ISBN 978-1-4613-8061-0 978-1-4613-0465-4. URL http://link.springer.com/10.1007/
+978-1-4613-0465-4.
+13
+
+
+J. Ye and C. Pandarinath. Representation learning for neural population activity with Neural Data Transformers.
+bioRxiv, page 2021.01.16.426955, Jan. 2021.
+doi: 10.1101/2021.01.16.426955.
+URL https://www.
+biorxiv.org/content/10.1101/2021.01.16.426955v1.
+J. Ye, J. Collinger, L. Wehbe, and R. Gaunt. Neural data transformer 2: Multi-context pretraining for neural spik-
+ing activity. In Advances in Neural Information Processing Systems, volume 36, pages 80352–80374. Curran
+Associates, Inc., 2023. doi: 10.52202/075280-3523. URL https://proceedings.neurips.cc/paper_
+files/paper/2023/hash/fe51de4e7baf52e743b679e3bdba7905-Abstract-Conference.html.
+J. Ye, F. Rizzoglio, X. Ma, A. Smoulder, H. Mao, G. H. Blumenthal, W. Hockeimer, N. G. Kunigk, D. D.
+Moore, P. J. Marino, R. H. Chowdhury, J. P. Mayo, A. Batista, S. Chase, A. G. Rouse, M. L. Boninger, C. M.
+Greenspon, A. B. Schwartz, N. G. Hatsopoulos, L. E. Miller, K. Bouchard, J. L. Collinger, L. Wehbe, and
+R. Gaunt. A Generalist Intracortical Motor Decoder, Oct. 2024. URL https://openreview.net/forum?
+id=ONOe6cAE9I.
+B. M. Yu, J. P. Cunningham, G. Santhanam, S. I. Ryu, K. V. Shenoy, and M. Sahani. Gaussian-Process
+Factor Analysis for Low-Dimensional Single-Trial Analysis of Neural Population Activity. Journal of
+Neurophysiology, 102(1):614–635, July 2009. ISSN 0022-3077. doi: 10.1152/jn.90941.2008. URL https:
+//www.physiology.org/doi/10.1152/jn.90941.2008.
+14
+
+
+A
+Appendix
+A.1
+Background: prediction, filtering, and smoothing
+Given a state space model, the problem of prediction is finding the optimal estimate of the state xk at
+a given time sample k given all past samples of y. Filtering is the problem of estimating xk at a given
+time step k given all samples of y up to and including the current time step yk. Finally, smoothing is
+the problem of estimating xk at a given time step given samples of y up to a future time step after k.
+For models with directly measurable states, e.g., kinematics of an object, all three problems have
+unique solutions. For models with latent states, the exact state is ultimately an internal characteristic
+of the system and its alternative estimates are only preferable insofar as they can be validated against
+an observable external characteristic of the system [Katayama, 2006]. For example, an estimation of
+the observation itself yk based on the estimated latent state gives one measurable way to evaluate
+the estimated latent state. However, while estimation of yk using its past values, i.e., prediction,
+is non-trivial, the filtering and smoothing of yk is not. Specifically, the minimum mean squared
+error estimate of an observed sample yk given observations that already include yk is trivially yk
+itself (with zero error), whereas any split of yk into an unobserved denoised component Cyxs
+k and
+observation noise vk is non-unique from y alone (Appendix A.3). Thus, in the one-signal setting
+without additional assumptions, filtering and smoothing of the observed signal yk itself have trivial
+solutions where the estimate of yk is the measured yk.
+In contrast, in two-signal identification problems, which is the focus of this work, the objective is
+to estimate a secondary signal zk from the primary observations yk. In this setting, filtering and
+smoothing of zk are nontrivial and as we show in this work, they can be optimized beyond what an
+unsupervised one-signal method could achieve.
+A.2
+Kalman filter
+Given observations y0, y1, . . . , yk, a Kalman filter gives the optimal (in the sense of having the
+minimum mean squared error) estimates of the latent states xs
+k and xs
+k+1 as follows [Anderson and
+Moore, 2012, Åström and Wittenmark, 2013]:
+ˆxk|k = ˆxk|k−1 + Kf(yk −Cy ˆxk|k−1) = (I −KfCy)ˆxk|k−1 + Kfyk
+(13a)
+ˆxk+1|k = Aˆxk|k + ˆwk|k = Aˆxk|k + Kv(yk −Cy ˆxk|k−1) = (A −KCy)ˆxk|k−1 + Kyk
+(13b)
+where Kalman gains Kf, Kv, and K are defined as
+Kf ≜Pk|k−1CT
+y (CyPk|k−1CT
+y + R)−1
+(14a)
+Kv ≜S(CyPk|k−1CT
+y + R)−1
+(14b)
+K ≜AKf + Kv = (APk|k−1CT
+y + S)(CyPk|k−1CT
+y + R)−1
+(14c)
+and Pk|k−1 represents the error covariance of the estimated state, defined as:
+Pk|k−1 ≜E
+
+(ˆxk|k−1 −xs
+k)(ˆxk|k−1 −xs
+k)T 
+(15)
+This covariance follows the following recursive Riccati equations:
+Pk|k = Pk|k−1 −Pk|k−1CT
+y (CyPk|k−1CT
+y + R)−1CyPk|k−1 = Pk|k−1 −KfCyPk|k−1
+(16a)
+Pk+1|k
+= APk|k−1AT + Q −(APk|k−1CT
+y + S)(CyPk|k−1CT
+y + R)−1(APk|k−1CT
+y + S)T
+= APk|k−1AT + Q −K(CyPk|k−1CT
+y + R)KT .
+(16b)
+Initial conditions for the Kalman filter also need to be specified for the above recursive equations to
+start, but given their limited effect on the steady state performance of stable models, they can usually
+be chosen as
+ˆx0|−1 = 0,
+P0|−1 = I
+(17)
+where ˆx0|−1 is the initial state estimate and P0|−1 is the initial error covariance.
+15
+
+
+For the stationary state space model of equation 1, when the Riccati equations have a stable solution, at
+steady state, Pk+1|k and Pk|k converge to steady state values that we denote by Pp and P, respectively.
+The steady state version of equations 16 is thus
+P = Pp −PpCT
+y (CyPpCT
+y + R)−1CyPp
+(18a)
+Pp
+= APpAT + Q −(APpCT
+y + S)(CyPpCT
+y + R)−1(APpCT
+y + S)T .
+(18b)
+A.3
+Stochastic versus predictor form formulations
+Having reviewed the Kalman filter, we can now discuss an important concept. Equations 1-2 are
+only one of several equivalent ways to formulate the multivariate Gaussian random process yk as a
+latent state space model. Specifically, this formulation, which is repeated below, is referred to as the
+forward stochastic model [Van Overschee and De Moor, 1996]:
+The stochastic form
+xs
+k+1 = Axs
+k + wk
+(19a)
+yk = Cyxs
+k + vk
+(19b)
+E
+ 
+wp
+vp
+ 
+wq
+vq
+T !
+=
+ Q
+S
+ST
+R
+
+δpq
+(19c)
+E[xs
+k(xs
+k)T ] ≜Σx = AΣxAT + Q,
+(20a)
+E[ykyk
+T ] ≜Σy = CyΣxCT
+y + R,
+(20b)
+E[xs
+k+1yk
+T ] ≜Gy = AΣxCT
+y + S.
+(20c)
+Here, equations 20a-c are obtained by taking covariances and cross covariances from equations 19a-b.
+These equations specify the relationship between the Q, R, and S noise covariances with the latent
+state and observation covariances Σx, Σy, and Gy. Specifically, to find Σx, Σy, and Gy based on
+Q, R, and S, we can solve the Lyapunov equation (equation 20a) to find Σx and then replace that
+solution in equations 20b-c to find Σy and Gy, respectively. Conversely, to find Q, R, and S based
+on Σx, Σy, and Gy, we can simply use equations 20a-c directly.
+An alternative equivalent formulation that describes the exact same second order statistics for yk is
+the “forward predictor form" formulation provided below, where the latent state xk is taken to be the
+Kalman estimated state, i.e., xk ≜ˆxk|k−1:
+The predictor form
+xk+1 = Axk + Kek
+(21a)
+yk = Cyxk + ek
+(21b)
+E[xk(xk)T ] ≜˜Pk
+(22a)
+E[ekek
+T ] ≜Σe = Σy −Cy ˜PkCT
+y
+(22b)
+˜Pk = A ˜Pk−1AT + (Gy −A ˜Pk−1CT
+y )(Σy −Cy ˜Pk−1CT
+y )−1(Gy −A ˜Pk−1CT
+y )T
+(22c)
+Kk−1 = (Gy −A ˜Pk−1CT
+y )(Σy −Cy ˜Pk−1CT
+y )−1
+(22d)
+Here, ek is the part of the observation yk that is not predictable from past observation samples. ek is
+also known as the innovation, which is why this formulation is known as the innovation form. Notably,
+simply replacing ek in equation 21a with its definition from equation 21b (i.e., yk −Cyxk) yields
+16
+
+
+the Kalman filter equation 13b. After that replacement, this formulation is known as the predictor
+form. Hereafter, for simplicity, we refer to both of these closely related formulations (innovation and
+predictor forms) as the predictor form.
+Equation 22a defines the covariance of the Kalman predicted state (i.e., xk) itself, which is different
+from the error covariance of the predicted state (i.e., Pk|k−1). The relation of these two covariances
+can be derived by taking covariance from the relation between the underlying entities [Van Overschee
+and De Moor, 1996]:
+xs
+k = xk + (xs
+k −xk)
+(23a)
+Σx = ˜Pk + Pk|k−1
+(23b)
+where we have used the fact that the Kalman prediction error (xs
+k −xk) is orthogonal to Kalman
+predicted state (xk). Equation 22b is obtained by taking covariance from equation 21b. Equation 22c
+is an equivalent formulation of the Riccati equation 16b, related via equation 20. Finally, equation
+22d is an alternative equivalent formulation for the Kalman gain equation 14c.
+While both the stochastic and predictor forms generate the same second-order statistics for the
+observations yk, they use different model parameters. It is straightforward to find the predictor form
+parameters given the stochastic form parameters by simply computing the Kalman filter parameters
+for the stochastic model (see equations 14-16). This conversion is indeed unique (within a similarity
+transform; see Appendix A.6) because each model has a specific unique Kalman filter associated with
+it.
+The opposite conversion, from predictor form to stochastic form, is not unique and has an infinite
+number of solutions, even beyond similarity transforms. This is because the stochastic form is a
+redundant representation with more parameters than needed to describe the second-order statistics of
+the observations yk [Van Overschee and De Moor, 1996, Katayama, 2006]. The family of solutions
+for this conversion is given by Faurre’s theorem [Van Overschee and De Moor, 1996].
+Faurre’s Theorem:
+The set of all state covariance matrices Σx that generate the same output
+covariance statistics for yk is a closed, convex, and bounded set characterized by the inequality:
+˜P ≤Σx ≤˜N −1
+(24)
+where:
+• ˜P is the unique solution to the forward Riccati equation (equation 22c),
+• ˜N is the unique solution to the backward Riccati equation (see Van Overschee and De Moor
+[1996]),
+• Σx is the state covariance matrix for the stochastic form.
+For every Σx satisfying this inequality, the noise covariances for the stochastic form can be constructed
+by replacing Σx in equation 20.
+Thus, there are infinitely many stochastic models (with different Q, R, S) that generate the same
+second-order statistics for yk, all parameterized by the choice of Σx within the bounds above.
+The redundancy of the stochastic form in terms of model parameters can also be confirmed by
+simply counting the number of parameters for stochastic and predictor forms. The stochastic and
+predictor forms can be summarized with the set of parameters {A, Cy, Q, R, S} and {A, Cy, K, Σe},
+respectively. The A and Cy are shared between them, but the noises are described with (nx+ny)(nx+
+ny + 1)/2 = n2
+x/2 + nx/2 + nxny + n2
+y/2 + ny/2 (for Q, R, S) versus nxny + n2
+y/2 + ny/2 (for
+K, Σe) independent parameters (i.e., not counting complex conjugate terms), for stochastic versus
+predictor forms, respectively. As such, the stochastic form uses nx(nx + 1)/2 more parameters to
+describe the same yk.
+Critically, as far as the time series yk on its own is concerned, all stochastic representations of the
+model are equivalent. A key insight presented in this work however is that this is no longer the case in
+the PSID setting, where a second time series zk is also measured during modeling. Before discussing
+that however, we will need to also review Kalman smoothing.
+17
+
+
+A.4
+Backward stochastic model
+Equivalent to the stochastic form representation of a model (see Appendix A.3), one can also describe
+the same second order statistics of the observations in terms of a backward stochastic model where
+the direction of time is reversed [Van Overschee and De Moor, 1996]. Specifically, this formulation,
+which is repeated below, is referred to as the backward stochastic model:
+The backward stochastic form
+xb
+k−1 = AT xb
+k + wb
+k
+(25a)
+yk = GT
+y xb
+k + vb
+k
+(25b)
+E
+ wb
+p
+vb
+p
+ wb
+q
+vb
+q
+T !
+=
+
+Qb
+Sb
+(Sb)T
+Rb
+
+δpq
+(25c)
+E[xb
+k(xb
+k)T ] ≜(Σx)−1 = AT (Σx)−1A + Qb,
+(26a)
+E[ykyk
+T ] ≜Σy = GT
+y (Σx)−1Gy + Rb,
+(26b)
+E[xb
+k−1yk
+T ] ≜(Cy)T = AT (Σx)−1Gy + Sb.
+(26c)
+Here, the latent state of the backward model xb
+k is related to that of the forward model, i.e., xs
+k, by
+the following relationship [Van Overschee and De Moor, 1996]:
+xb
+k ≜Σ−1
+x xs
+k+1
+(27)
+Additional derivations for the other relations between the backward and forward stochastic models are
+provided in Van Overschee and De Moor [1996]. What we need to add here is the readout equation
+for the secondary signal zk in the backward model. Before we derive this — similar to how the
+primary readout is derived in Van Overschee and De Moor [1996] — we will recall the readout
+equation for the secondary signal zk (equation 1) in the forward stochastic model:
+zk = Czxs
+k + ϵk.
+(28)
+We will also need to compute the cross-covariance between the secondary signal zk and the forward
+latent state xs
+k+1, denoted by Gz, as follows:
+Gz ≜E[xs
+k+1zk
+T ] = E[(Axs
+k + wk)(Czxs
+k + ϵk)T ]
+(29a)
+= AΣxCT
+z + Sxz
+(29b)
+where Sxz ≜E[wkϵT
+k ]. Finally, we denote the minimum variance estimate of one random variable
+given the other as Π(.|.).
+We can then derive the readout equation for the secondary signal zk in the backward model as follows:
+zk = Π(zk | xs
+k+1) + (zk −Π(zk | xs
+k+1))
+(30a)
+= E[zk(xs
+k+1)T ](E[xs
+k+1(xs
+k+1)T ])−1xs
+k+1 + (zk −Π(zk | xs
+k+1))
+(30b)
+= E[(Czxs
+k + ϵk)((xs
+k)T AT + wk
+T )] Σ−1
+x xs
+k+1 + (zk −Π(zk | xs
+k+1))
+(30c)
+= (CzΣxAT + ST
+xz) Σ−1
+x xs
+k+1 + (zk −Π(zk | xs
+k+1))
+(30d)
+= GT
+z xb
+k + ϵb
+k
+(30e)
+where ϵb
+k ≜zk −Π(zk | xs
+k+1). Notably, because both vb
+k = yk −Π(yk | xs
+k+1) and ϵb
+k =
+zk −Π(zk | xs
+k+1) are residuals of time-k signals after projecting onto xs
+k+1, both contain
+the backward state-transition error from xs
+k+1 to xs
+k (i.e., wb
+k). Consequently, even when the
+forward secondary noise ϵk is uncorrelated with wk and vk (Sxz = 0 and Syz ≜E[vkϵkT ] = 0),
+18
+
+
+the backward secondary noise ϵb
+k is correlated with both wb
+k and vb
+k, with covariances obtained
+analogously to equation 26:
+E[zkzk
+T ] ≜Σz = CzΣxCT
+z + Rz = GT
+z (Σx)−1Gz + Rb
+z,
+(31a)
+E[xb
+k−1zk
+T ] ≜(Cz)T = AT (Σx)−1Gz + Sb
+xz,
+(31b)
+E[ykzk
+T ] ≜Σyz = CyΣxCT
+z + Syz = GT
+y (Σx)−1Gz + Sb
+yz,
+(31c)
+where Rb
+z ≜E[ϵb
+k(ϵb
+k)T ], Sb
+xz ≜E[wb
+k(ϵb
+k)T ], and Sb
+yz ≜E[vb
+k(ϵb
+k)T ].
+For simplicity in presenting metrics for the learning of the backward model parameters in Appendix
+A.19, we will denote each parameter of the backward stochastic model as the same symbol as in the
+forward stochastic model, but in curly braces with a bw subscript:
+{A}bw ≜AT ,
+{Cy}bw ≜GT
+y ,
+{Cz}bw ≜GT
+z ,
+(32a)
+{Gy}bw ≜CT
+y ,
+{Σy}bw ≜Σy,
+{Syz}bw ≜Sb
+yz,
+(32b)
+and the Kalman gain parameters {K}bw, {Kf}bw, and {Kv}bw are computed per equation 14, but
+based on the above backwards parameters. Because the backward measurement noises vb
+k and ϵb
+k
+have non-zero cross-covariance Sb
+yz (equation 31c), the cross-covariance between the backward
+prediction residuals ˜zk|k+1 = {Cz}bw˜xk|k+1b + ϵb
+k and ˜yk|k+1 = {Cy}bw˜xk|k+1b + vb
+k includes
+(Sb
+yz)T , so the effective backward filtering gain (learned via equation 52, Theorem 4) is given by:
+{CzKf}bw ≜E
+h
+˜zk|k+1˜yk|k+1
+T i
+({Σe}bw)−1 = {Cz}bw{Kf}bw + (Sb
+yz)T ({Σe}bw)−1,
+(33)
+which, if Sxz = 0 and Syz = 0 (so that (Sb
+yz)T = CzΣxSb), simplifies to CzΣx({A}bw{Kf}bw +
+{Kv}bw) = CzΣx{K}bw = {Cz}bw{A}−1
+bw{K}bw.
+A.5
+Kalman smoother
+Kalman smoothing provides the optimal estimate of the latent state xs
+k at time k given all observations
+up to the final time N, i.e., ˆxk|N. This is in contrast to the Kalman filter, which provides the optimal
+estimate of xs
+k at time k given observations up to k (ˆxk|k), and Kalman prediction, which estimates
+the next state xs
+k+1 given observations up to k (ˆxk+1|k). One widely used formulation for smoothing
+is the Rauch-Tung-Striebel (RTS) smoother, which we describe below.
+RTS Smoother (Rauch-Tung-Striebel)
+In the RTS smoother [Rauch et al., 1965], after the Kalman
+filter runs in the forward direction, a second estimation step runs in the reverse time direction on the
+data to update the Kalman filter state estimations based on all the observed future data. The backward
+estimation is also recursive and can be formulated as follows:
+Lk = Pk|kAT (Pk+1|k)−1
+(34a)
+Pk|N = Pk|k + Lk(Pk+1|N −Pk+1|k)LT
+k
+(34b)
+ˆxk|N = ˆxk|k + Lk(ˆxk+1|N −Aˆxk|k)
+(34c)
+where ˆxk|N and Pk|N are the smoothed state estimate and covariance, respectively. Note that the
+“initial” state of this reverse estimation, i.e., ˆxN|N, is the last filtered state from the forward pass so it
+is known when the backwards estimation starts. Note also that equation 34 assumes uncorrelated state
+and observation noises (S = 0, so Kv = 0 and ˆxk+1|k = Aˆxk|k); in the general case where S̸ = 0,
+the error cross-covariance between ˆxk|k and ˆxk+1|k is Pk|kAT −KfST = Pk|k(A −SR−1Cy)T ,
+so the smoother gain becomes Lk = (Pk|kAT −KfST )(Pk+1|k)−1 and Aˆxk|k in equation 34c is
+replaced by ˆxk+1|k from equation 13b [Anderson and Moore, 2012], i.e.:
+Lk = (Pk|kAT −KfST )(Pk+1|k)−1
+(35a)
+Pk|N = Pk|k + Lk(Pk+1|N −Pk+1|k)LT
+k
+(35b)
+ˆxk|N = ˆxk|k + Lk(ˆxk+1|N −ˆxk+1|k)
+(35c)
+19
+
+
+A useful interpretation of the RTS smoother is that the smoothed state is a weighted average of the
+forward (filtered) and backward (smoothed) estimates:
+ˆxk|N = (I −LkA)ˆxk|k + Lkˆxk+1|N
+(36)
+Importantly, the backward recursive steps in the RTS formulation (equation 34c) look like a filter,
+except they are not applied on observed data, yk; rather, they are applied on the Kalman filter states,
+ˆxk|k, which are the pseudo-observations of this backward filter. Is it possible to reformulate the
+Kalman smoothing problem as a forward and backward filtering problem where both filters are
+applied on the observed data, yk? The answer is yes [Fraser and Potter, 1969].
+Forward-backward (two-filter) smoother
+The same smoothed state estimates as the RTS smoother
+can also be obtained by combining a forward filter with a backward filter, in an approach called the
+two-filter or forward-backward smoother [Fraser and Potter, 1969, Kitagawa, 2023]. Importantly, the
+backward filter here is not the same as the backward recursion in the RTS smoother: it uses different
+state and covariance variables, which we denote with a superscript b.
+Backward filter
+As in the RTS formulation, the forward filter is a Kalman filter. The backward
+filter proceeds from N to 1 and is defined as follows:
+Initial condition:
+ˆxb
+N|N+1 = 0,
+P b
+N|N+1 = 0
+(37)
+Update step:
+ˆxb
+k|k = ˆxb
+k|k+1 + CT
+y R−1yk
+(38a)
+P b
+k|k = P b
+k|k+1 + CT
+y R−1Cy
+(38b)
+Prediction step:
+Jk = P b
+k|k(P b
+k|k + Q−1)−1
+(39a)
+ˆxb
+k−1|k = AT (I −Jk)ˆxb
+k|k
+(39b)
+P b
+k−1|k = AT (I −Jk)P b
+k|kA
+(39c)
+Note that this formulation from [Kitagawa, 2023] assumes that there is no cross-correlation between
+the state and observation noises (i.e., S = 0).
+Forward-backward weighted average smoother
+After running both the forward (Kalman) and
+backward filters, the smoothed state and covariance at each time k can be computed as a weighted
+average:
+Pk|N =
+
+P −1
+k|k + P b
+k|k+1
+−1
+(40a)
+ˆxk|N = Pk|NP −1
+k|k ˆxk|k + Pk|N ˆxb
+k|k+1
+(40b)
+where ˆxb
+k|k+1 and P b
+k|k+1 are the backward filter state and covariance, and ˆxk|k and Pk|k are the
+forward (Kalman) filter state and covariance. Note that the backward filter is distinct from the RTS
+smoother variables, but yields the same optimal smoothed estimate ˆxk|N.
+Also note that although we use the notation P b
+k|k+1, this quantity is not the covariance of any quantity,
+rather it is the inverse covariance of the backward filter, which is why it is initialized with 0 in
+equation 37. This alternative formulation for a Kalman filter that is based on inverse covariances
+is known as the information filter [Anderson and Moore, 2012]. Nevertheless, unlike in the RTS
+formulation, in the two-filter formulation, the backward pass is applied to the observations, just like
+the forward pass. Finally, it is also worth noting that the backward filter in the forward-backward
+smoother formulation is different from the filter associated with the backward stochastic model
+[Van Overschee and De Moor, 1996] that is equivalent to equation 1 (i.e., the backward system is a
+different model).
+20
+
+
+The forward-backward smoother formulation is notable because it is closely related to the method
+we develop in this work. Briefly, in the forward-backward smoother literature, the backward filter
+parameters are based on the state-space model parameters (as shown in equations 38-39). In contrast,
+in this work, we learn both the forward and backward filter parameters from the data.
+A.5.1
+Steady-state two-filter Kalman smoother
+It is helpful for our discussion in Appendix A.8.6 to establish the steady-state behavior, i.e., not close
+to the beginning or end of the data, for the Kalman smoother. We will do so based on the two-filter
+formulation in equations 37-40.
+For the forward filter, which is the standard Kalman filter, the steady-state behavior is given in
+equation 18.
+To describe the backward filter, we next find the steady-state values for P b
+k|k+1 and P b
+k|k, which we
+denote as P b
+p and P b, respectively. Substituting the definitions of terms from other equations into
+equation 39c, we get
+P b
+k−1|k−1 = P b
+k−1|k + CT
+y R−1Cy
+(41)
+P b
+k−1|k−1 = AT (I −Jk)P b
+k|kA + CT
+y R−1Cy
+(42)
+P b
+k−1|k−1 = AT (I −P b
+k|k(P b
+k|k + Q−1)−1)P b
+k|kA + CT
+y R−1Cy.
+(43)
+Substituting P b
+k−1|k−1 and P b
+k|k with P b, we get
+P b = AT (I −P b(P b + Q−1)−1)P bA + CT
+y R−1Cy
+(44)
+= AT P bA −AT P b(P b + Q−1)−1P bA + CT
+y R−1Cy.
+(45)
+Equation 44 is a discrete-time Riccati equation, which has a solution under the usual conditions.
+Based on equation 39c, we can also write the steady-state expression for P b
+p in terms of P b as
+P b
+p = AT (I −J)P bA
+(46)
+= AT (I −P b(P b + Q−1)−1)P bA,
+(47)
+where J ≜P b(P b + Q−1)−1 is the steady-state value of Jk.
+The above gives the steady-state (far from the beginning) behavior for the forward and backward
+filters in the two-filter Kalman smoother. Replacing these values into equation 40 gives
+Ps =
+ P −1 + P b
+p
+−1
+(48a)
+ˆxk|N = PsP −1ˆxk|k + Psˆxb
+k|k+1.
+(48b)
+This means that after convergence in each direction, i.e., when we are not very close to the beginning
+or end of the data, the optimal Kalman smoothed state is a weighted average, with a fixed weight, of
+the states of a forward and a backward Kalman filter. In Appendix A.8.6, we explain how our PSID
+with smoothing training leverages this steady-state behavior for learning.
+A.6
+Similarity transforms and equivalent models beyond them
+Latent state space models are a fundamentally redundant representation, in the sense that one could
+write infinitely many different state space equations like equation 1 that have different parameters but
+are equivalent and describe the exact same second order statistics for observation time series yk and
+zk [Van Overschee and De Moor, 1996, Katayama, 2006].
+Since the latent state xk is by definition not measured and does not correspond to any physical
+quantity all latent state space models that describe the statistics of the observed data (e.g., yk) are
+equally valid, regardless of their exact latent state. In the one-signal setting, only yk is observed and
+thus all models that describe the same second-order statistics of yk (per Faurre’s theorem) are equally
+valid. In the two-signal setting of PSID, only models are equally valid that further produce the same
+cross-correlative statistics for the two signals, which would mean that they yield similar conditional
+probability for zk given y1:N. As we show in this work, this allows us to narrow down the parameter
+space and find models that are optimal in the prediction of zk using yk.
+21
+
+
+A.7
+System identification and internal versus external characteristics of the model
+System identification or model fitting is the problem of finding a set of model parameters that
+represent given training data well. As explained in Appendix A.3, certain model representations are
+more redundant than others, meaning that there are more ways to describe the same data statistics
+using them. Specifically, the stochastic form latent state space model (equation 19) is a redundant
+representation, with infinitely many sets of {Q, R, S} parameters giving the same second order
+statistics of yk (see Faurre’s theorem). For this reason, the {Q, R, S} parameters are not uniquely
+identifiable regardless of the method used for learning the model and the available training data. In
+other words, these parameters are internal characteristics of the stochastic form model and thus do
+not have a one-to-one manifestation on any measurable property of the system [Katayama, 2006].
+In contrast, the Kalman predictor that is optimal for any stable Gaussian random process yk can be
+uniquely estimated, which is why the predictor form parameters are all external characteristics of the
+system and are thus uniquely identifiable (within a similarity transform).
+Examples of uniquely identifiable (within a similarity transform) model parameters include Σy, Σe,
+K, Cy, and A. Notably, unlike the total Kalman gain K, its components Kf and Kv (equation
+14c) are not uniquely identifiable. This has an important ramification for Kalman prediction versus
+Kalman filtering. While the Kalman prediction (13b) only relies on uniquely identifiable parameters
+(i.e., {A, Cy, K}), the update step needed for Kalman filtering (13a) relies on Kf, which is not
+uniquely identifiable. This means that given time series yk from a system with latent states, the
+optimal Kalman predictor is uniquely identifiable, whereas there are infinitely many Kalman filters
+associated with that unique Kalman predictor that are equivalent in terms of how they describe yk.
+This is also intuitively clear: when only yk is observed, estimating yk itself given observations up to
+k (filtering) or N (smoothing) is trivial because yk is already observed (yielding zero error without a
+filter), while the unobserved denoised component Cyxs
+k depends on the internal split between state
+uncertainty and observation noise vk, which is not uniquely determined by the statistics of y alone
+(per Faurre’s theorem). We emphasize that this triviality of estimating the observed signal and the
+non-identifiability of an optimal filter/smoother hold only for systems with latent states, not those
+with directly measurable states.
+The above is only true when only one time series is available. In the PSID setting, where a second
+time series zk is available, the joint second order statistics of the two time series are the objective of
+identification, and this expanded scope disambiguates the identification problem compared with the
+one-signal cases. In the PSID setting, we further assume that the secondary signal is only measured
+during training, and only the primary signal is measured during inference. In this setting, non-trivial
+filtering and smoothing problems can be defined as follows: the optimal filtering is the best estimate
+of zk given all samples of yk up to k. The optimal smoothing is the best estimate of zk given all
+samples of yk up to N. In other words, in the PSID setting, the presence of a secondary time series zk
+during system identification creates a non-trivial filtering and smoothing problem for that secondary
+time series. As we will show here, this means that otherwise unidentifiable parameters such as Kf
+become partially identifiable (to the extent that they are related to zk).
+A.8
+PSID
+Preferential Subspace Identification (PSID) is a system identification method designed to model the
+dynamics of two time series, yk ∈Rny and zk ∈Rnz, the latter of which is not expected to be
+measured during inference. A key use-case for PSID is modeling neural-behavioral data for use in
+brain-machine interfaces, where the behavior signal is often a target for decoding and is not measured
+during inference. However, the method is general and can be applied to any pair of time series.
+The key insight of PSID is to identify the dynamics of the primary signal yk while dissociating
+dynamics that are relevant to the secondary signal zk from those that are unrelated to zk. PSID
+further prioritizes learning the dynamics that are shared between the two time series.
+PSID operates in two stages. In the first stage, dynamics that are shared between the two time series
+are extracted via a projection of future behavior zk onto corresponding past neural activity yk. In
+the second stage, any residual dynamics in neural activity that are not explained by the latent states
+extracted in the first stage are explained using additional latent states. The second stage identifies
+these additional states by projecting future residual activity onto past neural activity.
+22
+
+
+In the first stage, a pre-specified number of latent states, denoted by n1, are extracted. In the second
+stage, an additional pre-specified number of latent states, denoted by nx −n1, are extracted. After
+all parameters are learned, the overall model takes the form of equation 49, which is equivalent to
+equation 1.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+"
+ˆx(1)
+k+1
+ˆx(2)
+k+1
+#
+=
+
+A11
+A12
+A21
+A22
+
+"
+ˆx(1)
+k
+ˆx(2)
+k
+#
++
+"
+w(1)
+k
+w(2)
+k
+#
+yk
+=
+h
+C(1)
+y
+C(2)
+y
+i
+"
+ˆx(1)
+k
+ˆx(2)
+k
+#
++
+vk
+zk
+=
+h
+C(1)
+z
+C(2)
+z
+i
+"
+ˆx(1)
+k
+ˆx(2)
+k
+#
++
+ϵk
+(49)
+Once the PSID model parameters are learned, at inference time, a Kalman filter per equation 13b can
+be used to extract the latent states from the neural activity and in turn predict behavior from the latent
+states. The latent states can simply be multiplied by the parameter Cz to obtain behavior predictions:
+ˆzk = Cz ˆxk.
+(50)
+A.8.1
+One-step-ahead prediction versus filtering versus smoothing in the PSID setting
+As described in Appendix A.7, not all model parameters are uniquely identifiable, because for some of
+them, there are infinitely many equivalent solutions. In the context of prediction, similar to one-signal
+system identification, all PSID parameters are uniquely identifiable. However, in the context of
+filtering in the PSID setting, there is a fundamental difference compared to the normal one-signal
+system identification. The difference is that, given the existence of the second time series zk, and
+the fact that in the first stage of PSID we are optimizing for dynamics of yk that are relevant to that
+second time series, there is now a meaningful distinction between all the equivalent models (unlike in
+Appendix A.3).
+These alternative models correspond to different stochastic form models, each with their own Kalman
+filter and predictor. While the Kalman predictor parameter K is uniquely identifiable even in the
+one-signal setting, the Kalman filter parameter Kf is not uniquely identifiable (Appendix A.7). In
+other words, all alternative stochastic form models have the same K (within a similarity transform),
+while they do not have the same Kf. Moreover, these models are not all identical in terms of behavior
+prediction. Unlike the one-signal setting, in the PSID setting, we can identify the model(s) that are
+most predictive of behavior because (during training) we have access to the secondary time series zk.
+Indeed, the objective of the PSID algorithm is to optimize the prediction of this secondary time series.
+In the case of filtering and smoothing, the objective of the extended PSID algorithm we develop in
+this work is to estimate the secondary signal using the primary signal samples up to the same sample
+(filtering) or up to the final sample number N (smoothing).
+A.8.2
+The more general solution for CzKf in PSID with filtering
+Here, we will first review the simpler approach explained in Section 3.4, before explaining a more
+general version. As noted in Section 3.4, the optimization that we want to solve is that of equation 5.
+Replacing ˆxk|k from equation 13a gives:
+arg minKf
+P
+k ∥zk −Cz ˆxk|k∥2
+2
+=
+arg minKf
+P
+k ∥zk −Cz(ˆxk|k−1 + Kf(yk −Cy ˆxk|k−1))∥2
+2
+=
+arg minKf
+P
+k ∥zk −ˆzk|k−1 −CzKf(yk −ˆyk|k−1)∥2
+2
+=
+arg minKf
+P
+k ∥˜zk|k−1 −CzKf ˜yk|k−1∥2
+2.
+(51)
+As explained in Section 3.4, learning CzKf directly is sufficient as far as optimal filtered (i.e., k|k)
+estimation of zk from yk is of interest. As such, we can solve the optimization in equation 51 for
+CzKf instead of Kf. Indeed, the linear minimum mean squared error estimate for this optimization
+has a closed-form solution that gives us the optimal CzKf as follows:
+CzKf = arg min
+M ∥˜Z −M ˜Y∥2
+F = ˜Z ˜YT ( ˜Y ˜YT )−1
+(52)
+23
+
+
+where ˜Z and ˜Y are wide matrices, the columns of which consist of ˜zk|k−1 and ˜yk|k−1, respectively,
+for all training samples.
+One critical point is that the linear minimum mean squared estimate noted in the equation above may
+not be correct if ny > nx and nz > nx, in the sense that it may have a rank larger than nx, whereas
+we expect the rank of CzKf to be at most equal to nx, or more precisely at most min(nx, ny, nz).
+Therefore, as noted in Section 3.4, instead of using the linear minimum mean squared estimate, we
+use a reduced-rank regression (RRR) solution to enforce the rank of CzKf to be at most nx (Figure
+1a).
+Finally, we can use a more general version of equation 51 where we learn ΓzKf, where Γz is the
+extended observability matrix for the pair (Cz, A), instead of learning CzKf:
+arg minKf
+P
+k
+Pi−1
+l=0 ∥zk+l −CzAlˆxk|k∥2
+2
+=
+arg minKf
+P
+k
+Pi−1
+l=0 ∥zk+l −Cz(Alˆxk|k−1 + AlKf(yk −Cy ˆxk|k−1))∥2
+2
+=
+arg minKf
+P
+k
+Pi−1
+l=0 ∥zk+l −ˆzk+l|k−1 −CzAlKf(yk −ˆyk|k−1)∥2
+2
+=
+arg minKf
+P
+k
+Pi−1
+l=0 ∥˜zk+l|k−1 −CzAlKf ˜yk|k−1∥2
+2
+=
+arg minKf
+P
+k ∥
+
+
+˜zk|k−1
+˜zk+1|k−1
+...
+˜zk+i−1|k−1
+
+
+|
+{z
+}
+≜˜zk|k−1,i
+−ΓzKf ˜yk|k−1∥2
+2.
+(53)
+Here, i is the PSID hyperparameter called the horizon [Sani et al., 2021], and Γz, i.e., the extended
+observability matrix for the pair (Cz, A), is defined as:
+Γz =
+
+
+Cz
+CzA
+...
+CzAi−1
+
+.
+(54)
+This more general optimization can be converted to matrix form as
+ΓzKf = arg min
+M ∥˜Z0:i −M ˜Y∥2
+F = ˜Z0:i ˜YT ( ˜Y ˜YT )−1
+(55)
+where ˜Z0:i and ˜Y are wide matrices, with ˜Y defined as in equation 52 and ˜Z0:i defined similarly with
+its columns consisting of the tall vector ˜zk|k−1,i, for all training samples. In other words, block row
+number l + 1 in ˜Z0:i, which we denote as ˜Zl:l+1, consists of samples of ˜zk+l|k−1 in its columns.
+Note that here, both ˜Z0:i and ˜Y would have N −i + 1 columns, since we can’t form ˜zk|k−1,i for the
+last i −1 samples of the training data.
+Of note, in equations 53 and 55, writing the l ≥1 terms as CzAlˆxk|k omits the correlated process-
+noise update ˆwk|k = Kv˜yk|k−1 from equation 13b (whereas for l = 0, ˆxk|k has no ˆwk|k term).
+Consequently, when S̸ = 0 (so Kv̸ = 0), the right-hand side of equation 55 is not strictly ΓzKf:
+while its first (l = 0) block row is always CzKf, each l ≥1 block row converges to CzAlKf +
+CzAl−1Kv = CzAl−1K (Theorem 5), which reduces to CzAlKf (making the full matrix equal
+ΓzKf) when S = 0. Crucially, this difference in the l ≥1 rows does not require assuming S = 0 for
+our method, because filtering and smoothing of zk only require the first (l = 0) block row CzKf,
+which has no Kv term and is recovered for any S (equations 7 and 52). Rather, the extra CzAl−1Kv
+term in the l ≥1 rows is only relevant if one seeks to identify the full Kf matrix itself when nz < nx
+(Appendix A.8.4): because the l ≥1 block rows equal CzAl−1K and thus depend only on the
+predictor-form parameters (Cz, A, K), future lags l ≥1 carry no information about Kf separately
+from K = AKf + Kv when S is unconstrained, so recovering Kf via Γ†
+z when nz < nx requires
+S = 0.
+Rather than using the unconstrained solution given in equation 55 for illustration, when S = 0 we can
+solve for ΓzKf using RRR as before to enforce the rank constraint, and then take the first nz rows of
+24
+
+
+the learned ΓzKf as the final learned CzKf. This more general approach has the benefit that with
+a large enough i, the rank of ΓzKf is not limited by nz, but rather can be as large as min(nx, ny),
+accommodating the full rank of Kf, the identification of which we will discuss next in Appendix
+A.8.4.
+A.8.3
+Formal proofs for PSID with filtering
+In our results (Figure 2b), we empirically validated that PSID with filtering reaches the performance
+of ideal filtering (i.e., with true model parameters). Here, we provide a formal proof that the filtered
+estimates given in PSID with filtering are optimal in the sense of being the linear minimum variance
+unbiased estimates of the secondary signal zk, given the primary signal observations y0, y1, . . . , yk.
+Moreover, since for jointly Gaussian variables the linear minimum variance estimate coincides with
+the minimum variance estimate [Anderson and Moore, 2012], if we assume that ϵk and thus zk are
+Gaussian, then our estimates will also be the overall minimum variance estimates. However, we will
+not make that assumption to keep our definition of ϵk general, as in [Sani et al., 2021].
+In our proofs, we will use the following lemmas:
+Lemma 1. For random vectors a and b, with the mean and covariance
+E
+
+a
+b
+
+≜
+
+µa
+µb
+
+,
+E
+
+(
+
+a
+b
+
+−
+
+µa
+µb
+
+)(
+
+a
+b
+
+−
+
+µa
+µb
+
+)T
+
+≜
+
+Σaa
+Σab
+Σba
+Σbb
+
+,
+(56)
+the linear minimum variance unbiased estimate of b given a is:
+E∗{b|a} = µb + ΣbaΣ−1
+aa (a −µa).
+(57)
+If Σaa is not invertible, ΣbaΣ−1
+aa is replaced with ΣbaΣ†
+aa + ¯Σ, for any ¯Σ with ¯ΣΣaa = 0.
+Lemma 1 is proved in Anderson and Moore [2012] as Theorems 2.1 and 2.3 of Chapter 5. The fact
+that the minimum variance unbiased estimator is the conditional mean is proved as Theorem 3.1 of
+Chapter 2 in Anderson and Moore [2012].
+Lemma 2. Given the state-space model of equation 1 and the associated Kalman filter equations
+13-18, we have:
+E∗{xs
+k | y0 . . . yk−1} = E∗
+xs
+k | ˆxk|k−1
+	
+= ˆxk|k−1.
+(58)
+Proof. The proof is evident based on the Kalman filter recursions. The linear minimum variance
+unbiased estimate on the left hand side (which also coincides with the conditional expectation
+E{xs
+k | y0 . . . yk−1} since xs
+k and y0:k−1 are jointly Gaussian) is equal to ˆxk|k−1, as defined by the
+Kalman filter recursions of equations 13. Defining the state prediction error as ˜xk|k−1 ≜xs
+k−ˆxk|k−1,
+replacing xs
+k = ˆxk|k−1 + ˜xk|k−1 in the middle term, and noticing that ˜xk|k−1 is zero mean and
+orthogonal to the state estimate ˆxk|k−1 gives E∗
+xs
+k | ˆxk|k−1
+	
+= E∗ˆxk|k−1 | ˆxk|k−1
+	
+= ˆxk|k−1
+by Lemma 1. This completes the proof.
+Equipped with these Lemmas, we will first prove the relationship for the optimal one-step-ahead
+prediction of zk given past observations y0, . . . , yk−1:
+Theorem 3. Given the state-space model of equation 1 and the associated Kalman filter equations
+13-18, the linear minimum variance estimate of zk given past observations y0, . . . , yk−1 is given by
+ˆzk|k−1 ≜E∗{zk | y0, . . . , yk−1} = E∗
+zk | ˆxk|k−1
+	
+= Cz ˆxk|k−1.
+(59)
+Proof. Replacing zk = Czxs
+k + ϵk gives
+E∗{zk | y0, . . . , yk−1} = CzE∗{xs
+k | y0, . . . , yk−1} + E∗{ϵk | y0, . . . , yk−1}
+(60a)
+= CzE∗
+xs
+k | ˆxk|k−1
+	
++ E∗{ϵk | y0, . . . , yk−1} ,
+(60b)
+where we have used Lemma 2 to get the second line. Further, ϵk is independent of all past observations
+and noises, thus its expected value is the same when conditioned on ˆxk|k−1 instead of y0, . . . , yk−1,
+giving
+E∗{zk | y0, . . . , yk−1} = CzE∗
+xs
+k | ˆxk|k−1
+	
++ E∗
+ϵk | ˆxk|k−1
+	
+(61a)
+= E∗
+Czxs
+k + ϵk | ˆxk|k−1
+	
+= E∗
+zk | ˆxk|k−1
+	
+.
+(61b)
+This proves the first equality in the theorem. Instead, using Lemma 2 on the first line of equation 61a,
+and replacing E∗
+ϵk | ˆxk|k−1
+	
+= 0, we get the second equality, completing the proof.
+25
+
+
+Equipped with Theorem 3, we will next prove the relation for the optimal filtered estimation of zk
+(i.e., ˆzk|k):
+Theorem 4. Given the state-space model of equation 1 and the associated Kalman filter equations
+13-18, the linear minimum variance unbiased prediction of zk given y0 . . . yk is given by
+ˆzk|k = ˆzk|k−1 + E
+n
+˜zk|k−1˜yk|k−1
+T o
+E
+n
+˜yk|k−1˜yk|k−1
+T o−1
+˜yk|k−1.
+(62)
+Proof. Again, based on Lemma 1, the linear minimum variance unbiased estimate of zk given
+y0 . . . yk is given by
+ˆzk|k = E∗{zk | y0 . . . yk−1, yk} .
+(63)
+Writing yk as Cy ˆxk|k−1+˜yk|k−1 (where ˆxk|k−1 is a linear function of y0 . . . yk−1), we have ˆzk|k =
+E∗n
+zk | y0 . . . yk−1, ˜yk|k−1
+o
+. Given that the Kalman innovation ˜yk|k−1 is uncorrelated with all
+past observations y0 . . . yk−1 and states ˆxk|k−1 [Katayama, 2006], Lemma 5.4 from Katayama
+[2006] decomposes this joint projection into the sum of projections onto y0 . . . yk−1 and ˜yk|k−1:
+ˆzk|k = E∗{zk | y0 . . . yk−1}+E∗n
+zk | ˜yk|k−1
+o
+= E∗
+zk | ˆxk|k−1
+	
++E∗n
+zk | ˜yk|k−1
+o
+, (64)
+where the second equality replaces E∗{zk | y0 . . . yk−1} with E∗
+zk | ˆxk|k−1
+	
+by Theorem 3 (or
+equivalently, ˆzk|k = E∗n
+zk | ˆxk|k−1, ˜yk|k−1
+o
+). Substituting the first term from Theorem 3 and
+expanding zk in the second term gives
+ˆzk|k = ˆzk|k−1 + E∗n
+(Cz ˆxk|k−1 + ˜zk|k−1) | ˜yk|k−1
+o
+.
+(65)
+Again, given that the innovation ˜yk|k−1 is uncorrelated with the latent state estimate ˆxk|k−1, we get
+ˆzk|k = ˆzk|k−1 + E∗n
+˜zk|k−1 | ˜yk|k−1
+o
+(66a)
+= ˆzk|k−1 + E
+n
+˜zk|k−1˜yk|k−1
+T o
+E
+n
+˜yk|k−1˜yk|k−1
+T o−1
+˜yk|k−1.
+(66b)
+Theorem 5. Given the state-space model of equation 1 and the associated Kalman filter equations
+13-18, the linear minimum variance unbiased prediction of zk+l, for l ≥1, given y0 . . . yk is given
+by
+ˆzk+l|k ≜E∗{zk+l | y0 . . . yk−1, yk}
+(67a)
+= CzAlˆxk|k−1 + E
+n
+˜zk+l|k−1˜yk|k−1
+T o
+E
+n
+˜yk|k−1˜yk|k−1
+T o−1
+˜yk|k−1.
+(67b)
+Proof. By recursively replacing xs
+k from the first equation in equation 1, we can rewrite zk+l as
+zk+l = Czxs
+k+l + ϵk+l
+(68a)
+= Cz(Axs
+k+l−1 + wk+l−1) + ϵk+l
+(68b)
+= Cz(A(Axs
+k+l−2 + wk+l−2) + wk+l−1) + ϵk+l
+(68c)
+= . . .
+(68d)
+= Cz(Alxs
+k + Al−1wk + · · · + Awk+l−2 + wk+l−1) + ϵk+l
+(68e)
+= Cz(Alˆxk|k−1 + Al˜xk|k−1 + Al−1wk + · · · + Awk+l−2 + wk+l−1) + ϵk+l
+(68f)
+= CzAlˆxk|k−1 + Cz(Al˜xk|k−1 + Al−1wk + · · · + Awk+l−2 + wk+l−1) + ϵk+l
+|
+{z
+}
+=˜zk+l|k−1
+.
+(68g)
+Writing yk = Cy ˆxk|k−1 + ˜yk|k−1 and using the fact that ˜yk|k−1 is uncorrelated with y0 . . . yk−1
+(and ˆxk|k−1), Lemma 5.4 from Katayama [2006] decomposes the projection onto y0 . . . yk−1 and
+26
+
+
+˜yk|k−1 as
+ˆzk+l|k = E∗{zk+l | y0 . . . yk−1, yk} = E∗n
+zk+l | y0 . . . yk−1, ˜yk|k−1
+o
+(69a)
+= E∗{zk+l | y0 . . . yk−1} + E∗n
+zk+l | ˜yk|k−1
+o
+(69b)
+= E∗
+zk+l | ˆxk|k−1
+	
++ E∗n
+zk+l | ˜yk|k−1
+o
+,
+(69c)
+where the last line follows because ˜zk+l|k−1 in equation 68 is uncorrelated with both y0 . . . yk−1
+and ˆxk|k−1 (so E∗{zk+l | y0 . . . yk−1} = CzAlˆxk|k−1 = E∗
+zk+l | ˆxk|k−1
+	
+, or equivalently
+ˆzk+l|k = E∗n
+zk+l | ˆxk|k−1, ˜yk|k−1
+o
+). Expanding zk+l = CzAlˆxk|k−1 + ˜zk+l|k−1 in both terms
+gives the linear minimum variance unbiased estimate of zk+l given y0 . . . yk as
+ˆzk+l|k = E∗
+CzAlˆxk|k−1 + ˜zk+l|k−1 | ˆxk|k−1
+	
+(70a)
++ E∗n
+CzAlˆxk|k−1 + ˜zk+l|k−1 | ˜yk|k−1
+o
+(70b)
+where we have used the same simplification techniques as in Theorems 3-4. Given that ˜zk+l|k−1 is
+uncorrelated with ˆxk|k−1, and ˆxk|k−1 is uncorrelated with ˜yk|k−1, we have
+ˆzk+l|k = CzAlˆxk|k−1 + E∗n
+˜zk+l|k−1 | ˜yk|k−1
+o
+(71a)
+= CzAlˆxk|k−1 + E
+n
+˜zk+l|k−1˜yk|k−1
+T o
+E
+n
+˜yk|k−1˜yk|k−1
+T o−1
+˜yk|k−1.
+(71b)
+Theorems 4-5 derive the optimal linear minimum variance unbiased filtered and forward predicted
+estimates of z in terms of the second order statistics of the data residuals. We will next show that
+these second order statistics can be obtained in an asymptotically unbiased manner using the solution
+to equation 55.
+Theorem 1 is stated in the main text. We provide its full proof below using the general regression in
+equation 55.
+Proof. Looking at the right hand side of equation 55, we first note that each term corresponds to a
+sample covariance. First, columns of ˜Y consist of samples of the innovation sequence ˜yk|k−1, thus
+1
+N ˜Y ˜YT asymptotically converges to the covariance of the innovation sequence:
+lim
+N→∞
+1
+N
+˜Y ˜YT = E
+n
+˜yk|k−1˜yk|k−1
+T o
+.
+(72)
+Similarly, block row number l + 1 (i.e., rows lnz + 1 to lnz + nz) in ˜Z0:i, which is denoted by ˜Zl:l+1,
+consists of samples of the residual secondary signal predictions ˜zk+l|k−1. Thus the associated block
+row of 1
+N ˜Zl:l+1 ˜YT asymptotically converges to the following cross covariance:
+lim
+N→∞
+1
+N
+˜Zl:l+1 ˜YT = E
+n
+˜zk+l|k−1˜yk|k−1
+T o
+.
+(73)
+Specifically, the first nz rows of this matrix converge to
+lim
+N→∞
+1
+N
+˜Z0:1 ˜YT = lim
+N→∞
+1
+N
+˜Z ˜YT = E
+n
+˜zk|k−1˜yk|k−1
+T o
+.
+(74)
+Moreover, since ˜zk|k−1 = Cz ˜xk|k−1 + ϵk and ˜yk|k−1 = Cy ˜xk|k−1 + vk with ϵk uncor-
+related with ˜xk|k−1 and vk (equation 2), we have E
+n
+˜zk|k−1˜yk|k−1
+T o
+= CzPk|k−1CT
+y and
+E
+n
+˜yk|k−1˜yk|k−1
+T o
+= CyPk|k−1CT
+y + R, so that
+E
+n
+˜zk|k−1˜yk|k−1
+T o
+E
+n
+˜yk|k−1˜yk|k−1
+T o−1
+= CzPk|k−1CT
+y (CyPk|k−1CT
+y + R)−1
+(75a)
+= CzKf
+(75b)
+27
+
+
+by the definition of Kf in equation 14a (for any noise cross-covariance S). Replacing equations
+72-74 in equation 55 and comparing against the optimal estimation equation 62 (and 67) establishes
+that the CzKf learned asymptotically via equation 55 (or equation 52) equals the true CzKf.
+Furthermore, since the true matrix CzKf is the product of Cz ∈Rnz×nx and Kf ∈Rnx×ny,
+it satisfies rank(CzKf) ≤min(nx, ny, nz) (and similarly rank(ΓzKf) ≤min(nx, ny, inz)), so
+enforcing the rank constraint via RRR in equation 7 preserves this exact asymptotic limit and yields
+the linear minimum variance unbiased filtered estimate of zk.
+A.8.4
+Solving for the exact solution for Kf
+Previously, we showed how CzKf can be identified, and that solution is always available. We also
+explained why as far as the practical problem of predicting/filtering behavior is concerned, identifying
+CzKf is sufficient and we do not need to identify Kf separately. Here, we will discuss the conditions
+under which Kf itself is also identifiable, which is not always the case. This is fundamentally because
+not all latent states are always directly observed in behavior. First, the pair (Cz, A) is not always
+observable, which means that even when we observe the secondary signal zk, the latent states xk are
+not always fully observable from zk. For example, when some latent states do not contribute to zk
+(or in the extreme case where Cz = 0), PSID models those behaviorally irrelevant states using regular
+subspace identification on yk alone (i.e., stage 2), from which Kf cannot be uniquely separated from
+Kv (i.e., from S). Second, even when (Cz, A) is observable, if nz < nx and S̸ = 0 is unconstrained,
+the components of Kf in the nullspace of Cz cannot be separated from Kv = K −AKf using future
+lags l ≥1 because, as noted in Section A.8.2, the l ≥1 cross-covariances only depend on K.
+However, whenever Cz itself has full column rank nx (which requires nz ≥nx), Cz has a left pseudo-
+inverse C†
+z, and multiplying the computed CzKf by C†
+z gives the exact solution Kf = C†
+z(CzKf)
+for any S. Moreover, in the special case where S = 0 (so Kv = 0), observability of (Cz, A) alone
+is sufficient even when nz < nx: for i large enough that Γz has full column rank nx and thus a left
+pseudo-inverse Γ†
+z, multiplying the computed ΓzKf from equation 55 by Γ†
+z gives the exact solution
+for Kf.
+Since in general this solution is not available, in this new method, which we call PSID with filtering,
+we always only learn CzKf from the data and use that in generating our filtered estimate of the
+secondary signal.
+A.8.5
+Formal proof for PSID with smoothing
+In our results (Figure 2c), we empirically validated that PSID with smoothing reaches the performance
+of ideal smoothing (i.e., with true model parameters). Here, we provide a formal proof for why PSID
+with smoothing gives optimal (in the sense of minimum variance unbiased) smoothed estimates of zk
+given y0 . . . yN.
+Theorem 2 is stated in the main text, with optimal filtering assumed for both the forward and the
+time-reversed residual pass. Its proof follows.
+Proof. The optimal smoothed estimate of zk given all data is equivalent to the orthogonal projection
+of zk onto the linear subspace spanned by all observations, i.e.,
+ˆzk|N = ΠY0:N (zk),
+(76)
+where Y0:N ≜span(y0 . . . yN) and ΠS(v) denotes the orthogonal projection of a vector v onto the
+linear subspace S.
+We can orthogonally decompose the complete data space Y0:N into two mutually orthogonal sub-
+spaces: the past/current observations, and the future residuals. Let Y0:k = span(y0 . . . yk) be the
+subspace of data up to time k. Let ˜Yk+1:N|k be the subspace spanned by the future observations
+orthogonalized against the past (i.e., where each future observation yl for l > k has its projection
+onto Y0:k subtracted). By sequential Gram–Schmidt orthogonalization, ˜Yk+1:N|k is equivalently
+spanned by the Kalman innovations ˜yl|l−1 = yl −ˆyl|l−1 across l > k, and hence (whenever
+I −CyKf = R(CyPl|l−1CT
+y + R)−1 is nonsingular, e.g., for R ≻0) by the filtered residuals
+˜yl|l = yl −ˆyl|l = (I −CyKf)˜yl|l−1 across all l > k. By construction, Y0:k ⊥˜Yk+1:N|k, and their
+28
+
+
+direct sum spans the entire data space:
+Y0:N = Y0:k ⊕˜Yk+1:N|k
+By the orthogonal projection theorem for direct sums [Anderson and Moore, 2012, Katayama, 2006],
+the projection of zk onto the full space is the sum of its projections onto these two orthogonal
+subspaces:
+ΠY0:N (zk) = ΠY0:k(zk) + Π ˜
+Yk+1:N|k(zk)
+The PSID with smoothing algorithm evaluates these two terms sequentially.
+First, assuming PSID with filtering asymptotically (i.e., in terms of training data length) achieves
+optimal filtering, the forward pass computes the first term of the joint projection:
+ˆzk|k = ΠY0:k(zk)
+We then compute the residual of the secondary signal, ˜zk|k = zk −ˆzk|k. By the definition of
+orthogonal projections, this residual is strictly orthogonal to the past: ˜zk|k ⊥Y0:k.
+Second, to evaluate the remaining term of the joint projection, we substitute zk = ˆzk|k + ˜zk|k:
+Π ˜
+Yk+1:N|k(zk) = Π ˜
+Yk+1:N|k(ˆzk|k + ˜zk|k)
+Because the forward estimate ˆzk|k lies entirely in Y0:k, and Y0:k is orthogonal to ˜Yk+1:N|k, the
+projection of ˆzk|k onto the future residuals is exactly zero. The equation therefore simplifies to:
+Π ˜
+Yk+1:N|k(zk) = Π ˜
+Yk+1:N|k(˜zk|k)
+This is exactly the operation performed by the backward pass: since ˜yk|k ∈Y0:k is orthogonal to
+both ˜Yk+1:N|k and ˜zk|k, projecting ˜zk|k onto span(˜yk:N|k:N) equals Π ˜
+Yk+1:N|k(˜zk|k). By training
+the backward PSID model to predict the z-residuals (˜zk|k) using the time-reversed sequence of
+y-residuals, we compute this exact projection, which we denote as ˆ˜zk|k.
+Therefore, the final smoothed estimate is the sum of the two passes
+ˆzk|N = ˆzk|k + ˆ˜zk|k,
+which exactly equals ΠY0:N (zk). Assuming joint Gaussian distributions for the underlying processes,
+this linear minimum variance estimate will also coincide with the overall minimum variance unbiased
+estimate given y0 . . . yN.
+Of note, since ˜zk|k is orthogonal to all observations y0, . . . , yk (and hence to ˜yk|k ∈Y0:k) by the
+optimality of the forward filter, observing ˜yk|k in the backward pass—while harmless—carries no
+additional information about ˜zk|k. As such, instead of a filter, a one-step ahead predictor that only
+takes ˜yN|N . . . ˜yk+1|k+1 would also suffice for the backward pass; nevertheless, for simplicity of
+exposition and implementation, in both directions we apply PSID with filtering.
+This proof also clarifies the choice of Kf in step 4 listed for PSID with smoothing in Section 3.4.3: it
+only relies on the filtered residuals ˜yl|l (l > k) spanning the same future-residual subspace ˜Yk+1:N|k
+as the Kalman innovations ˜yl|l−1, while ˜yk|k ∈Y0:k. Consequently, any gain Kf with nonsingular
+I −CyKf (including Kf = 0, i.e., using the innovation ˜yl|l−1 directly) can be used to compute the
+primary residual for the backward pass.
+A.8.6
+Relationship of PSID with smoothing and the Kalman smoother
+Our inspiration for the smoothing architecture was the forward-backward two-filter formulation
+for the Kalman smoother (equations 37-40), which consists of two Kalman filters running in the
+forward and backward directions [Fraser and Potter, 1969, Kitagawa, 2023], in a manner akin to
+PSID with smoothing. Here, we discuss the relationship between these two smoothers. While the
+learned forward and backward models in PSID with smoothing can be used to run non-steady-state
+Kalman filters in forward and backward directions, to establish the relationship with the Kalman
+smoother, we will start from the steady-state formulation.
+29
+
+
+We showed in Appendix A.5.1 that the steady state optimal Kalman smoothed state is a fixed weighted
+average between the forward and backward filters, per equation 48. Multiplying both sides of equation
+48 by Cz, we can conclude that the optimal Kalman smoothed estimate of the secondary signal zk at
+steady-state is
+ˆzk|N = CzPsP −1ˆxk|k + CzPsˆxb
+k|k+1.
+(77)
+While the forward-backward two-filter formulation of the Kalman smoother serves as our inspiration,
+our proposed PSID with smoothing has a fundamental structural distinction in how the backward
+filter operates. In the classic two-filter Kalman smoother, both the forward and backward filters
+independently estimate the same latent state xk from different portions of the data. Because these are
+two separate estimates of the same quantity with different uncertainties, combining them optimally
+requires a precision-weighted (inverse-variance-weighted) fusion via the covariance weighting matrix,
+e.g., PsP −1 in equation 77 [Kitagawa, 2023].
+In contrast, our proposed approach structurally avoids this need for weighting through a sequential
+residual-fitting process. In PSID with smoothing, the backward model is trained to take the residuals
+of the primary signal as input and predict the residuals of the secondary signal, i.e., predict ˜zk|k from
+˜yk|k . . . ˜yN|N. Under the conditions of Theorem 2, its target is orthogonal to everything the forward
+pass has already explained, so the two passes estimate orthogonal components of zk rather than
+the same quantity twice. As established by the Orthogonal Projection Theorem in Appendix A.8.5,
+this explicit orthogonalization of the backward inputs against the forward inputs strictly decouples
+the forward and backward predictions. This sequential orthogonal design allows us to use a simple
+unweighted sum (equation 10) to combine the estimates at inference.
+An alternative approach could be to learn the backward model from the time-reversed version of zk
+itself (rather than the residual). However, as Appendix A.19 shows, that indeed learns a different
+backward model, namely the backward stochastic form, which if combined with a simple sum is
+slightly suboptimal in smoothing (Table 4).
+A.9
+DPAD predictor form formulation
+In the special case of all DPAD parameters being linear matrix multiplications, the DPAD model
+(equation 11) reduces to the predictor form representation of a linear state space model (equation
+4). As explained in Section 3.2, the predictor form is indeed based on the Kalman filter; that is, the
+predictor form is the representation of the system that takes the Kalman predicted latent states as the
+latent states. In other words, in the special case of linear modeling, DPAD can numerically learn and
+implement an optimal Kalman predictor. Sani et al. [2024] indeed show in their Extended Data Fig.
+1 that in this linear case, DPAD reaches the same performance as an ideal Kalman filter with true
+model parameters.
+The linear setting is a great example of how DPAD could implicitly handle noise covariances, etc.
+in the data to achieve optimal prediction. Note that the steady state Kalman filter recursions can be
+written as equation 3, which we repeat below for easier exposition:
+ˆxk+1|k = (A −KCy)ˆxk|k−1 + Kyk.
+(78)
+This simple equation considers uncertainties in observations and state estimates optimally and
+aggregates all of that information into the fixed matrix K, which is the steady state Kalman gain.
+DPAD can implement an optimal Kalman filter at steady-state by learning the final steady state
+Kalman gain K, along with the other parameters of the above equation, numerically via gradient
+descent. In other words, DPAD can implicitly track uncertainty at steady-state as is, by directly
+learning (via numerical optimization) the inference recursions that yield the best prediction (lower
+MSE) in the training data. A similar argument can be made to see how DPAD with smoothing could
+implement the steady-state behavior of a Kalman smoother (Appendix A.5.1) via its bidirectional
+RNN.
+Beyond steady-state, given additional latent states, the RNN architecture of DPAD is also capable
+of modeling some time-varying system dynamics, by learning to track the time-varying system
+parameters via the additional latent states. This is because RNNs are universal approximators that
+can implement any state-space dynamics, under mild conditions [Schäfer and Zimmermann, 2006].
+For example, if the A parameter itself evolves as a random walk or some other recursive evolution
+30
+
+
+in the form of equation 1, then a nonlinear RNN with additional states can learn the dynamics of
+A via a subset of states and apply the current estimated A onto the other latent states via its overall
+nonlinear state transition function. This capacity could, for example, allow the RNN to approximate
+the time-varying Kalman gain in a Kalman filter before it reaches steady state. Specifically, as long as
+the optimal time-varying Kalman gain can be written as, or approximated as, a recursive state-space
+model by an RNN, DPAD should be able to learn to implement that time-varying Kalman filter
+by including additional latent states that track the time-varying Kalman gain. However, the model
+learned by the RNN may still only approximate a time-varying Kalman filter, because it is not clear
+if neural networks can learn an accurate solution for the matrix inversion required in the optimal
+time-varying Kalman gain equation 14c; rather, the model may learn something akin to a Taylor series
+expansion of the matrix inversion. Finally, it is important to note that given the numerical nature of
+the learning in DPAD, additional dynamics such as time-varying model parameters would only be
+learned if they meaningfully reduce the optimization loss (i.e., improve the prediction accuracy) in
+a meaningful part of the training data. The time-varying Kalman filter, for example, would likely
+only have a meaningful advantage over the steady-state version if the data consists of many short
+sequences, where the state estimation repeatedly restarts from the initial state. The setup of the Neural
+Latents Benchmark is one such example; in contrast, modeling a complete recording session as a
+single continuous segment (as we do for the Sabes data) is unlikely to benefit from time-varying
+Kalman filtering.
+A.10
+Noise representation and the uncorrelated special case
+The stochastic form represents noise via (Q, R, S), whereas the predictor form uses the gain and
+covariance parameters described in Appendix A.3. The stochastic-to-predictor conversion uses
+the steady-state Kalman filter; the reverse conversion is not unique. If S = 0, then Kv = 0 and
+K = AKf, so Kf = A−1K whenever A is invertible. Our formulation allows correlated state-
+observation noise and includes S = 0 as a special case. The standard PSID fit does not enforce S = 0,
+so its returned stochastic representation need not satisfy that constraint even when an equivalent
+representation does.
+A.11
+Theoretical support for linear PSID and nonlinear DPAD
+Here we summarize the different levels of support behind our linear and nonlinear results. For linear
+PSID, filtering and smoothing are proved optimal: Theorems 1 and 2 prove that the proposed PSID
+with filtering and PSID with smoothing give the linear minimum variance unbiased estimates of
+zk given y0:k and y0:N, respectively, and under joint Gaussianity these coincide with the minimum
+variance estimates. These guarantees are asymptotic in the number of training samples and assume
+the model of Eq. 1.
+For DPAD, no analogous proof is available in general. When all mappings are linear, the DPAD
+model (Eq. 11) reduces to the predictor form (Eq. 4), and our bidirectional variant of DPAD can
+represent the steady-state two-filter Kalman smoother (Eq. 48; Appendices A.5.1 and A.9). Critically,
+this is a statement about representational capacity and, while it motivates the formulation, it does
+not guarantee that numerical optimization recovers that solution. For general nonlinear DPAD, we
+make no optimality claim, and its support is empirical (Figure 4 and Table 1). This reflects the model
+class rather than a gap specific to our extension: due to theoretical intractability and lack of global
+optimality guarantees in numerical optimization, empirical validation is standard practice for such
+nonlinear models, as in the original DPAD work [Sani et al., 2024].
+In DPAD with smoothing, the forward and backward RNNs are trained jointly, their states are
+concatenated, and the readout Cz acts on [xf
+k; xb
+k] (Eq. 12). The readout therefore learns a combination
+of the forward and backward states, which in the linear case is more akin to the weighted approach of
+a Kalman smoother than to the residual-based approach we use for PSID with smoothing. Given the
+corresponding forward and backward states, a linear readout on their concatenation can realize both
+terms in Eq. 77. This capacity does not establish that training recovers those states or weights.
+One reason we did not transfer the residual construction itself is that it requires the forward model
+to be optimal before the backward model is trained, which is natural in the sequential analytical
+procedure of PSID but not necessary for DPAD since both directions of the bidirectional RNN can
+be learned jointly in a single optimization. A residual-based version of DPAD with smoothing that
+31
+
+
+separates the training of the forward and backward RNN directions is a reasonable alternative design
+for future work.
+A.12
+Sabes and NLB dataset details
+A.12.1
+Sabes dataset
+The Sabes dataset consisted of recordings from a non-human primate controlling a cursor based
+on fingertip position on a 2D surface in a 3D virtual reality environment. The behavior signal was
+the 2D cursor position and velocity. Neural activity from M1 was recorded using a 96-electrode
+microelectrode array. We selected a random subset of 30 of these electrodes for our analysis.
+We extracted three neural modalities: spikes, raw local field potential (LFP), and local field potential
+power bands. For spikes, we counted spikes in non-overlapping 10-ms bins, smoothed with a Gaussian
+kernel with standard deviation 50 ms, and then downsampled to a 50-ms time-step. The LFP features
+were extracted from these same 30 electrodes. We modeled both raw LFP and LFP log-powers using
+the processing as described in Sani et al. [2024]. We analyzed data from seven sessions (20160622/01
+through 20160921/01).
+All neural features and behavior are z-scored using training statistics. For cross-validation, we use
+session-wise folds; unless otherwise noted, decoding metrics are computed on held-out test segments
+with no temporal overlap. We report causal (prediction, filtering) and smoothed decoding using
+identical splits and hyperparameters across conditions.
+A.12.2
+NLB datasets
+For the NLB evaluation, we evaluated using the versions of datasets with spikes binned at 20 ms.
+For DPAD with smoothing and other DPAD baselines, we applied a Gaussian smoothing filter to the
+raw spike counts of held-in neurons to obtain smoothed neural activity used as model input. These
+smoothed spike counts (model inputs) as well as the target behaviors were z-scored using training
+statistics. For held-out neural prediction, raw (un-normalized) spike counts were used as targets to
+correctly compute the Poisson negative log-likelihood.
+We evaluate fp-bps on the NLB test splits for all three datasets. In the fp-bps task, the post-trial data
+for each trial is predicted with multi-step-ahead prediction, without the model observing any of the
+post-trial samples. The neural targets include both held-in and held-out neurons, unlike co-bps, which
+evaluates held-out neural activity within the observed window. Post-window samples are used only
+as forecasting targets, not as encoder or forecasting inputs. The downstream forecasting model is
+described in Appendix A.15.
+The original results in Table 1 were evaluated by the official EvalAI servers1 before the test targets
+were publicly released. Because EvalAI stopped accepting submissions in January 2026, the additional
+fp-bps results in Table 3 were computed locally on the released test splits. Model selection and
+ensemble fitting were performed using validation data only.
+A.13
+Other baseline methods from the NLB
+The following is a brief summary about the methods from the NLB leaderboard that we include in
+Table 1 but were not discussed in the main text:
+MINT [Perkins et al., 2024]: an interpretable decoder that represents neural activity via a library of
+canonical neural trajectories and interpolates within this mesh to decode behavior.
+LangevinFlow [Song et al., 2025]: a sequential VAE whose latent dynamics follow underdamped
+Langevin equations, combining RNN encoders and Transformer decoders to capture oscillatory,
+flow-like neural population dynamics.
+GPFA [Yu et al., 2009]: extracts smooth, low-dimensional latent trajectories from neural popula-
+tion activity by combining the smoothing and dimensionality reduction operations in a common
+probabilistic framework.
+1https://eval.ai/web/challenges/challenge-page/1256/overview
+32
+
+
+SLDS [Linderman et al., 2017]: models neural data using switching linear dynamical systems, where
+latent dynamics transition between multiple linear regimes, enabling segmentation of nonlinear
+activity into interpretable dynamical modes.
+NDT [Ye and Pandarinath, 2021]: adapts the Transformer architecture to neural population data,
+replacing recurrent architectures and modeling temporal dependencies in spiking activity without
+explicit latent state assumptions.
+NDT3 [Ye et al., 2024]: a foundation model for motor decoding, and a scaled-up version of NDT, pre-
+trained on data from multiple labs, enabling strong generalization across tasks and neural distribution
+shifts.
+A.14
+Model Training and Hyperparameter Selection for DPAD with Smoothing
+For our submissions to the NLB, we performed a comprehensive hyperparameter search for DPAD
+with smoothing and DPAD with smoothing with ensemble. All choices were made based on perfor-
+mance on the provided validation splits for each dataset and task.
+Architectural and optimization choices largely follow Sani et al. [2024], with a small number of
+modifications for the smoothing setting. First, we use bidirectional RNNs to incorporate forward
+and backward temporal context. Second, for held-out neural prediction, which has a different target
+distribution than behavior decoding, we treat held-out neural activity as the secondary signal zk
+and optimize a Poisson negative log-likelihood objective with an exponential readout. In contrast,
+for behavior prediction a Gaussian negative log-likelihood objective with a linear readout is used.
+Third, we additionally evaluate an ensemble variant, constructed by averaging predictions from
+top-performing models selected on the validation set.
+Hyperparameter search space
+We searched over key parameters that control model capacity,
+architecture, and optimization. The primary recurrent neural network used for the state recursion
+(A) was a long short-term memory (LSTM). For the behavior decoding readout (Cz), we tested
+MLPs with one or two hidden layers. For the held-out neural prediction task (co-smoothing), the
+readout network (Cz) was an MLP with an exponential output activation to model firing rates. Table
+2 summarizes the search space.
+Table 2: Hyperparameter search space used on the validation split of NLB datasets for DPAD variants.
+Component
+Hyperparameter
+Values Searched
+Optimization
+Learning Rate
+{1e-4, 1e-3}
+Weight Decay (AdamW)
+{1, 1e-1, 1e-2, 1e-3}
+Optimizer
+AdamW
+Architecture
+Latent Dimension (nx)
+{64, 256, 512, 1024}
+State Recursion (A)
+LSTM
+Behavior Readout (Cz)
+1 or 2 hidden layers; {256, 512} units
+Within-window ensemble selection
+For the ensembled DPAD with smoothing models, we fol-
+lowed a two-stage validation procedure. First, we trained a pool of models by sampling from the
+hyperparameter space outlined in Table 2. Second, we used the validation set to determine the
+optimal number of models to include in the ensemble. We iteratively created ensembles of increasing
+size by averaging the predictions of the top-performing models, and selected the ensemble size that
+maximized validation performance. This process was performed independently for the behavior
+decoding and held-out neural prediction tasks for each dataset. Interestingly, for behavior decoding,
+this validation process consistently found that an ensemble size of one (i.e., the single best-performing
+model) yielded the highest accuracy. As a result, the behavior decoding scores for the single model
+and the ensemble variant are identical in Table 1. In contrast, averaging predictions across multiple
+models proved beneficial primarily for the noisier held-out neural prediction task (co-bps).
+Downstream forecasting optimization
+For the downstream forecasting model in Appendix A.15,
+we fit the transition Afw and the separate readouts Cy,fw and Cz,fw using AdamW and Poisson
+negative log-likelihood, averaged across all timesteps in the NLB fp-bps forecasting window and
+33
+
+
+all held-in and held-out neurons. The underlying DPAD with smoothing model is frozen and is not
+retrained during this phase.
+Forecasting ensemble selection
+For each dataset, the forecasting ensemble combines firing-rate
+predictions from separately trained models using nonnegative weights that sum to one. The weights
+are learned by minimizing Poisson negative log-likelihood on validation future spike counts using
+L-BFGS-B, a numerical optimizer for bound-constrained optimization [Byrd et al., 1995], then fixed
+for test evaluation. Model selection and ensemble fitting use the NLB validation splits only. This
+weighted ensemble is used for the fp-bps results in Table 3, whereas Table 1 uses the within-window
+averaging procedure described above.
+A.15
+Downstream forward prediction from frozen DPAD with smoothing states
+Prediction versus autonomous forecasting
+In DPAD the state dynamics are learned in predictor
+form, as A′ (equation 11), which is distinct from the stochastic-form state dynamics denoted by A. In
+the special case of a linear model, these are related via A′ = A−KCy. For linear state-space models,
+the Kalman prediction satisfies ˆxk+l|k = Al−1ˆxk+1|k. Linear PSID already learns the quantities
+needed for optimal multi-step prediction (Theorem 5). In contrast, base nonlinear DPAD learns an
+input-driven inference recursion, not an explicit autonomous transition for recursive state updates
+without new observations, and as such it can’t perform multi-step prediction. This shortcoming is
+addressed by BRAID [Vahidi et al., 2025]. Here, we explain how using a variation of the key idea
+from BRAID, we enable autonomous multi-step prediction at the end of a window of data observed
+by DPAD with smoothing. This is the setup for the NLB forward-prediction task, which is described
+in Appendix A.12.
+Frozen representation
+We start from DPAD with smoothing trained for held-out neural prediction
+and freeze its parameters. The forward prediction recursion is initialized from the resulting xN fwd,
+i.e., the forward state of DPAD with smoothing after the last observed bin.
+Downstream forecasting model
+Motivated by BRAID [Vahidi et al., 2025], we implemented a
+similar m-step-ahead forecasting objective to learn generative-form dynamics Afw. Unlike A′, Afw
+propagates the latent state forward without taking neural observations as input. Unlike BRAID, which
+combines the forecasting objective with the original training loss in a single optimization, we freeze
+DPAD with smoothing and fit the forecasting components as a downstream optimization step:
+xN+l
+fwd = Afw(xN+l−1
+fwd),
+l = 1, . . . , H,
+(79)
+ˆyN+l|N = Cy,fw(xN+l
+fwd),
+ˆzN+l|N = Cz,fw(xN+l
+fwd),
+(80)
+where H is the number of time steps in the forecasting window. The separate readouts Cy,fw and
+Cz,fw predict held-in and held-out firing rates, respectively. Optimization and ensemble selection are
+described with the other DPAD training details in Appendix A.14.
+A.15.1
+NLB forward-prediction results
+We report both ensemble and non-ensemble results in Table 3. Model selection and ensemble fitting
+use the NLB validation splits only; the table reports NLB test-split scores. These forecasting results
+are separate from the within-window results in Table 1.
+Table 3: fp-bps performance on the NLB test datasets. Bold denotes the best result and underlining the
+second-best among the displayed comparisons. Baseline scores correspond to the NLB leaderboard
+values reported as of Nov 2026.
+Model
+Area2_Bump
+MC_Maze
+MC_RTT
+DPAD with smoothing
+0.1311
+0.2192
+0.1231
+DPAD with smoothing + ensemble
+0.1604
+0.2572
+0.1353
+LangevinFlow
+0.1647
+0.2579
+0.1389
+MINT
+0.1489
+0.2076
+0.1099
+NDT
+0.1459
+0.2442
+0.1200
+34
+
+
+The ensemble DPAD result ranks second among the NLB leaderboard entries on all three datasets.
+These results show that the terminal forward states learned by DPAD with smoothing contain
+information about future network activity and can be reused to initialize a downstream causal multi-
+step-ahead forecaster without retraining the underlying smoothing model. They do not show that the
+original smoothing readout or input-driven recurrence itself performs autonomous forecasting.
+A.16
+Computational Cost and Real-Time Considerations
+In this subsection, we provide a discussion of the real-time applicability and the computational cost
+associated with both training and inference for the proposed filtering and smoothing methods.
+Inference cost
+For both PSID and DPAD, the inference cost of the smoothing variants introduced
+in this work is higher than that of their causal (forward-only) counterparts, since smoothing performs
+a full latent-state inference pass twice: once in the forward direction and once in the backward
+direction. As a numerical example, on a desktop computer with an Intel Core i7-9700K @ 3.60 GHz
+CPU, with a latent state dimension of nx = 32 on the NLB data, causal PSID takes 0.0061 ms per
+time-step, PSID with Smoothing takes 0.0124 ms per time-step, while causal DPAD takes 0.210 ms
+per time-step, and DPAD with smoothing takes 0.254 ms per time-step.
+Training cost
+For PSID, the training cost of the smoothing variant is slightly more than doubled
+relative to causal PSID, since smoothing applies PSID in both the forward and backward directions and
+includes an additional reduced-rank regression step. For DPAD, the training cost is not deterministic,
+as the model is learned via numerical optimization. Empirically, however, under identical settings
+(dataset size, latent dimension, number of epochs, etc.), we observed that the average training time
+of DPAD with smoothing is 1.32 times that of DPAD. For instance, on the MC_Maze dataset with
+latent dimension nx = 32, training DPAD with smoothing for 100 epochs required 107.33 seconds.
+When searching over different sets of hyperparameters and nonlinearities, all options can be trained
+in parallel, so the order of magnitude of the time required does not change.
+Real-time applicability
+PSID and DPAD both perform inference through recurrent latent-state
+updates, making their forward (causal) inference computationally efficient and suitable for real-
+time deployment. The smoothing extensions inherit this computational efficiency. However, these
+smoothing versions are inherently offline methods. This is not due to computational cost, but because,
+by definition, smoothing requires access to future data.
+Nevertheless, in real-time applications where some fixed delay of d samples is acceptable, one
+could still use these computationally efficient smoothing methods by processing the data in a sliding
+window and always returning the smoothed estimates from d samples before the latest sample in
+the window – this is because even smoothing is highly computationally efficient, for example, PSID
+takes 0.0124 ms per time-step and DPAD takes 0.254 ms per time-step, which is much shorter than
+typical bins used to process neural data in brain-computer interfaces (∼10-50 ms bins).
+A.17
+Validation of PSID with filtering
+As discussed in Section 4.1, Figure 5 shows the error of PSID with filtering in learning the model
+parameters as the number of training samples increases. To compare learned parameters with ground
+truth parameters for a given model, we first use the method presented in [Sani et al., 2021] to change
+the basis of the learned model via a similarity transform to one that is aligned with that of the true
+model. This does not change the learned model, but makes the learned parameters comparable to the
+true parameters. We then compute the Frobenius norm of the difference between the learned and true
+parameters, normalized by the Frobenius norm of the true parameters. We compute this metric for all
+main model parameters learned by the original PSID method (i.e., A, Cy, Cz, K, Σy), as well as the
+additional CzKf parameter learned in this work for PSID with filtering.
+Kf is an example of a non-identifiable parameter, for which as expected the error does not converge
+to zero (Figure 5). For the random models in this simulation, state and observation dimensions were
+chosen randomly, so for many systems nz < nx and the pair (Cz, A) was not observable, which
+means that Kf was not uniquely identifiable (see Appendix A.8.4). Note that even though Kf is an
+internal characteristic and not in general learnable (Appendix A.8.4), CzKf which is relevant for
+filtering is accurately learned (Figure 5).
+35
+
+
+4.0
+4.5
+5.0
+5.5
+6.0
+-3.0
+-2.5
+-2.0
+-1.5
+-1.0
+-0.5
+0.0
+Log10 of training samples
+Log10 Identification Error
+A
+Cy
+Cz
+Gy
+K
+Kf
+Σy
+CzKf
+Eigs of A
+Figure 5: The learned parameters, including the CzKf learned for filtering, converge to the ground
+truth values with increasing training samples. The error for each parameter is computed as the
+Frobenius norm of the difference between the learned and true value, normalized by the Frobenius
+norm of the true value of that parameter matrix. Solid lines show the mean error across the 50
+simulated models, and shaded areas show the standard error of the mean (s.e.m.). For all identifiable
+parameters, the mean error converges to below 1% with 1 million training samples.
+A.18
+Filtering and smoothing ablations
+A.18.1
+Using standard PSID parameters in Kalman filter and smoother
+As an initial baseline, one can use the parameters learned by standard PSID in a Kalman filter and a
+Kalman smoother. Doing so did not improve performance over Kalman prediction with the PSID
+parameters, and significantly underperformed ideal filtering and smoothing (Table 4).
+Table 4: Ablation results for one-step-ahead prediction, filtering, and smoothing, including the
+comparisons shown in Figure 6.
+Model
+Mean decoding R2
+One-step-ahead prediction
+Standard PSID, used as a Kalman predictor
+0.57
+Ideal prediction (true model parameters)
+0.57
+Filtering
+Standard PSID’s parameters, used in a Kalman filter
+0.57
+Prediction with time-shifted data
+0.68
+PSID with filtering (ours)
+0.76
+Ideal filtering (true model parameters)
+0.76
+Smoothing
+Standard PSID’s parameters, used in a Kalman smoother
+0.57
+PSID with smoothing, backward pass on z itself (non-residual)
+0.76
+PSID with smoothing (ours, residual backward pass)
+0.79
+Ideal smoothing (true model parameters)
+0.79
+A.18.2
+PSID cannot be extended to filtering by just shifting the training behavior data
+Ultimately, PSID optimizes the one-step-ahead prediction of the secondary signal using the primary
+signal. One might ask: if we shift the behavior signal one step forward in time during training,
+wouldn’t that simply result in optimal filtering of the secondary signal? This is an interesting idea,
+and indeed it improves the filtering performance of the secondary signal using PSID. However, as
+we show in this section, the optimal filter in the general case where state and observation noises are
+correlated (that is, S̸ = 0 in equation 2) is not a simple shifted predictor and requires a two-step
+prediction and update procedure during filtering.
+We also empirically compare the decoding performance (R2) for the shifted PSID as a baseline
+and show that while this baseline does improve the estimation accuracy over ideal one-step-ahead
+36
+
+
+prediction, it does not reach the filtering performance of the true models, whereas PSID with filtering
+does achieve optimal performance (Figure 6).
+0.00
+0.25
+0.50
+0.75
+1.00
+0.57
+0.68
+0.76
+0.76
+**
+***
+***
+(A) (B) (C) (D)
+Estimation R2
+(A) Ideal prediction
+(B) Prediction with shifted data
+(C) PSID with filtering
+(D) Ideal filtering
+Figure 6: Comparison of the performance of the shifted PSID and PSID with filtering. While PSID
+with shifted data outperforms even an ideal (ground truth) 1-step ahead prediction, it does not reach
+ideal filtering accuracy, whereas the new PSID with filtering method reaches ideal filtering accuracy.
+A.18.3
+Non-residual forward-backward PSID
+As another ablation, we considered forward-backward PSID, where the backward pass is trained on
+the original secondary signal, rather than the residual of the secondary signal that was not predicted by
+the forward model. Results of this ablation, which removes the residual aspect of the backward pass
+from PSID with smoothing, are again shown in Table 4. While the non-residual forward-backward
+PSID gets very close to ideal smoothing performance, it does not reach it.
+We detect no significant difference between PSID with smoothing and ideal smoothing (Wilcoxon
+signed-rank, P = 0.58), which is consistent with the optimality established in Theorem 2, whereas
+removing the residual aspect of the backward pass causes a small but systematic loss in accuracy
+(P < 0.001).
+A.18.4
+Interpretation of ablations
+We can see why this shifted-data PSID approach cannot reach optimal filtering by inspecting the
+Kalman filter equations (Appendix A.2). The original PSID method identifies the parameters of
+the predictor form of a state-space model, including the predictor gain K (equation 14c). This is
+sufficient for one-step-ahead prediction (equation 13b). However, optimal filtering requires the update
+step in equation 13a, which uses the filter gain Kf. As shown in equation 14c, the total gain is
+K = AKf + Kv. When S̸ = 0, Kv (equation 14b) is non-zero, and thus Kf cannot be uniquely
+determined from the predictor parameters A and K. The Kf returned by standard PSID is one
+member of the family of models that are equivalent for one-step-ahead prediction of z given y (see
+Faurre’s theorem in Appendix A.3). This is why the Kf returned by standard PSID is not expected to
+be optimal for filtering or smoothing, as demonstrated by the comparisons using standard PSID’s
+parameters in a Kalman filter and a Kalman smoother (Table 4).
+A.19
+Alternative backward model for PSID smoothing
+As noted in the main text, the backward model learned for smoothing in our proposed method is
+different from the backward representation of the underlying stochastic model as formulated in Figure
+3.5 of Van Overschee and De Moor [1996] and Appendix A.4. We empirically demonstrate this
+distinction here. The primary difference lies in the data used to train the backward model. In our
+proposed PSID smoothing approach, the backward model is learned using the residuals of the primary
+and secondary signal ˜yk and ˜zk, i.e., the portion of the primary and secondary signal not explained
+by the forward PSID model. An alternative approach would be to train the backward model on the
+time-reversed secondary signal zk itself (see Section 3.4.3). As we validate here, this alternative
+procedure indeed learns the backward stochastic model from Van Overschee and De Moor [1996]
+(see Appendix A.4).
+Figure 7 presents an empirical comparison of these two alternative backward passes. We simulated
+data from models with random parameters, and compared the learned parameters for the backward
+PSID model with the parameters of the backward stochastic form representation of the true model.
+Figure 7a shows the difference between the parameters learned with the alternative method (using
+37
+
+
+secondary signal itself in the backward pass) with the parameters of the backward stochastic form.
+The identified parameters indeed converge increasingly closer to the parameters of the backward
+stochastic form. In contrast, as shown in Figure 7b, our proposed method, which uses the residuals
+of the forward filter, learns a different backward model (as expected) that is further away from the
+backward stochastic form. This model is tailored to explaining the errors of the forward pass, leading
+to superior (as high as ideal) smoothing performance as shown in the main text (Figure 2c).
+4.0
+4.5
+5.0
+5.5
+6.0
+-3.0
+-2.5
+-2.0
+-1.5
+-1.0
+-0.5
+0.0
+Log10 of training samples
+Log10 Identification Error
+{A}bw
+{Cy}bw
+{Cz}bw
+{Gy}bw
+{K}bw
+{Kf }bw
+{Σy}bw
+{CzKf }bw
+Eigs of {A}bw
+(a) Secondary signal itself
+4.0
+4.5
+5.0
+5.5
+6.0
+-3
+-2
+-1
+0
+1
+2
+Log10 of training samples
+Log10 Identification Error
+(b) Residual secondary signal
+Figure 7: The relation between the learned backward PSID model and the backward stochastic form
+of the state space model. The normalized difference between the learned parameters of the backward
+model and the backward stochastic form when (a) the secondary signal itself is used to learn the
+backward model, or (b) the residual primary and secondary signals are used to learn the backward
+model. The latter case as expected is not going to learn the backward stochastic form of the original
+state space model since its observation is the residual ˜y rather than y itself.
+A.20
+Linear behavior decoding across state dimensions
+As reported in Section 4.3, we found that smoothing achieved higher accuracy than filtering, which
+achieved higher accuracy than one-step-ahead prediction for both PSID and NDM across state dimen-
+sions (Figure 8). Additionally, across state dimensions, PSID outperformed its NDM counterparts.
+Spikes
+Raw LFP
+LFP bands
+a
+b
+c
+Prediction
+Filtering
+Smoothing
+PSID
+NDM
+0
+5
+10
+15
+State dimension
+0.2
+0.4
+0.6
+Decoding CC
+0
+5
+10
+15
+State dimension
+0.0
+0.2
+0.4
+0.6
+Decoding CC
+0
+5
+10
+15
+State dimension
+0.1
+0.2
+0.3
+0.4
+0.5
+Decoding CC
+Figure 8: (a) Cross-validated decoding correlation coefficient (CC) achieved by PSID and NDM for
+prediction, filtering, and smoothing across different latent state dimensions. Lines show the average
+across sessions and folds (N = 35 session-folds), and the shaded areas show the s.e.m. The neural
+modality is population spiking activity. (b) Same as (a) but for raw LFP activity. (c) Same as (a) but
+for LFP power band activity.
+38

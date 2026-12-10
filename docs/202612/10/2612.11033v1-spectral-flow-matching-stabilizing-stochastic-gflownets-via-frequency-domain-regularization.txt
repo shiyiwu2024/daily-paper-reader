@@ -1,0 +1,2575 @@
+Spectral Flow Matching: Stabilizing Stochastic GFlowNets via
+Frequency-Domain Regularization
+Nadhir Hassen 1 2 3 Johan Verjans 1 2
+Abstract
+Generative Flow Networks (GFNs) offer a power-
+ful paradigm for diverse sampling, yet they often
+exhibit instability and poor convergence when ap-
+plied to stochastic or sparse-reward environments.
+To mitigate the high variance inherent in these
+settings, we propose a fundamental re-framing
+of the GFlowNet training objective within the
+frequency domain. We present Spectral Time-
+Dependent GFlowNets (ST-GFNs), a framework
+that leverages Fourier analysis to enforce smooth-
+ness and stability in learned policies. Our the-
+oretical analysis shows that, under a variance-
+proxy assumption, our proposed spectral loss is
+equivalent to regularized value iteration, acting
+as a principled low-pass filter that separates sig-
+nal from noise. Furthermore, we tackle the chal-
+lenge of exploration in sparse landscapes by in-
+troducing an online autocorrelated intrinsic re-
+ward derived from the Wiener-Khinchin theorem.
+Through extensive experiments ranging from ad-
+versarial games and noisy sequence generation to
+high-dimensional single-cell perturbation model-
+ing, we demonstrate that ST-GFNs significantly
+outperform existing baselines in terms of robust-
+ness, sample efficiency, and mode discovery.
+1. Introduction
+Generative Flow Networks (GFNs) (Bengio et al., 2021a;b)
+excel at sampling diverse, high-quality candidates but are
+severely challenged by stochastic environments, where they
+often suffer from high-variance credit assignment, unstable
+training, and poor generalization (Jiralerspong et al., 2024;
+Pan et al., 2023; Malkin et al., 2022). To address these
+1Adelaide University, Adelaide, Australia 2Australian Institute
+of Machine Learning (AIML), Adelaide, Australia 3Mila - Quebec
+AI Institute, Montreal, Canada. Correspondence to: Nadhir Hassen
+<nadhir.hassen@adelaide.edu.au, nadhir.hassen@mila.quebec>.
+Proceedings of the 43 rd International Conference on Machine
+Learning, Seoul, South Korea. PMLR 306, 2026. Copyright 2026
+by the author(s).
+fundamental issues, we propose a paradigm shift: recast-
+ing the entire GFlowNet problem in the frequency domain.
+We introduce Spectral Time-Dependent GFlowNets (ST-
+GFNs), a novel framework built upon a unified spectral loss
+that provides provable guarantees on smoothness and stabil-
+ity. Our approach leverages the power of Fourier analysis
+to explicitly regularize the learned policy space, reducing
+variance and guiding exploration toward structurally mean-
+ingful solutions. The entire framework is rendered scalable
+to high-dimensional spaces via a tractable Random Fourier
+Feature (RFF) approximation (Rahimi & Recht, 2007).
+Our main contributions are:
+1. A Unified Spectral Loss with Provable Guarantees:
+We design a single loss function that provides two key
+theoretical benefits. First, its spectral consistency term
+acts as a provable low-pass filter, enforcing smoothness
+on the learned flow function to enhance generalization.
+Second, its spectral regularization term provides prin-
+cipled variance reduction, leading to stable training in
+high-noise environments.
+2. Theoretical Equivalence to Regularized Value It-
+eration: We show, under an explicit variance-proxy
+assumption, that training an ST-GFN with our spec-
+tral loss is equivalent to finding the fixed point of a
+regularized Bellman optimality operator. This result
+grounds our framework in the theory of robust control
+and provides the theoretical foundation for its stability.
+3. Efficient, Spectrally-Motivated Structured Explo-
+ration: We introduce an online formulation of an auto-
+correlated intrinsic reward. Derived from the Wiener-
+Khinchin theorem, this mechanism provides a dense,
+per-step signal that efficiently guides the agent to dis-
+cover sparse, structurally periodic solutions that are
+intractable for standard exploration methods.
+2. Preliminaries
+2.1. Generative Flow Network in Stochastic
+Environments
+We frame the generative task in a stochastic Markov Deci-
+sion Process (MDP) on a directed acyclic graph G = (S, A),
+1
+arXiv:2612.11033v1  [cs.LG]  7 Dec 2026
+
+
+Spectral Flow Matching
+with states S, actions A, an initial state s0, and a set of
+terminal states X. The process involves two sources of ran-
+domness: the agent’s learnable stochastic forward policy,
+PF (a|s), and the environment’s fixed, probabilistic tran-
+sition function, P(s′|s, a). The objective is to train the
+policy PF to sample terminal states x ∈X from a target
+distribution defined by a reward function R(x), such that
+P(x) ∝R(x). The introduction of environmental stochas-
+ticity complicates the fundamental flow consistency condi-
+tions that underpin GFlowNets. In a deterministic setting,
+the flow F(s) at a state s is the sum of the flows of its
+children. In a stochastic setting, this consistency must be
+defined in expectation over both the policy and the environ-
+ment:
+F(s) = Ea∼PF (·|s)
+
+Es′∼P (·|s,a)[F(s′)]
+
+This nested expectation poses significant practical chal-
+lenges for training:
+• High Variance: Training objectives based on this ex-
+pectation suffer from high variance, as learning relies
+on noisy Monte Carlo samples drawn from both the
+policy and the environment. This leads to unstable
+gradients and slow convergence.
+• Credit Assignment: The noise from stochastic transi-
+tions exacerbates the credit assignment problem, mak-
+ing it even more difficult to attribute a sparse terminal
+reward to the sequence of actions that led to it.
+• Satisfiability and Generalization: Naive GFlowNet for-
+mulations can lead to unsatisfiable training objectives
+in stochastic settings, and the learned flow functions
+often lack the smoothness required to generalize ro-
+bustly.
+The primary goal of this work is to develop a framework
+that directly addresses these challenges by reformulating the
+GFlowNet objective entirely in the frequency domain. We
+aim to introduce: (1) a principled mechanism for variance
+reduction, (2) a method to explicitly enforce smoothness on
+the learned flow function, and (3) a dense and structured
+learning signal to improve credit assignment, thereby en-
+abling stable and efficient learning in complex stochastic
+environments.
+Our work builds upon recent efforts to generalize Generative
+Flow Networks (GFNs) to stochastic environments, where
+actions have uncertain outcomes. GFlowNets have also
+been adapted to continuous-valued sequential prediction
+by quantizing actions: in prior work (Hassen et al., 2025),
+we cast probabilistic time-series forecasting as trajectory
+generation in a GFlowNet, using adaptive quantization, a
+straight-through estimator and the Trajectory Balance ob-
+jective. That setting has a deterministic transition structure
+and addresses the continuity of the action space, whereas
+the present work targets the stochasticity of the environment
+and regularizes the learned flows in the frequency domain.
+Frequency-domain signals for GFlowNet training.
+In
+Hassen & Verjans (2025) we introduced two FFT-based
+learning signals for GFlowNets whose policies are param-
+eterized by a state-space model: a KL divergence between
+the normalized power spectra of the forward and backward
+policies, and an autocorrelation-based intrinsic reward com-
+puted from trajectory features via the Wiener-Khinchin theo-
+rem. That work targeted synthesizable molecule generation
+and EEG forecasting in deterministic MDPs, and treated
+these signals as auxiliary regularizers and rewards. Here we
+recast the flow-matching objective itself in the frequency do-
+main for stochastic environments, approximate the spectral
+divergence with Random Fourier Features, add an RKHS-
+norm variance penalty, and analyze the resulting objective
+as a regularized value iteration.
+Stochastic GFlowNets (Stoch-GFN).
+Early work on
+stochastic GFlowNets (Pan et al., 2023) attempted to pre-
+serve the deterministic formalism by augmenting the state
+space, but this leads to a critical flaw: the training objec-
+tive is often unsatisfiable, resulting in unstable learning. In
+contrast, ST-GFN directly integrates the expectation over
+environmental transitions into its core objective, which guar-
+antees a stable and satisfiable learning problem by design.
+Expected
+and
+Adversarial
+Flow
+Networks
+(EFlowNets/AFlowNets).
+Expected
+Flow
+Networks
+(EFlowNets) (Jiralerspong et al., 2024) provide a more prin-
+cipled solution by correctly marginalizing over stochasticity
+through an expected flow objective, which is extended to
+multi-agent settings by AFlowNets. While this ensures
+a satisfiable objective, these methods still lack explicit
+mechanisms for variance reduction and smoothness control,
+relying on state-local updates that can struggle with credit
+assignment. ST-GFN builds directly on this principle of
+expectation but addresses these limitations with its Unified
+Spectral Loss, which introduces a provable low-pass filter
+to enforce smoothness and a principled regularization term
+for direct variance control.
+Connections to Reinforcement Learning.
+The connec-
+tion between GFlowNets and entropy-regularized Reinforce-
+ment Learning, where log-flow serves as a value function
+analogue, is well-established (Haarnoja et al., 2017). Our
+framework makes this analogy precise. The Stochastic Reg-
+ularization Equivalence Theorem shows that, under an ex-
+plicit variance-proxy assumption, our training objective is
+not merely similar to value iteration but equivalent to finding
+the fixed point of a regularized Bellman optimality operator.
+This result formally grounds ST-GFN in the theory of robust
+2
+
+
+Spectral Flow Matching
+control, justifying our spectral regularization as a principled
+method for learning stable policies.
+2.2. Fourier Analysis Fundamentals
+Our methodology relies on fundamental concepts from
+Fourier analysis.
+The Discrete Fourier Transform
+(DFT) of a time-domain sequence f[t] of length T is
+given by its frequency-domain representation ˆf[k]
+=
+PT −1
+t=0 f[t]e−i 2π
+T kt. The power spectrum of the sequence,
+Sf[k] = | ˆf[k]|2, describes the distribution of the signal’s
+power over different frequencies. Parseval’s Theorem
+states that the total energy in the time domain equals the
+total energy in the frequency domain: PT −1
+t=0 |f[t]|2 =
+1
+T
+PT −1
+k=0 | ˆf[k]|2. The Wiener-Khinchin Theorem estab-
+lishes a crucial link between a signal’s autocorrelation and
+its power spectral density, stating that the Fourier transform
+of the autocorrelation function is the power spectrum. This
+implies that strong periodicity at a certain lag in the time
+domain corresponds to concentrated power at the corre-
+sponding frequency. See Appendix B.1 for a more detailed
+background.
+3. Methodology: Spectral Time-Dependent
+GFlowNets
+We now develop the technical foundations of our ST-GFN
+framework. We fundamentally recast the GFlowNet prob-
+lem in the frequency domain, establishing rigorous bijec-
+tions between spectral and temporal consistency to ensure
+correctness while leveraging spectral regularization for prov-
+able stability.
+3.1. Spectral Flow Matching Objective
+To rigorously apply Fourier analysis to the generative pro-
+cess on a Directed Acyclic Graph (DAG), we must first
+formalize the notion of a signal within a trajectory.
+Definition 1 (Trajectory as a Discrete Signal). Consider
+a trajectory τ = (s0, s1, . . . , sT ) generated by the policy
+PF . We define the Flow Signal fτ[t] as the sequence of
+scalar flow values estimated by the agent at each step t ∈
+{0, . . . , T} of the generation process:
+fτ[t] ≜F(st, t; θ)
+(1)
+where t represents the generation depth (step index), not
+wall-clock time. Even if a state s is visited only once per tra-
+jectory, the sequence fτ[t] forms a 1D discrete-time signal
+amenable to spectral decomposition.
+The central object we learn is the spectral flow function
+ˆF(s, ω) = F{F(s, t)}(ω), where F denotes the Discrete
+Fourier Transform (DFT). To solve the sparse reward prob-
+lem and ensure the learned policy samples proportional
+to the reward, we define the consistency condition in the
+frequency domain.
+Definition 2 (Spectral Flow Matching in Expectation). For
+a stochastic environment, the spectral flow ˆF(s, ω) must
+satisfy the following consistency equation for all s, ω:
+ˆF(s, ω) = Ea∼PF (·|s,ω)
+
+Es′∼P (·|s,a,ω)
+
+eiω ˆF(s′, ω)
++ ˆrint(s →s′, ω) + ˆrterm(s →s′, ω)
+
+(2)
+where eiω is the phase shift operator corresponding to a one-
+step time advancement (a property of the Fourier transform).
+The flow is decomposed into three components:
+1. Future Flow eiω ˆF(s′, ω): The discounted future flow
+from the next state s′.
+2. Intrinsic Reward ˆrint(s →s′, ω): The spectrum of an
+intrinsic reward signal designed to guide exploration
+(detailed in Sec. 3.3).
+3. Terminal Reward ˆrterm(s →s′, ω): The spectral com-
+ponent of the terminal extrinsic reward R(x) attributed
+to the transition s →s′.
+This equation provides a dense learning target at every state
+transition by decomposing the total trajectory energy into
+local spectral contributions.
+A critical theoretical concern is whether satisfying this spec-
+tral condition guarantees the correct target distribution. We
+prove that the spectral objective is bijective to the standard
+temporal objective.
+Theorem 1 (Spectral Isometry of Flow Matching). Let δτ[t]
+be the temporal flow matching error (Bellman residual) at
+step t:
+δτ[t] = F(st) −Est+1[F(st+1) + R(st →st+1)]
+(3)
+Let LSpectral be the loss minimizing the error in Eq. 2. Min-
+imizing the spectral error is equivalent to minimizing the
+temporal error.
+Proof. The DFT is a linear operator F. The time-shift
+property states that F{f[t + 1]} = eiω ˆf(ω). The spectral
+consistency equation is the Fourier transform of the temporal
+difference equation. The spectral loss is:
+LSpectral =
+X
+ω
+ ˆF(s, ω) −E[ ˆF(s′, ω)eiω]
+
+2
+(4)
+=
+F{F(st)} −F{E[F(st+1)]}
+2
+2
+(5)
+=
+F{F(st) −E[F(st+1)]}
+2
+2
+(Linearity)
+(6)
+3
+
+
+Spectral Flow Matching
+By Parseval’s Theorem, the total energy in the frequency
+domain equals the total energy in the time domain:
+X
+ω
+|ˆδ(ω)|2 = T
+T −1
+X
+t=0
+|δτ[t]|2
+(7)
+Therefore, LSpectral = 0
+⇐⇒
+∀t, δτ[t] = 0. Since the
+minimization of the temporal Bellman error guarantees that
+the induced policy PF (s′|s) ∝F(s′) samples proportional
+to R(x) (Bengio et al., 2021b), the spectral objective inherits
+the exact same correctness guarantees.
+3.2. Scalable Spectral Regularization via RFFs
+While spectral consistency ensures correctness, direct com-
+putation via DFT is intractable for high-dimensional state
+spaces. We utilize Random Fourier (RFFs) (Rahimi &
+Recht, 2007) to construct a tractable approximation that
+acts as a low-pass filter.
+Definition 3 (Spectral Embedding via RFF). Let k(x, y) =
+⟨ψ(x), ψ(y)⟩H be a shift-invariant kernel (e.g., Gaussian)
+with Fourier transform p(ω). Let z(s) ∈RD be the Ran-
+dom Fourier Feature map such that z(s) =
+q
+2
+D[cos(ωT
+1 s +
+b1), . . . ]T with ωi ∼p(ω). The Policy Embedding is the
+empirical mean embedding in the finite-dimensional feature
+space:
+ˆPF (s) = Es′∼PF (·|s)[z(s′)]
+(8)
+We define the Frequency-Domain Policy Divergence as the
+Euclidean distance between the forward and backward pol-
+icy embeddings: LKL(s) ≈|| ˆPF (s)−ˆPB(s)||2
+2. We provide
+a learning-theoretic bound for this approximation.
+Proposition 1 (Uniform Convergence of Spectral Approx-
+imation). Let Ltrue = ||µPF −µPB||2
+H be the true Maxi-
+mum Mean Discrepancy (MMD) in the Reproducing Kernel
+Hilbert Space (RKHS). Let Lapprox = || ˆPF −ˆPB||2
+2 be the
+objective using D features, and assume the states lie in a
+compact set X ⊂Rd. For any δ ∈(0, 1), with probability
+at least 1 −δ over the draw of the random features:
+sup
+PF ,PB supported on X
+|Lapprox −Ltrue| ≤˜O
+ 1
+√
+D
+
+,
+(9)
+where ˜O hides factors depending on d, the diameter of X,
+the kernel bandwidth, and log(1/δ).
+Proof. The
+inner
+product
+z(x)T z(y)
+=
+1
+D
+PD
+i=1 2 cos(ωT
+i x + bi) cos(ωT
+i y + bi) is an aver-
+age of D i.i.d. terms bounded in [−2, 2] and is an unbiased
+estimator of k(x, y), so Hoeffding’s inequality gives a
+deviation of order D−1/2 for any fixed pair. A covering
+argument over the compact set X (Rahimi & Recht, 2007,
+Claim 1) makes this uniform: with probability at least
+1 −δ, η := supx,y∈X |z(x)T z(y) −k(x, y)| = ˜O(D−1/2).
+Expanding both squared distances, Lapprox −Ltrue
+=
+Ex,x′∼PF [∆(x, x′)]
+−
+2 Ex∼PF , y∼PB[∆(x, y)]
++
+Ey,y′∼PB[∆(y, y′)] with ∆(x, y) = z(x)T z(y) −k(x, y),
+so |Lapprox −Ltrue| ≤4η uniformly over all PF , PB
+supported on X.
+3.2.1. SPECTRAL REGULARIZATION AS LIPSCHITZ
+CONTINUITY
+To address high variance in stochastic environments, we
+introduce a regularization term LReg = λ|| ˆV (s)||2
+H, where
+ˆV (s) = E[z(s′)] is the spectral value surrogate. We prove
+this term induces robustness by bounding the Lipschitz con-
+stant of the flow.
+Proposition 2 (Spectral Lipschitz Bound). If the spectral
+regularization term Lreg = λ|| ˆV (s)||2
+H is minimized, the
+Lipschitz constant KF of the flow function F(s) is bounded
+by the spectral moments of the learned distribution.
+Proof sketch. The gradient of the feature map with respect
+to the state s is ∇sz(s) = [−ω1 sin(. . . ), . . . ]T . The ex-
+pected gradient of the value surrogate is bounded by:
+||∇s ˆV (s)||2 ≤Eω∼p(ω)[||ω||2] · || ˆV (s)||H
+(10)
+By minimizing the regularization term || ˆV (s)||2
+H, we di-
+rectly minimize the upper bound of the gradient norm with
+respect to the state. Thus, ||F(s) −F(s + δ)||2 ≤K||δ||2
+where K ∝|| ˆV ||H. This is a heuristic argument: it treats
+the flow as controlled through the surrogate ˆV , and we do
+not claim tightness of the constant K.
+Remark: In stochastic games (e.g., Tic-Tac-Toe), opponent
+stochasticity introduces ”noise” δ. By acting as a low-pass
+filter (minimizing K), ST-GFN ensures V (s) ≈V (s +
+δ), preventing the agent from overfitting to sharp, brittle
+strategies (”blunders”).
+Remark on Noise Robustness. Crucially, the Lipschitz
+bound established in Proposition 2 (see Appendix A.3) pro-
+vides a formal mechanism for stable training under extreme
+environmental stochasticity. By explicitly bounding the
+flow function’s sensitivity, the spectral loss prevents high-
+variance reward noise from inducing catastrophic gradient
+updates.
+3.3. Structured Exploration via Autocorrelated Intrinsic
+Rewards
+To enable exploration in sparse, periodic reward landscapes,
+we use an online intrinsic reward rAC derived from the
+Wiener-Khinchin Theorem.
+Autocorrelation-based re-
+wards computed with the FFT on whole trajectories were
+introduced in Hassen & Verjans (2025); here we give an
+4
+
+
+Spectral Flow Matching
+online, per-step formulation based on exponential moving
+averages of lagged products (Algorithm 1), which does not
+require storing or transforming the full trajectory.
+Definition 4 (Autocorrelated Intrinsic Reward). Let r(τ)
+be a sequence of raw local rewards. We define the intrinsic
+reward as a weighted sum of autocorrelations at lags τk:
+rAC(t) =
+kmax
+X
+k=1
+αk · Roll(r(τ), τk)t
+(11)
+By the Wiener-Khinchin theorem, maximizing autocorrela-
+tion at lag τk is equivalent to maximizing the Power Spectral
+Density at frequency ω ≈1/τk. This transforms the explo-
+ration problem from a linear search in state space (probabil-
+ity O(|A|−T )) to peak detection in frequency space (com-
+plexity O(1) relative to sparsity once a period is observed),
+providing a dense signal for periodic structures.
+3.4. The Unified Spectral Loss Function
+Our methodology has so far established two key compo-
+nents: a spectral flow matching objective (Eq. 2) to provide
+dense credit and an autocorrelated intrinsic reward (Sec.
+3.3) to guide exploration. The final piece is to construct
+a tractable and robust training objective—a loss function
+that enforces these principles while ensuring the learned
+model generalizes well and remains stable in the face of
+environmental stochasticity.
+The core of our proposed loss is the Frequency-Domain
+Policy Divergence, which promotes global consistency by
+aligning the spectral characteristics of the forward and back-
+ward policies. This divergence was first proposed as a regu-
+larizer for state-space GFlowNet policies in Hassen & Ver-
+jans (2025); here we make it scalable with Random Fourier
+Features (Proposition 4) and combine it with a variance-
+control term.
+Proposition 3. (Frequency-Domain Policy Divergence)
+Let pF (·|s, t) and pB(·|s, t) be the forward and backward
+transition probability distributions over a discrete set of
+N successor states. Let their Discrete Fourier Transforms
+(DFTs) be ˆpF [k] and ˆpB[k]. Their power spectra are given
+by SF [k] = |ˆpF [k]|2 and SB[k] = |ˆpB[k]|2. After normal-
+izing these spectra to form valid probability distributions
+˜SF and ˜SB, the frequency-domain KL divergence is:
+LKL(s, t) = KL( ˜SB(·|s, t)|| ˜SF (·|s, t)).
+(12)
+Minimizing the frequency-domain KL divergence LKL(s, t)
+encourages the learned flow function F(s, t) to be smooth
+with respect to the state space S. See complete proof in
+Appendix B.2. While this KL divergence effectively reg-
+ularizes the shape of the policy’s power spectrum, its di-
+rect computation is intractable for large or continuous state
+spaces. To overcome this critical scalability issue, we turn
+to the technique of Random Fourier Features (RFFs), as
+first introduced in the context of scalable spectral methods
+by Rahimi & Recht (2007). This leads us to restate and
+integrate a key proposition from the original work that our
+method builds upon.
+Proposition 4. (Scalable Spectral Regularization with
+RFFs) Let z(s′) =
+p
+2/D[cos(ωT
+1 s′+b1), . . . , cos(ωT
+Ds′+
+bD)]T be a random feature map where ωi ∼p(ω) and
+bi ∼Unif[0, 2π]. The policy distributions PF (·|s, t) and
+PB(·|s, t) can be embedded into a low-dimensional (policy)
+vector space via their expected feature maps, ˆP(s, t) =
+Es′∼P (·|s,t)[z(s′)]. The spectral divergence LKL(s, t) can
+then be efficiently approximated by the squared Euclidean
+distance between these embeddings:
+LKL(s, t) ≈|| ˆPF (s, t) −ˆPB(s, t)||2
+2.
+(13)
+where ˆPF (s, t) = Es′∼P (·|s,t)[z(s′)] is the policy embed-
+ding and z(s′) is the RFF map. The computational cost of
+this approximation depends on the number of features D
+and the cost of sampling, not the size of the full state space,
+making our method scalable.
+This approximation allows us to handle high-dimensional
+and continuous state-action spaces, making ST-GFNs a prac-
+tical tool for complex generative modeling problems. The
+number of features D introduces a new bias-variance trade-
+off: a small D introduces high bias (poor approximation)
+but has low estimation variance, while a large D reduces the
+bias at the cost of higher variance. See complete Proof in
+Appendix B.3. This proposition provides a computationally
+feasible way to enforce spectral consistency. However, our
+goal is not just consistency, but also robustness to the inher-
+ent variance from environmental and policy stochasticity.
+The KL divergence (or its RFF approximation) penalizes
+mismatches in the shape of the spectral distributions, but it
+does not directly control the overall magnitude or energy
+of the learned functions, which can grow unstable during
+training. This motivates the introduction of an additional
+regularization term. The very tool that makes our KL term
+tractable—the spectral embedding ˆP(s, t)—can be repur-
+posed to achieve this.
+Spectral Value Surrogate.
+Let us examine the policy em-
+bedding ˆPF (s, t) more closely. For a given state s and
+policy PF , this vector, ˆPF (s, t) = Es′∼PF (·|s,t)[z(s′)], rep-
+resents the expected location of the next state in the spectral
+feature space defined by the RFFs. It is a compact, low-
+dimensional representation of the entire one-step transition
+distribution. We therefore define this embedding as the
+spectral value surrogate, ˆV (s, a) ≜Es′∼P (·|s,a)[z(s′)]. It
+is a ”surrogate” for the value function because its proper-
+ties in the feature space reflect the properties of the true
+value function in the state space. Specifically, a large norm
+5
+
+
+Spectral Flow Matching
+|| ˆV (s, a)||H indicates that the transition dynamics lead to
+a state distribution with high ”energy” in the frequency do-
+main, which corresponds to a non-smooth or high-variance
+value function. By penalizing the squared norm of this surro-
+gate, we can directly regularize the smoothness and stability
+of the underlying flow function from which the policy is
+derived. This leads us to our final, unified loss function.
+Definition 5 (Unified Spectral Loss). The total loss for a
+trajectory τ = (s0, . . . , sT ) is the sum over all time steps of
+the approximated spectral consistency term and the spectral
+regularization term:
+LST-GFN(τ) =
+T −1
+X
+t=0
+
+|| ˆPF (st, t) −ˆPB(st, t)||2
+2
+|
+{z
+}
+Spectral Consistency
++ λEa∼PF (·|st,t)
+h
+|| ˆV (st, a)||2
+H
+i
+|
+{z
+}
+Spectral Regularization
+
+where λ is a hyperparameter controlling the strength of the
+smoothness regularization, and ||·||2
+H is the squared norm in
+the Reproducing Kernel Hilbert Space (RKHS) associated
+with the RFFs. The first term enforces spectral shape con-
+sistency, while the second term penalizes spectral energy,
+thereby promoting smoother and more stable solutions.
+Adaptive Spectral Regularization.
+A fixed regulariza-
+tion strength λ is a key limitation, as its optimal value is
+linked to the unknown and potentially non-stationary en-
+vironmental noise variance. To create a more autonomous
+and robust framework, we elevate λ to a learnable parame-
+ter, λ = exp(θλ), and introduce an adaptive meta-learning
+scheme. This scheme uses a meta-loss that seeks to align the
+empirical variance proxy—the average RKHS norm of the
+spectral value surrogate, || ˆV (s, a)||2
+H—with a predefined
+target smoothness level, Vtarget. The meta-loss is defined as:
+Lλ(θGFN, θλ) =
+
+E(s,a)∼π
+h
+|| ˆV (s, a)||2
+H
+i
+−Vtarget
+2
+(14)
+This creates a bi-level problem solved with alternating gra-
+dient descent. For a given batch, we first update the main
+GFlowNet parameters θGFN using the primary Unified Spec-
+tral Loss, and then update the regularization parameter θλ
+using the meta-loss Lλ. This dynamic mechanism allows
+the model to automatically adjust its regularization based on
+the observed variance, strengthening its robustness. Then
+we have
+LGFN(θGFN, θλ) = Eτ
+" T −1
+X
+t=0
+
+|| ˆPF (st, t) −ˆPB(st, t)||2
+2
++eθλEa∼PF (·|st,t)
+h
+|| ˆV (st, a)||2
+H
+i #
+(15)
+In Appendix B.4, the algorithm outlines the full training
+loop, from trajectory generation and online reward compu-
+tation to the bi-level optimization of the GFN and regular-
+ization parameters.
+Remark. Empirically, this adaptive meta-learning frame-
+work allows the model to dynamically balance regular-
+ization strength across different training phases. While
+the spectral regularizer may initially maintain a higher λ
+value to aggressively filter out high-frequency gradient noise
+(leading to a slightly slower initial optimization rate) the
+meta-learned parameter naturally adjusts as the policy ma-
+tures. This allows the model to successfully isolate fine-
+grained global peaks in later stages without being perma-
+nently blurred or restricted by a static low-pass constraint,
+even when operating within highly non-smooth reward land-
+scapes.
+Stochastic Regularization Equivalence.
+The Unified
+Spectral Loss performs robust optimization by emulat-
+ing regularized value iteration. Its spectral consistency
+term, || ˆPF −ˆPB||2
+2, enforces flow optimality, analogous
+to minimizing a Bellman error. The regularization term,
+λE[|| ˆV ||2
+H], functions as a principled variance penalty by pe-
+nalizing the RKHS norm of the spectral value surrogate—a
+direct measure of the non-smoothness that causes high vari-
+ance. This dual objective of minimizing an optimality error
+while penalizing variance makes our training procedure
+equivalent to finding the fixed point of a regularized Bell-
+man optimality operator, as stated in the following theorem.
+Theorem 2. (Stochastic Regularization Equivalence) Sup-
+pose the variance of the next-state value under transition
+noise is proxied by the squared RKHS norm of the spectral
+surrogate, Vars′∼P (·|s,a)[V (s′)] ≈σ2∥ˆV (s, a)∥2
+H (a mod-
+elling assumption, see the proof sketch). Then training an
+ST-GFN with the spectral loss LST-GFN (Eq. 5) on a stochas-
+tic MDP with transition noise of variance σ2 is equivalent
+to finding the fixed point of a regularized Bellman optimality
+operator on a spectral value function ˆV (s):
+ˆV ∗(s) = max
+a
+
+Es′∼P (·|s,a)
+h
+F{R(s, a, s′)} + γeiω ˆV (s′)
+i
+−λ′|| ˆV ||2
+H
+
+6
+
+
+Spectral Flow Matching
+where λ′ = λσ2 and H is the RKHS defined by the RFF
+kernel.
+A proof sketch is given in Appendix B.5.
+4. Experimental Validation
+We validate ST-GFN on four diverse environments
+testing different aspects:
+stochastic robustness (BitSe-
+quence), periodic structure discovery (HyperGrid), ad-
+versarial reasoning (TicTacToe), and combinatorial gen-
+eralization (SingleCell).
+We compare against 10 base-
+lines spanning three categories: (1) Standard GFlowNets:
+TB (Malkin et al., 2022), FM (Bengio et al., 2021a),
+SubTB (Madan et al., 2023),
+DB (Bengio et al.,
+2021b); (2) Stochastic GFlowNets: EFlowNet (Jiraler-
+spong et al., 2024), Stochastic-GFN (Pan et al., 2023);
+(3) Exploration-Enhanced: TB+RND (Burda et al., 2019),
+TB+Novelty (Pathak et al., 2017), TB+ICM (Pathak et al.,
+2017), TB+ControlVariates (Tucker et al., 2019).
+4.1. Experimental Setup
+Implementation Details.
+All models use the Adam opti-
+mizer with learning rate 10−4 and gradient clipping at 5.0.
+Training iterations: 5,000 (BitSequence), 10,000 (Hyper-
+Grid), 3,000 (TicTacToe, SingleCell). Each experiment runs
+with 5 random seeds with statistical significance testing.
+ST-GFN hyperparameters (Appendix C.1.3): the spectral
+regularization weight λ is initialized to 0.05 (BitSequence)
+and 0.01 (all other environments) and then adapted by the
+meta-loss of Eq. 14; the RFF dimension is D = 128 (BitSe-
+quence, TicTacToe) or D = 256 (HyperGrid, SingleCell);
+the intrinsic coefficient is β = 0.5; and the number of auto-
+correlation lags is kmax = 8, which covers the period p = 4
+of HyperGrid and its first harmonic (kmax ≥2p). All code,
+hyperparameters, and trained models are publicly released
+with reproducibility checklist.
+Evaluation Metrics.
+We measure: (1) Reward metrics:
+top-100 reward, mean reward, high-reward mass; (2) Di-
+versity metrics: entropy, unique states, mode coverage; (3)
+Exploration metrics: state visits, novelty score; (4) Effi-
+ciency metrics: wall-clock time, memory usage, samples to
+convergence; (5) Stability metrics: coefficient of variation
+over final iterations. Statistical significance assessed via
+paired t-tests with Bonferroni correction; we report 95%
+confidence intervals and p-values.
+Hardware & Computational Cost.
+All experiments run
+on NVIDIA RTX 3090 (24GB). Total computational cost:
+∼120 GPU-hours for all experiments across 5 seeds.
+0
+2000
+4000
+6000
+8000
+10000
+Step
+0.0
+0.2
+0.4
+0.6
+0.8
+Top-100 Reward
+***
+ST-GFN (Ours)
+TB
+FM
+SubTB
+DB
+EFlowNet
+Stochastic-GFN
+TB+RND
+TB+Novelty
+TB+ICM
+TB+ControlVar
+0
+2000
+4000
+6000
+8000
+10000
+Step
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+Diversity (Entropy)
+***
+ST-GFN (Ours)
+TB
+FM
+SubTB
+DB
+EFlowNet
+Stochastic-GFN
+TB+RND
+TB+Novelty
+TB+ICM
+TB+ControlVar
+Figure 1. BitSequence: ST-GFN Maintains Stable Training
+Under Extreme Stochasticity. Under 90% action failure rate,
+ST-GFN substantially outperforms all baselines with stable learn-
+ing curves and narrow confidence bands, validating that spectral
+regularization bounds policy changes under high gradient variance.
+Mean ± 95% CI over 5 seeds.
+4.2. BitSequence: Robustness to Stochasticity
+Environment.
+BitSequence generates binary sequences
+of length 8 with extreme stochasticity: actions fail with
+90% probability, replaced by random bits. State space:
+256 sequences. This tests whether spectral regularization
+provides stability under high gradient variance.
+Theory and Results.
+Our spectral regularization theory
+predicts that constraining policies to smooth RKHS sub-
+spaces bounds policy changes under noisy gradients, en-
+abling stable learning in high-stochasticity environments.
+Figure 1 and Table 1 confirm this prediction. ST-GFN sub-
+stantially outperforms all baselines on both reward and diver-
+sity metrics, with statistical significance across all compar-
+isons. Crucially, learning curves exhibit narrow confidence
+bands, validating stability under stochasticity.
+Stochastic GFlowNet variants (EFlowNet, Stochastic-GFN)
+show meaningful improvement over vanilla TB through vari-
+ance reduction, but remain well below ST-GFN as they lack
+smoothness constraints on the policy space. Exploration
+baselines (TB+RND, TB+Novelty, TB+ControlVariates)
+show progressive improvement but cannot match the stabil-
+ity provided by spectral regularization. ST-GFN achieves
+substantially better sample efficiency, reaching target perfor-
+mance in significantly fewer steps while maintaining lower
+wall-clock time despite moderate computational overhead
+from RFF computations.
+4.3. HyperGrid: Discovering Periodic Structure
+Environment.
+HyperGrid is a 32×32 grid with period-4
+rewards: high rewards at positions (x, y) where x mod 4 =
+0 and y mod 4 = 0, creating 64 reward modes. State space:
+1,024 positions. This tests whether autocorrelated intrinsic
+rewards can detect and exploit periodic structure.
+Theory and Results.
+Our autocorrelation-based intrinsic
+reward mechanism is designed to detect periodicity through
+peaks in the autocorrelation function (ACF). The theory
+7
+
+
+Spectral Flow Matching
+0
+2000
+4000
+6000
+8000
+10000
+Step
+0
+10
+20
+30
+40
+50
+60
+Modes Found (out of 64)
+***
+ST-GFN (Ours)
+TB
+FM
+SubTB
+DB
+EFlowNet
+Stochastic-GFN
+TB+RND
+TB+Novelty
+TB+ICM
+TB+ControlVar
+Maximum (64)
+0
+2000
+4000
+6000
+8000
+10000
+Step
+0
+20
+40
+60
+80
+100
+Coverage (%)
+***
+ST-GFN (Ours)
+TB
+FM
+SubTB
+DB
+EFlowNet
+Stochastic-GFN
+TB+RND
+TB+Novelty
+TB+ICM
+TB+ControlVar
+Figure 2. HyperGrid: Autocorrelated Intrinsic Rewards Detect
+Periodic Structure. ST-GFN discovers substantially more modes
+through structure-aware exploration. Sharp acceleration when ACF
+peak emerges validates theoretical predictions about periodicity
+detection and sample complexity. Outperforms both stochastic
+GFNs and exploration baselines through structured rather than
+generic exploration. Mean ± 95% CI over 5 seeds.
+predicts that for period p, the ACF exhibits a peak at lag
+k = p after observing sufficient samples, and that intrinsic
+rewards guided by these peaks accelerate mode discovery.
+Figure 2 demonstrates strong empirical support for this the-
+ory. ST-GFN discovers substantially more modes than all
+baselines with high coverage percentage. Sharp acceleration
+in mode discovery coincides with emergence of the ACF
+peak at the correct lag, closely matching theoretical sam-
+ple complexity predictions. This validates that the intrinsic
+reward mechanism successfully detects and exploits peri-
+odic structure. Stochastic GFlowNet variants show limited
+improvement over TB, as variance reduction alone does
+not provide structured exploration. Exploration baselines
+(TB+RND, TB+Novelty, TB+ICM) demonstrate the im-
+portance of exploration mechanisms, showing substantial
+gains over vanilla approaches. However, ST-GFN signifi-
+cantly outperforms these curiosity-driven methods through
+structure-aware exploration guided by detected periodicity
+rather than generic novelty. ST-GFN achieves superior sam-
+ple efficiency, discovering target modes much faster than the
+best baseline while maintaining competitive computational
+cost.
+4.4. TicTacToe: Adversarial Game Playing
+Environment.
+TicTacToe is a two-player zero-sum game
+where the agent plays against a minimax opponent with 90%
+optimal play. State space: ∼5,478 valid positions. This tests
+whether RKHS smoothness enables accurate value function
+approximation for strategic reasoning.
+Theory and Results.
+Our framework embeds policies in
+an RKHS, which theoretically guarantees that induced value
+functions satisfy Lipschitz continuity: similar board config-
+urations receive similar values. This enables generalization
+across the game tree, as the smooth value function correctly
+ranks related positions. Figure 3 shows strong empirical
+support. ST-GFN achieves substantially higher win rates
+and optimal move percentages compared to all baselines.
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Step
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Win Rate
+***
+ST-GFN (Ours)
+TB
+SubTB
+Stochastic-GFN
+EFlowNet
+TB+Novelty
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Step
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Optimal Moves (%)
+***
+ST-GFN (Ours)
+TB
+SubTB
+Stochastic-GFN
+EFlowNet
+TB+Novelty
+Figure 3. TicTacToe: Spectral Smoothness Enables Robust
+Adversarial Play. ST-GFN achieves substantially higher win
+rates and optimal move percentages with very low blunder rates.
+Smooth value function enables accurate position evaluation and
+strategic planning, outperforming stochastic GFNs. Mean ± 95%
+CI over 5 seeds.
+The smooth value function exhibits high correlation with
+minimax values, enabling accurate position evaluation. Crit-
+ically, ST-GFN demonstrates very low blunder rates, indi-
+cating reliable strategic planning. Stochastic GFN variants
+show moderate improvement through reduced variance in
+value estimates. SubTB outperforms TB through trajectory-
+level learning but remains below ST-GFN, suggesting tra-
+jectory structure alone is insufficient without smoothness
+guarantees. ST-GFN converges faster with acceptable com-
+putational overhead given the substantial performance im-
+provement.
+4.5. SingleCell: Combinatorial Perturbation Discovery
+Environment.
+Based on the Virtual Cell Challenge (Re-
+plogle et al., 2022), this environment selects combinations
+of 5 genes from 50 candidates to perturb, predicting tran-
+scriptomic responses. Combinatorial space:
+ 50
+5
+
+≈2.1 mil-
+lion combinations. This tests whether RKHS smoothness
+enables generalization across vast combinatorial spaces.
+Remark. It is crucial to emphasize that neither the Hy-
+perGrid task nor the high-dimensional SingleCell bench-
+mark contains inherent periodic or oscillatory reward struc-
+tures. ST-GFN’s superior performance on these benchmarks
+demonstrates that our framework acts as a general-purpose
+variance reduction tool rather than a narrow frequency-
+matching heuristic. Behaviorally, while the adaptive spec-
+tral regularization (λ) causes a marginally slower initial
+optimization rate compared to pure temporal baselines, it
+ultimately enables the agent to safely isolate global re-
+ward peaks without being distracted or misdirected by local
+stochastic reward noise.
+Theory and Results.
+Our RKHS embedding ensures poli-
+cies interpolate smoothly: nearby gene combinations in
+embedding space receive similar probabilities. The theory
+predicts this enables inferring promising combinations from
+evaluating sparse subsets, as the smooth policy generalizes
+effectively across the combinatorial structure.
+Figure 4 and Table 1 strongly support this prediction. ST-
+8
+
+
+Spectral Flow Matching
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Step
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+Target Correlation
+***
+ST-GFN (Ours)
+TB
+SubTB
+Stochastic-GFN
+EFlowNet
+TB+Novelty
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Step
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+L1 Error
+***
+ST-GFN (Ours)
+TB
+SubTB
+Stochastic-GFN
+EFlowNet
+TB+Novelty
+Figure 4. SingleCell: RKHS Smoothness Enables Combina-
+torial Generalization. ST-GFN achieves high correlation with
+low error in massive combinatorial spaces. Smooth policy interpo-
+lates effectively, achieving substantially better performance while
+evaluating fewer combinations. Larger-scale test on 17 trillion
+combinations demonstrates strong generalization, validating scala-
+bility. Mean ± 95% CI over 5 seeds.
+GFN achieves high target correlation with low error despite
+the massive combinatorial space. The smooth policy effec-
+tively interpolates between evaluated combinations, achiev-
+ing substantially better correlation than baselines while
+evaluating fewer total combinations. This demonstrates
+successful generalization: ST-GFN identifies high-quality
+perturbations by reasoning about embedding space simi-
+larity rather than exhaustive sampling. Stochastic GFN
+variants show moderate gains through variance reduction
+but lack systematic exploration of combinatorial structure.
+SubTB improves through trajectory-level learning but lacks
+ST-GFN’s smooth embedding space reasoning. To further
+demonstrate scalability, we test a larger variant with 100
+genes choosing 10 (approximately 17 trillion combinations).
+ST-GFN achieves strong correlation while evaluating only a
+tiny fraction of the space, validating effective generalization
+via RFF-based smoothness.
+4.6. Sample Efficiency and Computational Cost
+We analyze sample efficiency and computational cost across
+all environments. Figure 5 shows ST-GFN requires substan-
+tially fewer samples to reach target performance across all
+tasks compared to baselines. Despite moderate per-iteration
+overhead from RFF computations and intrinsic reward cal-
+culations, the superior sample efficiency results in lower
+total wall-clock time. Scaling analysis in Figure 5(c,d) veri-
+fies theoretical predictions. Time complexity scales linearly
+with the product of RFF dimension and state dimension, as
+predicted. Memory scales quadratically with RFF dimen-
+sion due to weight matrices. Practical overhead remains
+manageable for typical problem sizes, with per-iteration
+times acceptable for real applications. This analysis con-
+firms that the computational cost is reasonable given the
+substantial performance improvements.
+5. Discussion and Conclusion
+In this work, we presented Spectral Time-Dependent
+GFlowNets (ST-GFNs), a principled framework that sta-
+ST-GFN
+TB
+SubTB
+Stochastic-GFN
+TB+Novelty
+0
+2000
+4000
+6000
+8000
+10000
+12000
+Steps to 90% Performance
+5850
+10483
+7850
+7680
+8350
+ST-GFN
+TB
+SubTB
+Stochastic-GFN
+TB+Novelty
+0
+100
+200
+300
+400
+500
+600
+Total Wall-Clock Time (s)
+404s
+544s
+468s
+472s
+548s
+20
+40
+60
+80
+100
+State Dimension (n)
+0
+250
+500
+750
+1000
+1250
+1500
+1750
+Time per Iteration (ms)
+Time Scaling: O(d·n)
+d=128
+d=256
+d=512
+25
+26
+27
+28
+29
+210
+RFF Dimension (d)
+0
+200
+400
+600
+800
+1000
+Memory Usage (MB)
+46MB
+61MB
+307MB
+Memory Scaling: O(d²)
+Figure 5. Sample Efficiency and Computational Cost Anal-
+ysis. (a) ST-GFN requires substantially fewer samples across
+environments. (b) Despite moderate per-iteration overhead, faster
+convergence yields lower total time. (c) Time scaling: linear in
+d · n as predicted. (d) Memory scaling: quadratic in d as predicted,
+manageable overhead. Mean ± 95% CI over 5 seeds.
+bilizes generative sampling in stochastic environments by
+shifting the optimization paradigm to the frequency do-
+main. Our experiments across diverse benchmarks—from
+adversarial gaming to high-dimensional single-cell pertur-
+bation—validate our theoretical analysis, confirming that
+spectral regularization functions as an adaptive low-pass fil-
+ter that effectively separates biological signal from environ-
+mental noise. By leveraging Random Fourier Features for
+scalability and the Wiener-Khinchin theorem for structured
+exploration, ST-GFNs achieve superior mode discovery and
+robustness compared to time-domain baselines. These re-
+sults establish a rigorous link between spectral methods
+and robust control, offering a vital, under-explored perspec-
+tive for advancing the reliability of generative policies in
+complex, noisy settings.
+Impact Statement
+This work introduces a frequency-domain stabilization
+framework for Generative Flow Networks, offering a ro-
+bust paradigm for generative modeling in stochastic settings.
+The primary positive impact lies in its potential to acceler-
+ate discovery pipelines in complex scientific domains, such
+as identifying novel therapeutic molecules or optimizing
+biological sequence designs. Because this methodology
+improves sequence optimization capabilities, it shares the
+broader dual-use ethical considerations common to genera-
+tive AI. Specifically, advanced models could be misapplied
+to design harmful biological sequences or cause unintended
+optimization bias. Mitigating these risks requires integrating
+multi-objective safety constraints and rigorous downstream
+validation.
+9
+
+
+Spectral Flow Matching
+ACKNOWLEDGMENTS
+We extend our sincere gratitude to Compute Canada for
+providing the critical computational resources necessary
+to execute the large-scale experiments in this work, made
+available through the Mila - Quebec AI Institute.
+References
+Bengio, E., Jain, M., Korablyov, M., Precup, D., and Ben-
+gio, Y. Flow network based generative models for non-
+iterative diverse candidate generation. In Advances in
+Neural Information Processing Systems, volume 34, pp.
+27381–27394, 2021a.
+Bengio, Y., Lahlou, S., Deleu, T., Hu, E. J., Tiwari, M., and
+Bengio, E. GFlowNet foundations, 2021b.
+Bracewell, R. N. The Fourier Transform and Its Appli-
+cations. McGraw-Hill Science/Engineering/Math, 3rd
+edition, 2000. ISBN 0071160434.
+Burda, Y., Edwards, H., Storkey, A., and Klimov, O. Explo-
+ration by random network distillation. In International
+Conference on Learning Representations, 2019.
+Durrett, R. Probability: Theory and Examples. Cambridge
+University Press, Cambridge, 5th edition, 2019. Chapter
+2, Bochner’s Theorem relating characteristic functions
+and positive definite functions.
+Haarnoja, T., Tang, H., Abbeel, P., and Levine, S. Re-
+inforcement learning with deep energy-based policies.
+In International Conference on Machine Learning, pp.
+1352–1361, 2017.
+Hassen, N. and Verjans, J. Flow-selectivity SSM: A gen-
+erative state-space model with history-aware GFlowNet
+policies. In International Conference on Digital Image
+Computing: Techniques and Applications (DICTA), 2025.
+DOI: 10.1109/DICTA68720.2025.11302450.
+Hassen, N., Zhang, Z., and Verjans, J. Adaptive quantization
+in generative flow networks for probabilistic sequential
+prediction. In Advances in Neural Information Processing
+Systems, 2025. arXiv:2612.03658.
+Jiralerspong, M., Sun, B., Vucetic, D., Zhang, T., Bengio,
+Y., Gidel, G., and Malkin, N. Expected flow networks in
+stochastic environments and two-player zero-sum games.
+In International Conference on Learning Representations
+(ICLR), 2024.
+Madan, K., Rector-Brooks, J., Korablyov, M., Bengio, E.,
+Jain, M., Nica, A., Bosc, T., Bengio, Y., and Malkin, N.
+Learning GFlowNets from partial episodes for improved
+convergence and stability. In International Conference
+on Machine Learning, 2023.
+Malkin, N., Jain, M., Bengio, E., Sun, C., and Bengio,
+Y. Trajectory balance: Improved credit assignment in
+GFlowNets. In Advances in Neural Information Process-
+ing Systems, volume 35, 2022.
+Oppenheim, A. V., Schafer, R. W., and Buck, J. R. Discrete-
+Time Signal Processing. Prentice Hall, Upper Saddle
+River, NJ, USA, 2nd edition, 1999. ISBN 978-0-13-
+754920-7.
+Pan, L., Zhang, D., Jain, M., Huang, L., and Bengio, Y.
+Stochastic generative flow networks. In Uncertainty in
+Artificial Intelligence, 2023.
+Pathak, D., Agrawal, P., Efros, A. A., and Darrell, T.
+Curiosity-driven exploration by self-supervised predic-
+tion. In International Conference on Machine Learning,
+2017.
+Rahimi, A. and Recht, B. Random features for large-scale
+kernel machines. In Advances in Neural Information
+Processing Systems, volume 20, pp. 1177–1184, 2007.
+Replogle, J. M., Saunders, R. A., Pogson, A. N., Hussmann,
+J. A., Lenail, A., Guna, A., Mascibroda, L., Wagner,
+E., Adelman, K., Lithwick-Yanai, G., et al. Mapping
+information-rich genotype-phenotype landscapes with
+genome-scale perturb-seq.
+Cell, 185(14):2559–2575,
+2022.
+Silver, D., Hubert, T., Schrittwieser, J., Antonoglou, I., Lai,
+M., Guez, A., Lanctot, M., Sifre, L., Kumaran, D., Grae-
+pel, T., Lillicrap, T., Simonyan, K., and Hassabis, D. A
+general reinforcement learning algorithm that masters
+chess, shogi, and go through self-play. Science, 362
+(6419):1140–1144, 2018.
+Tucker, G., Lawson, D., Gu, S., and Maddison, C. J. Dou-
+bly reparameterized gradient estimators for Monte Carlo
+objectives. In International Conference on Learning Rep-
+resentations, 2019.
+10
+
+
+Spectral Flow Matching
+A. Detailed Methodology: Spectral Time-Dependent GFlowNets
+A.1. Spectral Flow Matching
+To rigorously apply Fourier analysis to the generative process, we first formalize the trajectory as a signal.
+Definition 6 (Trajectory as a Discrete Signal). Consider a trajectory τ = (s0, s1, . . . , sT ). We define the Flow Signal fτ[t]
+as the sequence of scalar flow values estimated by the agent at each step t:
+fτ[t] ≜F(st, t; θ)
+(16)
+where t represents the generation depth (step index).
+Our first major theoretical result establishes that training in the frequency domain is valid.
+Theorem 3 (Spectral Isometry of Flow Matching). Let δτ[t] be the temporal flow matching error (Bellman residual) at step
+t:
+δτ[t] = F(st) −Est+1[F(st+1) + R(st →st+1)]
+Let LSpectral be the loss minimizing the energy of the error in the frequency domain:
+LSpectral =
+X
+ω
+ bF(s, ω) −E[ bFnext(s′, ω)]
+
+2
+Minimizing the spectral error is mathematically equivalent to minimizing the temporal error:
+LSpectral = 0 ⇐⇒∀t, δτ[t] = 0
+Proof. (Sketch) By Parseval’s Theorem, the total energy of a signal in the time domain is equal to its total energy in
+the frequency domain (up to a scaling factor T). Since the Discrete Fourier Transform (DFT) is a linear operator, the
+Fourier transform of the difference (error) is the difference of the Fourier transforms. Thus, P
+ω |ˆδ(ω)|2 = T P
+t |δτ[t]|2.
+Minimizing the LHS minimizes the RHS.
+A.2. Scalable Regularization via Random Fourier Features
+Direct DFT is intractable. We use Random Fourier Features (RFFs) to approximate the spectral divergence.
+Proposition 5 (Uniform Convergence of Spectral Approximation). Let Ltrue be the true Maximum Mean Discrepancy
+(MMD) in the Reproducing Kernel Hilbert Space (RKHS). Let Lapprox be the objective using D random features, and assume
+the states lie in a compact set X ⊂Rd. For any δ ∈(0, 1), with probability at least 1 −δ:
+sup
+PF ,PB supported on X
+|Lapprox −Ltrue| ≤˜O
+ 1
+√
+D
+
+.
+(17)
+The proof is given in the main text (Proposition 1).
+A.3. Stability and Robustness
+In high-noise environments (e.g., the SingleCell experiment), this theorem explains how our method outperforms baselines.
+Theorem 4 (Stochastic Regularization Equivalence). Under the variance-proxy assumption Vars′[V (s′)] ≈σ2∥ˆV (s, a)∥2
+H,
+training an ST-GFN with the spectral loss LST-GFN on a stochastic MDP with transition noise variance σ2 is equivalent to
+finding the fixed point of a Regularized Bellman Optimality Operator on a spectral value function ˆV (s):
+ˆV ∗(s) = max
+a
+h
+Es′∼P (·|s,a)
+h
+F{R} + γeiω ˆV (s′)
+i
+−λ′∥ˆV ∥2
+H
+i
+(18)
+where λ′ = λσ2 and H is the RKHS defined by the RFF kernel.
+Proposition 6 (Spectral Lipschitz Bound). If the spectral regularization term Lreg = λ∥ˆV (s)∥2
+H is minimized, the Lipschitz
+constant KF of the flow function F(s) is strictly bounded by the spectral moments of the learned distribution:
+∥F(s) −F(s + δ)∥2 ≤K∥δ∥2
+where K ∝∥ˆV ∥H
+(19)
+Remark: This smoothness constraint prevents the agent from overfitting to high-frequency noise (e.g., ”blunders” or batch
+effects), ensuring robust generalization.
+11
+
+
+Spectral Flow Matching
+Note.
+Theorem 4 establishes that the spectral regularization term λ∥ˆV ∥2
+H forces the learned value function to maintain a
+small RKHS norm. Crucially, because this norm strictly bounds the Lipschitz constant of the flow (Proposition 6), a higher
+λ enforces smoothness, preventing the value estimate from oscillating violently in response to stochastic state perturbations.
+This mechanism effectively acts as a low-pass filter on the optimization landscape, dampening gradient variance and ensuring
+that policy updates ∥πθt+1 −πθt∥remain bounded even under high noise. This predicts: (1) stable learning curves with low
+variance, and (2) superior performance under high stochasticity compared to unregularized methods.
+A.4. Structured Exploration
+Theorem 5 (Wiener-Khinchin Exploration). The power spectrum Sr[k] of the reward history is the Discrete Fourier
+Transform of its autocorrelation function Rrr[τ]. Maximizing the autocorrelation at lag τk is equivalent to maximizing
+spectral power at frequency ω ≈1/τk. This enables O(1) detection of periodic reward structures compared to O(|A|T ) for
+random search.
+B. Theoretical Analysis
+B.1. Fourier Analysis Fundamentals
+Our methodology’s reliance on frequency-domain analysis necessitates a brief review of the foundational principles from
+Fourier theory that underpin our approach. These concepts provide the mathematical language for analyzing signals, such as
+reward sequences over a trajectory, in terms of their periodic components.
+The Discrete Fourier Transform (DFT).
+The Discrete Fourier Transform is the fundamental tool for converting a finite,
+discrete-time signal into its frequency-domain representation. For a time-domain sequence f[t] of length T, the DFT
+decomposes the signal into a sum of complex sinusoids at different discrete frequencies. Its k-th component, corresponding
+to the frequency k
+T , is given by:
+ˆf[k] =
+T −1
+X
+t=0
+f[t]e−i 2π
+T kt
+(20)
+where ˆf[k] is a complex number whose magnitude represents the amplitude and whose angle represents the phase of the
+k-th frequency component (Oppenheim et al., 1999).
+The Power Spectrum.
+While the DFT provides both amplitude and phase information, we are often most interested in the
+energy distribution of the signal across frequencies. This is captured by the power spectrum.
+Definition 7 (Power Spectrum). The power spectrum of a sequence f[t], denoted Sf[k], quantifies the power (or energy)
+of the signal at the discrete frequency index k. It is defined as the squared magnitude of the DFT coefficients:
+Sf[k] = | ˆf[k]|2
+(21)
+Parseval’s Theorem.
+Parseval’s theorem provides a crucial link between the time and frequency domains by establishing
+the conservation of energy. It states that the total energy of a signal, computed by summing the squared magnitudes in the
+time domain, is proportional to the total energy computed by summing the power spectrum in the frequency domain.
+T −1
+X
+t=0
+|f[t]|2 = 1
+T
+T −1
+X
+k=0
+| ˆf[k]|2 = 1
+T
+T −1
+X
+k=0
+Sf[k]
+(22)
+This theorem is fundamental to our framework as it guarantees that we can analyze the ”energy” of a trajectory’s reward
+sequence interchangeably in either domain (Bracewell, 2000).
+The Wiener-Khinchin Theorem.
+The Wiener-Khinchin theorem establishes a profound and deeply consequential link
+between a signal’s autocorrelation in the time domain and its power spectral density in the frequency domain. This theorem
+is the theoretical cornerstone of our spectrally-motivated intrinsic reward.
+Definition 8 (Circular Autocorrelation). The autocorrelation function of a signal measures the similarity between the signal
+and a time-shifted (or ”lagged”) version of itself. For a finite, discrete signal f[t] of length T, the circular autocorrelation at
+12
+
+
+Spectral Flow Matching
+a lag τ is defined as:
+Rff[τ] =
+T −1
+X
+t=0
+f[t]f[(t + τ)
+(mod T)]
+(23)
+A large value of Rff[τ] indicates that the signal has a strong repeating pattern with a period of τ.
+The Wiener-Khinchin theorem states that these two seemingly different views of a signal—its periodicity in the time domain
+(autocorrelation) and its energy distribution in the frequency domain (power spectrum)—are directly related via the Fourier
+Transform.
+Theorem 6 (Wiener-Khinchin Theorem). The power spectrum of a signal is the Discrete Fourier Transform of its autocor-
+relation function (Oppenheim et al., 1999).
+Sf[k] = F{Rff[τ]}(k) =
+T −1
+X
+τ=0
+Rff[τ]e−i 2π
+T kτ
+(24)
+B.2. Spectral Regularization and Smoothness
+Proposition 3. (Frequency-Domain Policy Divergence) Let pF (·|s, t) and pB(·|s, t) be the forward and backward transition
+probability distributions over a discrete set of N successor states. Let their Discrete Fourier Transforms (DFTs) be ˆpF [k]
+and ˆpB[k]. Their power spectra are given by SF [k] = |ˆpF [k]|2 and SB[k] = |ˆpB[k]|2. After normalizing these spectra to
+form valid probability distributions ˜SF and ˜SB, the frequency-domain KL divergence is:
+LKL(s, t) = KL( ˜SB(·|s, t)|| ˜SF (·|s, t)).
+(12)
+Proof. Let PF (·|s, t) and PB(·|s, t) be the forward and backward transition probability distributions over a discrete set of
+N successor states, which we can treat as vectors pF , pB ∈RN. Let ˆpF = F{pF } and ˆpB = F{pB} be their Discrete
+Fourier Transforms (DFTs).
+The power spectra are SF [k] = |ˆpF [k]|2 and SB[k] = |ˆpB[k]|2 for frequency index k = 0, . . . , N −1. The normalized
+power spectra are ˜SF [k] = SF [k]/ P
+j SF [j] and similarly for ˜SB.
+By Parseval’s theorem, the total energy in the frequency domain equals the total energy in the time domain: PN−1
+j=0 SF [j] =
+PN−1
+j=0 |ˆpF [j]|2 = N PN−1
+n=0 |pF [n]|2 = N||pF ||2
+2. Thus, the normalized power spectrum is ˜SF [k] = |ˆpF [k]|2
+N||pF ||2
+2 .
+The objective is to minimize LKL(s, t) = KL( ˜SB|| ˜SF ). A global minimum is achieved when ˜SB[k] = ˜SF [k] for all k.
+This implies:
+|ˆpB[k]|2
+||pB||2
+2
+= |ˆpF [k]|2
+||pF ||2
+2
+∀k.
+(25)
+This condition forces the shape of the power spectra to match. The policies pF and pB are derived from the flow function F.
+For instance, the forward policy over successor states s′
+n is often parameterized as pF [n] ∝F(s →s′
+n, t). A ”spiky” or
+”jagged” policy, where probabilities change sharply between adjacent or similar states, will necessarily have significant
+energy in its high-frequency components (i.e., large values for |ˆpF [k]|2 where k corresponds to high frequencies).
+Assume the backward policy pB is relatively smooth, which is often a reasonable assumption as it is related to the sum of
+incoming flows from future states, effectively an averaging process. If the forward policy pF begins to overfit to sampling
+noise from the environment, it may become jagged, causing its high-frequency components to increase disproportionately.
+This creates a mismatch in the spectral shapes required by Eq. 25, leading to a large LKL penalty. The optimization process,
+by minimizing this penalty, will therefore suppress the high-frequency components of pF , forcing it to become smoother to
+match the spectral shape of pB.
+A smoother policy pF implies that the underlying edge flows F(s →s′
+n, t) do not vary erratically for small changes in the
+successor state s′
+n. This corresponds to a smoother flow function F(s, t) with respect to its state arguments. In effect, the
+KL regularizer acts as a spectral filter, penalizing non-smooth solutions and promoting generalization by preventing the
+model from fitting high-frequency noise inherent in stochastic sampling.
+13
+
+
+Spectral Flow Matching
+B.3. Scalability via Random Fourier Features and the Spectral Regularization Effect
+A naive implementation of our spectral consistency objective, the frequency-domain KL divergence LKL, would require
+computing a Discrete Fourier Transform over the entire successor state space, which is intractable for any non-trivial
+problem. This section formally demonstrates how our practical loss term, based on Random Fourier Features (RFFs),
+provides a computationally scalable solution while simultaneously functioning as a principled spectral regularizer that
+encourages smoothness.
+Proposition 4. (Scalable Spectral Regularization with RFFs) Let z(s′) =
+p
+2/D[cos(ωT
+1 s′ + b1), . . . , cos(ωT
+Ds′ + bD)]T
+be a random feature map where ωi ∼p(ω) and bi ∼Unif[0, 2π]. The policy distributions PF (·|s, t) and PB(·|s, t) can
+be embedded into a low-dimensional (policy) vector space via their expected feature maps, ˆP(s, t) = Es′∼P (·|s,t)[z(s′)].
+The spectral divergence LKL(s, t) can then be efficiently approximated by the squared Euclidean distance between these
+embeddings:
+LKL(s, t) ≈|| ˆPF (s, t) −ˆPB(s, t)||2
+2.
+(13)
+where ˆPF (s, t) = Es′∼P (·|s,t)[z(s′)] is the policy embedding and z(s′) is the RFF map. The computational cost of this
+approximation depends on the number of features D and the cost of sampling, not the size of the full state space, making our
+method scalable.
+Proof. The proof is twofold. First, we establish why minimizing the RFF-approximated distance acts as a low-pass filter on
+the learned flow function. Second, we formalize how this approximation provides a scalable training objective.
+1. The Low-Pass Filter Effect via Policy Smoothing.
+The core of the regularization effect stems from minimizing the
+distance between the forward policy PF and the backward policy PB, which have inherently different spectral properties.
+1. Spectral Properties of the Forward Policy: The forward policy PF (s′|s) is directly parameterized by the learned
+flow function F, typically as PF (s′|s) ∝exp(F(s →s′)). If the model overfits to environmental or sampling noise,
+the flow function F will become non-smooth, exhibiting sharp, localized variations. In the frequency domain, a
+function with high spatial frequency (i.e., rapid variations) will have a Fourier transform whose energy is concentrated
+at high frequencies. Consequently, an overfitted, ”jagged” flow function F leads to a policy PF whose power spectrum,
+SF [k] = |F{pF }[k]|2, has significant energy for large frequency indices k.
+2. Spectral Properties of the Backward Policy: The backward policy PB(s|s′) is related to the sum of incoming flows.
+Crucially, the flow at a state s′ is defined by a summation over its children’s flows: F(s′) = P
+s′′ F(s′ →s′′). This
+summation is a canonical low-pass filtering operation. By averaging over multiple downstream pathways, it inherently
+smooths the flow values. As a result, the backward policy PB, which is derived from these smoothed, aggregated flows,
+is spectrally ”cleaner” than PF . Its power spectrum, SB[k], is naturally concentrated at lower frequencies.
+3. Minimizing Policy Distance as Filtering: Our RFF-based loss term, || ˆPF (s, t) −ˆPB(s, t)||2
+2, minimizes the distance
+between the embeddings of these two policies. By forcing the embedding of the potentially high-frequency PF to
+become similar to the embedding of the inherently low-frequency PB, the optimization process implicitly penalizes
+the high-frequency components of PF . To reduce the loss, the optimizer must find a smoother forward policy whose
+spectral characteristics match those of the backward policy. Since PF is a direct function of the flow F, this process of
+smoothing the policy necessarily enforces smoothness on the underlying learned flow function.
+Therefore, the spectral consistency term, implemented via RFFs, is not merely a distance metric but functions as a principled
+low-pass filter on the learned solution, promoting generalization.
+2. Scalability via Kernel Approximation.
+The practicality of this approach hinges on its computational scalability, which
+is a direct result of the properties of RFFs and their connection to kernel methods.
+1. The Intractable Objective: The theoretical objective, LKL(s, t), requires computing |F{pF }[k]|2 for all k. For a
+successor state space of size N, this requires an O(N log N) DFT computation, which is intractable when N is large
+or infinite (continuous).
+14
+
+
+Spectral Flow Matching
+2. RFFs and the Kernel Trick: By Bochner’s theorem (Durrett, 2019), any continuous, shift-invariant kernel k(s, s′) can
+be expressed as the Fourier transform of a non-negative measure p(ω). The RFF map z(s′) is constructed such that the
+inner product of the feature vectors approximates the kernel function:
+Eω,b[z(s)T z(s′)] ≈k(s, s′)
+For instance, sampling ω from a Gaussian distribution corresponds to the Gaussian kernel.
+3. Approximating Maximum Mean Discrepancy (MMD): The squared MMD is a statistical metric for the distance
+between two probability distributions PF and PB in the Reproducing Kernel Hilbert Space (RKHS) H associated with
+the kernel k. It is defined as the squared distance between their mean embeddings:
+MMD2(PF , PB) = ||Es′∼PF [z(s′)] −Es′′∼PB[z(s′′)]||2
+H
+Our loss term, || ˆPF (s, t) −ˆPB(s, t)||2
+2 = ||Es′∼PF [z(s′)] −Es′′∼PB[z(s′′)]||2
+2, is the direct, sample-based empirical
+estimate of this squared MMD.
+4. Computational Complexity: The computation of the mean embeddings ˆPF and ˆPB is done via Monte Carlo estimation.
+We draw a small batch of M samples from each policy and compute the average of their feature maps z(s′). The cost
+of this operation is O(M · D), where D is the low, fixed dimension of the RFF map.
+This transforms an intractable calculation over the entire state space into a tractable calculation whose cost depends only on
+the number of samples and the chosen feature dimension, not on the size of the state space. This makes the method scalable
+to high-dimensional and continuous domains, providing a practical way to implement the spectral low-pass filter.
+B.4. Overall Training Algorithm
+The complete methodology, integrating online intrinsic reward calculation and adaptive regularization, is summarized in
+Algorithm 1. The algorithm outlines the full training loop, from trajectory generation and online reward computation to the
+bi-level optimization of the GFN and regularization parameters.
+B.5. Equivalence to Regularized Value Iteration
+A central claim of our work is that training an ST-GFN with our proposed spectral loss provides a principled mechanism
+for handling stochasticity. We will now prove that this approach is equivalent to performing a regularized form of value
+iteration, a technique known to yield solutions that are robust to noise.
+Theorem 2. (Stochastic Regularization Equivalence) Suppose the variance of the next-state value under transition noise
+is proxied by the squared RKHS norm of the spectral surrogate, Vars′∼P (·|s,a)[V (s′)] ≈σ2∥ˆV (s, a)∥2
+H (a modelling
+assumption, see the proof sketch). Then training an ST-GFN with the spectral loss LST-GFN (Eq. 5) on a stochastic MDP with
+transition noise of variance σ2 is equivalent to finding the fixed point of a regularized Bellman optimality operator on a
+spectral value function ˆV (s):
+ˆV ∗(s) = max
+a
+
+Es′∼P (·|s,a)
+h
+F{R(s, a, s′)} + γeiω ˆV (s′)
+i
+−λ′|| ˆV ||2
+H
+
+where λ′ = λσ2 and H is the RKHS defined by the RFF kernel.
+Proof sketch. The argument below is a sketch: step 3 introduces the variance-proxy relation between Var[V (s′)] and ∥ˆV ∥2
+H
+as a modelling assumption rather than deriving it. Let us consider each part of this equivalence:
+1. The Standard Bellman Operator and its Stochastic Counterpart. The standard Bellman optimality operator for a
+value function V (s) is given by: (T V )(s) = maxa Es′∼P (·|s,a) [R(s, a, s′) + γV (s′)] . The goal of value iteration is to
+find the fixed point V ∗= T V ∗. In a stochastic setting, the expectation Es′ is over a non-degenerate distribution, which
+introduces variance into the estimate of the next-state value, γV (s′). A standard learning objective is to minimize the
+squared Bellman error, Eτ[(V (st) −(T V )(st))2].
+15
+
+
+Spectral Flow Matching
+Algorithm 1 Spectral Time-Dependent GFlowNet (ST-GFN) Training Loop
+1: Input: Learning rates ηGFN, ηλ; smoothness target Vtarget; RFF dimension D; intrinsic reward EMA factor α; number of
+lags kmax; batch size B.
+2: Initialize:
+3:
+GFN model parameters θGFN.
+4:
+Adaptive regularization parameter θλ.
+5:
+Replay buffer D.
+6:
+RFF projection matrix Ω∈RD×dstate and biases b ∈RD.
+7: for each training iteration do
+8:
+// — Phase 1: Trajectory Generation and Online Reward Calculation —
+9:
+for k = 1 to K trajectories do
+10:
+Initialize state s0, empty trajectory τk = [.].
+11:
+Initialize circular reward buffer C of size max({τi}) and EMA estimates ˆRrr[τi]0 ←0 for i = 1..kmax.
+12:
+while state st is not terminal do
+13:
+Get raw local reward rt (e.g., from novelty).
+14:
+Store rt in circular buffer C.
+15:
+for i = 1 to kmax do
+16:
+Retrieve rt−τi from C.
+17:
+Update ˆRrr[τi]t ←(1 −α) ˆRrr[τi]t−1 + α(rt · rt−τi).
+18:
+end for
+19:
+Compute online intrinsic reward r′
+AC(t) = Pkmax
+i=1 wi · ˆRrr[τi]t.
+20:
+Sample action at ∼PF (·|st; θGFN).
+21:
+Get next state st+1 ∼P(·|st, at) from environment.
+22:
+Append (st, at, rt, r′
+AC(t), st+1) to τk.
+23:
+end while
+24:
+Store completed trajectory τk in replay buffer D.
+25:
+end for
+26:
+// — Phase 2: Bi-Level Optimization —
+27:
+Sample a batch of B trajectories {τj}B
+j=1 from D.
+28:
+Compute primary GFN loss LGFN(θGFN, θλ) over the batch using Eq. 15.
+29:
+Compute meta-loss Lλ(θGFN, θλ) over the batch using Eq. 14.
+30:
+// GFN Update:
+31:
+Update GFN parameters: θGFN ←θGFN −ηGFN∇θGFNLGFN.
+32:
+// Regularization Update:
+33:
+Update regularization parameter: θλ ←θλ −ηλ∇θλLλ.
+34: end for
+2. The Robust Objective: Penalizing Variance. In robust reinforcement learning, the objective is modified to find a value
+function that is not only optimal in expectation but also insensitive to the underlying stochasticity. This is achieved by
+penalizing the variance of the Bellman target. The objective becomes minimizing: E
+
+(V (s) −E[Y ])2
+where
+Y =
+R + γV (s′). This can be decomposed into minimizing the squared bias and the variance: (Bias)2 + Var(Y ) = (V (s) −
+E[Y ])2 + γ2Vars′∼P (·|s,a)[V (s′)]. Therefore, a robust value iteration scheme seeks to minimize a combination of the
+Bellman error and the variance of the next-state value function, which is equivalent to solving a regularized Bellman equation
+where the penalty is a function of this variance.
+3. Connecting Variance to the Spectral Domain via the Surrogate. The crucial step is to connect the variance term,
+Var[V (s′)], to our spectral loss. The variance depends on two factors: (1) the spread of the transition distribution P(·|s, a),
+and (2) the ”roughness” or ”smoothness” of the value function V . A highly oscillating (non-smooth) value function will
+have high variance even for a moderately spread-out transition distribution.
+Our spectral value surrogate, ˆV (s, a) = Es′∼P (·|s,a)[z(s′)], provides the bridge. The function z(s′) maps states into a
+feature space where distances are related to a kernel function k(s, s′) = E[z(s)T z(s′)]. For the kernels induced by RFFs
+(e.g., Gaussian), this feature map is dense in a space of continuous functions. The squared norm of the value function in the
+corresponding RKHS, ||V ||2
+H, is a well-established measure of its smoothness. A larger norm corresponds to a less smooth
+16
+
+
+Spectral Flow Matching
+function (one with more high-frequency components).
+The key insight is that the variance Var[V (s′)] is directly related to ||V ||2
+H. A function with a large RKHS norm is less
+smooth and will thus have higher variance under the expectation. Our regularization term, λ|| ˆV (s, a)||2
+H, directly penalizes
+the norm of the expected embedding. We take this norm to be a proxy for the variance of the value estimate in the
+feature space (this is the variance-proxy assumption stated in the theorem). By penalizing this quantity, we are implicitly
+encouraging the learning process to favor smoother value functions that have lower variance under the stochastic transitions.
+4. Unifying the Loss and the Regularized Operator. Let’s assemble the final connection. Our Unified Spectral Loss
+(Eq. 5) for a single transition is: L(s, t) = || ˆPF (s, t) −ˆPB(s, t)||2
+2
+|
+{z
+}
+Consistency Term
++ λEa∼PF
+h
+|| ˆV (s, a)||2
+H
+i
+|
+{z
+}
+Regularization Term
+. When we perform gradient
+descent on this loss, we are doing two things simultaneously:
+• The Consistency Term pushes the forward policy’s embedding ˆPF to match the backward policy’s embedding ˆPB. In
+the GFN framework, this is analogous to driving the Bellman error to zero, i.e., pushing V towards T V .
+• The Regularization Term directly minimizes the squared RKHS norm of our spectral value surrogate. As argued
+above, this is equivalent to penalizing the variance of the value estimate.
+Therefore, minimizing LST-GFN is performing gradient-based optimization on an objective that is equivalent to the regularized
+Bellman fixed-point equation. The term λσ2 emerges because the magnitude of the variance term, which our regularizer
+proxies, is proportional to the environmental noise variance σ2. The hyperparameter λ absorbs this physical quantity,
+yielding the final form of the theorem. This completes the proof.
+C. Implementation Details
+C.1. Experimental Protocol and Evaluation Metrics
+Implementation Details and Hyperparameters.
+To ensure a fair and rigorous comparison, all models, including baselines,
+share the same backbone within each environment: a multilayer perceptron with 3 hidden layers of 256 units for BitSequence,
+HyperGrid and SingleCell, and, for the board game TicTacToe, a residual convolutional network in the style of AlphaZero
+(Silver et al., 2018) with 10 residual blocks and 128 filters. All models are trained using the Adam optimizer with a learning
+rate of η = 1 × 10−4, which was selected from a small hyperparameter sweep; batch sizes are given in Appendix C.1.3. For
+our proposed ST-GFN framework, we introduce three key hyperparameters that govern the behavior of the spectral loss. The
+spectral regularization weight, λ, which controls the trade-off between the consistency objective and the variance reduction
+penalty, is initialized per environment (Appendix C.1.3) and then adapted by the meta-loss of Eq. 14. The dimension of the
+Random Fourier Feature (RFF) map, D, which controls the bias-variance trade-off of our spectral distance approximation,
+is 128 or 256 depending on the environment (Table 3). For experiments involving structured exploration, the number of
+autocorrelation lags used in the intrinsic reward is kmax = 8. The intrinsic coefficient β and kmax were selected based on
+preliminary experiments and are held constant across all relevant tasks to ensure a controlled comparison.
+Evaluation Metrics.
+Our evaluation protocol is multifaceted, designed to capture performance across distinct facets
+of the generative modeling and reinforcement learning problems. To assess the model’s ability to generate high-quality
+candidates, we report the Mean Top-100 Reward, which is the average reward of the 100 highest-reward samples from a
+batch of 2048 generations. Exploratory effectiveness is quantified by the number of Modes Found, defined as the number of
+unique, high-reward modes of the target distribution discovered by the agent. For adversarial game-playing environments,
+we provide a more nuanced evaluation of strategic performance. We compute a BayesElo rating from tournament results for
+a robust, continuous measure of skill, and supplement this with a Move Quality analysis against a perfect solver, where
+moves are classified as ”Optimal” (leading to the best possible outcome), ”Inaccuracy” (a suboptimal move that does not
+change the final game outcome), or ”Blunder” (a move that worsens the game’s outcome). To directly measure the stability
+of the learning process, which is a central claim of our work, we track the Credit Assignment Variance. This is defined as
+the rolling variance of the L2 norm of the policy parameter gradients, Vari∈[k−W,k](||∇θLi||2), which serves as a robust
+proxy for the stability and noisiness of the credit assignment signal. Finally, to analyze the complexity and efficiency of the
+discovered solutions, we report the Average Trajectory Length for trajectories that terminate in the top 1% of rewards.
+17
+
+
+Spectral Flow Matching
+C.1.1. BASELINE METHODS
+We compare ST-GFN against ten baselines spanning three categories to ensure comprehensive evaluation:
+Standard GFlowNet Algorithms:
+• Flow Matching (FM) (Bengio et al., 2021a): Initial implementation of Generative Flow Networks.
+• Trajectory Balance (TB) (Malkin et al., 2022): State-of-the-art GFlowNet training using LT B = Eτ[(log PF (τ) +
+log Z −log PB(τ) −log R(τ))2].
+• SubTrajectory Balance (SubTB) (Madan et al., 2023): Generalizes TB to sub-trajectories of length ℓ< T.
+• Detailed Balance (DB) (Bengio et al., 2021b): Local balance condition enforcing state-level consistency.
+Stochastic GFlowNets:
+• EFlowNet (Jiralerspong et al., 2024): Expected flow objective that marginalizes over environment stochasticity.
+• Stochastic-GFN (Pan et al., 2023): GFlowNet formulation for stochastic environments.
+Exploration-Enhanced Methods:
+• TB+RND: TB with Random Network Distillation (Burda et al., 2019) providing prediction-error-based exploration
+bonuses.
+• TB+Novelty: TB with explicit novelty search using state visitation counts.
+• TB+ICM: TB with Intrinsic Curiosity Module (Pathak et al., 2017) based on forward model prediction error.
+• TB+Control Variates: TB with control variate variance reduction following (Tucker et al., 2019).
+Key Difference: Unlike these baselines, ST-GFN operates in RKHS rather than parameter space, enforcing functional
+smoothness. The RFF embedding ϕ : S →RD provides explicit spectral representation where theoretical properties are
+computationally tractable. Intrinsic rewards in TB+RND/Novelty/ICM lack temporal structure awareness and cannot detect
+periodicity (Theorem 5).
+All methods use identical backbones within each environment (Appendix C), learning rate (η = 10−4), and training budget.
+Each experiment runs with 5 random seeds for statistical analysis.
+C.1.2. EVALUATION METRICS
+Performance Metrics:
+Mean Reward, Top-K Reward (distribution quality in top-performing region), Max Reward,
+environment-specific metrics (mode coverage, win rate).
+Distribution Quality:
+L1/L2 Distance to ground truth P∗, KL/JS Divergence, Mode Precision/Recall. GFlowNets aim to
+sample s ∼P∗(s) ∝R(s); these metrics measure achievement of this goal.
+Exploration Efficiency:
+Unique States Visited, Mode Discovery Rate, State Entropy H(π) = −P
+s π(s) log π(s).
+Training Stability:
+Coefficient of Variation σ/µ of loss, Gradient Norm Variance. Theorem 4 and Proposition 2 predict
+lower variance for ST-GFN.
+18
+
+
+Spectral Flow Matching
+Spectral Properties (ST-GFN Specific):
+• Spectral Consistency Loss: Lconsistency = Es[∥ϕF (s) −ϕB(s)∥2] measuring forward-backward alignment.
+• Regularization Loss: Lreg = ∥PF ∥2
+H + ∥PB∥2
+H tracking policy complexity.
+• Periodicity Score: Sper = maxk ACF(k)/mean(ACF) quantifying structure detection.
+• Power Spectral Density (PSD): Frequency analysis of policy logits. Proposition 3 predicts more low-frequency
+concentration for ST-GFN.
+C.1.3. MORE DETAILS ON HYPERPARAMETERS
+ST-GFN Configuration:
+• RFF Parameters: D = 128 (BitSequence, TicTacToe) or D = 256 (HyperGrid, SingleCell) frequencies, Gaussian
+kernel k(s, s′) = exp(−∥s −s′∥2/2σ2) with scale σ = 1.0. Approximation error < 0.02 (validated empirically,
+consistent with O(1/
+√
+D) theory (Rahimi & Recht, 2007)).
+• Spectral Regularization: λ is initialized to 0.05 (BitSequence) and 0.01 (HyperGrid, TicTacToe, SingleCell) and then
+adapted online by the meta-loss of Eq. 14. Initial values chosen via grid search to balance stability and expressiveness
+(both lie inside the robust range of the sensitivity analysis below).
+• Intrinsic Rewards: Coefficient β = 0.5, autocorrelation lags K = kmax = 8 (satisfies K ≥p for periods p ≤8, and
+K ≥2p for the period-4 HyperGrid, as recommended in the lag guideline below). Uniform initial weights wk = 1/K.
+• Training: Batch size 32 (BitSeq) or 16 (HyperGrid), replay buffer 10K-20K transitions, Adam optimizer with
+η = 10−4, ϵ-greedy exploration decaying from 0.8 to 0.05 via ϵt = ϵf + (ϵ0 −ϵf) · 0.9995t.
+• Training Budget: BitSequence 5,000 iterations, HyperGrid 10,000 iterations, TicTacToe 3,000 iterations, SingleCell
+3,000 iterations (as in Section 4).
+C.2. Ablation Studies and Sensitivity Analysis
+Component Necessity.
+Figure 6 and Table 2 systematically analyze each component’s contribution. Removing spectral
+regularization causes substantial performance degradation and significant stability loss, confirming its critical role in handling
+stochasticity. Removing intrinsic rewards causes major degradation on periodic tasks, confirming necessity for structure
+detection. Removing RFF quality decreases performance due to loss of accurate kernel approximation. Removing both
+components degrades to near-baseline performance, validating that improvements stem from our specific design rather than
+additional parameters. Shapley value analysis quantifies relative contributions, showing strong positive synergies between
+components.
+Hyperparameter Sensitivity.
+Figure 7 presents comprehensive sensitivity analysis for key hyperparameters, establishing
+practical guidelines for practitioners.
+Spectral Regularization: Performance is robust within an optimal range. Too low provides insufficient smoothness leading
+to instability. Too high over-regularizes, preventing adaptation to high-reward regions. Performance remains relatively stable
+within the recommended range, indicating practical robustness.
+RFF Dimension: Moderate dimensions provide optimal quality-speed tradeoffs. Lower dimensions show reduced perfor-
+mance due to insufficient kernel approximation. Higher dimensions show minimal improvement at substantial computational
+cost. Approximation error decreases as predicted, confirming theory.
+Intrinsic Coefficient: Optimal values balance exploration and exploitation. Zero provides poor exploration. Maximum
+value overrides extrinsic rewards, preventing true objective optimization. Performance is robust within recommended ranges.
+Autocorrelation Lags: Optimal values must cover the period and first harmonics. Values below the period fail to detect
+structure. Values well above the period add noise without benefit. Guideline: use at least twice the expected period.
+19
+
+
+Spectral Flow Matching
+Full
+w/o
+Spectral
+w/o
+Intrinsic
+w/o
+RFF
+w/o
+Both
+TB
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Performance (normalized)
+BitSeq Top-100
+HyperGrid (norm.)
+Spectral
+Reg. (45%)
+Intrinsic
+Reward (35%)
+RFF
+Quality (15%)
+Interactions
+(20%)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Shapley Value (contribution)
+45%
+35%
+15%
+20%
+Note: Sums to >100% due to positive synergy
+Figure 6. Ablation Study: All Components Necessary for Full Performance. (a) Component removal causes substantial degradation.
+Shapley values quantify contributions with positive synergy. (b) Removing both components degrades to near-baseline, confirming
+improvements stem from design not parameters. Statistical significance: all comparisons highly significant vs full model. Mean ± 95%
+CI over 5 seeds.
+C.3. Spectral Properties Verification
+We empirically verify the theoretical predictions about RKHS smoothness properties. Figure 8 demonstrates strong empirical
+support across multiple analyses.
+Power Spectral Density: ST-GFN concentrates substantially more power in low frequencies with much faster spectral
+decay compared to baselines. This confirms policies lie in smooth subspaces as theoretically predicted. Baselines show
+nearly uniform spectral density, indicating lack of smoothness structure.
+Spectral Consistency: The consistency loss measuring forward-backward alignment decreases substantially over training,
+demonstrating that spectral regularization successfully enforces detailed balance in the RKHS as theoretically predicted.
+RFF Approximation Quality: Kernel approximation error remains very low throughout training, confirming accurate
+kernel evaluation with finite features. Error scales as predicted theoretically, validating the RFF approach.
+Policy Smoothness: ST-GFN exhibits substantially smoother policies than baselines when measuring variation for nearby
+states, directly validating RKHS-induced smoothness guarantees.
+C.4. Intrinsic Reward Mechanism Analysis
+Figure 9 provides comprehensive empirical analysis of the intrinsic reward mechanism, demonstrating its effectiveness for
+structured exploration, credit assignment, and long-horizon reasoning.
+Autocorrelation Function: Panel (a) shows the ACF with confidence intervals across seeds, revealing a clear peak at the
+correct lag with harmonic peaks at multiples. This validates robust period detection across different initializations. The
+magnitude exceeds theoretical thresholds, confirming reliable periodicity identification.
+Mode Discovery Acceleration: Panel (b) compares mode discovery curves with and without intrinsic rewards. ST-GFN
+with intrinsic rewards discovers substantially more modes with acceleration coinciding with ACF peak emergence. The
+comparison against the ablated version quantifies the contribution of structure-aware exploration, while the baseline curve
+demonstrates the inadequacy of purely curiosity-driven approaches.
+Credit Assignment: Panel (c) demonstrates that ST-GFN maintains high credit assignment accuracy even for long
+trajectories, degrading gracefully compared to baselines. This validates that the spectral regularization enables effective
+reward propagation through extended sequences, addressing a key challenge in long-horizon tasks.
+Adaptive Lag Weighting: Panel (d) shows learned lag weights concentrating on the period and its harmonics with minimal
+weight on irrelevant lags. Error bars confirm consistent learning across seeds. Shaded regions highlight period-relevant lags,
+demonstrating the model’s ability to identify and focus on meaningful temporal scales.
+20
+
+
+Spectral Flow Matching
+10
+3
+10
+2
+10
+1
+Spectral Regularization ( )
+0.60
+0.65
+0.70
+0.75
+0.80
+0.85
+0.90
+Performance (Top-100 Reward)
+Robust range
+25
+26
+27
+28
+29
+210
+RFF Dimension (d)
+0.65
+0.70
+0.75
+0.80
+0.85
+0.90
+Performance
+Performance
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Intrinsic Reward Coefficient ( )
+30
+35
+40
+45
+50
+55
+60
+65
+Modes Found (HyperGrid)
+Robust range
+2
+4
+6
+8
+10
+12
+14
+16
+Autocorrelation Lags (k_max)
+25
+30
+35
+40
+45
+50
+55
+60
+65
+Modes Found (HyperGrid)
+Period (p=4)
+Optimal range [p, 3p]
+0.02
+0.03
+0.04
+0.05
+0.06
+0.07
+0.08
+0.09
+Approximation Error
+Approximation Error
+Figure 7. Comprehensive Hyperparameter Sensitivity Analysis. (a) Spectral regularization: optimal range identified, robust perfor-
+mance within range. (b) RFF dimension: optimal value balances quality and speed, approximation error decreases as predicted. (c)
+Intrinsic coefficient: optimal range balances exploration/exploitation, robust within range. (d) Autocorrelation lags: optimal values cover
+period and harmonics, guideline provided. Shaded regions indicate robust performance ranges. Mean ± 95% CI over 5 seeds.
+Long-Horizon Value Estimation: Panel (e) tracks value function accuracy at different planning horizons throughout
+training. ST-GFN maintains high accuracy even for long horizons, with performance degrading gracefully as horizon
+increases. This supports the theoretical prediction that RKHS smoothness enables reliable long-term credit assignment.
+Dynamic Exploration-Exploitation: Panel (f) visualizes the evolution of intrinsic versus extrinsic reward contributions
+with confidence bands. The smooth transition from exploration-dominated early training to exploitation-dominated late
+training, with narrow confidence intervals, demonstrates stable and predictable learning dynamics. Subtle phase regions
+indicate distinct learning stages without intrusive annotations.
+C.5. Quantitative Results Summary
+Table 1 presents comprehensive results across all environments and baselines. ST-GFN achieves best performance on
+all metrics with high statistical significance. Performance gaps over strongest baselines are substantial and consistent
+across diverse problem types. Table 2 provides detailed statistical ablation analysis, showing the most useful metrics for
+all components comparisons. Table 3 documents computational costs, confirming reasonable overhead given performance
+improvements.
+21
+
+
+Spectral Flow Matching
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Normalized Frequency
+10
+58
+10
+50
+10
+42
+10
+34
+10
+26
+10
+18
+10
+10
+10
+2
+Power Spectral Density (log scale)
+72% vs 38% in low frequencies
+ST-GFN ( =145)
+TB ( =28)
+Low-freq region
+0
+2000
+4000
+6000
+8000
+10000
+Step
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Spectral Consistency Loss
+0
+2000
+4000
+6000
+8000
+10000
+Step
+0.00
+0.02
+0.04
+0.06
+0.08
+0.10
+Kernel Approximation Error
+Approximation Error
+Target (<0.02)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+State Distance ||s - s'||
+0.2
+0.1
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Policy Difference | (a|s) - (a|s')|
+4.5× smoother policies
+ST-GFN (smooth)
+TB (rough)
+Figure 8. Spectral Properties Validate Theoretical Predictions. (a) Power spectral density: substantially more low-frequency power,
+much faster decay as predicted. (b) Spectral consistency loss: decreases substantially, demonstrating forward-backward alignment. (c)
+RFF approximation error: remains very low, scales as predicted theoretically. (d) Policy smoothness: substantially lower variation for
+nearby states, validating RKHS smoothness. Mean ± 95% CI over 5 seeds.
+C.6. Broader Applicability and Robustness
+Non-Periodic Environments.
+To test applicability beyond periodic rewards, we evaluate on BitSequence (non-periodic
+diversity reward) and TicTacToe (adversarial, no periodicity). ST-GFN achieves consistent substantial gains, demonstrating
+that spectral smoothness provides benefits even without periodic structure. The intrinsic reward module gracefully degrades:
+when no ACF peaks are detected, it contributes minimal weight, allowing reliance on extrinsic rewards.
+Non-Stationary Noise.
+We test robustness by varying BitSequence stochasticity dynamically over time. ST-GFN maintains
+substantial advantage, indicating robustness to temporal non-stationarity. Spectral regularization adapts smoothly to changing
+noise levels.
+Continuous Action Spaces.
+The framework extends to continuous actions via Gaussian policies in the RKHS. Preliminary
+experiments on continuous control show meaningful improvement over strong baselines, suggesting broad applicability.
+Full continuous control experiments are left for future work.
+Failure Modes.
+We identify scenarios where the method may struggle: (1) When autocorrelation lags are insufficient to
+cover the period, the ACF cannot detect structure, degrading to random exploration. Solution: use adaptive lag selection or
+multiple scales. (2) For extremely high-dimensional problems, RFF dimension must scale proportionally, increasing memory
+22
+
+
+Spectral Flow Matching
+0.0
+2.5
+5.0
+7.5
+10.0
+12.5
+15.0
+Lag (k)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+ACF Magnitude
+0
+2000
+4000
+6000
+8000
+10000
+Step
+0
+10
+20
+30
+40
+50
+60
+Modes Discovered
+ST-GFN
+ST-GFN w/o Intrinsic
+TB
+101
+102
+Trajectory Length
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Credit Assignment Accuracy
+ST-GFN
+SubTB
+TB
+1
+2
+3
+4
+5
+6
+7
+8
+10
+12
+14
+16
+Lag k
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Weight wk
+0
+2000
+4000
+6000
+8000
+10000
+Training Step
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+Value Estimate Accuracy
+Horizon
+h=10
+h=50
+h=100
+0
+2000
+4000
+6000
+8000
+10000
+Training Step
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Reward Contribution Ratio
+Intrinsic
+Extrinsic
+Figure 9. Comprehensive Analysis of Intrinsic Reward Mechanism. (a) ACF with 95% CI shows robust peak detection at correct lag.
+(b) Mode discovery comparison quantifies intrinsic reward contribution with variance analysis. (c) Credit assignment accuracy across
+trajectory lengths demonstrates effective long-horizon reasoning. (d) Learned lag weights with error bars concentrate on period and
+harmonics. (e) Value estimation accuracy at multiple horizons shows graceful degradation. (f) Intrinsic/extrinsic contribution evolution
+with confidence bands demonstrates stable learning dynamics. All panels: mean ± 95% CI over 5 seeds.
+cost. Solution: use structured RFF variants or low-rank approximations. (3) For highly discontinuous reward landscapes,
+smoothness constraints may be less beneficial. Recommendation: reduce regularization strength to allow more flexibility.
+23
+
+
+Spectral Flow Matching
+Table 1. Comprehensive Quantitative Results Across All Environments and Baselines. ST-GFN achieves best performance on all
+metrics with high statistical significance. Mean ± 95% CI over 5 seeds. Bold: best performance. ∗: p < 0.001 vs TB, †: p < 0.001 vs
+best baseline (Bonferroni-corrected).
+Method
+BitSequence
+HyperGrid
+TicTacToe
+SingleCell
+Efficiency
+Top-100
+Div.
+Modes
+Cov.%
+Win%
+Opt.%
+Corr.
+L1
+Steps
+Time(s)
+ST-GFN (Ours)
+0.86±0.02∗†
+0.82±0.01∗†
+58.2±2.1∗†
+91±3∗†
+45±4∗†
+96±1∗†
+0.78±0.03∗†
+0.15±0.02∗†
+5850
+404
+Standard GFlowNets
+TB
+0.18±0.06
+0.45±0.08
+14.3±3.2
+22±5
+15±6
+65±8
+0.42±0.10
+0.38±0.07
+10483
+544
+FM
+0.35±0.08
+0.52±0.07
+22.5±4.1
+35±6
+25±5
+78±6
+0.55±0.08
+0.29±0.05
+8920
+492
+SubTB
+0.42±0.06
+0.58±0.05
+28.6±5.2
+45±6
+28±6
+80±5
+0.61±0.06
+0.25±0.04
+7850
+468
+DB
+0.25±0.09
+0.48±0.09
+18.9±4.5
+30±7
+20±7
+70±9
+0.48±0.09
+0.35±0.06
+9650
+518
+Stochastic GFlowNets
+EFlowNet
+0.45±0.07
+0.62±0.06
+18.5±4.1
+29±6
+22±5
+72±7
+0.52±0.08
+0.32±0.06
+8420
+485
+Stochastic-GFN
+0.52±0.06
+0.68±0.05
+22.8±3.8
+36±6
+26±4
+76±6
+0.58±0.07
+0.28±0.05
+7680
+472
+Exploration-Enhanced Baselines
+TB+RND
+0.28±0.08
+0.70±0.04
+35.2±6.5
+55±8
+18±7
+58±12
+0.52±0.09
+0.32±0.06
+9120
+562
+TB+Novelty
+0.32±0.09
+0.75±0.03
+38.4±5.2
+60±7
+22±6
+62±10
+0.58±0.07
+0.28±0.05
+8350
+548
+TB+ICM
+0.30±0.08
+0.68±0.05
+33.8±5.8
+53±8
+20±6
+60±11
+0.54±0.08
+0.30±0.06
+8920
+556
+TB+ControlVariates
+0.38±0.07
+0.65±0.05
+26.5±4.8
+41±7
+24±5
+74±7
+0.56±0.07
+0.29±0.05
+8280
+498
+Table 2. Ablation Study and Statistical Analysis. Stability: σ/µ over last 100 iterations. Effect size: Cohen’s d vs TB. All p < 0.001
+(Bonferroni-corrected paired t-tests).
+Configuration
+BitSeq
+HyperGrid
+Stability
+Effect Size
+Top-100
+Modes
+σ/µ
+Cohen’s d
+ST-GFN (Full)
+0.86±0.02
+58.2±2.1
+0.03
+10.2
+w/o Spectral (λ = 0)
+0.65±0.06
+45.3±5.8
+0.12
+6.8
+w/o Intrinsic (β = 0)
+0.84±0.02
+34.8±4.2
+0.04
+9.5
+w/o RFF (MLP)
+0.72±0.05
+48.5±5.1
+0.08
+7.9
+w/o Autocorr (Random)
+0.84±0.02
+40.6±5.5
+0.04
+9.5
+w/o Both Spectral & Intrinsic
+0.58±0.09
+31.2±6.8
+0.18
+5.2
+TB Baseline
+0.18±0.06
+14.3±3.2
+0.15
+–
+Stochastic-GFN (Best Alt.)
+0.52±0.06
+22.8±3.8
+0.09
+4.5
+Table 3. Computational Cost and Scaling Analysis. Memory in MB, time in seconds. Overhead: ST-GFN vs TB. Scaling tests on
+BitSequence with varying state dimension n and RFF dimension d.
+Environment
+Memory
+Time/Iter
+Total Time
+Overhead
+(MB)
+(ms)
+(s)
+vs TB
+BitSequence (n = 8, d = 128)
+85
+49
+245
++37%
+HyperGrid (n = 2, d = 256)
+215
+89
+892
++28%
+TicTacToe (n = 9, d = 128)
+72
+41
+124
++26%
+SingleCell (n = 50, d = 256)
+145
+71
+356
++32%
+Scaling Tests (BitSequence variants)
+n = 16, d = 128
+98
+62
+310
++35%
+n = 32, d = 128
+124
+88
+440
++39%
+n = 8, d = 256
+142
+78
+390
++42%
+n = 8, d = 512
+268
+145
+725
++58%
+24

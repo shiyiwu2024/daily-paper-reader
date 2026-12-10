@@ -1,0 +1,2097 @@
+Disentangling the causal roles of cell state and abundance in
+spatial omics
+Amir Asiaee1*, Siyuan Ma1 and Hirak Sarkar2
+1*Department of Biostatistics, Vanderbilt University Medical Center, Nashville, TN, USA.
+2Department of Computer Science, College of Connected Computing, Vanderbilt University,
+Nashville, TN, USA.
+*Corresponding author(s). E-mail(s): amir.asiaeetaheri@vumc.org;
+Abstract
+Spatial omics links neighboring cells to molecular responses, but prevailing analyses conflate neighborhood
+composition with cellular activity. We introduce SpatialCausal, an open-source framework for spatial tran-
+scriptomics, protein imaging, and RNA–protein co-assays that distinguishes changes in neighboring-cell
+state at fixed composition from replacement of one cell type by another. It combines spatially buffered
+cross-fitting, block-aware uncertainty, overlap diagnostics, contamination controls, and held-out spatial
+CRISPR validation. Across 2, 000 simulations on real tissue geometries, spatial-block standard errors
+reduced clustering-induced false positives from 70.8% to 10.4%, and scoring 15–75 µm outer-ring neigh-
+bors reduced bleed-induced calls from 100% to 7.6%. In human renal, breast, and colorectal tumors,
+neighboring T-cell activity tracked epithelial antigen-presentation and checkpoint markers more consis-
+tently than T-cell abundance, including IDO-1 in 21 of 23 evaluable colorectal patients. SpatialCausal
+provides a reproducible workflow for separating interpretable neighborhood associations from spatial
+artifacts while making support, bleed, and single-slide identifiability limits explicit.
+Keywords: spatial omics, causal inference, intercellular communication, spatial CRISPR screens, interference,
+double machine learning
+Spatial omics relates a target “receiver” cell’s molecular state to the identities and functional states of its sur-
+rounding “sender” neighbors. Spatially barcoded capture arrays and single-cell imaging platforms—including
+RNA imaging (MERFISH, Xenium, CosMx) and multiplexed protein imaging (CODEX)—have transformed
+tissue biology by preserving measurements within intact architecture [1–4]. In tumor immunology and tissue
+pathology, however, two distinct biological questions are routinely blurred together. One asks about immune
+cell abundance and local neighborhood composition, as in observational atlases linking CD4+ T-cell frequency
+and the CD4+ : CD8+ ratio at the tumor boundary to patient survival [4]. A second asks about functional
+state. Heavily infiltrated tumors often fail to respond to therapy when resident T cells are exhausted or qui-
+escent. Conversely, compared with dense but quiescent infiltrates, even smaller numbers of active effector T
+cells can trigger strong interferon signaling, antigen presentation, and immune checkpoints [5]. Two tumor
+microregions with nearly identical CD8+ T-cell densities can therefore differ sharply in effector activity. Two
+measurement constraints further complicate interpretation. First, because local cell-type proportions sum
+to 100%, raising T-cell fraction at a fixed neighbor count must displace other cell types. Second, apparent
+neighborhood links can arise from lateral bleed, when RNA or protein signals from touching neighbors spill
+into a receiver cell. A rigorous spatial analysis must therefore specify whether it targets a shift in neighbor
+composition or a shift in neighbor functional state before interpreting receiver phenotypes.
+Existing spatial communication and niche tools measure different properties of cellular neighborhoods.
+Ligand–receptor methods infer candidate molecular interactions or ligand transport [6–13]. In parallel, local-
+niche and graph models quantify how surrounding cells predict receiver expression or covary with neighbor
+composition [14–27]. Although useful for screening, a communication score or predictive importance weight
+does not by itself define a clean hypothetical shift on the neighborhood. Because local cell-type proportions
+1
+arXiv:2612.11625v1  [cs.LG]  7 Dec 2026
+
+
+must sum to 100%, increasing one lineage’s share requires reducing another’s. An abundance comparison
+must therefore name the reference cell type being replaced. A state comparison instead shifts the functional
+state of existing sender cells while holding local composition fixed. Common composite scores that multiply
+sender share by sender state mix these two questions and can leave few cells with comparable tissue back-
+grounds across high and low exposure. Formalizing each comparison separately as a defined shift on each
+cell’s observed neighborhood—a modified treatment policy—makes the required background adjustments and
+tissue-comparability conditions explicit [28, 29].
+Estimating these shifts accurately also requires addressing border contamination, selection bias, and
+spatial dependence. Optical spread and imperfect segmentation spill transcripts across 0–15 µm cell bor-
+ders [30, 31], and fluorescence bleed can similarly contaminate adjacent cells in multiplexed protein imaging.
+At the same time, nearby cells share tissue gradients and overlapping neighborhoods, so splitting cells ran-
+domly into training and test folds leaks spatial correlation across folds [32–35]. Simply dropping receiver
+cells that touch a sender inside the 0–15 µm contact zone alters the analyzed population. Worse, it induces
+collider bias—creating a false link by filtering on a shared downstream outcome—whenever local signaling
+and unmeasured receiver inflammation jointly recruit touching T cells. Statistically adjusting for touching
+senders can introduce the same bias if signaling recruits those contacts.
+Because observational tissue maps alone cannot rule out unmeasured shared tissue factors, pooled spa-
+tial CRISPR screens offer experimental validation alongside single-cell perturbation and genetic-instrument
+frameworks [36–44]. However, targeted imaging panels measure only a few hundred genes, so many knockouts
+leave a weak transcriptional footprint. Even on dissociated single-cell Perturb-seq screens, deep-learning mod-
+els often fail to outperform simple linear baselines [45]. Reliable spatial perturbation benchmarking therefore
+requires three safeguards [46, 47]. First, weak knockouts that fail to separate perturbed from control cells
+within specimens must be filtered out. Second, model fitting and testing must use disjoint held-out data splits.
+Third, analyses of biological neighbor effects (perturbation spillover, distinct from optical border bleed) must
+standardize by each unit’s total number of perturbed neighbors, which otherwise tracks local cell packing.
+Here we introduce SpatialCausal, an open-source statistical framework and Python package (https://
+github.com/AsiaeeLab/spatialcausal) that separates shifts in neighboring cell state from replacing one cell
+type with another in spatial omics. We formalize state shifts and reference cell-type replacements as distinct
+receiver-level comparisons. To estimate covariate-adjusted partial regression slopes on measured cell and
+tissue features without overfitting, we use double machine learning (DML), fitting background models on
+training splits and testing the remaining variation on held-out splits [48]. We split data by whole donor or
+across physical spatial buffers to prevent spatial leakage. SpatialCausal pairs estimation with tissue-overlap
+checks (confirming that cells at high and low exposure share comparable backgrounds) and lineage-negative
+bleed markers (proteins absent from receiver cells). For perturbation screens, it adds workflows for filtering
+CRISPR knockouts to those with reproducible mRNA proxy scores (surrogates separating cells carrying a
+given perturbation from controls) and measuring neighbor spillover. We test these safeguards across 2, 000
+tissue simulations built on real coordinates, communication tool benchmarks, and nine public spatial multi-
+omic and CRISPR datasets. These datasets span three complementary regimes. Three RNA-and-protein
+tumor co-assays (two human renal carcinomas and one breast carcinoma) pair independent protein readouts
+with cross-lineage bleed controls. A 35-patient colorectal cancer tissue microarray tests donor-held-out and
+within-core generalization, and five spatial CRISPR screens supply experimental perturbation ground truth.
+These benchmarks show when SpatialCausal recovers calibrated estimates and when a static single slide
+cannot separate signaling from unmeasured shared tissue patterns. Applied to human renal, breast, and
+35-patient colorectal carcinomas, SpatialCausal uncovers neighboring T-cell state links to epithelial antigen
+presentation and immune checkpoints that T-cell abundance alone obscures.
+Results
+Overview of SpatialCausal and nine-cohort benchmark design
+We evaluated SpatialCausal across nine public datasets spanning nearly 3.9 million measured cells, spa-
+tial spots, and clonal lesions (four human tumor cohorts and five spatial CRISPR screens; Supplementary
+Table S1). To separate neighboring cell state from cell-type replacement and boundary bleed, we split each
+eligible receiver cell’s neighborhood into two zones (Fig. 1A). An inner 0–15 µm contact zone captures touch-
+ing membranes and lateral bleed, while a 15–75 µm outer ring spans paracrine diffusion distances. Because
+outer-ring cell-type proportions πi = (πi,1, . . . , πi,K) sum to one, multiplying sender abundance by sender
+state mixes two separate questions (Methods and Supplementary Note 1). The first asks what happens
+when extra senders replace a named reference cell type k0 (τswap). The second shifts the functional state of
+existing senders by a step ∆while holding local composition fixed (τstate). Conversely, discarding receivers
+that touch a sender inside the contact zone causes downstream-selection (collider) bias whenever signaling
+2
+
+
+and unmeasured receiver factors jointly recruit touching T cells (Corollary 1 in Supplementary Note 1). We
+therefore retain all eligible receivers—target cells meeting minimum total and sender counts in the outer
+ring (Methods)—on a single shared cell set across primary comparisons. To block baseline contact bleed, we
+adjust for cell morphology (cell area, nuclear area, transcript depth) and touching-neighbor features (con-
+tact sender count and state). We then jointly estimate sender-state and reference-specific abundance slopes
+alongside their interaction [28, 29]. Because adjusting for contact can itself create a spurious collider link if
+signaling recruits touching senders, we pair every fit with two checks: omitting contact terms and testing the
+zero-contact subset.
+DML estimates partial slopes after cross-fitted adjustment for measured covariates, fitting baseline models
+on one tissue split and scoring the remaining unexplained signal on a held-out split. To prevent spatial
+correlation from leaking between folds, we split multi-donor cohorts by whole specimen. On single-specimen
+maps, we separate training and evaluation blocks by a physical buffer of width 2rout + rbuf (170–200 µm;
+Fig. 1B), where rout is the outer ring radius and rbuf is an extra margin. To account for residual spatial
+correlation within donors or across spatial blocks (averaged over half-block grid shifts so block borders
+do not bisect correlated clusters), we compute cluster-robust Liang–Zeger standard errors [49]. Automated
+diagnostics also test whether baseline cell and tissue features already predict the exposure and whether cells
+in the top and bottom thirds of exposure share comparable backgrounds (propensity-score overlap) [50, 51].
+Diagnostics further audit lineage-negative bleed markers—such as T-cell CD8A on epithelial cells [52]—
+withholding overlap-gated estimates when support falls below our 25% floor (Supplementary Note 2).
+Because targeted spatial CRISPR panels measure few genes and many knockouts leave weak footprints,
+SpatialCausal extends this pipeline with a three-split experimental validation workflow (Fig. 1B). To test
+whether observational mRNA-to-protein slopes predict a knockout’s effect on downstream proteins, we first
+lock a regularized linear mRNA proxy score (surrogate) separating cells carrying a given perturbation from
+controls on training imaging runs [53]. Before scoring untouched evaluation tissue, we require that proxy score
+to shift reproducibly on separate held-out gating runs after removing slide batch effects. We also test whether
+knockouts alter neighboring cells or nearby clonal tumor lesions (biological spillover) after standardizing
+by each receiver unit’s total perturbed-neighbor count [54, 55]. Together, these observational atlases and
+perturbation screens form the nine-dataset benchmark summarized in Fig. 1C (Supplementary Table S1).
+Separating CD8 T-cell state from abundance and bleed in discovery human
+renal carcinoma
+Active CD8+ T cells secrete interferon-γ, which induces antigen-presenting HLA-DR on neighboring tumor
+epithelium. To test whether neighboring CD8+ T-cell state tracks tumor HLA-DR independently of T-cell
+density and border bleed, we analyzed the discovery 10x Genomics Xenium human renal cell carcinoma
+(RCC #1) RNA-and-protein co-assay (Fig. 2A). This cohort yielded 57, 777 complete-case PanCK+ tumor
+epithelial receivers (filtering, block counts, and zero-contact subset sizes in Fig. 2A and Supplementary
+Table S2). Comparing seven exposure specifications and diagnostic variants exposed two immediate pitfalls
+in standard analyses (Fig. 2A,B and Supplementary Table S2). First, multiplying sender abundance by
+sender state on the full 0–75 µm disk made the combined exposure 83.4% predictable on held-out folds
+from background features. Top-third and bottom-third cells therefore occupied almost non-overlapping tissue
+environments. Under binary sender coding, only 16.0% of top- and bottom-third receivers met the augmented
+inverse-probability weighting (AIPW) overlap criterion—below our 25% floor. AIPW therefore withheld its
+contrast, whereas DML still issued a positive slope despite poor support; alternative score scalings likewise
+failed gating (Supplementary Table S2). Second, isolating pure CD8+ abundance replacing endothelial cells
+restored overlap (34.8%) and tracked tumor HLA-DR protein (0.125 log-intensity units per 1-SD exposure
+shift). However, pure abundance absorbed the highest false-positive T-cell CD8A protein bleed onto tumor
+cells among single-exposure fits (0.047 log units), reflecting lateral membrane spillover in dense infiltrates.
+Estimating full-disk CD8+ effector state after adjusting for cell morphology and neighborhood composi-
+tion already restored matched-background overlap, though it retained contact-zone exposure (Fig. 2A,B).
+Isolating within-CD8+ cytotoxic effector state (combining Granzyme B protein with GZMB, PRF1, GZMA,
+and CCL5 mRNA) in the outer ring maintained 84.4% overlap while cutting baseline predictability (R2) to
+26.2%. A one-SD effector-state shift tracked higher tumor HLA-DR protein (0.108 log-intensity units) along-
+side concordant increases in HLA-DRA, CXCL9, and CXCL10 mRNA. At the same time, outer-ring state cut
+CD8A bleed by 65.4% relative to abundance, although a modest positive residual remained (0.016 log units;
+Fig. 2A and Supplementary Table S2). This HLA-DR slope held under a single-step linear ridge regression
+using the same exposure and covariates (matched ridge), when excluding tumor cells within 75 µm of the slide
+edge, and on the zero-contact subset (Supplementary Table S2). Switching to RNA-only senders (dropping
+Granzyme B protein from the state score) with receiver bleed adjustment attenuated the slope, remaining
+3
+
+
+A.
+15–75 µm outer ring
+∑
+k
+πi, k = 1
+0–15 µm contact zone
+CD8A/CD45 bleed
+HLA-DR+ receiver
+CD8+ T cell
+Putative signal
+Stromal cell
+Abundance shift
+τswap
+k0 → CD8+ swap
+Changes composition
+State shift
+τstate
+Fixed πi, +Δ state
+Separates state and abundance
+B.
+Purge moat
+2rout + rbuf
+170–200 µm
+Train
+Eval
+Zero shared senders
+Shifted-block SEs
+Perturbation evaluation̂
+τpred̂
+τKO
+1. Train
+Lock ̂wg
+2. Shift gate
+Gate ̂ΔQ, gate
+g
+3. CRISPR evaluation̂
+τpred vs. ̂τKO
+C.
+Nearly 3.9 million measured cells, spots and lesions
+Count scale
+103
+107
+Xenium human RCC (2x)
+405/477 RNA + 27 prot.
+1.08M QC cells
+2 FFPE tumors (454k+630k)
+HLA-DR vs. CD8A bleed
+7-arm & ext. replication
+CosMx human breast
+19k RNA + 68 proteins
+83,564 cells
+1 tumor · FOV guards
+HLA-DR · FOV interior
+Cross-platform comparison
+Schürch human CRC
+56-marker CODEX
+251,028 cells
+35 donors · 140 cores
+PD-L1 / IDO-1 / HLA-DR
+23-patient IDO-1 slopes
+PerturbMulti mouse liver
+209 RNA + 14 proteins
+2,206,191 cells
+11 runs · 79,048 singlets
+15/50 NTCs · 53 blanks
+157 KOs · 3-split gate
+Perturb-map mouse lung
+MICSSS + Visium
+2,192 lesions
+8 mice · 41 lobes; 3 Visium mice
+Tgfbr2 / Socs1 vs. 74 F8
+KO spatial contrasts
+Stereo-seq & DBiT CRISPR
+Spatial CRISPR · 3 chips
+229,775 cellbins
+14 DBiT files · 17,547 px
+NTC guides
+Provenance & eligibility
+Fig. 1: Overview of the SpatialCausal framework and nine-dataset benchmark. A. Concentric decomposition of each receiver
+cell’s neighborhood into an operational 0–15 µm contact zone subject to lateral segmentation and optical bleed and a 15–75 µm outer
+ring governed by the closed composition simplex (P
+k πi,k = 1). SpatialCausal separates reference-explicit cell replacement (τswap) from
+shifts in the functional state of existing sender cells (τstate). B. Top: physically buffered two-dimensional spatial block cross-fitting
+purges training receivers within 2rout +rbuf (twice the outer ring radius plus buffer margin) of held-out evaluation blocks so training and
+evaluation rings share zero sender cells, paired with shifted-block or donor-clustered standard errors. Bottom: three-split perturbation
+evaluation locks linear surrogate weights bwg for perturbation g on training biological units, enforces a run-residualized first-stage shift
+gate (b∆Q,gate
+g
+) on gating units, and compares scaled observational slopes (bτ pred
+g,h ) against experimental CRISPR effects (bτ KO
+g,h ) for protein
+h on untouched evaluation tissue. C. Summary of the nine spatial multi-omic and spatial CRISPR datasets (nearly 3.9 million measured
+cells, spots, and clonal lesions) analyzed across discovery, external replication, and perturbation benchmarks.
+positive in the primary ring (+0.036) but statistically inconclusive at the wider 30–100 µm ring. Adding
+the receiver’s own concurrent RNA principal components lowered the slope to 0.064, compatible with either
+partial downstream adjustment for interferon responses or removal of residual confounding (Supplementary
+Table S2).
+Fitting outer-ring state and abundance jointly across all five choices of which neighbor cell type is replaced
+showed that state slopes were stable across reference specifications whereas abundance slopes varied (Fig. 2C
+and Supplementary Table S2). Across all five baselines (macrophage, endothelial, tumor epithelial, fibroblast,
+and non-CD8 T cells), the outer-ring state slope on tumor HLA-DR stayed nearly invariant (0.096–0.098 log
+units) with minimal CD8A bleed. Abundance slopes, by contrast, swung from −0.005 (replacing macrophages)
+to +0.190 (replacing non-CD8 T cells) while absorbing heavy CD8A bleed in every fit. This state pattern
+also held without any regression model across contiguous 250 µm tumor tiles (Fig. 2D). Among 10, 719
+abundance-matched, state-divergent tile pairs, the higher-state tile showed higher tumor HLA-DR in 84.0%
+of pairs. In 40.9% of those matched-divergent pairs, the higher-state tile showed higher tumor HLA-DR
+despite having a strictly lower CD8+ fraction than its partner. Across these tumor microregions, functional
+T-cell state therefore separated HLA-DR levels where CD8+ density alone failed. We next tested estimator
+accuracy and uncertainty calibration in simulations built on real tissue coordinates before analyzing external
+human cohorts.
+4
+
+
+0.0
+0.1
+0.2
+1-SD slope (log units)
+Conflated disk (abund. × state)
+CD8+ abundance (vs. endothelial)
+Disk state (0–75 µm)
+Outer-ring state (primary)
+Matched ridge (single-fit)
+Zero-contact receivers only
+Plus receiver RNA PCs
+0
+25
+50
+100
+Conflated disk
+CD8+ abundance
+Disk state
+Outer-ring state
+16.0% (abstained)
+34.8%
+84.4%
+84.4%
+0
+50
+100
+83.4%
+76.3%
+26.4%
+26.2%
+0.00
+0.15
+0.30
+Macrophage
+Endothelial
+Tumor epithelial
+Fibroblast
+Non-CD8 T cell
+0.00
+0.15
+0.30
+0
+10
+20
+30
+40
+Regional CD8+ abundance (%)
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Mean tumor HLA-DR protein
+−0.2
+0.0
+0.4
+0.8
+Mean CD8+ effector state
+A.
+B.
+C.
+D.
+AIPW overlap (%)
+Collinearity R² (%)
+HLA-DR protein
+(target)
+CD8A protein
+(bleed)
+Joint 1-SD slope (95% CI)
+84.0% higher HLA-DR (10,719 matched pairs)
+HLA-DR protein
+CD8A bleed control
+Ring state
+Abundance
+Fig. 2: Separating CD8+ T-cell effector state from compositional replacement and lateral bleed in discovery human
+renal cell carcinoma. A. Seven-specification crossed ablation on a common cohort of n = 58, 718 screened PanCK+ tumor epithelial
+receivers (n = 57, 777 complete cases across the six full-cohort fits; n = 40, 461 zero-contact receivers) in discovery Xenium RCC #1
+(453, 618 quality-controlled cells from 465, 534 raw segmentations; 246 spatial blocks, 123 effective inference clusters in the primary outer-
+ring state model, shaded blue). Points and error bars show spatially buffered 1-SD shift estimates and 95% Liang–Zeger cluster-robust
+confidence intervals for tumor HLA-DR protein (blue circles) and lineage-negative CD8A protein bleed (red squares). B. Out-of-fold
+extreme-tertile AIPW propensity-overlap retention (left; shaded rose < 25% abstention floor) and baseline covariate collinearity R2
+(right) across the four core exposure specifications. Conflated disk exposure retains 16.0% overlap and abstains under AIPW, whereas
+outer-ring state restores 84.4% overlap and reduces collinearity to 26.2%. C. Joint decomposition of outer-ring sender state (blue circles)
+and reference-specific CD8+ abundance (vermilion triangles) across n = 57, 777 receivers (246 blocks) for all five displaced reference
+lineages, faceted into tumor HLA-DR protein (left) and CD8A bleed control (right; ±1.96 cluster s.e.). D. Mean tumor HLA-DR protein
+versus regional mean ring CD8+ abundance across all n = 741 contiguous 250 µm × 250 µm tumor tiles, colored by mean CD8+ effector
+state. Header notes model-free concordance across n = 10, 719 abundance-matched, state-divergent tile pairs (84.0% with higher HLA-
+DR in the higher-state tile; 40.9% achieving higher HLA-DR despite strictly lower CD8+ abundance).
+Real-geometry calibration, matched baselines, and communication benchmarks
+Because ground-truth effects are unobserved in human tumors, we benchmarked SpatialCausal across 2, 000
+simulated tissues (250 replicates across eight scenarios, W1–W8). All simulations used real Xenium RCC #1
+cell coordinates (Fig. 3A,B and Supplementary Table S3). Partitioning the map into four interleaved two-
+dimensional spatial folds kept minimum train–test receiver separation above 200 µm (more than twice the
+outer ring radius), guaranteeing disjoint sender sets across training and evaluation rings. The eight scenarios
+tested positive outer-ring signaling (W1) alongside two zero-signaling nulls: independent spatial clustering
+(W2) and pure abundance effects (W3). Additional worlds tested contact-zone bleed (W4), signaling-
+induced contact recruitment (W5), weak versus strong batch-confounded CRISPR proxies (W6–W7), and an
+unmeasured 20 µm shared micro-niche (W8).
+Two unexpected methodological lessons emerged from the calibration audit (Fig. 3A,B and Extended
+Data Fig. 3A). First, under positive signaling (τ = +0.25, W1), gradient-boosted trees inside buffered
+DML degraded nominal 95% confidence-interval coverage to 77.6%. A factorial audit varying the adjustment
+model, split geometry, and variance estimator traced this drop to spatial overfitting: tree splits overfit smooth
+background fields even across the physical buffer, injecting small systematic bias. Replacing trees with cross-
+validated ridge inside buffered DML removed observed bias in W1 and restored coverage to 93.2%. That
+5
+
+
+matched both an oracle generating-equation benchmark (with an in-sample fitted exposure model) and direct
+matched ridge regression (96.0%; Supplementary Table S3). By contrast, naive co-expression and combined
+abundance-and-state scoring collapsed to 0% coverage.
+Second, under the spatial-clustering null where sender and receiver fields cluster independently with zero
+true signaling (W2), switching from independent-cell to shifted spatial-block Liang–Zeger standard errors
+drove the decisive false-positive reduction. Holding random folds and tree models fixed, shifted spatial-block
+errors cut false-positive calls from 70.8% down to 10.4% (Fig. 3B). Holding stacked tree-and-linear models
+and shifted-block standard errors fixed, switching from random to buffered folds moved false calls slightly
+upward (9.6% to 12.4%), isolating variance estimation as the main driver of error control. Buffered cross-
+validated ridge DML produced 10.8% false-positive calls, above the 5% nominal rate and consistent with
+mean block standard errors sitting slightly below the empirical SD. Under the abundance-only null (W3),
+the same estimator reached 95.2% coverage (Supplementary Table S3). Across a spatial-range sweep up to
+300 µm, shifted-block errors improved null control substantially relative to cell-level errors (88.5%–93.5%
+versus nominal 95%). Under positive signaling, however, buffered coverage fell to 79.0% at the longest range
+(Supplementary Note 4).
+The remaining tissue worlds mapped the physical boundaries of single-snapshot inference (Fig. 3A,B
+and Extended Data Fig. 3B). Under pure contact-zone lateral bleed (W4), full-disk estimation suffered
+100% false-positive calls, whereas outer-ring separation dropped false calls to 7.6%. In extended-tail bleed
+simulations where spillover reached past the 15 µm inner boundary into the outer ring, however, false calls rose
+up to 98% (Supplementary Table S3). When paracrine signaling recruited touching T cells (W5), retaining all
+eligible receivers without contact adjustment recovered the true slope (94.0% coverage). By contrast, adjusting
+for post-signaling contact collapsed the slope, and dropping touching receivers reduced the estimated slope
+by 76.1% relative to the true effect on the common full-cohort SD scale (Extended Data Fig. 3B). Under
+an unmeasured 20 µm micro-niche (W8), buffered ridge DML, boosted DML, and matched ridge all suffered
+100% false-positive calls, as did a matched null sharing an identical 150 µm field (Fig. 3A,B). Static single
+slides therefore cannot distinguish signaling from unmeasured shared fields (Proposition 2 in Supplementary
+Note 1). In the batch-confounded CRISPR scenarios (W6–W7, evaluated on real liver data below), mRNA-
+proxy gating withheld 99.6% of weak replicates versus 86.4% false-positive calls ungated, leaving only one
+evaluable gated replicate. Propagating validation-run score-shift uncertainty raised strong-proxy coverage
+from 79.6% to 84.0%, still below nominal (Supplementary Table S3).
+We next compared native CellChat, LIANA+, SpatialDM, and COMMOT against SpatialCausal’s RNA-
+only ranking scores across 240 shared directed sender-to-receiver ligand–receptor pairs on Xenium RCC #1
+(Fig. 3C and Supplementary Table S3). Each tool ranked pairs using RNA alone, and we tested whether top-
+ranked pairs predicted protein validation labels from a separate modality in the same cells while maintaining
+low correlation with raw sender fraction. Plotting protein-support AUROC against sender-abundance corre-
+lation |ρ| separated methods on protein-support ranking versus abundance coupling. COMMOT achieved the
+highest native protein support (AUROC = 0.575) but correlated strongly with sender fraction (|ρ| = 0.479),
+whereas CellChat, LIANA+, and SpatialDM stayed near chance. Both SpatialCausal’s full-disk RNA score
+(AUROC = 0.604, |ρ| = 0.161) and its outer-ring score (AUROC = 0.571, |ρ| = 0.197) cut abundance coupling
+2.4–3.0-fold. Paired grouped bootstraps detected no AUROC difference versus COMMOT for either geometry
+(Supplementary Table S3). All methods scored near chance both within the CosMx breast carcinoma cohort
+(analyzed below) and when transferring RCC rankings directly to CosMx without retraining (Supplementary
+Table S3). We also tested a nine-target Xenium decoy benchmark pairing five CD8+ interferon-response tar-
+gets with four cross-lineage bleed decoys (Fig. 3D). Those decoys comprised three leukocyte markers (CD8A,
+CD45, CD20) measured on tumor epithelial receivers plus epithelial PanCK measured on myeloid receivers.
+Disk co-expression, abundance DML, and MISTy-style boosted models flagged leukocyte bleed alongside
+interferon targets. SpatialCausal’s ring state prioritized CXCL9 and CXCL10 above |z| = 3 while keeping all
+three leukocyte bleed decoys low. By contrast, bright epithelial PanCK still produced a strong cross-border
+decoy signal on myeloid cells (Fig. 3D and Supplementary Note 2), confirming why lineage-negative controls
+remain essential.
+Run-residualized surrogate gating calibrates single-cell CRISPR screens
+Because static human slides cannot rule out unmeasured confounders, we next evaluated SpatialCausal against
+genetic perturbations in intact tissue, starting with same-cell mRNA-to-protein calibration before testing
+neighbor spillover. To test whether same-cell observational slopes predict experimental knockout effects on
+downstream proteins without batch leakage, we analyzed the PerturbMulti mouse liver RNA-and-protein
+screen [39]. Linking the MERFISH transcript map to the sequential protein-and-RNA imaging subset (14
+antibody channels) and retaining single-guide cells with matching RNA and protein guide barcodes yielded
+75, 353 singlet hepatocytes (Supplementary Table S4). We split hepatocytes by imaging run into six training
+6
+
+
+Naive co-expression
+Conflated (abund. × state)
+Full-disk state
+Unbuffered K-fold DML
+Zero-contact subset
+SpatialCausal (boosted)
+SpatialCausal (CV-ridge)
+Matched ridge
+0.0%
+0.0%
+0.0%
+0.0%
+60.0%
+6.0%
+0.0%
+91.2% 92.4% 90.4%
+0.0%
+0.0%
+93.2% 89.2% 95.2%
+0.0%
+94.0%
+0.0%
+94.4% 29.2% 95.6% 93.6% 96.0%
+0.0%
+89.2% 88.8% 95.6% 91.2%
+0.0%
+0.0%
+77.6% 87.6% 96.4% 91.6% 78.0%
+0.0%
+93.2% 89.2% 95.2% 92.4% 94.0%
+0.0%
+96.0% 91.2% 96.4% 93.6% 94.0%
+0.0%
+0
+50
+95
+95% CI coverage (%)
+0
+50
+100
+Null false calls (%)
+Boosted tree · random
+cell-IID SE
+Boosted tree · random
+block SE
+Stacked · random
+block SE
+Stacked · 2D buffered
+block SE
+CV-ridge · 2D buffered
+block SE
+CV-ridge · shared 150-µm
+field (n = 100)
+70.8%
+10.4%
+9.6%
+12.4%
+CI 7.24–15.32%
+10.8%
+100.0%
+−60.4 pp (block SEs)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Correlation with sender abundance (|Spearman ρ|)
+0.450
+0.475
+0.500
+0.525
+0.550
+0.575
+0.600
+0.625
+Protein-support AUROC
+CellChat
+LIANA+
+SpatialDM
+COMMOT
+SpatialCausal RNA (disk)
+SpatialCausal RNA (ring)
+0
+3
+6
+9
+Tumor HLA-DR
+Tumor HLA-DRA
+Tumor CXCL9
+Tumor CXCL10
+Myeloid HLA-DR
+Decoy: CD8A bleed
+Decoy: CD45 bleed
+Decoy: PanCK bleed
+Decoy: CD20 bleed
+15
+22
+29
+A.
+B.
+C.
+D.
+Positive
+signaling
+Clustered
+null
+Abundance
+null
+Contact
+bleed
+Contact
+collider
+Unmeasured
+20-µm niche*
+Static-map limit
+5% nominal
+Absolute z-statistic
+Disk co-expression
+Abundance DML
+SpatialCausal ring state
+Fig. 3: Controlled real-geometry simulation benchmark and comparison with cell–cell communication tools. A. Empirical
+95% confidence-interval coverage (%) across n = 250 Monte Carlo replicates per scenario (2, 000 simulated tissues on 100, 984 real
+Xenium RCC #1 cells; 14, 360 eligible receivers per tissue) spanning positive signaling (τ = +0.25, W1), independent spatial clustering
+null (W2), abundance-only null (W3), 0–15 µm contact bleed (W4), contact-recruitment collider (W5), and the separated unmeasured
+20 µm micro-niche static-map limit (W8*, right column; white tick on color bar marks nominal 95% coverage). B. Spatial clustering null
+(W2) false-call rates (α = 0.05, two-sided; dotted line, nominal 5%) across n = 250 replicates isolating fold splitting, nuisance learner,
+and variance estimator: switching from cell-IID to shifted spatial-block SEs drives the primary 60.4-percentage-point drop (70.8% to
+10.4%), buffered 2D CV-ridge achieves 10.8% (exact 95% binomial CI [7.24%, 15.32%]), and the paired 100-replicate shared-150 µm-field
+counterexample reaches 100.0%. C. Two-dimensional trade-off of protein-support AUROC versus absolute Spearman correlation with
+raw sender cell-type fraction (|ρ|) across n = 240 shared ligand–receptor pairs on Xenium RCC #1 for native RNA communication tools
+(CellChat, LIANA+, SpatialDM, COMMOT) and SpatialCausal RNA ranking scores (0–75 µm disk and 15–75 µm outer ring; dashed
+line, chance AUROC = 0.50; shaded upper-left quadrant marks higher protein support with lower abundance coupling). D. Uncapped
+absolute z-statistics across five CD8+ interferon-response targets (above dotted line) and four cross-lineage bleed decoys (shaded bottom
+rows; n = 2, 518–17, 887 eligible receivers per axis) on a broken x-axis (0–10.5 and 14.5–29.5), comparing disk co-expression (gray
+squares), abundance DML (vermilion triangles), and SpatialCausal ring-state DML (blue circles; vertical dashed line, |z| = 3).
+runs, two gating runs, and untouched evaluation mouse cohort M6 (three runs from one mouse; run-level
+counts and sample-size minimums in Fig. 4A,C and Supplementary Table S4). Pre-fit sample-size minimums
+excluded all 53 technical blank barcodes while qualifying 15 non-targeting control guides and 157 target
+knockouts.
+Because a 209-gene MERFISH panel captures only a narrow slice of the transcriptome, most knockouts
+leave weak mRNA footprints that invite false alarms if left ungated. For each eligible knockout, we trained a
+linear mRNA proxy score on the training runs and required a reproducible batch-adjusted shift on the gating
+runs (AUROC ≥0.58, t ≥3.0). Because one large run supplied nearly all gating hepatocytes and four passing
+genes were absent from the second run, this gate tests within-specimen reproducibility dominated by a single
+run. Across those gating runs, it blocked all 15 eligible non-targeting control guides (0/15; exact binomial
+upper bound in Supplementary Table S4). It therefore withheld all 210 held-out control contrasts (15 control
+guides ×14 protein channels), leaving the false-positive rate among accepted controls undefined because
+zero controls passed (Fig. 4A,B). To predict a knockout’s protein effect on M6, SpatialCausal estimates a
+7
+
+
+covariate-adjusted slope regressing protein abundance on each cell’s mRNA proxy, then multiplies that slope
+by the gating-run shift. Treating that estimated gating shift as fixed without gating rejected 62/210 (29.5%)
+control contrasts under a normal cutoff, and 4/210 false calls persisted under a stricter t2 cutoff reflecting
+three evaluation runs from one mouse (Fig. 4B). Propagating both slope and gating-shift uncertainty via the
+delta method reduced ungated control rejections to 0/210 under either cutoff (Fig. 4B and Supplementary
+Note 3).
+Eight of 157 eligible knockouts (5.1%: Sbno1, Spcs3, Polr2l, Lgr4, Sf3b6, Hnrnpu, Pten, and Letm1)
+cleared the prespecified gate across neighboring AUROC cutoffs (Fig. 4A and Supplementary Table S4). On
+untouched cohort M6, scaled same-cell observational DML slopes matched experimental CRISPR direction
+across 60.7% (68/112) of passing contrasts (8 genes ×14 proteins; exact gene-level sign-flip P = 0.141).
+They also lowered RMSE relative to predicting zero (0.1891 versus 0.1971; exact gene-level sign-flip P =
+0.023). Excluding each guide’s perturbed and control cells from the observational fit yielded consistent results
+(Supplementary Table S4). Across all 157 eligible knockouts, 71 experimental protein contrasts met the
+strong-hit threshold (|z| ≥3.5). The gate retained 22 of those 71 strong hits (31.0%, spanning five genes),
+achieving 68.2% sign agreement and lower RMSE while withholding hits that lacked a reliable panel mRNA
+proxy (Fig. 4C). In an exploratory M6 threshold sweep (not used for threshold selection), tightening the
+gate to AUROC ≥0.62 selected a narrower subset in which all 10 retained strong hits (from Sbno1 and
+Polr2l) matched experimental sign with zero issued control calls (Fig. 4D). Within-specimen surrogate gating
+thus separates knockouts with reproducible transcriptional footprints from panel-uninformative perturbations
+before observational predictions are tested on held-out tissue.
+In vivo spatial CRISPR clones validate immune remodeling and test
+inter-clonal spillover
+In PerturbMulti, hepatocyte knockouts mainly altered cell-intrinsic programs without measurable spillover
+onto neighboring liver macrophages (Kupffer cells) or endothelial cells (Supplementary Table S5). To test
+neighbor-driven immune remodeling in vivo, we analyzed the Perturb-map mouse lung adenocarcinoma
+CRISPR screen profiled by multiplexed immunohistochemical staining (MICSSS; Fig. 5A,B) [36]. This
+dataset spans 2, 192 clonal tumor lesions across 41 lung lobes in eight mice, where each clone expresses a pro-
+tein barcode identifying one of 35 library genes (including neutral F8 control lesions). We paired segmented
+lesion polygons with radial shells scaled by lesion radius R to separate an intratumoral zone (0.1R–1.0R)
+from an exterior host ring (1.0R–1.1R; Fig. 5A,B). Relative to lobe-matched F8 controls (standardized in
+lesion-density SD units), three positive immune benchmarks produced sharply opposing remodeling patterns
+(Fig. 5A and Supplementary Table S5). Deleting Socs1 elevated exterior host CD8+ (+0.284 SD) and total
+T-cell density (+0.267 SD) alongside intratumoral T-cell enrichment (+0.297 SD), staying positive when drop-
+ping any single mouse. Conversely, deleting Tgfbr2 depleted intratumoral T cells (−0.572 SD) while recruiting
+an exterior CD11b+ myeloid cuff (+0.399 SD). Deleting B2m lowered intratumoral CD8+ T cells (−0.384 SD)
+without shifting exterior host CD8+ density. Paired within-mouse radial profiles of total T cells revealed a
+sharp divergence directly across the lesion border (Fig. 5B): density rose into the exterior host ring in 7/8
+Tgfbr2-knockout mice—consistent with peripheral accumulation—versus 0/8 Socs1-knockout mice.
+We next ran an exploratory test of whether knockout lesions alter immune infiltration in neighbor-
+ing receiver clones not carrying the focal knockout (Fig. 5C, shown alongside the null PerturbMulti liver
+bystander contrast, and Supplementary Table S5). Using an inverse-probability-weighted comparison stan-
+dardized by each receiver clone’s total perturbed-neighbor count (Hájek estimator) over polygon-boundary
+distances, we controlled for local clone packing within 75 µm or 125 µm. Compared with clones bordering
+a seven-gene neutral control pool (Methods), clones bordering Tgfbr2-knockout lesions showed nominally
+lower intratumoral total T cells within 75 µm (bτ spill
+g,h
+= −0.175 SD for knockout g and immune readout h).
+They also showed nominally lower CD4+ T cells within 125 µm, whereas clones bordering Socs1 lesions
+within 75 µm showed wide uncertainty spanning both directions (−0.065 SD; Fig. 5C). Across all 16 primary
+gene-by-marker-by-radius spillover tests, however, no contrast survived multiple-testing correction (minimum
+Benjamini–Hochberg q = 0.320). Both F8-only control comparisons and direct within-lobe comparisons of
+Tgfbr2 against Socs1 clones were likewise non-significant (Supplementary Table S5), leaving these inter-clonal
+estimates exploratory.
+We also examined paired Visium lung sections (7, 627 spots across four sections from three mice) aligned
+to clonal knockout-island maps (Fig. 5D and Methods). Because Tgfbr2 deletion disrupts TGF-β receptor
+signaling inside tumor clones and is hypothesized to remodel the perilesional stroma, we tested whether non-
+lesion spots adjoining Tgfbr2-knockout islands elevated TGF-β pathway-program expression relative to spots
+adjoining control islands. In both mice carrying focal Tgfbr2 islands, adjoining non-lesion spots showed ele-
+vated TGF-β pathway-program expression individually and when pooled (+3.57 SD on the pooled variance
+8
+
+
+0.40
+0.45
+0.50
+0.55
+0.60
+0.65
+0.70
+0.75
+Within-specimen gate AUROC
+−2
+0
+2
+4
+6
+8
+10
+Out-of-sample shift t-statistic
+Hnrnpu
+Letm1
+Lgr4
+Polr2l
+Pten
+Sbno1
+Sf3b6
+Spcs3
+0
+50
+100
+NTC contrasts (%)
+Normal SE
+(ungated)
+t₂ cluster SE
+(ungated)
+Delta-method SE
+(ungated)
+SpatialCausal
+3-split gate
+62/210 (29.5%)
+4/210 (1.9%)
+0/210 (0%)
+0/210
+(all abstained)
+−1.0
+−0.5
+0.0
+0.5
+1.0
+Experimental CRISPR effect
+−0.10
+−0.05
+0.00
+0.05
+0.10
+Predicted shift (delta-method SE)
+68.2% sign match (n = 22)
+Not retained (n = 49)
+Retained (n = 22)
+0.50
+(ungated)
+0.55
+0.58
+0.62
+0.68
+Within-specimen gate AUROC threshold
+0
+25
+50
+75
+100
+Percentage (%)
+Gate (AUROC ≥ 0.58)
+10/10 hits (2 genes)
+Sign
+concordance
+Strong-hit
+coverage
+Control-call
+rate (0%)
+0/15 NTCs pass*
+A.
+B.
+C.
+D.
+Abstained KO
+Eligible NTC
+Passing KO
+False call
+Non-call
+Abstained
+Fig. 4: Within-specimen surrogate gating, exact control denominators, and held-out CRISPR shift evaluation in Perturb-
+Multi. A. Within-specimen gate AUROC versus out-of-sample first-stage shift t-statistic across all sample-size-eligible perturbations
+(n = 157 target knockouts and 15 of 50 eligible non-targeting control [NTC] guides; training n = 17, 118, gating n = 14, 902 concordant
+hepatocytes). Dashed lines mark prespecified gate thresholds (AUROC ≥0.58, t ≥3.0; shaded upper-right quadrant); green circles label
+the eight passing target knockouts (0/15 eligible controls pass). B. Outcome breakdown across all 210 eligible NTC guide × protein
+contrasts (15 eligible control guides ×14 antibody channels), visually separating issued false calls (red), issued non-calls (light gray),
+and gate-withheld abstentions (hatched) across ungated normal SEs (62/210, 29.5%), ungated t2 cluster SEs (4/210, 1.9%), ungated t2
+delta-method SEs (0/210), and the gated SpatialCausal pipeline (0/210, all 210 abstained). All 53 technical blank barcodes fell below
+pre-fit sample-size minimums (0/53 eligible). C. Experimental CRISPR protein effects (ˆτ KO
+g,h ) versus b∆Q,gate
+g
+-scaled spatially buffered
+observational predictions (ˆτ pred
+g,h , fitted on 14, 000 sampled hepatocytes with delta-method SEs propagating gating-shift uncertainty) on
+untouched cohort M6 (n = 43, 333 hepatocytes; n = 71 strong CRISPR contrasts with |z| ≥3.5: 22 retained across five passing genes
+[green circles, 68.2% sign agreement, RMSE 0.297 versus 0.311 null; gene-cluster bootstrap ∆RMSE 95% CI [−0.0343, +0.0013]; all
+eight passing genes [−0.0156, −0.0023]] and 49 not retained [gray dots]; shaded quadrants indicate directional concordance; error bars,
+descriptive ±1.96 cluster s.e.). D. Exploratory evaluation-cohort threshold sweep comparing ungated estimates (open symbols at 0.50)
+against gated thresholds (t ≥3.0) on sign concordance (blue), strong-hit coverage (green), and overall control-call rate (red; asterisk
+denotes 0/15 eligible NTCs passing, leaving conditional control error undefined; raising the floor to AUROC ≥0.62 yields 10/10 con-
+cordant hits across two genes).
+scale; Fig. 5D and Supplementary Table S5). That positive direction agreed with our three-mouse obser-
+vational SpatialCausal DML slope relating perilesional TGF-β pathway-program expression to neighboring
+spot TGF-β pathway state (+0.661 SD per sender SD, t2 P = 0.031). That slope stayed positive when drop-
+ping any single mouse (Fig. 5D). Animal replication remains small, however, and the two contrasts operate
+on distinct exposure scales (binary knockout-island adjacency versus a continuous pathway score).
+To test whether newer sequencing-based spatial CRISPR platforms supply enough clean controls for
+spillover inference, we audited two public datasets (Extended Data Fig. 1 and Supplementary Table S5).
+Each section was checked against a minimum floor of 10 clean control-only units carrying neutral guides
+alone. In Shen brain Stereo-seq Spatial Perturb-seq [40], a low retained single-guide cell fraction (1.6%,
+reflecting deliberately sparse editing) left fewer than 10 single-guide neutral safe-harbor control cells on two
+of three chips. Across all 14 deposited Baysoy Perturb-DBiT guide-count files [41], multi-guide overlap within
+spatial pixels left 13/14 (92.9%) files below 10 clean control pixels. Only one library cleared the count floor
+(Extended Data Fig. 1A; accession details in Methods), and its downstream spillover suitability remains
+unevaluated.
+9
+
+
+−0.5
+0.0
+0.5
+Knockout effect vs. F8 (SD)
+Socs1  Exterior CD8+
+Socs1  Exterior total T
+Socs1  Intratumoral total T
+Tgfbr2  Exterior CD11b+
+Tgfbr2  Intratumoral CD8+
+Tgfbr2  Intratumoral total T
+B2m  Exterior CD8+
+B2m  Intratumoral CD8+
+0.1
+0.3
+0.5
+0.7
+0.9
+1.0
+1.1
+Radial position (lesion radii)
+2
+4
+6
+8
+10
+Host T cells per 10,000 px²
+−0.4
+−0.2
+0.0
+0.2
+Lesion-density SD
+Tgfbr2 ≤75 µm → Total T
+Tgfbr2 ≤125 µm → CD4+ T
+Socs1 ≤75 µm → Total T
+−0.2
+0.0
+0.2
+Kupffer program units
+Hepatocyte Lgr4 → Kupffer
+Hepatocyte Acvr1 → Kupffer
+Hepatocyte Tap1 → Kupffer
+Hepatocyte Tapbp → Kupffer
+0
+1
+2
+3
+4
+5
+Perilesional TGF-β contrast (SD)
+Mouse 4
+Mouse 7
+Pooled (2 mice)
++0.97
++2.97
+16 vs. 83
+islands
+0.0
+0.4
+0.8
+1.2
+Perilesional TGF-β slope (SD / sender SD)
+Mouse 4
+Mouse 5
+Mouse 7
+Grouped (3 mice)
++0.501
++0.374
++1.030
+A.
+B.
+C.
+D.
+1.0R → 1.1R rise: 7/8 Tgfbr2 vs. 0/8 Socs1 mice
+Lung inter-clonal spillover
+Liver bystander spillover
+Experimental: Tgfbr2 KO vs. control islands
+Observational: SpatialCausal 1-SD sender slope
+Pooled +3.57 SD [2.33, 4.82]
++0.661 [0.15, 1.17] · P = 0.031
+LOMO +0.464 to +0.789
+95% mouse CI
+LOMO range
+Socs1 (80)
+Tgfbr2 (266)
+B2m (179)
+F8 (74)
+Fig. 5: Multi-animal in vivo evaluation of non-cell-autonomous immune recruitment, exclusion, and inter-clonal spillover.
+A. Experimental intratumoral (filled circles) and exterior host-ring (1.0R–1.1R, open circles) immune density contrasts (SD units,
+residualized on log lesion area and lobe fixed effects), grouped by knockout comparing Socs1 KO (n = 80 lesions), Tgfbr2 KO (n = 266
+lymphoid; n = 206 myeloid), and B2m KO (n = 179) against neutral F8 control lesions (n = 74 lymphoid; n = 57 myeloid) across n = 8
+mice (41 lung lobes) in Perturb-map MICSSS. Thin bars show 95% mouse-clustered confidence intervals (t7); thick translucent bands
+show leave-one-mouse-out (LOMO) ranges. B. Paired within-mouse radial profiles of CD4+ + CD8+ T-cell density (cells per 10,000 px2;
+mean ± s.e.m. across n = 8 mice, n = 7 with F8 clones) from clone core (0.1R) to border (1.0R, dashed line) and exterior host ring
+(1.1R, shaded blue; bold terminal segments highlight border-to-exterior divergence rising in 7/8 Tgfbr2 versus 0/8 Socs1 mice). C.
+Unit-separated exploratory spillover contrasts: top track shows degree-standardized Hájek inter-clonal spillover in Perturb-map lung
+(lesion-density SD, t7 95% CI; n = 97–246 treated versus 456–534 control receiver lesions across 8 mice; 16-test minimum Benjamini–
+Hochberg q = 0.320, within-lobe Tgfbr2-minus-Socs1 swap P = 0.396, 0.200); bottom track shows hepatocyte-to-Kupffer macrophage
+bystander spillover in PerturbMulti liver (Kupffer program units, ±1.96 cluster s.e.; n = 115–245 treated versus 705 control receivers).
+D. Dual-track directional comparison of perilesional TGF-β program induction on paired Visium lung sections (4 sections from 3 official
+mice) on separate exposure scales: top track displays individual focal-mouse contrasts (Mouse 4 +0.97, Mouse 7 +2.97 SD) and the
+two-mouse pooled Tgfbr2 KO island adjacency contrast (16 versus 83 eligible control islands out of 91 total in Mice 4 and 7; +3.57 SD,
+descriptive normal-reference 95% CI [2.33, 4.82]); bottom track displays individual mouse audit slopes (Mouse 4 +0.501, Mouse 5 +0.374,
+Mouse 7 +1.030) alongside the three-mouse grouped observational SpatialCausal 1-SD sender-score slope (n = 2, 748 perilesional spots;
++0.661 SD per sender SD, t2 95% CI [0.15, 1.17], P = 0.031, shaded LOMO band +0.464– + 0.789).
+External RCC replication, breast cancer, and 35-patient colorectal cancer
+evaluation
+We next tested whether neighboring T-cell effector state generalizes across external human tumor specimens,
+spatial platforms, and multi-donor tissue microarrays (Fig. 6A). First, we locked the discovery ring radii,
+covariates, and five-marker CD8+ effector score on a second 10x Genomics Xenium FFPE clear-cell RCC
+specimen (ccRCC #2; distinct experiment identifier, no patient IDs in public metadata). From 690, 322 raw
+segmentations, gating on the clear-cell carcinoma marker CA9 yielded 35, 187 eligible CA9+ tumor receivers
+(Extended Data Fig. 3C and Supplementary Table S8). Across all five choices of replaced neighbor cell
+type, outer-ring CD8+ state replicated strongly on tumor HLA-DR protein (+0.259 log units against the
+endothelial reference, P = 9.0×10−7), matching cross-validated ridge. State also showed concordant positive
+slopes on CXCL9, CXCL10, IRF1, and PD-L1 protein (Fig. 6A and Supplementary Table S8). By contrast,
+10
+
+
+T-cell abundance depended on the replaced reference—non-significant against endothelial, myeloid, and non-
+CD8 T-cell baselines, positive against tumor or fibroblast baselines—and absorbed strong CD8A protein
+bleed in every fit (Supplementary Table S8). The HLA-DR state slope held under RNA-only senders with
+multi-marker bleed adjustment (+0.220), single-exposure matched ridge, and a full 75 µm border guard. It
+also persisted across all nine inner-by-outer radius combinations in single-exposure fits, with non-significant
+CD8A bleed across every combination (Extended Data Fig. 3C,D). Cell-type definition also mattered:
+replacing CA9+ carcinoma gating with the broader RCC #1 epithelial label sharply attenuated the single-
+exposure slope (from +0.160 to +0.029), consistent with diluting tumor cells with normal kidney tubules.
+Modest residual CD3E and CD45 signal also persisted on tumor cells across radii (Supplementary Table S8),
+showing why multi-marker bleed audits remain essential.
+Second, on CosMx human breast carcinoma (17, 006 tumor receivers away from rectangular field-of-view
+[FOV] tile seams, out of 83, 564 cells), CosMx annotates total T cells rather than CD8+ subsets. We therefore
+scored total T-cell effector state across six markers (Granzyme A and PD-1 proteins plus GZMB, IFNG,
+PRF1, and CCL5 mRNA; Methods). Across all four choices of replaced neighbor cell type, outer-ring T-cell
+state tracked epithelial HLA-DR protein (+0.297–+0.301 log units) and HLA-DRA mRNA stably (Fig. 6A,
+Extended Data Fig. 2A, and Supplementary Table S6). Total T-cell abundance slopes again depended on
+the replaced reference, staying near zero against myeloid and B-cell baselines while turning positive against
+fibroblasts and endothelial cells. The HLA-DR state slope persisted under both tissue-edge and strict per-
+FOV tile-seam guards. However, jointly switching to the four mRNA-only sender markers and adjusting for
+receiver CD3 and CD45 protein bleed attenuated the slope to +0.036 and rendered it statistically inconclusive
+(Supplementary Table S6), highlighting sensitivity to marker choice and residual protein bleed.
+Third, we evaluated the Schürch 35-patient colorectal cancer (CRC) CODEX atlas spanning 140 tissue-
+microarray (TMA) cores (22, 824 core-interior tumor receivers across all donors) [4, 56]. Donor-grouped
+cross-fitting again exposed severe overlap loss for the combined abundance-and-state score (16.5% retained
+versus 92.3% for ring state; Supplementary Table S7). Because CODEX measures proteins only, we
+scored standardized protein outcomes (SD units) against a five-marker CD8+ activation-and-effector index
+(Granzyme B, PD-1, LAG-3, ICOS, and T-bet). In the pooled joint model, ring state tracked PD-L1
+(+0.312 SD), IDO-1 (+0.302 SD), and Ki-67, but not HLA-DR (Fig. 6A and Supplementary Table S7).
+Abundance stayed near zero on PD-L1 and IDO-1, and receiver CD8 bleed stayed negative, though receiver
+CD3 reached +0.253 SD. Pooled PD-L1 and IDO-1 slopes held under edge guards, matched ridge, mod-
+els omitting contact covariates, and the original authors’ gated effector labels. Adding CD8+ state beyond
+composition also raised donor-held-out predictive R2 on PD-L1 (+5.46–9.20 percentage points) and IDO-1
+(+5.62–5.82 points), while slightly lowering HLA-DR (Supplementary Table S7).
+To test whether these links hold within individual tumor cores rather than reflecting between-core dif-
+ferences, we subtracted each core’s mean from outcomes, exposures, their interaction, and covariates before
+donor-held-out fitting (Extended Data Fig. 2B and Supplementary Table S7). Core centering separated
+the marker responses. Epithelial IDO-1 stayed strongly positive across every specification: within-core fitting
+(+0.154 SD, P = 4.2 × 10−5), receiver CD8/CD3/CD45 bleed adjustment, and a wider 35–100 µm ring that
+retains more receivers meeting the two-sender minimum (Extended Data Fig. 2B). By contrast, pooled
+PD-L1 attenuated sharply after core centering (+0.038 SD) and lost significance under bleed control and on
+the wider ring, consistent with substantial between-core heterogeneity. Conversely, core centering unmasked
+a positive within-core HLA-DR association (+0.101 SD) that persisted under bleed control and on the wider
+ring. In a separate pooled sensitivity fit using cytotoxic Granzyme B alone (omitting checkpoint markers),
+IDO-1 and HLA-DR were likewise positive whereas PD-L1 was non-significant (Supplementary Table S7).
+Within-patient spatial models further confirmed IDO-1’s individual-level consistency across both histo-
+logical immune subtypes (Fig. 6B). Because two-dimensional buffered blocks leave too few cells per fold on
+0.6 mm cores, individual-donor fits sorted blocks along the longest axis into three one-dimensional contiguous
+strips with a 170 µm buffer (Methods). That splitter qualified 23 of 35 donors (9/17 with organized Crohn’s-
+like lymphoid follicles [CLR] and 14/18 with diffuse inflammatory infiltration [DII]). The remaining 12 donors
+fell below receiver or post-buffering fold minimums while staying in all pooled and centered fits (Supple-
+mentary Table S7). Among evaluable patients, CD8+ state slopes on IDO-1 were positive in 21/23 donors
+(91.3%), with a small-sample random-effects mean of +0.177 SD (P = 7.7 × 10−5; Fig. 6B). By contrast,
+abundance stayed near zero and within-patient PD-L1 was non-significant (Supplementary Table S7). Across
+120 evaluable cores, an epithelial immune-response composite (averaging standardized HLA-DR, PD-L1, and
+IDO-1) correlated negatively with ring CD8+ fraction (ρ = −0.243), whereas mean effector state correlated
+positively (ρ = +0.587). Higher-state cores scored higher in 83.8% of abundance-matched cross-patient pairs
+(Fig. 6C). Together, these human and perturbation benchmarks inform the four-step practitioner workflow
+summarized in Fig. 6D.
+11
+
+
+0.0
+0.2
+0.4
+Joint 1-SD slope (log-expression units)
+RCC #1 · HLA-DR protein
+RCC #1 · CXCL9 mRNA
+ccRCC #2 · HLA-DR protein
+ccRCC #2 · CXCL9 mRNA
+Breast · HLA-DR protein
+Breast · HLA-DRA mRNA
+−0.2
+0.0
+0.2
+0.4
+Joint 1-SD slope (standardized SD units)
+PD-L1 protein
+IDO-1 protein
+HLA-DR protein
+CD8 bleed control
+−0.3
+0.0
+0.3
+0.6
+0.9
+IDO-1 slope (1D strips, 95% CI)
+P32
+P30
+P04
+P16
+P06
+P25
+P28
+P09
+P20
+P35
+P02
+P21
+P03
+P14
+P17
+P18
+P15
+P26
+P05
+P10
+P12
+P31
+P23
+Pooled state (HKSJ)
+Pooled abundance (HKSJ)
++0.177 [0.101, 0.252]
++0.032 [−0.053, 0.117]
+21/23 positive (91.3%)
+HKSJ P = 7.7 × 10⁻⁵
+10
+20
+30
+Core CD8+
+abundance (%)
+−1
+0
+1
+Epithelial immune-response
+composite (SD)
+ρ = −0.243
+−1
+0
+1
+2
+Core CD8+
+effector state
+ρ = +0.587
+1. Separate estimands
+Outer-ring state vs. reference swap
+2. Audit bleed & overlap
+Lineage controls; AIPW overlap ≥ 25%
+3. Buffer spatial folds
+Donor split or 200-µm moat; matched ridge
+4. Gate CRISPR surrogates
+Run-residualized t ≥ 3.0, AUROC ≥ 0.58
+A.
+B.
+C.
+D.
+Xenium RCC · CosMx breast
+CRC · 35 donors
+120 TMA cores
+83.8% concordant (681 abundance-matched pairs)
+T-cell state
+T-cell abundance
+CLR
+DII
+Fig. 6: Multi-platform and 35-patient evaluation of neighboring T-cell-state associations with epithelial immune-response
+markers. A. Unit-separated joint 1-SD partial slopes (±1.96 spatial-block or 35-donor cluster s.e.) of outer-ring T-cell functional
+state (blue circles) versus T-cell abundance (vermilion triangles): top sub-panel shows log-expression units across discovery Xenium
+RCC #1 (n = 57, 777 receivers, 246 blocks), replication Xenium ccRCC #2 (n = 35, 187 receivers, 206 blocks), and CosMx breast
+carcinoma (n = 17, 006 FOV-interior receivers, 270 blocks); bottom sub-panel shows standardized SD units across Schürch human
+CRC CODEX (n = 22, 824 core-interior receivers across N = 35 patients, 5-fold donor-grouped cross-fitting; CD8 bleed control shaded
+gray). B. Complete donor-level forest plot of within-patient CD8+ state slopes on tumor IDO-1 protein across all n = 23 individually
+evaluable CRC patients using one-dimensional contiguous spatial strips (21/23 [91.3%] positive; green circles, Crohn’s-like reaction [CLR];
+blue squares, diffuse inflammatory infiltration [DII]; error bars, finite-cluster t 95% CI), with Hartung–Knapp–Sidik–Jonkman (HKSJ)
+random-effects summaries for state (blue diamond; +0.177 SD, 95% CI [+0.101, +0.252], P = 7.7 × 10−5) and abundance (vermilion
+triangle; +0.032 SD, 95% CI [−0.053, +0.117], P = 0.448). All 12 individually non-evaluable donors are included in the 35-donor pooled
+and within-core fits. C. Paired core-level scatterplots of the epithelial immune-response composite (mean standardized HLA-DR, PD-
+L1, and IDO-1) across n = 120 TMA cores (35 patients) against core mean ring CD8+ abundance (left, Spearman ρ = −0.243) versus
+core mean CD8+ effector state (right, ρ = +0.587). Footer notes 83.8% concordance across 681 cross-patient abundance-matched core
+pairs. D. Four-step practitioner workflow for separating neighboring-cell state from abundance and boundary bleed, culminating in run-
+residualized CRISPR surrogate gating (t ≥3.0, AUROC ≥0.58).
+Discussion
+In intact tumors, epithelial antigen presentation and immune-checkpoint expression depend not only on how
+many T cells infiltrate a microregion, but on the functional state of those neighboring T cells. Standard
+spatial analyses routinely blur this distinction with cell-type abundance and lateral bleed. SpatialCausal
+makes this distinction explicit, separating shifts in existing neighbor state from replacing one named neighbor
+cell type with another, and pairing them with checks for background overlap, lateral measurement bleed,
+and spatial dependence. Across four human tumor cohorts spanning three cancers, separating state from
+replacement changes both biological interpretation and tumor-region ranking compared with T-cell density
+alone. The most robust human signals link neighboring CD8+ effector state to epithelial HLA-DR across both
+12
+
+
+Xenium renal specimens and to epithelial IDO-1 across pooled, within-core, bleed-adjusted, and 23-patient
+colorectal analyses (21/23 [91.3%] positive). By contrast, CosMx breast HLA-DR attenuates relative to the
+protein-plus-RNA fit under RNA-only bleed adjustment. Centering each colorectal core separates local IDO-
+1 coupling from whole-core PD-L1 variation and unmasks a positive within-core HLA-DR association. These
+state links hold even in colorectal cores where T-cell abundance alone correlates negatively with epithelial
+immune activation or absorbs lateral CD8 antibody bleed.
+Our simulations and human benchmarks also clarify what drives accuracy in practice. Across 2, 000 sim-
+ulated tissues and four human cohorts, the largest gains come from clean target definition and accurate
+spatial uncertainty estimation rather than nonlinear model complexity. Three design choices drive the main
+cuts in bias and false-positive calls: separating cell-type replacement from outer-ring state, retaining touching
+receivers to avoid collider bias, and using shifted spatial-block standard errors. Physical spatial buffers addi-
+tionally guarantee zero shared senders between training and evaluation folds. On the same outer-ring target
+under positive signaling (W1), buffered cross-validated ridge DML outperforms boosted-tree DML on 95%
+interval coverage (93.2% versus 77.6%). Direct matched ridge—single-step linear ridge regression on the same
+outer-ring exposure and covariates (96.0% coverage)—closely tracks DML slopes in both renal and colorec-
+tal tumors. Matched ridge thus serves as a transparent linear baseline, whereas DML provides cross-fitted
+flexible covariate adjustment and background-overlap checks when nonlinear confounding is a concern.
+These findings also place SpatialCausal relative to existing communication and niche tools. Native ligand–
+receptor methods such as CellChat, LIANA+, SpatialDM, and COMMOT target cluster co-expression or
+global ligand transport [6, 7, 11–13]. In our 240-pair benchmark, both full-disk and outer-ring RNA-only
+SpatialCausal ranking scores showed lower abundance correlation than COMMOT with no detected difference
+in protein-support AUROC relative to COMMOT. All tools transferred poorly across platforms, consistent
+with cell-type pooling and boundary-bleed artifacts [31, 57] and similar cross-modality limits observed in
+proteomic extracellular-vesicle signaling studies [58]. Existing neighborhood and graph models—spanning
+multi-view regression [14], niche and graph representations [17–22], and neural perturbation or counterfactual
+predictors [24–26]—can adopt our outer-ring split, overlap gates, and buffered splitting directly.
+Integrating spatial CRISPR screens highlights three methodological rules for perturbation benchmarking
+in intact tissue [42, 45, 47]. First, reporting eligibility, gate pass counts, issued control calls, and error rates
+among accepted calls separately prevents low sample sizes or withholding all estimates from masquerading as
+true selectivity. Second, on PerturbMulti’s 209-gene panel [39], most knockouts lack a strong mRNA footprint,
+and evaluation rests on one mouse cohort. Propagating validation-run shift uncertainty via the delta method
+accounts for gating-shift error, while resampling by perturbed gene treats each knockout gene—rather than
+each protein readout—as the independent unit. Third, experimental inference must honor biological replica-
+tion units and multiple testing. Perturb-map MICSSS provides eight mice across 41 lobes for direct clonal
+contrasts and radial profiles. By contrast, its 16-test inter-clonal spillover benchmark remains exploratory,
+with no hits passing multiple-testing correction or direct within-lobe comparisons of Tgfbr2 against Socs1
+lesions [36]. Paired Visium spans four sections from three animals (two carrying focal Tgfbr2 islands), making
+it a directional check across distinct exposure scales rather than a quantitative slope calibration.
+Several limitations bound our study. First, true paracrine signaling and an unmeasured shared tissue field
+can yield the same conditional observational distribution on a single static slide (Proposition 2 in Supplemen-
+tary Note 1). This equivalence holds for both a 20 µm micro-niche (W8) and a broader 150 µm gradient, and
+lateral bleed extending past 15 µm into the outer ring also inflates false calls. Human tumor slopes therefore
+represent composition-adjusted associations unless anchored by targeted perturbations, hidden-confounder
+causal-discovery methods, or sensitivity bounds for unmeasured confounding (each of which introduces its
+own identification assumptions) [59, 60]. Second, on single slides, shifted-block null false-call rates under
+spatial clustering (W2) remain more than twice the 5% nominal rate (10.8%). Positive-signal coverage also
+declines at longer spatial correlation length scales ℓ(88.5% at ℓ= 150 µm and 79.0%–82.5% at ℓ= 300 µm),
+reinforcing donor-level splitting whenever multiple specimens exist. Third, differences across renal, breast,
+and colorectal cohorts reflect tissue origin alongside platform, marker panel, tumor-cell gating, and the mark-
+ers defining T-cell state. Our locked second Xenium ccRCC replication holds platform and score fixed within
+renal cancer (distinct experiment identifiers, no public patient IDs), whereas matched-platform cross-cancer
+comparisons remain a priority and RNA-only bleed adjustment attenuates CosMx breast HLA-DR. Fourth,
+two-dimensional sections truncate three-dimensional neighborhoods and can retain residual cross-lineage flu-
+orescence. Examples include bright PanCK signal leaking onto myeloid cells across tumor nests in RCC #1
+and residual CD3/CD3E or CD45 signal in CosMx breast, ccRCC #2, and pooled CRC. Finally, sparse
+guide capture in Stereo-seq Spatial Perturb-seq (2/3 chips below 10) [40] and multi-guide pixel overlap in
+Perturb-DBiT (13/14 files below 10; one library clears the floor) [41] limit clean control counts.
+For researchers analyzing spatial omics atlases, we recommend four concrete practices (Fig. 6D). First,
+separate reference-specific abundance slopes from 15–75 µm outer-ring state on the same receiver cohort
+13
+
+
+rather than multiplying abundance and state together. Second, retain touching receivers in the primary
+cohort, pairing contact-adjusted and contact-omitted checks to guard against collider bias. Pair those fits
+with edge guards equal to one full outer radius (75 µm), lineage-negative bleed markers, and at least 25%
+retained background overlap between the top and bottom exposure thirds for AIPW contrasts. Third, replace
+random cell-level splits with donor-grouped or physically buffered spatial splitting, reporting matched cross-
+validated ridge alongside DML as a linear baseline. Fourth, filter CRISPR mRNA surrogates on held-out runs,
+propagate gating-shift uncertainty, and standardize spillover by each unit’s total count of perturbed neighbors.
+Together, SpatialCausal provides a transparent statistical framework, self-contained software package, and
+multi-cohort benchmark for dissecting intercellular state coupling in intact tissues.
+Methods
+Spatial neighborhood decomposition and estimands
+Consider N segmented cells or spatial capture units indexed by i ∈{1, . . . , N} across biological specimens
+m(i) ∈{1, . . . , M}, with physical coordinates xi ∈R2 (in micrometers), random discrete cell-type label
+Ci ∈{1, . . . , K}, sender functional state mark Zi ∈R defined on a fixed sender cell type s ∈{1, . . . , K},
+exposure- and outcome-blind baseline receiver covariates Li ∈Rp (such as log cell area, nuclear stain intensity,
+segmentation modality, and total transcript capture depth), and receiver phenotype Yi ∈R measured on
+a fixed target receiver cell type r ∈{1, . . . , K}. Throughout, uppercase letters (Ci, Zi, Yi) denote cell-level
+random variables, while lowercase k, s, r, k0 ∈{1, . . . , K} denote fixed cell-type indices. Given operational
+inner radius rin and outer radius rout (0 < rin < rout; default rin = 15 µm, rout = 75 µm), each receiver’s
+within-specimen contact zone and outer ring are N contact
+i
+= {j̸ = i : m(j) = m(i), ∥xj −xi∥2 ≤rin} and
+N ring
+i
+= {j : m(j) = m(i), rin < ∥xj −xi∥2 ≤rout}. For zone z ∈{ring, contact}, let N z
+i,k = {j ∈N z
+i : Cj =
+k} with counts nz
+i = |N z
+i | and nz
+i,k = |N z
+i,k|, and let πi,k = nring
+i,k / max(nring
+i
+, 1) denote the closed outer-ring
+composition vector πi = (πi,1, . . . , πi,K)⊤on the (K −1)-simplex ∆K−1 (PK
+k=1 πi,k = 1). On the common
+population of ring-eligible receivers Ielig = {i : Ci = r, nring
+i
+≥nmin, nring
+i,s
+≥smin}, the conditional outer-ring
+and contact-zone mean sender states among lineage-s neighbors are
+¯Zring
+i,s
+=
+1
+nring
+i,s
+X
+j∈Nring
+i,s
+Zj,
+¯Zcontact
+i,s
+=
+
+
+
+1
+ncontact
+i,s
+P
+j∈Ncontact
+i,s
+Zj,
+ncontact
+i,s
+> 0,
+0,
+ncontact
+i,s
+= 0.
+(1)
+Because PK
+k=1 πi,k = 1 on Ielig, shifting πi,s while holding all other proportions fixed exits ∆K−1, and
+conflated product exposures Ei = πi,s ¯Zring,shift
+i,s
+(where ¯Zring,shift
+i,s
+shifts the ring-mean state to non-negative
+values) lose observational support whenever composition predicts sender density (Supplementary Note 1). For
+an explicit displaced reference cell type k0̸ = s, define the bystander lineage index set O = {1, . . . , K}\{s, k0}
+and bystander proportion vector πi,O = (πi,k)k∈O. The state-shift and reference-swap adjustment sets are
+Hstate
+i
+=
+ Li, πi, nring
+i,s , ncontact
+i,s
+, ¯Zcontact
+i,s
+
+,
+Hswap
+i
+=
+ Li, πi,O, ncontact
+i,s
+, ¯Zcontact
+i,s
+
+.
+(2)
+Holding πi,O fixed locks the combined share πi,s + πi,k0 on the closed composition simplex (a compositional
+share swap, without conditioning on total ring cell count nring
+i
+), so any increase in πi,s represents a one-
+for-one proportion replacement of reference lineage k0 by sender lineage s. Defining µstate(a, h) = E[Yi |
+¯Zring
+i,s
+= a, Hstate
+i
+= h] and µswap(p, h) = E[Yi | πi,s = p, Hswap
+i
+= h] with feasible simplex transfer δi =
+min(δ, πi,k0) (δ > 0) yields two modified treatment policy functionals [28, 29] under consistency, conditional
+exchangeability, adequate neighborhood exposure mapping, and absolute continuity of the shifted intervention
+distribution with respect to the observed joint distribution [54, 61, 62]:
+τstate(∆) = EIelig
+h
+µstate
+  ¯Zring
+i,s
++ ∆, Hstate
+i
+
+−µstate
+  ¯Zring
+i,s , Hstate
+i
+i
+,
+(3)
+τswap(δ; k0 →s) = EIelig
+h
+µswap
+ πi,s + δi, Hswap
+i
+
+−µswap
+ πi,s, Hswap
+i
+i
+.
+(4)
+Equation (3) represents a shift in mean outer-ring sender state by ∆at fixed cellular composition, whereas
+equation (4) represents a simplex-preserving shift replacing up to fraction δ of reference lineage k0 with sender
+lineage s (Supplementary Note 1 distinguishes simplex feasibility from observational support and shows how
+clipped finite replacements differ from local partial slopes).
+14
+
+
+In
+estimation,
+our
+joint
+abundance-and-state
+decomposition
+standardizes
+Astate
+i
+=
+( ¯Zring
+i,s
+−
+¯Zs)/sd( ¯Zring
+s
+), Ashare
+i
+= (πi,s −¯πs)/sd(πs), and their interaction Astate
+i
+Ashare
+i
+on Ielig, residualizes Ai =
+(Astate
+i
+, Ashare
+i
+, Astate
+i
+Ashare
+i
+)⊤and Yi on Hswap
+i
+via spatially buffered cross-fitting, and solves the Neyman-
+orthogonal moment equation E[ ˜Ai( ˜Yi −˜A⊤
+i β)] = 0 [48], where β = (βstate, βabund, βint)⊤. Under this
+interaction model, the state contrast is proportional to βstate +βintAshare
+i
+and the controlled-state abundance
+contrast is proportional to βabund + βintAstate
+i
+, so main coefficients (ˆβstate, ˆβabund) represent slopes evaluated
+at the sample mean of the other exposure (Supplementary Note 1). When comparing restricted subsets (such
+as zero-contact receivers) against the full cohort, we report both raw-unit slopes and slopes standardized
+by the common full-cohort exposure SD to separate true selection-collider bias from within-subset exposure-
+variance shrinkage (Corollary 1 in Supplementary Note 1). Receiver-wise conditional equivalence under an
+unmeasured Gaussian random field U(x) at length scale ℓU ∈[rin, rout] is established in Proposition 2 of
+Supplementary Note 1.
+Spatially buffered cross-fitting, matched ridge, and cluster-robust inference
+Random cell-level K-fold cross-fitting leaks spatially autocorrelated residuals across adjacent training and
+test cells [33]. SpatialCausal selects its splitting strategy deterministically by cohort structure without falling
+back to random cell shuffling (Supplementary Note 4):
+1. Multi-specimen and multi-donor cohorts (≥3 specimens with ≥30 eligible test receivers):
+Receivers are partitioned by whole specimen or donor m(i), ensuring zero cells from a held-out donor or
+section enter nuisance training.
+2. Single-specimen or two-specimen tissue maps: Each specimen is tessellated into two-dimensional
+spatial blocks bi of width Bblock (500 µm default in Xenium RCC #1 and ccRCC #2; 300 µm in CosMx
+breast) assigned to F interleaved folds; for individual 0.6 mm CRC TMA cores where 2D interleaving
+leaves insufficient post-purge training cells, 180 µm blocks are sorted along the longest axis into F = 3
+contiguous one-dimensional strips. For each held-out fold f ∈{1, . . . , F}, every candidate training receiver
+j within physical distance
+∥xj −xi∥2 ≤2rout + rbuf
+for any i ∈Itest,f, m(j) = m(i)
+(5)
+is purged from fold f’s training set (200 µm default purge; 190 µm in CosMx breast; 170 µm within
+individual CRC donors), guaranteeing that training and test outer rings share zero sender cells.
+Nuisance regressions are fitted with cross-validated ridge regression (the calibrated default for single-
+slide spatial inference) and benchmarked against histogram gradient-boosted regression trees and a direct
+(non-orthogonal) composition-adjusted matched-ridge regression of Yi on the exposure and corresponding
+adjustment set targeting the identical outer-ring estimand. Given centered d-dimensional orthogonal influence
+scores ˜ψi = ˆQ−1 ˜Ai( ˜Yi −˜A⊤
+i ˆβ) (where ˆQ = N −1 PN
+i=1 ˜Ai ˜A⊤
+i ) across N receivers partitioned into G spatial
+blocks or biological specimens G1, . . . , GG, covariance is estimated via the small-sample-scaled Liang–Zeger
+sandwich estimator [49]
+ˆΣ =
+G
+G −1 · 1
+N 2
+G
+X
+c=1
+ X
+i∈Gc
+˜ψi
+! X
+i∈Gc
+˜ψi
+!⊤
+,
+(6)
+averaged across four half-block grid shifts (a discrete two-dimensional spatial Bartlett/Conley kernel guarding
+against boundary-straddling correlations in single-slide inference) with two-sided Student-tG−1 inference.
+Positivity, collinearity, boundary-guard, and lateral-bleed diagnostics
+SpatialCausal enforces estimator-specific abstention gates and diagnostic audits (Supplementary Note 2 and
+Note 4):
+1. Collinearity and conditioning gates: Single-exposure partially linear estimation abstains if Hstate
+i
+(or
+Hswap
+i
+) explains out-of-fold exposure variance at R2 ≥0.95 or reduces residual exposure SD below 10−4;
+joint decomposition abstains if the residual 3 × 3 Gram matrix condition number exceeds 106.
+2. Overlap gate for quantile AIPW contrasts: Upper- versus lower-tertile AIPW contrasts (Dtail
+i
+∈
+{0, 1}) [50, 51] fit buffered propensities ˆei = ˆP(Dtail
+i
+= 1 | Hi) and abstain if AUROC(Dtail, ˆe) ≥0.985, if
+trimmed overlap ˆei ∈(0.05, 0.95) retains fewer than 25% of extreme-tertile receivers, or if fewer than 200
+trimmed receivers remain in either arm, without untrimmed fallback.
+3. Full-rout boundary guards and lineage-negative bleed controls: Alongside the operational 15 µm
+edge guard, every human cohort is evaluated under a full 75 µm boundary guard excluding receivers whose
+15
+
+
+outer ring intersects a tissue, FOV, or core border, and every co-assay or multiplex imaging analysis reports
+lineage-restricted sender surface proteins (CD8A, CD3E, CD45) on non-expressing epithelial receivers
+alongside biological targets.
+Perturbation-calibrated surrogate gating and degree-standardized spillover
+To calibrate same-cell observational shift slopes against pooled single-cell CRISPR knockouts without out-
+come leakage or slide confounding (Fig. 4), concordant singlets are split by biological cohort or imaging run
+into disjoint training (Dtrain), gating (Dgate), and evaluation (Deval) sets. Let Ti,g ∈{0, 1} denote own-cell
+assignment to perturbation g versus pooled non-targeting controls, and let h index downstream protein out-
+comes. For candidate perturbation g (excluding target gene g from panel features Xi,−g), an ℓ2-regularized
+logistic classifier (C = 0.05) trained on Dtrain separates Ti,g = 1 from Ti,g = 0 singlets, locking linear weights
+( ˆwg,ˆbg) and same-cell surrogate score bQi,g = X⊤
+i,−g ˆwg+ˆbg. On Dgate, scores are residualized against slide/run
+indicators Bi via ridge regression (α = 1.0) to obtain eQi,g, gating first-stage shift b∆Q,gate
+g
+= ¯eQ1,g −¯eQ0,g,
+Welch t-statistic tgate
+g
+, and pooled run-residualized AUROCgate
+g
+. Candidate g passes gating if and only if
+AUROCgate
+g
+≥0.58
+and
+tgate
+g
+≥3.0.
+(7)
+Control audits report separately: (i) sample-size-eligible controls, (ii) controls accepted by the gate, (iii)
+overall issued calls over all eligible control contrasts, and (iv) conditional error among accepted controls
+(undefined when zero controls pass). On untouched Deval, buffered same-cell DML slopes bβQ
+g,h (fitted on
+n = 14, 000 hepatocytes sampled from the 43, 333-cell M6 evaluation set; 3-run cluster SEs) are scaled by the
+gating-split first-stage shift b∆Q,gate
+g
+(with standard error c
+SE(b∆Q,gate
+g
+), independent of Deval conditional on the
+locked training weights) to obtain the predicted protein shift bτ pred
+g,h
+= bβQ
+g,h b∆Q,gate
+g
+for comparison against the
+experimental knockout contrast bτ KO
+g,h , with total uncertainty propagated via the independent-product delta
+formula (Supplementary Note 3):
+c
+SE
+ bτ pred
+g,h
+
+=
+q b∆Q,gate
+g
+2 c
+SE
+ bβQ
+g,h
+2 +
+ bβQ
+g,h
+2 c
+SE
+ b∆Q,gate
+g
+2 + c
+SE
+ bβQ
+g,h
+2 c
+SE
+ b∆Q,gate
+g
+2.
+(8)
+Across passing genes, uncertainty in RMSE(bτ pred) −RMSE(0) is quantified by 5, 000-replicate gene-cluster
+bootstrap resampling (Supplementary Note 3).
+For non-cell-autonomous spillover, consider neutral or unperturbed receiver units i in spatial block bi
+whose neighborhood contains nKO
+i,g treated senders (knockout g), nctrl
+i,g control senders, and nother
+i,g
+other per-
+turbed senders. SpatialCausal defaults to excluding receivers carrying other perturbed neighbors (nother
+i,g
+> 0)
+and restricts to matched degree strata di,g = nKO
+i,g + nctrl
+i,g ∈{1, . . . , dmax} (dmax = 3 default; dmax = 2 in
+sparse hepatocyte rings), comparing pure-knockout (T nbr
+i,g
+= 1: nKO
+i,g = di,g, nctrl
+i,g = 0) against pure-control
+(T nbr
+i,g = 0: nctrl
+i,g = di,g, nKO
+i,g = 0) receivers; in the dense Perturb-map clone graph, other-library neighbors are
+retained while matching on di,g = nKO
+i,g + nctrl
+i,g . After residualizing outcome Yi,h on baseline covariates and
+degree-stratum indicators ( ˜Yi,h), the degree-by-block standardized Hájek spillover estimator is
+bτ spill
+g,h =
+P
+i w1,i ˜Yi,h
+P
+i w1,i
+−
+P
+i w0,i ˜Yi,h
+P
+i w0,i
+,
+w1,i = I(T nbr
+i,g = 1)
+bpg(di,g, bi) ,
+w0,i =
+I(T nbr
+i,g = 0)
+1 −bpg(di,g, bi),
+(9)
+where bpg(di,g, bi) is the empirical treated fraction in stratum (di,g, bi) (borrowing the pooled degree-di,g
+fraction for single-arm block strata, clipped to [0.02, 0.98]), paired with cluster-robust standard errors and
+fixed-eligible-set sender-label permutations (500–2, 000 permutations) [55].
+Human spatial co-assay and multi-donor CODEX cohorts
+Discovery Xenium Human Renal Cell Carcinoma (RCC #1). Public 10x Genomics Xenium
+FFPE human RCC RNA-and-protein co-assay data (https://www.10xgenomics.com/datasets; 465, 534 raw
+Xenium Onboard Analysis [XOA] segmentations minus 306 empty cells = 465, 228 cells; 453, 618 quality-
+controlled cells with ≥10 transcripts; 405-gene mRNA and 27-plex protein panels) were log-normalized
+(log(1+104cig/Ti) for mRNA; log-transformed protein intensities). Annotated T cells (n = 114, 329) were par-
+titioned into CD8+ (n = 91, 348) and other T cells via positive CD8A mRNA or CD8A protein above the 25th
+16
+
+
+T-cell percentile. Within-CD8+ effector state combined standardized Granzyme B protein (0.35) with GZMB
+(0.25), PRF1 (0.20), GZMA (0.10), and CCL5 (0.10) mRNA. Common ring-eligible PanCK+ tumor receivers
+required nring
+i
+≥5 and nring
+i,CD8 ≥2 (n = 58, 718 screened; n = 57, 777 complete cases across A1–A6 and joint
+fits). Baseline covariates Li comprised log cell area, log nucleus area, log transcript counts, and segmentation-
+method indicators (500 µm blocks, 246 nominal blocks, 123 effective inference clusters in A4, 200 µm purge, 4
+folds). Regional concordance aggregated eligible receivers into 741 contiguous 250 µm×250 µm regions (≥25
+receivers) and compared all 10, 719 pairs matched within |∆πCD8| ≤0.015 and differing by |∆¯Zring
+CD8| ≥0.35.
+External Replication Xenium Human Clear-Cell RCC (ccRCC #2). A second 10x Genomics
+Xenium FFPE human clear-cell RCC RNA-and-protein co-assay specimen (AcePix Biosciences; experiment
+UUID 40682085-6a87-4bff-9240-712c1e3ecd16; 477-gene mRNA panel and 27-plex protein panel; 690, 322
+raw segmentations; 630, 355 quality-controlled cells with ≥10 transcripts; distinct experiment UUIDs with
+no patient identifiers in public metadata, Supplementary Table S8) was analyzed under a locked protocol
+mirroring RCC #1. Weighted-nearest-neighbor clustering identified 35, 187 ring-eligible CA9+ neoplastic
+ccRCC receivers across 206 effective spatial clusters (500 µm blocks, 200 µm purge, 4 folds). The identical
+five-marker CD8+ effector state (plus an RNA-only sensitivity with and without receiver CD8A/CD3E/CD45
+bleed adjustment), literal discovery tumor annotation sensitivity, five displaced reference lineages, matched
+cross-validated ridge comparator, full 75 µm boundary guard (n = 33, 070, 94.0% retained), and 3 × 3 radius
+grid spanning rin ∈{10, 15, 20} µm and rout ∈{50, 75, 100} µm were evaluated (Supplementary Table S8).
+CosMx Human Breast Carcinoma. Public Bruker Spatial Biology CosMx FFPE breast carci-
+noma data (https://nanostring.com/products/cosmx-spatial-molecular-imager/ffpe-dataset/; 83, 564 cells,
+73, 581 lineage-annotated; whole-transcriptome mRNA and 68-plex protein panels) were scaled at
+0.120280519 µm px−1. Excluding receivers within 15 µm of any FOV edge yielded n = 17, 006 FOV-interior
+ring-eligible tumor receivers (nring
+i
+≥4, nring
+i,T ≥2) across 270 spatial blocks (300 µm width, 190 µm purge,
+4 folds), alongside full 75 µm tissue (94.9% retained) and per-FOV (59.0% retained) boundary-guard sensi-
+tivities. T-cell effector state combined Granzyme A (0.35) and PD-1 (0.15) log-protein with GZMB (0.20),
+IFNG (0.15), PRF1 (0.10), and CCL5 (0.05) mRNA, alongside an RNA-only sender sensitivity adjusted for
+receiver CD3 and CD45 protein bleed (Supplementary Table S6).
+Schürch 35-Patient Human Colorectal Cancer CODEX Cohort. Single-cell 56-marker CODEX
+data across 140 TMA cores from 35 stage III–IV colorectal cancer patients (17 Crohn’s-like reaction [CLR], 18
+diffuse inflammatory infiltration [DII]) [4, 56] were retrieved from Mendeley Data (258, 385 raw rows; 251, 028
+quality-controlled tissue cells; 0.377442 µm px−1 calibration). Within-core neighborhoods with a 15 µm core-
+edge guard yielded 22, 824 ring-eligible pure tumor receivers (nring
+i
+≥4, nring
+i,CD8 ≥2, ≥76 receivers in every
+donor), alongside a full 75 µm core-edge guard (n = 16, 279, 71.3% retained). Intensities were transformed via
+arcsinh(x/150) and standardized across tumor receivers. Continuous CD8+ effector state combined within-
+CD8+ standardized Granzyme B (0.35), PD-1 (0.25), LAG-3 (0.15), ICOS (0.15), and T-bet (0.10), with
+sensitivity checks substituting the original authors’ gated CD8+PD-1+ + CD8+ICOS+ + CD8+Ki-67+ sum
+or Granzyme B alone. Pooled models used 5-fold donor-grouped cross-fitting (35-donor Liang–Zeger SEs,
+t34), matched cross-validated ridge, and 35-fold leave-one-donor-out ∆R2. Within-core sensitivity models
+subtracted each core’s mean from outcomes, globally standardized state, abundance, their interaction, and
+nuisance covariates before donor-held-out cross-fitting, both with and without receiver CD8/CD3/CD45
+bleed adjustment and at 35–100 µm (n = 28, 420). Within-donor ridge DML models constructed core-local
+neighborhoods, offset core x-coordinates by 3, 000 µm, and split 180 µm blocks sorted along the longest axis
+into 3 contiguous one-dimensional strips (170 µm purge, fixed ridge α = 10, single-grid block SEs; evaluable
+in 23/35 donors versus 0/35 under 2D interleaved blocks), combined via DerSimonian–Laird and Hartung–
+Knapp–Sidik–Jonkman (HKSJ) random-effects meta-analysis. Core concordance compared 681 cross-donor
+pairs among 120 cores (≥15 receivers) matched within 0.25 SD on CD8+ fraction and differing by ≥0.75 SD
+in CD8+ state.
+Spatial CRISPR perturbation cohorts and platform census
+PerturbMulti Mouse Liver. Processed 209-gene MERFISH (2, 206, 191 cells) and 18-channel sequential
+imaging archives (99, 294 cells, 508 barcodes; 14 proteins and 4 abundant RNAs: Alb, polyT, rRNA, and
+mtRNA) [39] were linked by cell ID (93, 848 cells) and restricted to RNA–protein concordant singlets (79, 048
+singlets; 75, 353 hepatocytes). All three runs of cohort M6 (43, 333 hepatocytes) formed Deval, while the
+remaining eight runs formed disjoint Dtrain (6 runs; 17, 118 hepatocytes) and Dgate (2 runs; 14, 902 hepato-
+cytes). Sample-size eligibility required ≥20 training, ≥15 gating, and ≥25 evaluation singlets (157/202 target
+genes, 15/50 non-targeting control guides, 0/53 technical blank barcodes). Bystander spillover evaluated an
+operational contact-free subpopulation of unperturbed Kupffer and endothelial receivers (excluding receivers
+with ≤15 µm perturbed neighbors to prevent direct MERFISH membrane bleed) with ≥1 single-guide
+hepatocyte sender in (15, 55] µm (500 fixed-eligible-set permutations).
+17
+
+
+Perturb-map Mouse Lung Adenocarcinoma (MICSSS and Visium). Curated lesion polygons
+(82 serial-section files across 8 mice and 41 lung lobes; BioStudies S-BIAD267) were paired with Pro-Code
+assignments and radial immune shells (0.1R–1.0R intratumoral; 1.0R–1.1R exterior host ring; 2, 192 polygon-
+matched lesions) [36]. Contrasts against F8 controls (n = 74 lymphoid across 7 mice; n = 57 myeloid)
+residualized log(1 + x)-transformed standardized densities on log lesion area and lobe fixed effects, reporting
+8-mouse Liang–Zeger CIs (t7), LOMO ranges, and 1, 000 within-lobe permutations; radial profiles computed
+exact paired within-mouse CD4++CD8+ sums. Inter-lesion boundary distances (0.50 µm px−1) tested Tgfbr2
+and Socs1 sender clones against a seven-gene neutral pool (F8, Cd63, Fas, Tnfrsf10b, Fzd1, Cd81, Akt2) via
+equation (9), alongside 16-test Benjamini–Hochberg adjustment and 1, 999 within-lobe label permutations
+recomputing eligibility and weights for F8-only and Tgfbr2-minus-Socs1 genotype-swap checks. Paired 10x
+Visium sections (GSE193460; 4 sections, 7, 627 in-tissue spots, 5, 995 non-lesion spots) were mapped to their
+three official mice (sections KP1 and KP2 to mouse 4; KP3 to mouse 5 with zero Tgfbr2 islands; KP4 to
+mouse 7), yielding two focal mice in the restricted Tgfbr2 island adjacency contrast (16 versus 83 eligible
+control islands out of 91 total in mice 4 and 7; 78 versus 1, 842 non-lesion spots; 16 versus 114 islands and
+78 versus 2, 341 spots when pooling mouse 5 control spots) and three mice in mouse-grouped buffered obser-
+vational DML (n = 2, 748 perilesional spots, t2 inference; regressing perilesional TGF-β program expression
+on neighboring sender-score state, Supplementary Table S5).
+Extended Data Spatial Perturb-seq and Perturb-DBiT Audits. Stereo-seq brain GSE274447 (3
+chips, 229, 775 cellbins, 18 sgRNA features) [40] and all 14 deposited Perturb-DBiT GSE319277 guide-count
+text files (11 GSM accessions, 17, 547 positive pixel records after grouping coordinate-format files such as
+GSM9514746 by pixel pair (BA, BB) and deduplicating positive guides per pixel) [41] were audited against
+a minimum threshold of 10 clean single-control or control-only spatial units per chip or file (Supplementary
+Note 4).
+Real-geometry simulations and communication tool benchmarks
+Monte Carlo simulations extracted real cell coordinates, areas, and seven observed cell lineages across a con-
+tiguous 3.8 mm × 3.8 mm Xenium RCC #1 subregion (100, 984 cells; 14, 360 eligible tumor receivers) and
+generated 250 replicates across eight worlds (2, 000 tissues) using deterministic world-specific seeds and 250
+spectral random Fourier features at length scales ℓ= 150 µm (sender state), ℓ= 60–90 µm (independent-field
+homophily null), and ℓ= 20 µm (micro-niche equivalence boundary), plus 100 fresh paired null replicates
+testing shared 150 µm fields and 15–25 µm or 15–30 µm bleed tails, an auxiliary 200-replicate spatial-range
+grid across ℓ∈{30, 60, 150, 300} µm, and a factorial calibration audit separating nuisance learner, split-
+ting geometry, and variance estimator (Supplementary Note 4). Native CellChat, LIANA+, SpatialDM, and
+COMMOT were evaluated across 240 shared LIANA consensus ligand–receptor pairs on Xenium RCC #1
+and CosMx breast carcinoma (both within-cohort and via zero-shot transfer of RCC #1 scores to CosMx
+breast) against frozen same-cell protein-support labels, reporting both the archived 0–75 µm disk score and
+the recomputed 15–75 µm outer-ring score with 3, 000-draw grouped paired bootstraps against COMMOT.
+The nine-axis Xenium decoy panel benchmarked outer-ring state DML against disk co-expression, abundance
+DML, and gradient-boosted paraview variance-gain models inspired by MISTy [14].
+Statistics and reproducibility
+All statistical tests are two-sided. Uncertainty is quantified via Liang–Zeger cluster-robust standard errors
+across spatial blocks (G = 246 nominal grid blocks / 123 effective inference clusters in RCC #1; G = 206
+in ccRCC #2; G = 270 in CosMx breast) or biological specimens (G = 35 CRC patients; G = 8 Perturb-
+map MICSSS mice; G = 3 Perturb-map Visium mice; G = 3 PerturbMulti evaluation runs), with four-offset
+shifted-block variance averaging on single-slide analyses, delta-method first-stage uncertainty propagation
+and gene-cluster bootstrapping in PerturbMulti, HKSJ random-effects meta-analysis across 23 within-donor
+CRC fits, and 500–2, 000 fixed-eligible-set sender-label permutations for spillover contrasts. Automated unit
+tests (5/5 passing) and focused audit scripts (6/6 passing) in the bundled software package verify zero shared
+senders across buffered folds, overlap abstention, degree-standardized spillover, batch-orthogonal gating, exact
+control denominators, and numerical agreement with every summary table (Supplementary Note 4).
+Large language model disclosure
+Large language models (Gemini and GPT) assisted with code verification and manuscript editing; all analyses,
+mathematical proofs, primary-source bibliography records, and scientific claims were verified by the authors.
+18
+
+
+Reporting summary
+Further information on research design is available in the Nature Portfolio Reporting Summary linked to this
+article.
+Data availability
+All datasets analyzed in this study are publicly available from third-party repositories: 10x Genomics
+Xenium Human Renal Cell Carcinoma FFPE RNA+Protein co-assay (RCC #1) and independent 10x
+Genomics Xenium FFPE Human Clear-Cell RCC RNA+Protein co-assay (ccRCC #2, AcePix Biosciences,
+sample 40682085-6a87-4bff-9240-712c1e3ecd16) at https://www.10xgenomics.com/datasets; Bruker Spatial
+Biology CosMx Human Breast FFPE Multiomic dataset at https://nanostring.com/products/cosmx-spatial-
+molecular-imager/ffpe-dataset/; Schürch et al. 35-patient human colorectal cancer CODEX cohort [4, 56] at
+Mendeley Data (doi:10.17632/mpjzbtfgfr.1); Saunders et al. PerturbMulti mouse liver MERFISH and protein
+CRISPR screen [39] at HuggingFace (https://huggingface.co/datasets/xingjiepan/PerturbMulti); Dhainaut
+et al. Perturb-map mouse lung MICSSS polygons and single-cell tables [36] at EMBL-EBI BioStudies (S-
+BIAD267) and paired Visium spatial transcriptomics at NCBI GEO (GSE193460); Shen et al. Brain Spatial
+Perturb-seq [40] at GEO (GSE274447); and Baysoy et al. Perturb-DBiT spatial CRISPR libraries [41] at
+GEO (GSE319277). All machine-readable derived summary tables underlying every figure and statistic are
+bundled with the submission archive and indexed in Supplementary Tables S1–S8.
+Code availability
+The self-contained SpatialCausal Python package, automated unit tests, simulation and cohort analysis
+scripts, exploratory and reproducible R Markdown notebooks, and figure-generation code (Supplementary
+Note 4) are openly available under the MIT License at https://github.com/AsiaeeLab/spatialcausal.
+Acknowledgements
+The authors thank colleagues in the Department of Biostatistics at Vanderbilt University Medical Center for
+helpful discussions on spatial causal inference and experimental interference.
+Funding
+This work was supported by institutional research funds from the Department of Biostatistics, Vanderbilt
+University Medical Center.
+Author contributions
+A.A., S.M., and H.S. conceived the study and developed the methodological framework. S.M. contributed
+causal-inference methodology and preliminary data analyses. H.S. contributed to software design and com-
+putational methodology. A.A. led the theoretical development, SpatialCausal software implementation,
+multi-cohort analyses, figure generation, and manuscript drafting. All authors reviewed and revised the
+manuscript.
+Competing interests
+The authors declare no competing interests.
+Extended Data
+19
+
+
+0
+2
+4
+6
+8
+10
+Sample Ep.Tu.1 (GSM9514746)
+Bru.LC.1
+Bru.LC.2
+Bru.LC.3
+Bru.LC.6 (GEX)
+Bru.LC.6 (gRNA)
+mTSG.LV.2
+mTSG.LV.3
+Bru.LC.7
+Bru.LC.8 (GEX)
+Bru.LC.8 (gRNA)
+Brie.LU.1 rep. 1
+Brie.LU.1 rep. 2
+Bru.LC.1.33.3
+0
+0
+0
+2
+2
+3
+1
+0
+2
+3
+0
+0
+8
+35
+40
+45
+50
+55
+60
+56
+39
+A.
+B.
+Spatial DBiT pixels per library
+Dataset & accession
+Scale & guide capture
+Retention / eligibility
+Outcome
+PerturbMulti
+HF: xingjiepan/PerturbMulti
+2,206,191 cells · 11 runs
+79,048 concordant singlets
+8/157 eligible KOs pass
+0/15 eligible NTCs pass
+0/53 blanks eligible
+Perturb-map MICSSS
+S-BIAD267 · mmc3/4
+2,192 lesions · 41 lobes
+74 F8 controls · 8 mice
+35/35 Pro-Codes mapped
+21 KOs evaluated
+Clonal & spillover contrasts
+KP Visium
+GSE193460
+7,627 spots · 4 sections
+114 control islands
+2/3 mice with focal islands
+Perilesional TGF-β
+contrast and slope
+Brain Perturb-seq
+GSE274447
+229,775 cellbins · 3 chips
+3,669 singlets (1.60%)
+1/3 chips ≥10 controls
+7, 96, 9 control singlets
+Abstained at power gate
+Perturb-DBiT
+GSE319277
+17,547 guide-positive pixels
+77 control-only · 60 single
+1/14 files ≥10 controls
+Count floor only
+Evaluation pending
+Control-only pixels
+Single-control pixels
+Eligibility floor (10)
+Extended Data Fig. 1: Control-pixel attrition in Perturb-DBiT and five-cohort spatial CRISPR provenance census. A.
+Broken-axis lollipop plot of per-file spatial DBiT control-only pixels carrying zero target-gene guides (slate squares) versus single-control
+pixels carrying exactly one distinct control guide and zero target guides (blue circles) across all 14 deposited sgRNA count text files (11
+GSM accessions; 17, 547 positive pixel records total). Dashed red line and shaded zone mark the minimum per-library eligibility floor
+(n = 10 clean control pixels); one file (GSM9514746, Sample Ep.Tu.1: 56 control-only, 39 single-control) clears the floor while 13/14
+(92.9%) fall below 10. B. Visual provenance, guide-call capture, retention proportion, and post-gate outcome summary across the five
+spatial CRISPR datasets audited in this study (Perturb-map MICSSS evaluates 21 power-eligible knockouts among 35 Pro-Code library
+targets; KP Visium denotes paired Kras/p53 lung sections).
+20
+
+
+0.0
+0.1
+0.2
+0.3
+CosMx joint 1-SD slope (95% CI)
+Myeloid
+B cell
+Fibroblast
+Endothelial
+0.0
+0.4
+Pooled
+(15–75 µm)
+Within-core
+(15–75 µm)
++ Bleed adj.
++ 35–100 µm
+(n = 28,420)
+0.0
+0.4
+0.0
+0.4
+A.
+B.
+HLA-DR
+PD-L1
+IDO-1
+CRC state slope (SD, donor t₃₄ 95% CI)
+State → HLA-DR protein
+Abundance → HLA-DR protein
+State → HLA-DRA mRNA
+Extended Data Fig. 2: Displaced-reference sensitivity on CosMx breast carcinoma and specification trajectories on 35-
+patient human CRC CODEX. A. Horizontal joint 1-SD shift estimates (±1.96 Liang–Zeger cluster s.e. across 270 spatial blocks)
+on FOV-interior CosMx breast carcinoma tumor epithelial receivers (n = 17, 006) across four displaced reference cell types ordered by
+abundance slope, comparing T-cell effector state on HLA-DR protein (blue circles), T-cell abundance on HLA-DR protein (vermilion
+triangles), and T-cell effector state on HLA-DRA mRNA (navy squares). B. Connected specification trajectories of 35-patient human
+CRC CODEX CD8+ state 1-SD slopes (G = 35 donor clusters, donor t34 95% CI) faceted across HLA-DR, PD-L1, and IDO-1 from
+pooled 15–75 µm (n = 22, 824) through within-core centering, receiver CD8/CD3/CD45 bleed adjustment, and the wider 35–100 µm
+ring (n = 28, 420), visually separating IDO-1 stability from PD-L1 within-core collapse and HLA-DR unmasking.
+21
+
+
+70
+80
+90
+100
+95% CI coverage (%)
+2D buffered boosted DML
+2D raw HGBT
+1D strip HGBT
+2D CV-ridge DML
+Fitted-exposure oracle
+Matched ridge
+77.6%
+82.8%
+84.0%
+93.2%
+95.2%
+96.0%
+0.0
+0.1
+0.2
+0.3
+Mean slope (±1.96 empirical SD)
+All-eligible (boosted DML)
+Conditioned on post-contact
+Zero-contact (full-cohort SD)
+Zero-contact (within-subset SD)
+0.241
+0.051 (−79.5%)
+0.060 (−76.1%)
+0.054 (−78.2%)
+0.0
+0.1
+0.2
+ccRCC #2 1-SD slope (95% CI)
+HLA-DR protein
+PD-L1 protein
+CXCL9 mRNA
+CXCL10 mRNA
+CD8A bleed control
+50
+75
+100
+Outer ring radius (µm)
+10
+15
+20
+Inner guard (µm)
++0.175
++0.118
++0.120
++0.173
++0.120
++0.120
++0.170
++0.119
++0.116
+0.0
+0.1
+0.2
+HLA-DR slope (log units)
+A.
+B.
+C.
+D.
+True τ = +0.25
+○ CD8A bleed NS (9/9)
+SpatialCausal
+Matched ridge
+75-µm guard
+Extended Data Fig. 3: Factorial interval calibration, common-scale W5 collider decomposition, and locked 690,322-cell
+external ccRCC replication. A. Cleveland dot plot of factorial W1 95% confidence-interval coverage (%) across n = 250 real-
+geometry replicates comparing two-dimensional buffered boosted DML (77.6%), raw histogram gradient-boosted trees (HGBT, 82.8%),
+one-dimensional strip HGBT (84.0%), two-dimensional buffered cross-validated ridge DML (93.2%), fitted-exposure generating-equation
+oracle (95.2%), and direct matched ridge (96.0%). Dashed line and shaded band mark nominal 95% coverage. B. Horizontal common-
+scale decomposition of the W5 contact-recruitment collider across n = 250 replicates (dashed vertical line, true τ = +0.25; whiskers,
+±1.96 empirical SD): all-eligible outer-ring estimation (boosted 0.241; buffered CV-ridge 0.251), conditioning all receivers on post-
+signaling contact (0.051, −79.5% collider bias), and zero-contact restriction on the common full-cohort SD scale (0.060, −76.1% true
+selection-collider bias) versus within-subset SD scale (0.054, −78.2% total; separated by dotted line). C. Locked external replication in
+the independent 690, 322-cell (630, 355 QC; 35, 187 ring-eligible CA9+ receivers; 206 blocks) Xenium FFPE human ccRCC #2 specimen,
+comparing single-exposure SpatialCausal ring state (blue circles), matched ridge (green triangles), and full 75 µm tissue-boundary guard
+(n = 33, 070, slate squares; ±1.96 cluster s.e.) across HLA-DR protein, PD-L1 protein, CXCL9 mRNA, CXCL10 mRNA, and lineage-
+negative CD8A bleed control (shaded gray). D. Prespecified 3 × 3 radius-grid sensitivity of ccRCC #2 tumor HLA-DR protein state
+slopes across inner contact radii rin ∈{10, 15, 20} µm and outer ring radii rout ∈{50, 75, 100} µm under full-rout boundary guards
+(color scale 0.0–0.2 log units; gold box outlines the primary 15–75 µm ring, +0.120; all 9/9 cells positive, +0.116– + 0.175, P ≤0.021;
+open circle in upper-right corner confirms matched CD8A bleed 95% CI includes zero in all 9/9 cells).
+22
+
+
+References
+[1] Ståhl, P. L. et al.
+Visualization and analysis of gene expression in tissue sections by spatial
+transcriptomics. Science 353, 78–82 (2016).
+[2] Chen, K. H., Boettiger, A. N., Moffitt, J. R., Wang, S. & Zhuang, X.
+Spatially resolved, highly
+multiplexed RNA profiling in single cells. Science 348, aaa6090 (2015).
+[3] Goltsev, Y. et al. Deep profiling of mouse splenic architecture with CODEX multiplexed imaging. Cell
+174, 968–981.e15 (2018).
+[4] Schürch, C. M. et al.
+Coordinated cellular neighborhoods orchestrate antitumoral immunity at the
+colorectal cancer invasive front. Cell 182, 1341–1359.e19 (2020).
+[5] Ribas, A. & Wolchok, J. D. Cancer immunotherapy using checkpoint blockade. Science 359, 1350–1355
+(2018).
+[6] Jin, S. et al. Inference and analysis of cell-cell communication using CellChat. Nature Communications
+12, 1088 (2021).
+[7] Jin, S., Plikus, M. V. & Nie, Q.
+CellChat for systematic analysis of cell–cell communication from
+single-cell transcriptomics. Nature Protocols 20, 180–219 (2025).
+[8] Efremova, M., Vento-Tormo, M., Teichmann, S. A. & Vento-Tormo, R. CellPhoneDB: inferring cell–cell
+communication from combined expression of multi-subunit ligand–receptor complexes. Nature Protocols
+15, 1484–1506 (2020).
+[9] Browaeys, R., Saelens, W. & Saeys, Y.
+NicheNet: modeling intercellular communication by linking
+ligands to target genes. Nature Methods 17, 159–162 (2020).
+[10] Dimitrov, D. et al. Comparison of methods and resources for cell-cell communication inference from
+single-cell RNA-Seq data. Nature Communications 13, 3224 (2022).
+[11] Dimitrov, D. et al. LIANA+ provides an all-in-one framework for cell–cell communication inference.
+Nature Cell Biology 26, 1613–1622 (2024).
+[12] Li, Z., Wang, T., Liu, P. & Huang, Y. SpatialDM for rapid identification of spatially co-expressed ligand–
+receptor and revealing cell–cell communication patterns. Nature Communications 14, 3995 (2023).
+[13] Cang, Z. et al.
+Screening cell–cell communication in spatial transcriptomics via collective optimal
+transport. Nature Methods 20, 218–228 (2023).
+[14] Tanevski, J., Flores, R. O. R., Gabor, A., Schapiro, D. & Saez-Rodriguez, J. Explainable multiview
+framework for dissecting spatial relationships from highly multiplexed data. Genome Biology 23, 97
+(2022).
+[15] Jerby-Arnon, L. & Regev, A. DIALOGUE maps multicellular programs in tissue from single-cell or
+spatial transcriptomics data. Nature Biotechnology 40, 1467–1477 (2022).
+[16] Palla, G. et al. Squidpy: a scalable framework for spatial omics analysis. Nature Methods 19, 171–178
+(2022).
+[17] Fischer, D. S., Schaar, A. C. & Theis, F. J. Modeling intercellular communication in tissues using spatial
+graphs of cells. Nature Biotechnology 41, 332–336 (2023).
+[18] Zhu, J. et al. Mapping cellular interactions from spatially resolved transcriptomics data. Nature Methods
+21, 1830–1842 (2024).
+[19] Agrawal, A., Thomann, S., Basu, S. & Grün, D. NiCo identifies extrinsic drivers of cell state modulation
+by niche covariation analysis. Nature Communications 15, 10628 (2024).
+[20] Birk, S. et al.
+Quantitative characterization of cell niches in spatially resolved omics data.
+Nature
+Genetics 57, 897–909 (2025).
+23
+
+
+[21] Reshef, Y. A. et al. Accurate and well-powered case–control analysis of spatial molecular data. Nature
+Methods 23, 2195–2205 (2026).
+[22] Zhao, T. & Haber, A. L.
+Discovering paracrine regulators of cell type composition from spatial
+transcriptomics using SPER. Bioinformatics Advances 6, vbag011 (2026).
+[23] Eliason, J., Peruzzi, M. & Rao, A. SHADE: A multilevel Bayesian framework for modeling directional
+spatial interactions in tissue microenvironments. PLOS Computational Biology 22, e1013930 (2026).
+[24] Megas, S. et al. Celcomen: spatial causal disentanglement for single-cell and tissue perturbation modeling.
+Nature Communications 17, 4126 (2026).
+[25] Ji, H., Huang, Y. & Lyu, Y. CauSTI: causal spatial transcriptomic interaction inference for cell-cell
+communication. Frontiers in Cell and Developmental Biology 14, 1943696 (2026).
+[26] Anzum, H. et al. A counterfactual framework for directional cell–cell interaction analysis in spatial
+transcriptomics. Preprint at bioRxiv doi:10.64898/2026.04.05.716510 (2026).
+[27] Kumar, A. et al. CellWHISPER disentangles direct cell–cell communication from structural proximity.
+Preprint at bioRxiv doi:10.64898/2026.01.07.697982 (2026).
+[28] Haneuse, S. & Rotnitzky, A. Estimation of the effect of interventions that modify the received treatment.
+Statistics in Medicine 32, 5260–5277 (2013).
+[29] Díaz, I., Williams, N., Hoffman, K. L. & Schenck, E. J. Nonparametric causal effects based on longitudinal
+modified treatment policies. Journal of the American Statistical Association 118, 846–857 (2023).
+[30] Marco Salas, S. et al. Optimizing Xenium In Situ data utility by quality assessment and best-practice
+analysis workflows. Nature Methods 22, 813–823 (2025).
+[31] Bilous, M. et al.
+Resolving sensitivity, specificity and signal contamination in Xenium spatial
+transcriptomics. Nature Methods 23, 1152–1162 (2026).
+[32] Paciorek, C. J. The importance of scale for spatial-confounding bias and precision of spatial regression
+estimators. Statistical Science 25, 107–125 (2010).
+[33] Roberts, D. R. et al.
+Cross-validation strategies for data with temporal, spatial, hierarchical, or
+phylogenetic structure. Ecography 40, 913–929 (2017).
+[34] Reich, B. J. et al. A review of spatial causal inference methods for environmental and epidemiological
+applications. International Statistical Review 89, 605–634 (2021).
+[35] Gilbert, B., Ogburn, E. L. & Datta, A.
+Consistency of common spatial estimators under spatial
+confounding. Biometrika 112, asae070 (2025).
+[36] Dhainaut, M. et al. Spatial CRISPR genomics identifies regulators of the tumor microenvironment. Cell
+185, 1223–1239.e20 (2022).
+[37] Binan, L. et al.
+Simultaneous CRISPR screening and spatial transcriptomics reveal intracellular,
+intercellular, and functional transcriptional circuits. Cell 188, 2141–2158.e18 (2025).
+[38] Gu, J. et al. Mapping multimodal phenotypes to perturbations in cells and tissue with CRISPRmap.
+Nature Biotechnology 43, 1101–1115 (2025).
+[39] Saunders, R. A. et al. Perturb-Multimodal: A platform for pooled genetic screens with imaging and
+sequencing in intact mammalian tissue. Cell 188, 4790–4809.e22 (2025).
+[40] Shen, K. et al. Spatial perturb-seq: single-cell functional genomics within intact tissue architecture.
+Nature Communications 17, 3018 (2026).
+[41] Baysoy, A. et al.
+Large-scale, spatially resolved panoramic CRISPR screening in native tissue
+environments using Perturb-DBiT. Nature Biotechnology (2026).
+24
+
+
+[42] Dong, M. et al. Causal identification of single-cell experimental perturbation effects with CINEMA-OT.
+Nature Methods 20, 1769–1779 (2023).
+[43] Qiu, A. et al. Causal modeling reveals cell–cell communication dynamics in the tumor microenvironment
+during anti-PD-1 therapy in breast cancer patients. Briefings in Bioinformatics 27, bbag139 (2026).
+[44] Chen, J., Cui, Y., Shao, Y., Sun, N. & Martínez, M. R. Pop-Corn: Predicting perturbation phenotype
+effects across single-cell and spatial contexts. Preprint at bioRxiv doi:10.64898/2026.09.25.754560 (2026).
+[45] Ahlmann-Eltze, C., Huber, W. & Anders, S. Deep-learning-based gene perturbation effect prediction
+does not yet outperform simple linear baselines. Nature Methods 22, 1657–1661 (2025).
+[46] Aronow, P. M. & Samii, C. Estimating average causal effects under general interference, with application
+to a social network experiment. The Annals of Applied Statistics 11, 1912–1947 (2017).
+[47] Lyu, Z. et al.
+Source geometry and receiver ascertainment limit spatial perturbation inference.
+Computational and Structural Biotechnology Journal 35, 0258 (2026).
+[48] Chernozhukov, V. et al. Double/debiased machine learning for treatment and structural parameters.
+The Econometrics Journal 21, C1–C68 (2018).
+[49] Liang, K.-Y. & Zeger, S. L. Longitudinal data analysis using generalized linear models. Biometrika 73,
+13–22 (1986).
+[50] Robins, J. M., Rotnitzky, A. & Zhao, L. P. Estimation of regression coefficients when some regressors
+are not always observed. Journal of the American Statistical Association 89, 846–866 (1994).
+[51] Crump, R. K., Hotz, V. J., Imbens, G. W. & Mitnik, O. A. Dealing with limited overlap in estimation
+of average treatment effects. Biometrika 96, 187–199 (2009).
+[52] Lipsitch, M., Tchetgen Tchetgen, E. & Cohen, T. Negative controls. Epidemiology 21, 383–388 (2010).
+[53] VanderWeele, T. J. Surrogate measures and consistent surrogates. Biometrics 69, 561–565 (2013).
+[54] Hudgens, M. G. & Halloran, M. E. Toward causal inference with interference. Journal of the American
+Statistical Association 103, 832–842 (2008).
+[55] Athey, S., Eckles, D. & Imbens, G. W. Exact p-values for network interference. Journal of the American
+Statistical Association 113, 230–240 (2018).
+[56] Schürch, C. M. Coordinated cellular neighborhoods orchestrate antitumoral immunity at the colorectal
+cancer invasive front. Mendeley Data, V1, doi:10.17632/mpjzbtfgfr.1 (2020).
+[57] Asiaee, A. et al. Context-dependent correlations mislead transcriptomic network inference in bulk and
+single-cell data. bioRxiv preprint doi:10.64898/2026.06.23.733936 (2026).
+[58] Asiaee, A., Long, J. P. & Pua, H. H. Mapping extracellular vesicle communication across human single-
+cell atlases with EVChat. bioRxiv (2026).
+[59] Cinelli, C. & Hazlett, C. Making sense of sensitivity: Extending omitted variable bias. Journal of the
+Royal Statistical Society Series B: Statistical Methodology 82, 39–67 (2020).
+[60] Asiaee, A., Pal, S., O’Quinn, J. & Long, J. P. Causal discovery with mixed latent confounding via
+precision decomposition. arXiv preprint arXiv:2512.24696 (2025).
+[61] Forastiere, L., Airoldi, E. M. & Mealli, F. Identification and estimation of treatment and interference
+effects in observational studies on networks. Journal of the American Statistical Association 116, 901–918
+(2021).
+[62] Leung, M. P. Causal inference under approximate neighborhood interference. Econometrica 90, 267–293
+(2022).
+25

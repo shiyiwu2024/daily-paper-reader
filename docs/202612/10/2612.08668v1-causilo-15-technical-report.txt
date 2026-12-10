@@ -1,0 +1,1486 @@
+Released 2026-11-25
+Causilo 1.5 Technical Report
+§ https://github.com/nums-ai/causilo
+https://huggingface.co/nums-ai/causilo-1.5
+Abstract
+We introduce Causilo 1.5, an open-weight tabular foundation model that sets a new state of the art
+across ten benchmarks spanning general tabular, multimodal, and scientific prediction. It reaches 2,037
+Elo on TabArena and 1,455 on BeyondArena. Shared cell processing and repeated exchanges with row
+summaries preserve column-order invariance with attention linear in feature count. Pretrained entirely
+on synthetic tables, the same classifier (275M) and regressor (277M) transfer without fine-tuning
+and lead in 18 of 21 text and image encoder settings. From a single estimator to the full ensemble,
+Causilo 1.5 advances the accuracy–runtime frontier.
+Benchmark
+Causilo 1.5
+Kumo Tabular
+TabPFN-3.5
+Causilo 1.0
+Best
+other baseline
+GENERAL TABULAR PREDICTION
+TabArena
+Full
+2037
+1970
+1865
+1781
+2002
+LimiX-2
+BeyondArena
+Core2K
+1455
+1421
+1365
+1314
+1368
+Kumo Tabular M
+TALENT
+1979
+1964
+1882
+1806
+1913
+Kumo Tabular M
+ScoringBench
+CRPS
+2284
+2260
+2035
+1960
+2167
+Kumo Tabular M
+MULTIMODAL PREDICTION
+STRABLE
+TF-IDF
+1876
+1821
+1617
+1553
+1754
+Chakra-Tab M
+MulTaBench (Text)
+Frozen-S
+1819
+1802
+1627
+1598
+1779
+LimiX-2
+MulTaBench (Image)
+Frozen-S
+1881
+1837
+1744
+1678
+1837
+LimiX-2
+SCIENTIFIC PREDICTION
+RamanBench
+1401
+TabBench-Bio
+Strict · 100 rows
+1251
+1238
+1191
+1054
+1229
+LATTICE
+TabBioMed
+1516
+1424
+1335
+—
+1370
+Kumo Tabular M
+1526
+1525
+1350
+1503
+TabPFN-3.5
+Thinking Max
+arXiv:2612.08668v1  [cs.LG]  5 Dec 2026
+
+
+Causilo 1.5 Technical Report
+1. Introduction
+We introduce Causilo 1.5, a new flagship tabular foundation model (TFM) from Nums AI. Its classifi-
+cation and regression models contain 275 million and 277 million parameters, respectively, roughly
+7.7 times as many as Causilo 1.0 [1]. Causilo 1.5 ranks first on TabArena [2] at 2,037 Elo, 35 points
+ahead of LimiX-2 [3] and 67 ahead of Kumo Tabular [4]. It also ranks first on BeyondArena [5] at
+1,455 Elo, ahead of Kumo Tabular at 1,421 across 142 datasets.
+TFMs pretrain on diverse synthetic tasks and predict query targets from labeled contexts without
+updating their weights. Since TabPFN [6], they have progressed from small classification tasks to
+regression and larger, heterogeneous tables [7], with leading models now surpassing tuned tree
+ensembles and conventional neural networks on standard tabular benchmarks [2, 5].
+The architectures of existing TFMs differ in when they compress cell representations into row
+embeddings. TabPFN-2.5 [8] and LimiX-2 [3] retain cells across feature- and sample-axis attention,
+while TabICL families [9, 10] and subsequent column-then-row models [4, 11, 12, 13, 14, 15]
+compress them before in-context prediction. This makes subsequent sample-axis attention independent
+of feature count but prevents further cell-level refinement. Our first model, Causilo 1.0, placed a row-
+refinement module between two stacks of three column layers, allowing cells to exchange information
+across features and revisit the labeled context before a separate module compressed each row.
+Causilo 1.5 pairs each column update with a row update and repeats the pair across eight blocks.
+In the first seven blocks, four summary tokens per row gather information across features and pass it
+back to the cells, so the next column update reads the labeled context in light of the other features
+in the row. In the eighth block, the same summaries gather the final cell representations and are
+concatenated into the row embedding. We also double the cell width from 128 to 256 and deepen
+the in-context Transformer from 12 to 24 layers when compared to Causilo 1.0.
+Using a fixed number of row summaries keeps attention within each row linear in the number of
+features, as in Causilo 1.0. However, Causilo 1.5 now encodes each cell individually, applies the same
+update to every column, and uses no column-position embeddings. Reordering the context and query
+columns together therefore changes only the order of the cell tokens seen by each summary.
+Pretrained entirely on synthetic tables, Causilo 1.5 achieves the highest Elo in all ten benchmark
+comparisons across general tabular, multimodal, and scientific prediction.
+• General tabular prediction. Causilo 1.5 leads on TabArena [2], BeyondArena [5], TALENT [16],
+and ScoringBench [17]. These benchmarks cover classification, point regression, and probabilistic
+regression across diverse real-world datasets. On ScoringBench, it reaches 2,284 Elo under the con-
+tinuous ranked probability score (CRPS), extending its predictive advantage to the full conditional
+distribution of regression targets.
+• Multimodal prediction. We evaluate Causilo 1.5 across 21 text and image encoder settings on
+STRABLE [18] and MulTaBench [19]. For text, the settings range from sparse TF-IDF features to
+frozen and task-adapted embeddings. Causilo 1.5 ranks first against external predictors in 12 of 15
+text settings and 6 of six image settings.
+• Scientific prediction. Causilo 1.5 ranks first on RamanBench [20], TabBench-Bio [21], and
+TabBioMed [22]. On TabBench-Bio, our evaluation yields 1,251 Elo across 44 biomedical targets
+with only 100 labeled rows per split and up to 10,000 features.
+2. Pretraining Data and Training
+Causilo 1.5 is pretrained entirely on synthetic tables, with separate models for classification and
+regression. We begin with small tables to learn predictive relationships arising from diverse causal
+mechanisms. Subsequent training extends this learning to a broader range of table sizes to support
+size generalization. Each table supplies labeled context rows from which the model predicts the
+withheld targets of query rows. Over the full training process, the released classifier and regressor
+2
+
+
+Causilo 1.5 Technical Report
+(a)
+Sampled graph
+(b) Readouts for row 8
+(c)
+Generated table
+h₀
+h₁
+h₂
+Root state
+x₁, x₂
+y
+h₁   Numerical readout
+0.190
+x₁ = 0.339
+h₁   Categorical draw
+P(B) = 0.879
+x₂ = B
+h₂   Target readout
+0.087
+y = 0.044
+Row
+x₁
+x₂
+y
+7
+0.133
+B
+0.003
+8
+0.339
+B
+0.044
+9
+0.050
+B
+0.005
+10
+0.054
+A
+0.001
+Figure 1 | From a structural causal model to a table. The readouts for row 8 map node coordinates
+to numerical values and draw category B with probability 0.879. The highlighted cells show the
+resulting features and target alongside other rows from the same SCM.
+(a) Scattered gaps
+(b) One sparse feature
+(c) Missing together
+(d) Missing separately
+(e) Mostly missing
+Figure 2 | Missing entries in generated tables. Purple cells are missing and gray cells are observed.
+Each panel shows an excerpt from a different table in its original row and column order.
+each see approximately 82 million synthetic tables. This is about 40% fewer than the approximately
+138 million tables per model implied by the full pretraining schedule reported for Kumo Tabular [4].
+2.1. Synthetic Pretraining Data
+We generate synthetic pretraining tables from structural causal models (SCMs) [23], as in TabPFN [6].
+For each table, we draw a directed acyclic graph of latent variables and a function for each non-root
+node. Following TabICLv2 [10], we assign each feature and the target to a node in the graph. Some
+nodes supply several columns, while others remain unobserved. A feature and a target can therefore
+be statistically dependent when their nodes share a common ancestor.
+To generate a row, we sample a vector at each root and evaluate the remaining nodes once their
+parents’ vectors are available. A node can transform the concatenated parent vectors or transform
+each parent separately and combine the results. At a node assigned to a column, a readout maps
+part of the node’s vector to a numerical value or a category. In Figure 1, ℎ1 supplies features 𝑥1 and
+𝑥2, and ℎ2 combines the states of ℎ0 and ℎ1 to produce the target 𝑦. The same graph, functions, and
+readouts generate every context and query row of the table.
+The resulting tables can have missing values in both numerical and categorical features (Figure 2).
+Some tables have occasional gaps across otherwise well-observed columns. In others, a feature has
+few recorded values even when neighboring columns are nearly complete. A query may therefore
+contain a feature for which the labeled context provides few examples of its relationship to the target.
+2.2. Prediction Tasks and Training Objectives
+We train the classifier with cross-entropy loss. For each query row 𝑖, this is the negative log probability
+assigned to its true class 𝑦𝑖, conditioned on its features 𝑥𝑖and the labeled context (𝑋C, 𝑦C). The loss
+for a table is the mean cross-entropy over its query rows Q,
+Lcls = −1
+|Q|
+∑︁
+𝑖∈Q
+log 𝑝𝜃(𝑦𝑖| 𝑥𝑖, 𝑋C, 𝑦C).
+(1)
+The regressor predicts 999 quantiles of the target distribution for each query row, conditioned
+3
+
+
+Causilo 1.5 Technical Report
+0
+25
+50
+75
+100
+Relative training exposure (%)
+0
+25
+50
+75
+100
+Normalized cross-entropy
+Small ends
+(a)  Cross-entropy
+0
+25
+50
+75
+100
+Relative training exposure (%)
+0
+25
+50
+75
+100
+Normalized pinball loss
+Small ends
+(b)  Pinball loss
+Small  ·  35M / 36M
+Large  ·  275M / 277M
+Figure 3 | Training loss by model size and exposure. Points summarize the full logs by medians in
+non-overlapping 2% exposure bins. Within each panel, both curves share a 0 to 100 min-max scale.
+Exposure is relative to Large’s budget, and the dotted line marks the end of Small’s training.
+on its features and the labeled context. Let b𝑞𝑖,𝑘denote the predicted quantile for row 𝑖at level
+𝜏𝑘= 𝑘/1000, where 𝑘= 1, . . . , 999. We compute the pinball loss 𝜌𝜏𝑘(𝑢) using the residual 𝑢= 𝑦𝑖−b𝑞𝑖,𝑘,
+where 𝑦𝑖is the observed target. We obtain the regression loss for a table by averaging the pinball loss
+over every query row in Q and all 999 quantile levels.
+Lreg =
+1
+999|Q|
+∑︁
+𝑖∈Q
+999
+∑︁
+𝑘=1
+𝜌𝜏𝑘(𝑦𝑖−b𝑞𝑖,𝑘),
+𝜌𝜏(𝑢) = max{𝜏𝑢, (𝜏−1)𝑢}.
+(2)
+2.3. Optimization
+We optimize the matrix-valued weights in the attention and feed-forward layers with Muon [24].
+Embeddings, normalization parameters, biases, and the remaining parameters use AdamW [25].
+Muon orthogonalizes the updates to its parameter matrices, while AdamW adapts its updates using
+estimates of the first and second moments of the gradients. This division applies Muon to the large
+learned transformations and retains AdamW for the other parameters of the model.
+2.4. Scaling Model Capacity and Pretraining Data
+From Causilo 1.0 to 1.5, we doubled the cell width from 128 to 256 and the depth of the in-context
+Transformer from 12 to 24 layers. As a result, the classifier and regressor grew from roughly 36M
+parameters each to 275M and 277M, respectively. To match this added capacity, we also scaled up
+pretraining budget. During development, we also trained a 35M classifier and a 36M regressor, and
+refer to these smaller variants of Causilo 1.5 as Small and the released models as Large. Each Large
+model sees 2.4 times as many tables as its Small counterpart during initial pretraining on small tables,
+giving it more prediction tasks from which to learn.
+We record all metrics on query rows of newly generated training tables before updating the model.
+Large reaches lower final training cross-entropy and pinball loss than Small (Figure 3). We compare
+Large at Small’s allocated exposure and at the end of its own run. At each point, we average the
+logged metrics over the preceding 5% of Large’s allocated exposure. We compute relative reductions
+on the original loss scale. Between these two points, Large’s training cross-entropy decreases by
+approximately 3.8%, while its training pinball loss decreases by approximately 5.1%.
+The corresponding training prediction errors also decrease. Training classification error falls
+by 3.6% over the same interval. Thus, the reduction in cross-entropy accompanies fewer incorrect
+class predictions on the training queries. For regression, the mean absolute error of the predicted
+4
+
+
+Causilo 1.5 Technical Report
+1
+Cell encoding
+2
+Cell refinement
+3
+Row readout
+4
+Prediction
+2
+Cell refinement
+Blocks 1–7
+3
+Row readout
+Block 8
+2
+8
+3
+7
+1
+9
+5
+4
+2
+Value + rank
+41 → 256 per cell
+Two-axis attention
+7 refinement blocks
+Four CLS tokens
+1,024-wide embedding
+ŷ
+24-layer Transformer
+Logits or quantiles
+256 inducing tokens
+4 CLS per row
+Context
+Query
+Gather
+Broadcast
+Cells and CLS continue to the next block.
+Final cells
+Gather 1
+Gather 2
+Input CLS
+Updated CLS
+Final CLS
+Concat
+256 256 256 256
+1,024-dimensional row embedding
+Figure 4 | Causilo 1.5 architecture. The lower panels show cell refinement in the first seven blocks
+(left) and the final readout that combines four CLS tokens into a row embedding (right).
+median falls by 5.0%, close to the 5.1% reduction in pinball loss averaged over all 999 quantiles. The
+predicted median therefore improves alongside the loss averaged over all quantile levels. Across both
+tasks, additional pretraining improves probability or quantile predictions together with the class or
+median predictions made from each table’s labeled context.
+3. Model Architecture
+In this section, we describe the architecture of Causilo 1.5. Figure 4 summarizes its main components,
+from the representation of individual cells to in-context prediction over rows.
+3.1. Cell Representations
+Given a table with labeled context rows and query rows whose targets are unknown, we first convert
+each preprocessed cell value into a token. Following the in-context empirical cumulative distribution
+function (ECDF) features of TabPFN-3.5 [12], we pair each value with its normalized midrank in its
+context column. This midrank is the fraction of finite context values below the cell value plus half the
+fraction equal to it. We encode the value with 16 learned frequencies and its midrank with four, using
+both sine and cosine at each frequency. The same linear projection maps every cell’s value and 40
+Fourier features to a 256-dimensional token without a column-position embedding.
+For a missing value, the encoder zeros the scalar and its Fourier features and adds a learned
+missing-value vector after projection. It also zeros the rank features whenever the rank is unavailable.
+In a labeled context row, every cell receives an additional embedding of the row’s target, obtained by
+projecting a one-hot class vector for classification or a scalar for regression.
+3.2. Alternating Column and Row Refinement
+Eight blocks then refine these tokens along the column and row axes (Figure 4, lower left). Within
+each column, 256 learned inducing tokens attend to the labeled context cells. All cells in the column,
+5
+
+
+Causilo 1.5 Technical Report
+including those in query rows, then attend to the resulting summaries. Column attention uses four
+heads with shared weights across columns and separate inducing tokens in each block.
+Each row exchanges information across features through four CLS tokens initialized from shared
+learned vectors. In the first seven blocks, these tokens use eight attention heads to attend to themselves
+and the cells in their row. The cells and CLS tokens then attend to these updated summaries, and a
+feed-forward layer updates the CLS tokens before the next block. The updated cells therefore return
+to column attention with information from other features in the same row.
+The eighth block converts these refined cells into a single embedding per row. Its four CLS
+tokens read the final cells twice, with the second gather using the updated CLS tokens and the same
+cell representations. After a feed-forward update, we normalize the four tokens individually and
+concatenate them into a 1,024-dimensional row embedding.
+Both the column and row blocks apply RMSNorm [26] before each residual update. Their feed-
+forward layers use SwiGLU [27] with an expansion factor of two. Within each attention head, we
+normalize queries and keys by their root mean square [28].
+3.3. In-Context Prediction
+To predict unknown targets, we pass the row embeddings to a 24-layer Transformer with eight heads.
+We add a separate target embedding to each context row. Each layer reads keys and values only
+from context rows, so each query prediction is independent of the other query rows. The final layer
+updates only query rows, which pass through RMS normalization, a 2,048-dimensional hidden layer
+with GELU [29], and a linear output projection. The classifier returns ten native class logits and the
+regressor returns 999 conditional quantiles at levels 𝑘/1000 for 𝑘= 1, . . . , 999.
+For 𝐶context rows and 𝑄query rows, attention over these row embeddings costs 𝑂(𝐶2 + 𝐶𝑄),
+independently of the number of features 𝐹. The preceding cell refinement costs 𝑂((𝐶+ 𝑄)𝐹𝑀) within
+columns for 𝑀= 256 inducing tokens and 𝑂((𝐶+ 𝑄)(𝐹𝐾+ 𝐾2)) within rows for 𝐾= 4 CLS tokens,
+making both operations linear in the number of features.
+3.4. Bounded Query-Aware Softmax
+The attention operations above read different numbers of keys as the numbers of context rows and
+features vary. With ordinary softmax, attention can become more diffuse as more keys are introduced.
+Following QASSMax [10], we adapt each normalized query to both its content and the number of
+keys. As in Causilo 1.0, we bound this scaling to keep it positive and limit the resulting attention
+logits.
+For a normalized attention query 𝑞ℎin head ℎand 𝑛keys, we rescale each coordinate as
+e𝑞ℎ,𝑖= 𝑞ℎ,𝑖𝐵8
+ 𝑓ℎ,𝑖(log 𝑛)
+𝐵2(𝑔𝑖(𝑞ℎ)) ,
+𝐵𝐿(𝑧) = exp
+
+(log 𝐿) tanh
+
+𝑧
+log 𝐿
+
+.
+(3)
+Here, 𝑓learns a scale for every head coordinate from the key count, while 𝑔learns a scale from the
+query vector. The function 𝐵𝐿maps an unconstrained value to a positive multiplier between 1/𝐿and
+𝐿. The combined multiplier lies between 1/16 and 16, preserving the sign of each query coordinate
+while adapting attention to the key count and query content.
+3.5. Column-Order Invariance
+One important property of the Causilo 1.5 architecture is column-order invariance. Applying the
+same column permutation to context and query rows leaves its predictions unchanged. The shared
+cell encoder and column attention follow each feature to its new position. In a row gather, reordering
+keys and values together leaves each CLS token’s attention-weighted sum unchanged. Broadcasting
+these summaries preserves the cell permutation across all eight blocks. The final CLS tokens therefore
+give the same row embedding in their fixed slot order. For any feature permutation 𝑃that carries
+fitted transformations with their features, the predictor satisfies in exact arithmetic
+𝑓𝜃(𝑋C𝑃, 𝑦C, 𝑋Q𝑃) = 𝑓𝜃(𝑋C, 𝑦C, 𝑋Q).
+(4)
+6
+
+
+Causilo 1.5 Technical Report
+Across all 816 outer splits
+One square = one split
+Causilo 1.5
+0 / 816 changed
+Median 0%  ·  Max 0%
+816 / 816 changed
+Median 0.69%  ·  Max 29.7%
+816 / 816 changed
+Median 1.81%  ·  Max 50.9%
+Relative error range
+0
+<0.1%
+0.1–1%
+1–10%
+≥10%
+Kumo Tabular
+TabPFN-3.5
+Figure 5 | Sensitivity to column order across 816 TabArena splits. Each square represents one
+split. For each model, we sort splits by the difference between the highest and lowest errors across
+retained column orders, expressed as a percentage of the error in the original order.
+We tested this invariance on all 816 outer splits across 51 TabArena datasets. On each split, all
+models saw the same eight random permutations and up to four single-column moves. We fitted
+each model on the full training partition in each order, including the original order and a repeat to
+measure run-to-run variation. The comparison used eight estimators for Causilo 1.5, 16 for Kumo
+Tabular, and the default configuration for TabPFN-3.5. We measured 1 −AUC on the 30 binary tasks,
+log loss on the eight multiclass tasks, and RMSE on the 13 regression tasks.
+Causilo 1.5 returned identical predictions and errors in every retained comparison. Both baselines
+showed a change in error on all 816 splits (Figure 5). The median relative error range was 0.69% for
+Kumo Tabular and 1.81% for TabPFN-3.5. We also counted changes to the predicted class for each
+of the 2,572,316 classification test predictions. At least one reordering flipped the class for 7,675
+predictions (0.30%) with Kumo Tabular and 16,217 predictions (0.63%) with TabPFN-3.5.
+4. Inference
+Causilo 1.5 predicts query targets from a labeled context without updating its pretrained weights.
+In this section, we describe how we encode the input table, construct inference configurations, and
+combine their predictions for classification and regression.
+4.1. Context-Fitted Encoding
+All encoding mappings are fitted on the labeled context and reused for query rows. We encode
+categorical features with ordinal codes. For columns with more than 50 observed levels, we add
+log(1 + 𝑛𝑐), where 𝑛𝑐is the context count of category 𝑐, as in Kumo Tabular [4]. This represents each
+column numerically while preserving missing context and query entries for the cell encoder.
+Missing cells remain missing for the encoder. Unseen text categories receive a missing ordinal code
+and zero frequency when a count feature is present. Unseen numeric categories between observed
+levels receive interpolated codes and frequencies to preserve their relative positions. With multiple
+context observations, we remove constant and entirely missing columns while retaining features with
+constant observed values and varying missingness.
+4.2. Inference-Time Ensembling
+A TFM can produce different predictions from different representations of the same table. Inference-
+time ensembling combines these predictions to reduce dependence on any one representation, as
+in Causilo 1.0, Kumo Tabular, and TabPFN-3.5. Each ensemble member, or estimator, applies the
+same pretrained model to a transformed representation of the table. Causilo 1.5 varies numerical
+7
+
+
+Causilo 1.5 Technical Report
+Table 1 | Feature views by inference configuration. Entries count estimators assigned to each view.
+The eight-estimator mixture is shared by classification and regression.
+Configuration
+Estimators
+Base
+Robust
+Rank-Gaussian
+Causilo 1.5 Light
+1
+1
+0
+0
+Classification
+4
+2
+2
+0
+Regression
+8
+4
+2
+2
+Classification, explicit eight estimators
+8
+4
+2
+2
+scaling, feature signs, and target encodings to construct these representations, then combines their
+predictions after undoing the target transformations.
+Causilo 1.5 uses four estimators for classification and eight for regression by default. Users can
+also request eight classification estimators or select Causilo 1.5 Light, which uses a single estimator.
+These configurations allocate different amounts of inference computation to the same pretrained
+model without requiring separately trained weights for each estimator.
+4.3. Estimator Preprocessing
+Rescaling changes a feature’s Fourier encoding even when its context ranks remain unchanged
+(Section 3). We therefore construct three feature views, each a different normalization of the encoded
+columns. Each transformation is fitted on context values and reused for queries. Table 1 gives the
+allocation of estimators to these views for each configuration.
+Base. The Base view standardizes each feature using the mean and population standard deviation of
+observed context values, adding 10−6 to the denominator. This removes differences in units while
+preserving relative distances before any further transformation of the feature values.
+Robust. For standardized values 𝑧, we subtract the context median 𝑚and divide by the interquartile
+range 𝑞, replacing a zero range with one. Following Kumo Tabular, we apply
+𝑟= 𝑧−𝑚
+𝑞
+,
+𝑠(𝑟) =
+𝑟
+√︁
+1 + (𝑟/3)2 .
+(5)
+Median and interquartile scaling reduce sensitivity to extreme observations. The soft limit is approxi-
+mately linear near zero and approaches ±3 in the tails while preserving numerical order.
+Rank-Gaussian. As in Kumo Tabular, we include a rank-Gaussian view. We map context midranks
+through the inverse standard normal cumulative distribution function and standardize the scores.
+Query probabilities are interpolated between context values and held at endpoint probabilities outside
+their range. As in Causilo 1.0, missing context cells are temporarily mean-filled to fit the transform
+and restored before evaluation. This complements Base with rank-based spacing while discarding
+distinctions among query values outside the observed context range.
+Shared tail compression. For each view, we estimate four-standard-deviation bounds, exclude
+values outside them, and recompute the bounds from the remaining context values. For the resulting
+interval [𝑎, 𝑏], we apply
+𝑇(𝑢) = 𝑐+ arsinh(𝑢−𝑐),
+𝑐= clip(𝑢, 𝑎, 𝑏).
+(6)
+This leaves the central interval unchanged and compresses deviations logarithmically, preserving
+distinct tail values instead of clipping them to a shared boundary.
+Feature and target transformations. The first estimator preserves feature and target orientations.
+Subsequent estimators use seeded transformations to vary the representation of the table.
+After normalization, each member multiplies every encoded feature by +1 or −1, with ⌊𝐸/2⌋
+negative signs per feature across 𝐸estimators. Reflection preserves pairwise distances while changing
+Fourier and rank representations. Even-sized ensembles balance the two orientations of each feature.
+8
+
+
+Causilo 1.5 Technical Report
+To preserve column-order symmetry (Section 3.5), we assign signs after ordering encoded columns
+by context contents. Identical context columns share sign patterns, and their query values are sorted
+within each row. These rules keep each feature associated with the same transformation when
+columns are reordered, including columns with identical context contents.
+For classification with 𝐾classes, members cyclically shift class indices, starting at zero and visiting
+the remaining shifts in seeded random order before repeating. Each class occupies every output index
+over a complete cycle. Regression alternates the standardized target’s sign across members.
+4.4. Prediction Aggregation
+Classification. We average class-aligned logits eℓ𝑒(𝑥) and apply softmax with temperature one,
+𝑝(𝑦= 𝑘| 𝑥) = softmax𝑘
+ 
+1
+𝐸
+𝐸
+∑︁
+𝑒=1
+eℓ𝑒(𝑥)
+!
+.
+(7)
+This gives the normalized geometric mean of the aligned class probabilities across estimators.
+Above ten classes, error-correcting output codes use one estimator per code row, overriding 𝐸. We
+average log probabilities over rows representing each class and normalize across classes.
+Regression. We sort each member’s quantiles and undo target negation with e𝑄𝑒(𝜏) = −𝑄𝑒(1 −𝜏). At
+each quantile level, we average the restored predictions after trimming 𝑡= ⌊𝐸/4⌋from each end,
+𝑄(𝜏) =
+1
+𝐸−2𝑡
+𝐸−𝑡
+∑︁
+𝑒=𝑡+1
+e𝑄(𝑒) (𝜏),
+(8)
+where e𝑄(𝑒) denotes the 𝑒th smallest prediction. Eight estimators contribute their middle four predic-
+tions. We standardize and restore targets in float64 to retain precision around large means.
+Requested quantiles use linear interpolation within the native grid and log-probability extrapo-
+lation beyond it. The mean integrates the trimmed curve with endpoints extended to the observed
+target range. Below four estimators, we average native quantiles within and across members.
+4.5. Causilo 1.5 Light
+Causilo 1.5 Light uses a single Base estimator with the original feature and target orientations. It
+retains the common encoding, standardization, and tail compression, but adds no alternative feature
+views or ensemble transformations. We regard strong prediction from this minimal configuration as a
+desirable direction for tabular foundation models. Adaptation to a new table should come primarily
+from the pretrained model and the information supplied by its labeled context, with additional
+inference computation providing an optional means of improving predictions.
+5. Evaluation
+We evaluate the same pretrained classifier and regressor across ten benchmarks. We begin with
+general tabular prediction, then hold text and image encoders fixed to measure how much the choice
+of tabular predictor matters. Finally, we evaluate both models on spectroscopy and biomedical data,
+where measurements can greatly outnumber labeled examples. Bold numerical entries identify the
+best predictive score within each comparison, determined before rounding.
+5.1. General Tabular Prediction
+We use TabArena [2], BeyondArena [5], and TALENT [16] to evaluate classification and point
+regression. ScoringBench [17] extends the comparison to probabilistic regression by evaluating both
+point predictions and predictive distributions.
+5.1.1. TabArena
+TabArena evaluates classification and regression on 51 datasets across 816 splits. Its shared evaluation
+framework compares pretrained models with conventional tabular learners, measuring predictive
+performance alongside the time required to fit and predict on each dataset.
+9
+
+
+Causilo 1.5 Technical Report
++256 Elo
+1700
+1800
+1900
+2000
+2037
+Causilo
+1.5
+2002
+LimiX-2
+1977
+Causilo
+1.5 Light
+1970
+Kumo
+Tabular
+1906
+Kumo
+Tabular M
+1904
+Seldon
+1865
+TabPFN-
+3.5
+1832
+InPriorA
+1815
+Seldon
+Mini
+1798
+Kumo
+Tabular S
+1795
+TabFM
+1791
+LATTICE
+1781
+Causilo
+1.0
+Figure 6 | TabArena combined Elo. The thirteen highest-rated configurations across 51 datasets and
+816 splits. Causilo 1.5 ranks first at 2,037 Elo, followed by LimiX-2 at 2,002. The single-estimator
+Light configuration ranks third at 1,977 Elo, ahead of Kumo Tabular at 1,970. Purple bars identify
+Causilo 1.5 configurations, and the bracket marks the 256-point gain over Causilo 1.0.
+1 est.
+2 est.
+4 est.
+8 est.
+1,700
+1,750
+1,800
+1,850
+1,900
+1,950
+2,000
+2,050
+0.5
+1
+2
+5
+10
+20
+50
+Median fit + predict time per 1,000 rows (s, log scale)
+With Causilo 1.5
+Other models only
+Gain at equal time
+Kumo Tabular
+Kumo Tabular M
+LimiX-2
+Seldon
+Seldon Mini
+TabPFN-3.5
+Figure 7 | TabArena performance and runtime. Purple points show one, two, four, and eight
+estimators. Dashed steps trace the frontiers with and without Causilo 1.5. We time Causilo on an
+NVIDIA RTX PRO 6000 Blackwell with KV caching disabled. Its host CPU differs from the official
+TabArena CPU and yields slower timings than the official setup.
+Combined Elo. Causilo 1.5 leads the combined comparison at 2,037 Elo, compared with 2,002
+for LimiX-2, while Light ranks third at 1,977 Elo. On classification, Causilo 1.5 scores 1,985 Elo,
+compared with 1,963 for LimiX-2. The lead widens on regression, where Causilo reaches 2,557 Elo.
+Light also surpasses Kumo Tabular and TabPFN-3.5 in combined Elo using a single estimator.
+Fit and prediction time. The estimator count provides a direct accuracy–runtime tradeoff without
+changing either checkpoint. Figure 7 places four configurations in one joint Elo pool. A single
+estimator reaches 1,967 Elo in 0.56 seconds per 1,000 rows, already exceeding Kumo Tabular at
+1,962 Elo and 2.63 seconds. Two estimators raise the score to 2,002 Elo in 0.86 seconds, exceeding
+LimiX-2 at 1,999 Elo. Four estimators reach 2,029 Elo in 1.12 seconds, and eight reach 2,041 in 1.76
+seconds. Each configuration therefore offers higher accuracy than the external frontier at its time
+budget, from a single prediction pass to the full eight-member ensemble.
+10
+
+
+Causilo 1.5 Technical Report
++140 Elo
+1200
+1250
+1300
+1350
+1400
+1450
+1455
+Causilo
+1.5
+1421
+1368
+1365
+1351
+1326
+1314
+Causilo
+1.0
+1311
+1309
+1295
+1271
+1239
+Causilo 1.5
+Light
+1391
+TABULAR
+Kumo
+Tabular
+Kumo
+Tabular M
+TabPFN-
+3.5
+Seldon
+LimiX-2
+TabPFN-
+3.5 Fast
+Kumo
+Tabular S
+Seldon
+Mini
+TabFM
+EXAONE
+Figure 8 | BeyondArena combined Elo. The thirteen highest-rated configurations. Causilo 1.5 ranks
+first at 1,455 Elo, followed by Kumo Tabular at 1,421. The single-estimator Light configuration ranks
+third at 1,391 Elo, ahead of TabPFN-3.5 at 1,365. Purple bars identify Causilo 1.5 configurations,
+and the bracket marks the 140-point gain over Causilo 1.0.
+5.1.2. BeyondArena
+IID
+Grouped
+Temporal
+Tiny
+Small
+Medium
+Large
+Low dim.
+High dim.
+Text
+High card.
+All
+Causilo 1.5
+Kumo Tabular
+TabPFN-3.5
+LimiX-2
+Figure 9 | BeyondArena Core2K ranks by data
+regime. The outer ring marks first place and each
+inward ring doubles in rank.
+BeyondArena extends evaluation to 142
+datasets with different sample sizes, feature
+counts, and split structures. The Core2K com-
+parison covers 2,000 splits, including held-out
+groups and temporal splits that test prediction
+beyond random splits.
+Combined Elo. Causilo 1.5 scores 1,455 Elo,
+compared with 1,421 for Kumo Tabular, and
+Light ranks third at 1,391 Elo. Causilo leads
+the classification comparison by 40 Elo and
+the regression comparison by 15 Elo, with
+Kumo Tabular second in both pools (Figure 8).
+Performance across data regimes. The
+rankings for the timed submission show where
+the accuracy advantage holds (Figure 9).
+Causilo 1.5 leads ten of eleven subsets, in-
+cluding grouped and temporal splits. On the
+largest tables, with more than 100,000 train-
+ing rows, it ranks fifth overall and first among
+the tabular foundation models on that subset.
+5.1.3. TALENT
+TALENT tests whether the advantage persists over a broader collection of 300 datasets, with 120
+binary, 80 multiclass, and 100 regression tasks. Causilo 1.5 leads the 50-entry combined comparison
+at 1,979 Elo, fifteen points ahead of Kumo Tabular. The difference is concentrated in regression,
+where it reaches 2,121 Elo against 2,057 for Kumo (Table 2). Classification remains competitive, with
+a four-point deficit on binary tasks and a lead of less than one Elo on multiclass tasks.
+5.1.4. ScoringBench
+ScoringBench asks whether accurate point predictions are accompanied by accurate predictive distri-
+butions. Causilo 1.5 reaches 2,284 CRPS Elo against 2,260 for Kumo Tabular. Under the benchmark’s
+normalized aggregation, it leads on CRPS, RMSE, and 𝑅2, while LimiX-2 narrowly leads on MAE
+(Table 3). The gain therefore covers both distributions and point predictions.
+11
+
+
+Causilo 1.5 Technical Report
+Table 2 | TALENT Elo by task type. The ten leading configurations are ordered by overall Elo. Binary,
+multiclass, and regression ratings are computed in separate pools for their corresponding task types.
+Model
+Overall
+Binary
+Multiclass
+Regression
+Causilo 1.5
+1,979
+1,906
+1,983
+2,121
+Kumo Tabular
+1,964
+1,910
+1,982
+2,057
+Causilo 1.5 Light
+1,931
+1,863
+1,954
+2,049
+Kumo Tabular M
+1,913
+1,883
+1,911
+2,000
+LimiX-2
+1,912
+1,891
+1,967
+1,932
+TabPFN-3.5
+1,882
+1,863
+1,893
+1,938
+LATTICE Small
+1,852
+1,829
+1,862
+1,929
+TabFM
+1,851
+1,850
+1,949
+1,814
+Causilo 1.0
+1,806
+1,802
+1,826
+1,844
+LATTICE Tiny
+1,786
+1,778
+1,815
+1,828
+Table 3 | Normalized ScoringBench scores. The ten leading configurations by normalized CRPS
+over 98 datasets and 480 folds. Higher is better in all four columns.
+Model
+CRPS
+RMSE
+MAE
+𝑅2
+Causilo 1.5
+0.7771
+0.7775
+0.8325
+0.6738
+LimiX-2
+0.7743
+0.7196
+0.8333
+0.6131
+Causilo 1.5 Light
+0.7528
+0.7355
+0.8016
+0.6370
+Kumo Tabular
+0.7464
+0.7343
+0.8015
+0.6305
+Kumo Tabular M
+0.7120
+0.6945
+0.7612
+0.6026
+TabPFN-3.5
+0.6917
+0.6519
+0.7078
+0.5769
+Mitra-2 (50 steps)
+0.6735
+0.6516
+0.6862
+0.5805
+Kumo Tabular S
+0.6424
+0.6101
+0.6610
+0.5451
+TabPFN-3.5 Fast
+0.6321
+0.5780
+0.6445
+0.5193
+Causilo 1.0
+0.6144
+0.6063
+0.6152
+0.5479
+5.2. Multimodal Prediction
+Tables can contain text or images alongside numerical and categorical features. We encode these
+columns into numerical features and evaluate the same pretrained Causilo 1.5 models on STRA-
+BLE [18] and MulTaBench [19]. Every comparison holds the encoder fixed, so a gain reflects how
+effectively the tabular predictor uses the available representation. Causilo 1.5 leads in 18 of the 21
+encoder settings in Table 4, covering sparse string features, semantic embeddings, and label-adapted
+representations across tables with text or image columns.
+5.2.1. STRABLE
+STRABLE retains the string-valued columns of 108 real-world tables, including names, codes, cat-
+egories, and free text. Its six encoder settings expose different aspects of this information. TF-IDF
+represents character patterns, while MiniLM [30] produces compact semantic embeddings that are
+reduced to 30 principal components. Llama 3.1 [31] and Qwen3-Embedding [32] encode individual
+cells with larger language models, retaining the first 30 embedding coordinates in the settings evalu-
+ated here. These representations are concatenated with the other features, allowing prediction to
+combine encoded strings with the structured measurements in each table.
+TILE-8B [33] instead embeds each string in the context of its row. It extracts intermediate
+Llama 3.1 representations, pools them by column, and retains numerical and categorical features
+through separate paths. LightTAR [34] keeps its encoder frozen but augments PCA features with
+12
+
+
+Causilo 1.5 Technical Report
+Table 4 | Elo under matched encoders. Each margin compares Causilo 1.5 with the highest-rated
+external predictor using the same encoder and is calculated before rounding the ratings.
+Encoder
+Causilo 1.5
+Closest competitor
+Elo
+Margin
+STRABLE
+5 / 6 first
+TF-IDF
+1,876
+Kumo Tabular
+1,821
++55
+MiniLM
+1,737
+Kumo Tabular
+1,765
+−27
+Llama 3.1
+1,888
+Kumo Tabular
+1,803
++85
+Qwen3
+1,941
+Kumo Tabular
+1,831
++111
+TILE-8B
+1,917
+Kumo Tabular
+1,895
++22
+LightTAR
+1,820
+Kumo Tabular
+1,786
++34
+MulTaBench Text
+7 / 9 first
+Frozen-S
+1,819
+Kumo Tabular
+1,802
++17
+Frozen-L
+1,889
+Kumo Tabular
+1,868
++21
+TAR-S
+1,807
+Kumo Tabular
+1,789
++18
+TAR-L
+1,921
+Kumo Tabular
+1,906
++15
+LightTAR-S
+1,805
+Kumo Tabular
+1,793
++12
+LightTAR-L
+1,808
+LimiX-2
+1,813
+−6
+TF-IDF
+1,684
+LimiX-2
+1,663
++22
+TILE
+1,816
+Kumo Tabular
+1,829
+−12
+CASE
+2,041
+Kumo Tabular
+2,015
++26
+MulTaBench Image
+6 / 6 first
+Frozen-S
+1,881
+Kumo Tabular
+1,837
++44
+Frozen-L
+1,992
+Kumo Tabular
+1,950
++41
+TAR-S
+1,777
+Kumo Tabular
+1,754
++23
+TAR-L
+1,909
+Kumo Tabular
+1,887
++22
+LightTAR-S
+1,944
+Kumo Tabular
+1,902
++42
+LightTAR-L
+2,014
+LimiX-2
+1,980
++34
+supervised directions extracted from the final and intermediate layers. Together, these settings test
+representations that differ in lexical detail, row context, and access to the training labels.
+With TF-IDF, Causilo 1.5 reaches 1,876 Elo and Light reaches 1,826, both ahead of Kumo Tabular
+at 1,821. Causilo also leads with Llama 3.1, Qwen3, TILE-8B, and LightTAR, with its largest margin
+of 111 Elo under Qwen3. MiniLM is the sole exception, where Kumo leads by 27 Elo. The five
+first-place results show that Causilo’s advantage extends from character-based representations to
+language-model features, without requiring a particular string encoder to be effective.
+5.2.2. MulTaBench Text
+MulTaBench evaluates prediction on tables that combine structured features with text or images.
+It comprises separate text and image tracks, each covering 40 datasets and six folds. Both tracks
+compare frozen and task-adapted representations, allowing us to examine how the choice of encoder
+affects the relative performance of tabular predictors.
+The text track compares nine representations. Frozen-S and Frozen-L extract features from
+the small and large E5 encoders [35], respectively, and reduce each text column to 30 principal
+components. TAR-S and TAR-L first adapt the corresponding encoder to the training labels, while
+LightTAR-S and LightTAR-L add supervised projection directions without updating encoder weights.
+The comparison also includes TF-IDF, TILE, and CASE [36], which augments the table with row
+embeddings conditioned on labeled training examples. This tests both general-purpose features and
+representations aligned with the training labels under the same comparison protocol.
+Causilo 1.5 leads in seven of the nine settings. It reaches 1,819 Elo with Frozen-S against 1,802
+for Kumo Tabular, and 2,041 with CASE against 2,015 for Kumo. The remaining settings place Causilo
+13
+
+
+Causilo 1.5 Technical Report
+Table 5 | RamanBench Elo. The ten configurations are ordered by combined Elo over 135 tasks.
+Classification and regression ratings use their respective official comparison pools.
+Model
+Overall
+Classification
+Regression
+Causilo 1.5
+1,526
+1,506
+1,538
+Kumo Tabular
+1,525
+1,469
+1,545
+Causilo 1.5 Light
+1,523
+1,512
+1,534
+Kumo Tabular M
+1,492
+1,415
+1,516
+Chakra-Tab Full
+1,477
+1,455
+1,488
+Chakra-Tab
+1,472
+1,451
+1,483
+Kumo Tabular S
+1,467
+1,399
+1,489
+RamanPFN
+1,463
+1,422
+1,479
+TabFM
+1,450
+1,459
+1,456
+TabFM-Plus
+1,449
+1,434
+1,459
+second, twelve Elo behind Kumo with TILE and six behind LimiX-2 with LightTAR-L. Its lead with
+both frozen and target-aware features shows that a strong tabular predictor remains valuable after
+the upstream representation has already been adapted to the task.
+5.2.3. MulTaBench Image
+The image track uses small and large DINOv3 encoders [37] under the same Frozen, TAR, and
+LightTAR alternatives. Frozen features provide general-purpose visual representations, TAR adapts
+the visual encoder to the labels, and LightTAR extracts additional predictive directions from its
+frozen layers. The feature matrix combines visual representations with numerical and categorical
+measurements, so the predictor can use both sources of information.
+Causilo 1.5 ranks first in all six image settings, with margins of 22 to 44 Elo over the strongest
+external predictor using the same features. With Frozen-S, it reaches 1,881 Elo and Light reaches
+1,841, both ahead of the strongest external score of 1,837. The lead also holds for both encoder sizes
+after TAR or LightTAR adaptation. The same pretrained models therefore retain their lead across both
+encoder sizes and all three ways of adapting the visual features.
+5.3. Scientific Prediction
+Scientific tables often contain many correlated measurements but relatively few labeled examples. We
+evaluate Causilo 1.5 on spectral intensities, molecular profiles, and broader biomedical prediction tasks.
+These benchmarks test whether the same pretrained classifier and regressor can use measurements
+from different scientific domains without adapting their weights to each dataset.
+5.3.1. RamanBench
+RamanBench [20] evaluates prediction from Raman spectra, which record intensity across a range
+of wavenumbers. Classification tasks distinguish materials or biological samples, while regression
+tasks estimate quantities such as chemical concentrations. Neighboring measurements are strongly
+correlated, and useful spectral peaks can be obscured by noise and background variation. The
+evaluated pool contains 135 targets, with 21 classification and 114 regression tasks scored by macro-
+F1 and RMSE, respectively. Each spectrum is presented to Causilo as a row of numerical features,
+making this a test of tabular prediction on dense physical measurements.
+Causilo 1.5 leads at 1,526 Elo, followed by Kumo Tabular at 1,525 and Light at 1,523 (Table 5).
+The ordering differs between the two task types. Causilo reaches 1,506 Elo on classification against
+1,469 for Kumo, and 1,538 on regression against 1,545. Light leads classification at 1,512 Elo but
+trails Kumo on regression at 1,534. A single estimator already provides strong spectral predictions,
+with further gains from ensembling on regression.
+14
+
+
+Causilo 1.5 Technical Report
+Table 6 | TabBench-Bio Strict Elo. All configurations use 100 training rows and at most 10,000
+features. Separate task pools cover 32 classification and twelve regression targets.
+Model
+Overall
+Classification
+Regression
+Targets
+Causilo 1.5
+1,251
+1,272
+1,207
+44
+Kumo Tabular
+1,238
+1,279
+1,124
+44
+Causilo 1.5 Light
+1,229
+1,260
+1,153
+44
+LATTICE
+1,229
+1,274
+1,112
+44
+Kumo Tabular M
+1,223
+1,288
+1,047
+44
+Seldon
+1,211
+1,270
+1,053
+44
+FTFM
+1,209
+1,246
+—
+32
+Seldon Mini
+1,197
+1,241
+1,080
+44
+TabPFN-3.5
+1,191
+1,207
+1,159
+44
+TabOmics-8E
+1,163
+1,200
+—
+31
+Table 7 | TabBioMed Elo. Rows follow the combined ranking over 94 datasets. Classification uses its
+own Elo pool, and the last column counts datasets with observed predictions before imputation.
+Model
+Overall
+Classification
+Observed / 94
+Causilo 1.5
+1,516
+1,491
+94
+Causilo 1.5 Light
+1,499
+1,475
+94
+Kumo Tabular
+1,424
+1,407
+92
+Kumo Tabular M
+1,370
+1,361
+92
+TabPFN-3.5
+1,335
+1,334
+86
+Kumo Tabular S
+1,333
+1,322
+90
+TabPFN-3.5 Fast
+1,292
+1,298
+86
+RealTabPFN-2.5 (tuned)
+1,217
+1,225
+82
+RealTabPFN-2.5 (default)
+1,211
+1,222
+83
+TabPFN-2.5 (tuned)
+1,211
+1,204
+81
+5.3.2. TabBench-Bio
+TabBench-Bio [21] focuses on biomedical tables in which the number of features can greatly exceed the
+number of labeled samples. Its inputs include gene-expression and methylation profiles, metagenomic
+measurements, molecular fingerprints, and sequence-derived embeddings. We evaluate the Strict
+setting with 100 labeled training rows and at most 10,000 features across 44 targets. Macro-F1
+measures classification performance and RMSE measures regression performance. Unlike spectral
+measurements, these features share no common physical ordering, so the benchmark tests learning
+from diverse biomedical representations under the same restricted sample budget.
+Causilo 1.5 ranks first overall at 1,251 Elo, thirteen points ahead of Kumo Tabular (Table 6). Its
+clearest advantage is on the twelve regression targets, where it reaches 1,207 Elo against 1,159 for
+TabPFN-3.5. On classification, it scores 1,272 Elo against the leading 1,288 of Kumo Tabular M. Light
+places third overall at 1,229 Elo. These results show that the pretrained models remain effective when
+a small context must support prediction from thousands of candidate features, with the strongest
+relative improvement on continuous biomedical targets.
+5.3.3. TabBioMed
+TabBioMed [22] broadens the comparison to 94 datasets spanning clinical records, drug discovery,
+genomics, transcriptomics, proteomics, metabolomics, single-cell omics, and systems biology. The
+datasets vary in sample count, feature width, missingness, and class balance. They include binary and
+multiclass classification as well as single- and multiple-target regression, evaluated using ROC-AUC,
+15
+
+
+Causilo 1.5 Technical Report
+log loss, and mean squared error as appropriate. Dataset-specific splits preserve groups or molecular
+scaffolds where required, extending the evaluation across different sample and feature budgets.
+Causilo 1.5 and Light occupy the top two positions at 1,516 and 1,499 Elo, ahead of Kumo Tabular
+at 1,424 (Table 7). Both configurations produce results for all 94 datasets, and their lead is retained
+on the classification pool, where they reach 1,491 and 1,475 Elo against 1,407 for Kumo Tabular. The
+result therefore combines strong aggregate accuracy with complete coverage of the evaluated tasks.
+Across all three benchmarks, the same pretrained models transfer from spectral signals to molecular
+profiles and heterogeneous biomedical records without dataset-specific weight updates.
+6. Conclusion
+We presented Causilo 1.5, an open-weight tabular foundation model pretrained entirely on synthetic
+tables. Repeated column and row refinement combines column-order invariance with attention cost
+linear in the number of features. The same pretrained classifier and regressor lead all ten benchmark
+comparisons across general tabular, multimodal, and scientific prediction, with strong results across
+different text and image encoders. Inference-time ensembling provides a direct tradeoff between
+accuracy and runtime without changing model weights. We release the model weights and inference
+code to support further research and evaluation on diverse tabular datasets.
+7. License
+The Causilo code is released under the Apache License 2.0. The pretrained model weights are
+distributed separately under the Nums AI Model License, which permits non-commercial research,
+testing, evaluation, experimentation, and modification.
+Commercial or production use of the model, its derivatives, or its outputs requires a separate
+license from Nums AI and any other relevant rights holders. A license is also required to offer the
+model or its derivatives as a hosted, managed, API, or SaaS service, whether paid or free.
+Scholarly publication and sharing of research results, including license-compliant outputs, are
+permitted. Independently authored papers and outputs need not adopt the model license, but any
+included model components remain subject to its redistribution requirements. The full license texts
+govern all use and distribution. For licensing inquiries, contact contact@nums.world.
+16
+
+
+Causilo 1.5 Technical Report
+References
+[1] Minyong Cho, Minho Jeong, Dooho Lee, Jinmo Lee, and Jaemin Yoo. Causilo technical report.
+arXiv preprint arXiv:2609.22866, 2026.
+[2] Nick Erickson, Lennart Purucker, Andrej Tschalzev, David Holzmüller, Prateek Desai, David
+Salinas, and Frank Hutter. TabArena: A living benchmark for machine learning on tabular data.
+Advances in Neural Information Processing Systems, 38, 2026.
+[3] Xingxuan Zhang, Gang Ren, Hao Yuan, Hao Zou, Hongze Tan, Hui Wang, Jianhao Song,
+Jiansheng Li, Jiayao Zhang, Jinghan Zhang, Kaifang Li, Lang Mo, Li Mao, Mingchao Hao, Nuo
+Xu, Rui Ding, Ruiji Zhang, Shuyang Li, Siyu Mei, Tianyang Zhang, Weiyang Mu, Yancheng Dong,
+Yongxian Wei, Yuan Xue, Yuanrui Wang, Yue He, Zijia Yang, Ziyun Li, Dongzhe Li, Fuqiang Wang,
+Jiandong Liu, Jiawei Chen, Jiaxin Du, Kaijie Cheng, Kehan Li, Lei Sun, Linjun Zhou, Ningbo Dai,
+Qi Wang, Renzhe Xu, Shaoxing Du, Shumeng Yang, Wang Lu, Wenjing Chu, Xiannan Huang,
+Xiaoyu Lin, Xing Ai, Xinyan Han, Xuanyue Li, Xuanyue Su, Xukun Zhang, Yan Lu, Yaxin Zhang,
+Yi Qin, Yifei Huang, Yihan Xu, Yongle Lv, Yuanyuan Jiang, Yushan Han, and Peng Cui. LimiX-2:
+A contextual mechanism network towards general structured-data intelligence. arXiv preprint
+arXiv:2609.17488, 2026.
+[4] Jingang Qu, Valter Hudovernik, Martin Jurkovič, Cedric Lorenz, David Holzmüller, Federico
+Lopez, Dmitry Gordeev, Akihiro Nitta, Ramona Bendias, Ardrian Wong, Vedaant Jain, Vignesh
+Kothapalli, Gilberto Titericz Junior, Jure Leskovec, and Matthias Fey. NVIDIA Kumo Tabular:
+Pushing the accuracy–efficiency frontier for tabular prediction. arXiv preprint arXiv:2611.23001,
+2026.
+[5] Lennart Purucker, Andrej Tschalzev, Nick Erickson, Gioia Blayer, David Holzmüller, Alan Arazi,
+Alexander Pfefferle, Mustafa Tajjar, Gaël Varoquaux, and Frank Hutter. Beyond IID: How general
+are tabular foundation models, really? arXiv preprint arXiv:2606.30410, 2026.
+[6] Noah Hollmann, Samuel Müller, Katharina Eggensperger, and Frank Hutter. TabPFN: A trans-
+former that solves small tabular classification problems in a second. In International Conference
+on Learning Representations, 2023.
+[7] Noah Hollmann, Samuel Müller, Lennart Purucker, Arjun Krishnakumar, Max Körfer, Shi Bin
+Hoo, Robin Tibor Schirrmeister, and Frank Hutter. Accurate predictions on small data with a
+tabular foundation model. Nature, 637(8045):319–326, 2025.
+[8] Léo Grinsztajn, Klemens Flöge, Oscar Key, Felix Birkel, Philipp Jund, Brendan Roof, Benjamin
+Jäger, Dominik Safaric, Simone Alessi, Adrian Hayler, et al. TabPFN-2.5: Advancing the state of
+the art in tabular foundation models. arXiv preprint arXiv:2511.08667, 2025.
+[9] Jingang Qu, David Holzmüller, Gaël Varoquaux, and Marine Le Morvan. TabICL: A tabular
+foundation model for in-context learning on large data. In Proceedings of the 42nd International
+Conference on Machine Learning, volume 267 of Proceedings of Machine Learning Research, pages
+50817–50847. PMLR, 2025.
+[10] Jingang Qu, David Holzmüller, Gaël Varoquaux, and Marine Le Morvan. TabICLv2: A better,
+faster, scalable, and open tabular foundation model. arXiv preprint arXiv:2602.11139, 2026.
+[11] Léo Grinsztajn, Klemens Flöge, Oscar Key, Felix Birkel, Philipp Jund, Brendan Roof, Mihir
+Manium, Shi Bin Hoo, Magnus Bühler, Anurag Garg, et al. Tabpfn-3: Technical report. arXiv
+preprint arXiv:2605.13986, 2026.
+17
+
+
+Causilo 1.5 Technical Report
+[12] Benjamin Jäger, Nick Erickson, Léo Grinsztajn, Felix Birkel, Klemens Flöge, Oscar Key, Kürşat
+Kaya, Jonas Kübler, Adèle Frankel, Tobias Schröder, et al. TabPFN-3.5: Technical report. arXiv
+preprint arXiv:2609.17895, 2026.
+[13] Stanislas Angebault, Nicolas Atienza, Nicola Cancedda, Aziz Fouché, Salomé Gobbi, Ekaterina
+Iakovleva, Nicolas Makaroff, Arthur Nahmias, Paul Novello, and Alexandre Pasquiou. Seldon
+tfm family: Seldon-mini, seldon and seldon+. arXiv preprint arXiv:2611.32257, 2026.
+[14] TabLDM Team, Penghui Wang, Wei Liu, Hong Wang, Chengyue Huang, Yuxi Sun, Zirui Wang,
+Hongming Huang, Quan Wang, Zhenwei Xin, et al. Xiaomi-tabldm: A tabular foundation model
+technical report. arXiv preprint arXiv:2609.03880, 2026.
+[15] Zhixiong Cheng, Xiaoyun Gao, Shiyuan Han, Jingjing Suo, and Zhengli Wang. Tababax: A
+tabular foundation model technical report. arXiv preprint arXiv:2611.00562, 2026.
+[16] Si-Yang Liu, Hao-Run Cai, Qi-Le Zhou, Huai-Hong Yin, Tao Zhou, Jun-Peng Jiang, and Han-Jia
+Ye. TALENT: A tabular analytics and learning toolbox. Journal of Machine Learning Research,
+26(226):1–16, 2025. https://jmlr.org/papers/v26/25-0512.html.
+[17] Jonas Landsgesell, Pascal Knoll, and Tizian Wenzel. ScoringBench: A benchmark for evaluating
+tabular foundation models with proper scoring rules. arXiv preprint arXiv:2603.29928, 2026.
+[18] Gioia Blayer, Myung Jun Kim, Félix Lefebvre, Lennart Purucker, Alan Arazi, Eilam Shapira, Roi
+Reichart, Frank Hutter, Marine Le Morvan, David Holzmüller, and Gaël Varoquaux. STRABLE:
+Benchmarking tabular machine learning with strings. arXiv preprint arXiv:2605.12292, 2026.
+[19] Alan Arazi, Eilam Shapira, Shoham Grunblat, Mor Ventura, Elad Hoffer, Gioia Blayer,
+David Holzmüller, Lennart Purucker, Gaël Varoquaux, Frank Hutter, and Roi Reichart.
+MulTaBench: Benchmarking multimodal tabular learning with text and image. arXiv preprint
+arXiv:2605.10616, 2026.
+[20] Mario Koddenbrock, Christoph Lange, Robin Legner, Martin Jäger, Martin Kögler, Mariano
+N Cruz Bournazou, Peter Neubauer, Felix Biessmann, and Erik Rodner. RamanBench: A large-
+scale benchmark for machine learning on raman spectroscopy. In Advances in Neural Information
+Processing Systems (NeurIPS), 2026. arXiv preprint arXiv:2605.02003.
+[21] Jules Kreuer, Sofiane Ouaari, Julia Hellmig, Julius Braitinger, and Nico Pfeifer. TabBench-Bio: A
+living benchmark for machine learning on high-dimensional biomedical tables. arXiv preprint
+arXiv:2609.07441, 2026.
+[22] Pau Mateo-Bernadó, Saivenkata Nagavyjayanthi Polapragada, David Bonet, Pol Arbiol Rakuljic,
+Laia Mogas Pladevall, Marçal Comajoan Cara, Jesus Gonzalez-Ferrer, Jordi Abante, Daniel
+Mas Montserrat, David Haussler, and Alexander G. Ioannidis. TabBioMed: A large-scale bench-
+mark for biomedical tabular learning. In Advances in Neural Information Processing Systems
+(NeurIPS), Evaluations and Datasets Track, 2026.
+[23] Judea Pearl. Causality: Models, Reasoning, and Inference. Cambridge University Press, 2nd
+edition, 2009.
+[24] Keller Jordan, Yuchen Jin, Vlado Boza, Jiacheng You, Franz Cesista, Laker Newhouse, and
+Jeremy Bernstein. Muon: An optimizer for hidden layers in neural networks, 2024.
+[25] Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. In International
+Conference on Learning Representations, 2019.
+18
+
+
+Causilo 1.5 Technical Report
+[26] Biao Zhang and Rico Sennrich. Root mean square layer normalization. In Advances in Neural
+Information Processing Systems, volume 32, 2019.
+[27] Noam Shazeer. GLU variants improve Transformer. arXiv preprint arXiv:2002.05202, 2020.
+[28] Alex Henry, Prudhvi Raj Dachapally, Shubham Shantaram Pawar, and Yuxuan Chen. Query-key
+normalization for transformers. In Findings of the Association for Computational Linguistics:
+EMNLP 2020, pages 4246–4253, 2020.
+[29] Dan Hendrycks and Kevin Gimpel.
+Gaussian error linear units (GELUs).
+arXiv preprint
+arXiv:1606.08415, 2016.
+[30] Wenhui Wang, Furu Wei, Li Dong, Hangbo Bao, Nan Yang, and Ming Zhou. MiniLM: Deep
+self-attention distillation for task-agnostic compression of pre-trained transformers. In Advances
+in Neural Information Processing Systems, volume 33, pages 5776–5788, 2020.
+[31] Aaron Grattafiori et al. The Llama 3 herd of models. arXiv preprint arXiv:2407.21783, 2024.
+[32] Yanzhao Zhang, Mingxin Li, Dingkun Long, Xin Zhang, Huan Lin, Baosong Yang, Pengjun Xie,
+An Yang, Dayiheng Liu, Junyang Lin, Fei Huang, and Jingren Zhou. Qwen3 Embedding: Advanc-
+ing text embedding and reranking through foundation models. arXiv preprint arXiv:2506.05176,
+2025.
+[33] Félix Lefebvre, David Holzmüller, Gioia Blayer, Myung Jun Kim, Marine Le Morvan, and Gaël
+Varoquaux. TILE: Bridging LLMs and table foundation models for tabular learning with strings.
+arXiv preprint arXiv:2610.17065, 2026.
+[34] Eilam Shapira, Alan Arazi, Shoham Grunblat, and Roi Reichart. LightTAR: Light and fast
+target-aware representations for multimodal tabular learning. arXiv preprint arXiv:2611.17600,
+2026.
+[35] Liang Wang, Nan Yang, Xiaolong Huang, Binxing Jiao, Linjun Yang, Daxin Jiang, Rangan
+Majumder, and Furu Wei. Text embeddings by weakly-supervised contrastive pre-training. arXiv
+preprint arXiv:2212.03533, 2022.
+[36] Günther Schindler, Maximilian Schambach, and Johannes Höhne. Enhancing tabular learners
+with context-aware semantic embeddings. arXiv preprint arXiv:2608.03565, 2026.
+[37] Oriane Siméoni, Huy V. Vo, Maximilian Seitzer, et al. DINOv3. arXiv preprint arXiv:2508.10104,
+2025.
+A. Contributors
+Names are listed alphabetically by family name within each group.
+Core Model Development
+Minho Jeong, Dooho Lee, Jinmo Lee
+Applied Research, Product, and Operations
+Minyong Cho, Yoonseop Choi, Gadisa Firisa, Jaeyoung Jang, Sangjoon Lee, Jongrak Park
+Co-founders
+Minyong Cho, Dooho Lee, Jaemin Yoo
+19

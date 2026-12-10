@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-09</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-10</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-09 00:43:21 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-10 05:08:56 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日成功精读19篇论文，聚焦细胞运动追踪与图像理解技术。</p>
-<p>重点推荐《Diffeomorphic Motion Priors》和《CellFluent》，展示了细胞迁移建模与图像生成的前沿方法。</p>
-<p>建议关注细胞行为建模的新算法，提升生物医学图像分析能力。</p>
+<p>今日精读19篇论文，深入解析因果效应迁移与动态建模前沿。</p>
+<p>重点关注因果效应跨域传递的马尔可夫等价性理论及前向后向平滑动态建模方法。</p>
+<p>建议普通读者关注因果推断与动态系统建模的基础知识，为理解复杂数据分析打下基础。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -83,7 +83,7 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Diffeomorphic Motion Priors For Robust Cell Tracking in Dense, Non-Linear Migration Regimes: A Kalman-LDDMM framework">Diffeomorphic Motion Priors For Robust Cell Tracking in Dense, Non-Linear Migration Regimes: A Kalman-LDDMM framework</span></li><li><span class="dpr-home-dashboard-paper-title" title="CellFluent: Unifying Cell Image Understanding and Generation">CellFluent: Unifying Cell Image Understanding and Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Causal inference with positive-unlabeled treatments">Causal inference with positive-unlabeled treatments</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Transporting Causal Effects across Domains under Markov Equivalence">Transporting Causal Effects across Domains under Markov Equivalence</span></li><li><span class="dpr-home-dashboard-paper-title" title="Preferential dynamic modeling with forward-backward smoothing">Preferential dynamic modeling with forward-backward smoothing</span></li><li><span class="dpr-home-dashboard-paper-title" title="Disentangling the causal roles of cell state and abundance in spatial omics">Disentangling the causal roles of cell state and abundance in spatial omics</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>6</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>1</strong></span></div>
 </section>
@@ -96,9 +96,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A multiscale phenotype-structured model of breast cancer aerotaxis">A multiscale phenotype-structured model of breast cancer aerotaxis</span></li><li><span class="dpr-home-dashboard-paper-title" title="Non-negative DAG Learning from Streaming Data">Non-negative DAG Learning from Streaming Data</span></li><li><span class="dpr-home-dashboard-paper-title" title="Flow Neural Processes: Efficient Probabilistic Inference via Amortized Probability Flows">Flow Neural Processes: Efficient Probabilistic Inference via Amortized Probability Flows</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Learning Dynamics to Observe Noise: Goal-Oriented Reconstruction of Stochastic PDEs">Learning Dynamics to Observe Noise: Goal-Oriented Reconstruction of Stochastic PDEs</span></li><li><span class="dpr-home-dashboard-paper-title" title="BasisFlow: Accelerating Flow Matching Model via Global Temporal-Basis Distillation">BasisFlow: Accelerating Flow Matching Model via Global Temporal-Basis Distillation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Noise Schedule Tuning for Flow Matching">Noise Schedule Tuning for Flow Matching</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>7</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>8</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>4</strong></span></div>
 </section>
 </div>
 

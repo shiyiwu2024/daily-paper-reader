@@ -1,0 +1,2486 @@
+Local Manifold Identification with
+Latent Linear Models and OT Flows
+Sherman Khoo1,∗,†
+Song Liu1,∗
+Mark Beaumont2
+Abstract
+The manifold hypothesis states that high-dimensional data often concentrate near
+low-dimensional structures. Identifying these local manifold structures allows us
+to separate signal from noise. In this paper, we study the problem of local manifold
+recovery around a query point y0 from noisy local observations, using a pretrained
+optimal transport flow. First, we prove that the Brenier optimal transport map
+preserves manifold structure: the preimage of an m-dimensional data manifold is
+itself an m-dimensional manifold in the reference space. Second, motivated by
+this result, we propose a latent variable model that maps a linear model through
+the transport flow. We prove that the linear approximation error is significantly
+reduced by the optimal transport map, leading to a better approximation of the
+non-linear data manifold. Third, noting the intractability of the resulting likelihood,
+we deploy Fisher score estimation — a recent development from simulation-based
+inference that learns the Fisher score over parameter–observation pairs — to
+perform likelihood-based inference effectively. Experiments on both synthetic and
+real-world datasets demonstrate effective local manifold recovery by our proposed
+method.
+1
+Introduction
+The manifold hypothesis posits that high-dimensional data, such as images, concentrate near lower-
+dimensional manifolds, and serves as the foundation of many modern deep learning algorithms
+[9, 31, 26]. Estimating this geometric structure allows us to extract the signal from the data distribution
+while removing noise. While directly estimating the global manifold is difficult due to the curse
+of dimensionality [28, 30], accurately identifying its local structure remains highly tractable and
+sufficient for many applications. The challenge is to estimate this local structure accurately and
+efficiently [1, 17]. Two complementary objects are involved in the estimation of the local structure:
+the tangent space at a query point and a curved approximation of the manifold in its neighborhood.
+The former describes a first-order signal variation, while the latter captures how the variation changes
+away from the query point. Our goal is to study how to estimate such local geometry, from a limited
+number of noisy observations, by reusing a pretrained generative flow.
+A classical approach in local manifold estimation is Local PCA [16], which estimates the tangent
+space from the covariance of nearby observations. While Local PCA is simple, fast, and comes with
+finite-sample tangent-space estimation guarantees [35, 41, 1], it is also limited by a fundamental
+bias-variance trade-off. A linear approximation is only accurate when the neighborhood radius is
+small relative to the manifold’s curvature [41]; however, a small radius contains fewer observations,
+resulting in a noisier estimate, especially in high dimensions. Nonlinear local estimators can estimate
+1School of Mathematics, University of Bristol.
+2School of Biological Sciences, University of Bristol.
+*Equal contribution.
+†Corresponding author: sherman.khoo@bristol.ac.uk
+arXiv:2612.10081v1  [stat.ML]  6 Dec 2026
+
+
+curvature directly [1], but must estimate the geometry from the available observations. Our approach
+instead reuses geometric information learned from a global dataset during pretraining.
+Recent advances in generative modeling serve as a motivation for our approach. Diffusion models
+[14, 37] and flow matching [24, 40] learn smooth, invertible maps from a simple isotropic reference
+distribution to the data distribution. Crucially, a growing body of work now shows that these maps
+implicitly encode the manifold geometry of the data: as the flow compresses the reference distribution
+onto a thin neighborhood of the data manifold M, its Jacobian contracts along the normal directions
+of M much more strongly than along its tangent directions [38, 26, 10]. These discoveries naturally
+motivate our research question: can we leverage the local manifold structure from a pretrained
+generative flow? Among the broader class of generative models, we focus on Brenier Optimal
+Transport (OT) maps and their practical implementation, OT-Conditional Flow Matching (OT-CFM)
+[40].
+In this work, we fit a local affine model in the reference space of a fixed, pretrained OT flow, and
+push it through this OT flow to obtain a curved approximation of the data manifold M, which we call
+a manifold latent variable model. The flow encodes nonlinear geometry, while the local observations
+determine the fitted subspace. Theoretically, we show that the reference space of the OT flow contains
+a latent preimage that perfectly mirrors the geometry of the data manifold M. Crucially, since the
+OT flow strongly contracts along normal directions [10], this map actively suppresses linearization
+errors in the reference space, and as a result, our latent linear model is able to approximate M across
+larger neighborhoods by modeling in the reference space.
+To accurately model noisy, real-world observations, we add Gaussian noise directly in data space,
+orthogonal to the local tangent space, instead of in the reference space. The resulting marginal
+likelihood of our model generally has no closed form, but remains trivial to simulate from, by sampling
+latent variables and pushing through the flow. This easy-simulation, hard-likelihood asymmetry is
+the hallmark of simulation-based inference (SBI) [7]. We adopt Fisher score matching [19], which is
+based on local score matching [42], to estimate the parameter-space likelihood score from simulated
+parameter–observation pairs. The estimated score thus enables approximate maximum likelihood
+inference using highly efficient gradient ascent, bypassing the need for direct likelihood evaluation.
+Our contributions are:
+• OT-based local manifold model. We propose an affine latent variable model that approx-
+imates the preimage of the data manifold in the reference space. Pushing this subspace
+through a fixed pretrained OT-CFM flow produces a curved local approximation of the data
+manifold (Definition 1).
+• Characterization of the OT latent space. We show that the preimage of an m-dimensional
+data manifold under the OT map is itself an m-dimensional manifold in reference space.
+This formally defines “the latent twin” of a data manifold, with tangent spaces explicitly
+linked by the inverse Hessian of the Brenier potential (Proposition 1).
+• Rigorous approximation error bounds. We prove our latent approximation achieves an
+asymptotically tighter leading-order error bound than the standard tangent-plane approxima-
+tion used by Local PCA. We demonstrate that the anisotropic contraction of the OT Jacobian
+results in an approximation error bound that scales linearly with the normal-contraction
+parameter ρ (Corollary 1).
+• Scalable model inference algorithm. To bypass the intractable marginal likelihood of the
+model, we adopt a simulation-based inference approach by estimating the Fisher score from
+simulated parameter–observation pairs. We perform likelihood-based inference efficiently
+via gradient ascent with the estimated score.
+2
+Background
+2.1
+Optimal Transport
+Given two probability measures P0 and P1 on Rd, the Monge optimal transport problem with
+quadratic cost seeks a map G : Rd →Rd that pushes P0 forward to P1 (denoted G#P0 = P1) while
+2
+
+
+minimizing the transport cost:
+inf
+G: G#P0=P1
+Z
+∥z −G(z)∥2 dP0(z).
+Brenier’s theorem [4] establishes that when P0 has a density with respect to Lebesgue measure, the
+unique minimizer takes the form G = ∇φ for a convex function φ : Rd →R. The map G = ∇φ is
+called the Brenier map, and φ is the Brenier potential. The convexity of φ implies that the Jacobian
+JG = ∇2φ is positive semidefinite.
+Computing the exact Brenier map over large datasets is intractable. Earlier approaches approximate
+the transport map through entropy-regularized linear programming via the Sinkhorn algorithm
+[8], parameterization of the Brenier potential φ with input convex neural networks [27, 2], or
+numerical solution of the Monge–Ampère PDE [12]. More recent works focus on training straight
+and continuous flows that closely approximate the OT map [25, 40].
+2.2
+OT Flow Matching
+Flow Matching (FM) [24] learns a continuous-time flow that transports a reference distribution
+P0 = N(0, Id) to the data distribution P1. The flow is defined by the ODE
+˙z = vθ(z, t),
+z(0) = z0 ∼P0,
+(1)
+and the transport map is the time-1 map Gθ(z0) := z(1). In general, the transport map of FM does
+not approximate the OT map as the trajectory of the ODE may be strongly curved. Liu et al. [25]
+propose to train the flow repeatedly, to straighten the flow, approximating the OT map.
+Optimal Transport Conditional Flow Matching (OT-CFM) [40] improves upon standard FM by
+coupling the source and target samples via mini-batch optimal transport. The velocity field vθ is
+learned by minimizing the conditional flow matching objective:
+LOT-CFM(θ) = Et,(z0,x1)∼π∗∥vθ(zt, t) −(x1 −z0)∥2 ,
+(2)
+where t ∼Uniform(0, 1), zt = (1 −t)z0 + t x1 is the linear interpolant, and π∗is the optimal
+transport coupling within each mini-batch, obtained by solving the assignment problem π∗=
+arg minπ
+P
+ij πij∥z0,i −x1,j∥2.
+The OT coupling reduces the variance of the velocity field targets, encouraging straighter transport
+paths and closely approximating the true OT map. In our paper, we train Gθ using OT-CFM to
+approximate the true OT map in experiments.
+2.3
+Score Estimation and Likelihood-Free Inference
+Classical latent variable models such as probabilistic PCA (PPCA) [39] and the Gaussian process
+latent variable model (GPLVM) [21] admit tractable marginal likelihoods because of their Gaussian
+structure. In contrast, many modern implicit latent variable models — including the model proposed
+in this paper — are easy to sample from, but have intractable likelihoods, making direct parameter
+inference difficult. Specifically, for a parameter ψ, one can simulate observations Y ∼p(· | ψ), but
+cannot evaluate the likelihood p(Y | ψ) in closed form. This is the setting of SBI [7].
+Recent score-based SBI methods avoid explicit conditional density estimation over high-dimensional
+observations. Instead, they leverage the technique of denoising score matching [42] to learn the
+parameter-space score function, from simulated parameter–observation pairs.
+Neural posterior score estimation [34, 11] learns the posterior score across a diffusion noise schedule,
+and generates posterior samples via the reverse-time dynamics. Similarly, the likelihood score
+s(ψ; Y ) = ∇ψ log p(Y | ψ) can also be directly targeted [19, 15]. The posterior and likelihood
+scores are connected by Bayes’ rule, and if the prior score is known, the likelihood score can be
+recovered from the posterior score. Once either the posterior score or likelihood score is estimated, the
+maximum likelihood or maximum a posteriori estimate can be obtained through stochastic gradient
+ascent [32].
+3
+
+
+Figure 1: Preimage of a data manifold under the OT map. Illustration of G−1(M) for a noisy
+double-ring target M with reference N(0, I2). Both empirical OT (center) and OT-CFM (right)
+reveal clear manifold structure in the preimage of M — specifically, two disjoint rings of the same
+dimension as M, consistent with Proposition 1. Empirical OT (Hungarian on 5000 × 5000 samples)
+yields only a discrete coupling rather than a continuous map, so we plot the preimage using data
+points lying close to M, producing a noisy point cloud. The continuous OT-CFM map, in contrast,
+can be inverted at any point of M via reverse-time ODE integration, yielding clean preimage circles.
+Gray points are reference samples.
+3
+Manifold Latent Variable Models
+Problem Setting: Let {Yi}N
+i=1 ⊂Rd be observations sampled from a distribution P1 supported on
+or near an m-dimensional local manifold M ⊂Rd, where m ≪d. Given a query point y0 ∈Rd
+near M, the goal is to estimate the local manifold M around the query point y0.
+3.1
+Optimal Transport Pullback Preserves Manifolds
+Suppose G is a Brenier OT map that transports a d-dimensional reference distribution to this data
+distribution. We show that the preimage of M under G is also an m-dimensional manifold M0.
+Proposition 1 (Manifold preservation under OT pullback). Let P0 = N(0, Id) and let P1 be a
+probability measure on Rd with finite second moment and a strictly positive density f1 ∈C∞(Rd).
+Let M ⊂Rd be a smooth m-dimensional submanifold, and let G = ∇φ be the Brenier optimal
+transport map from P0 to P1. Then:
+1. M0 := G−1(M) is a smooth m-dimensional submanifold of Rd.
+2. For each y ∈M with z = G−1(y),
+TzM0 = [∇2φ(z)]−1 · TyM.
+(3)
+The proof of this result can be found in Appendix A. Proposition 1 shows that a manifold in the
+data space will also have a “twin” manifold structure in the reference space, with the exact same
+dimension, whose tangent space is precisely defined under (3). See Figure 1 for an illustration.
+3.2
+Model Definition
+Instead of approximating the manifold M directly in data space, we propose to model its latent
+twin locally by an affine subspace in the reference space. When pushed through the OT map G,
+this produces a curved approximation of the data manifold M. Here, we present our model with
+observation noise in the directions normal to the signal manifold:
+Definition 1 (Manifold Latent Variable Model). Given a query point y0 ∈Rd and a pretrained OT
+flow Gθ : Rd →Rd, define w0 := G−1
+θ (y0). The generative model for observations Y ∈Rd near y0
+is:
+Y = Gθ(w0 + Wx) + Π⊥(x, W) ε,
+x ∼N(0, Im),
+ε ∼N(0, σ2Id),
+(4)
+where the components are defined as follows:
+1. Signal direction. W ∈Rd×m is the parameter to be estimated. Its columns span the direction
+space of the m-dimensional affine subspace {w0 + Wx : x ∈Rm} in the reference space.
+4
+
+
+2. Signal manifold. The image MW := {Gθ(w0 + Wx) : x ∈Rm} is a curved m-dimensional
+submanifold in data space that locally approximates M near y0.
+3. Local tangent space. At latent coordinate x, the tangent space of MW at the signal point
+Gθ(w0 + Wx) is spanned by the columns of
+T(x, W) = JGθ(w0 + Wx) · W ∈Rd×m,
+(5)
+where JGθ(z) = ∂Gθ/∂z is the Jacobian of the OT map.
+4. Normal noise. Let Q(x, W) ∈Rd×m be the orthonormal basis of col(T(x, W)) obtained via
+QR decomposition. The noise is projected onto the (d −m)-dimensional normal subspace via
+Π⊥(x, W) = Id −Q(x, W) Q(x, W)⊤.
+(6)
+The key challenge with this proposed model is the intractability of the likelihood of W. We defer
+further discussion of our proposed simulation-based inference approach to Section 4. Note that,
+when the data dimension d is large, estimating the full matrix W ∈Rd×m may be challenging.
+To reduce the dimensionality of this estimation, we can consider a reduced parameterization based
+on the dominant local directions of the pretrained OT flow. Specifically, we consider W = VkA
+where Vk ∈Rd×k contains the leading k right singular vectors of JGθ(w0), with m ≤k ≤d and
+A ∈Rk×m is our new estimated parameter. Further details are given in Appendix D.4.
+An alternative method is to use a similar affine model, but to add isotropic Gaussian noise in the
+reference space, before the OT flow model:
+Y = Gθ(w0 + Wx + ε),
+ε ∼N(0, σ2Id).
+Note that in this model, we have Z := w0 + Wx + ε ∼N(w0, WW ⊤+ σ2I), and the full data
+likelihood is tractable as p(Y | W) = pZ
+ G−1
+θ (Y ); W
+ det JG−1
+θ (Y )
+. Because the flow is fixed,
+the Jacobian factor is independent of W, and hence maximizing this likelihood is equivalent to fitting
+PPCA [39] to the inverted observations. We refer to this method as Pullback PCA.
+The essential distinction with our proposed manifold latent variable model is where the observation
+noise enters. By modeling the noise in the reference space, Pullback PCA pushes the noise through
+Gθ, coupling the observation-space perturbations with the local directions of the OT flow. By
+specifying the noise directly in data space, our proposed method cleanly separates the model signal
+Gθ(w0 + Wx) from the observation noise. The projection Π⊥ensures that all on-manifold variation
+is attributed to the signal x and all off-manifold variation is attributed to the noise ε, so that W
+controls the signal subspace and σ controls the off-manifold noise level.
+Finally, while Proposition 1 establishes the manifold structure in the reference space, it does not by
+itself establish the advantage of an affine approximation in the reference space. In the next section,
+we will show theoretically the benefits of fitting an affine model directly in reference space.
+3.3
+Local Linear Approximation in Reference or Data Space?
+Figure 2: Geometric objects in Definition 2. γ(s)
+is a curve on M. w(s) is its preimage on M0. The
+red dashed line on the right is w0 + Wv(s), the
+orthogonal projection of w(s) onto w0 + Tw0M0.
+Its pushforward through G is the red dashed line
+on the left. v(s) represents the coordinates on the
+green plane.
+A standard approach to identifying local man-
+ifold structure around y0 is Local PCA, which
+estimates the tangent space from nearby obser-
+vations and uses the resulting directions to con-
+struct an affine approximation y0 + Wx in data
+space. Our model (4), by contrast, uses an affine
+model w0 + Wx in the reference space, and
+maps it through Gθ to obtain a curved approx-
+imation in data space. When can our proposed
+construction provide a better local approxima-
+tion? We analyze this problem in this section
+using the OT map G and the pullback manifold
+M0 = G−1(M).
+The advantage comes from the anisotropic
+contraction of the OT flow Jacobian.
+Intu-
+itively, generative models typically have refer-
+ence distributions which are full-dimensional
+5
+
+
+and isotropic (for example, Gaussian), while the target distribution concentrates on a thin neighbor-
+hood of the data manifold M. Motivated by the normal-contraction behavior studied by Fukumizu
+et al. [10], we consider the regime in which the Jacobian contracts directions normal to M0, while its
+action on tangent directions is bounded above and away from zero independently of the contraction pa-
+rameter. The key observation is that errors in the normal direction between M0 and its tangent-plane
+approximation are “crushed” by the OT map. The following analysis formalizes this mechanism.
+Definition 2 (Local geometry at y0). Let y0 ∈M be the query point in the data space, and let
+w0 = G−1(y0) ∈M0 be its preimage in reference space. Denote the maximum extrinsic curvatures
+of M at y0 and M0 at w0 by κ and κ0, respectively.
+Let T ∈Rd×m and W ∈Rd×m be matrices whose orthonormal columns span Ty0M and Tw0M0,
+respectively. For any smooth curve γ : (−ϵ, ϵ) →M with γ(0) = y0, parameterized by arc length,
+define the following latent and ambient coordinate trajectories:
+w(s) := G−1(γ(s)) ∈M0,
+v(s) := W ⊤ w(s) −w0
+
+∈Rm,
+u(s) := T ⊤ γ(s) −y0
+
+∈Rm.
+In plain words, γ(s) is a smooth curve on M, while w(s) is its preimage on M0. w0 + Wv(s) is the
+orthogonal projection of w(s) on the tangent plane Tw0M0, thus v(s) can be seen as the coordinates
+on this tangent plane. Similarly, u(s) acts as coordinates on the ambient tangent plane. Figure 2
+provides an illustration of these geometric objects.
+We now impose a local contraction assumption on the OT map G.
+Assumption 1 (Anisotropic Contraction). Let w0 = G−1(y0) ∈M0 and J := JG(w0). There exist
+ρ ∈(0, 1) and constants 0 < c ≤C < ∞, independent of ρ, such that
+c∥v∥≤∥Jv∥≤C∥v∥, ∀v ∈Tw0M0
+∥Jn∥≤ρ∥n∥, ∀n ∈Nw0M0
+(7)
+Essentially, we assume that the Jacobian scales the normal directions of M0 by a factor of at most ρ,
+while along the tangent direction, we assume that it is bounded above and below, independent of ρ.
+Note that this assumption imposes a constraint purely on the magnitude of the tangent and normal
+spaces, and does not require further alignment with the eigenvectors of the Jacobian.
+In the manifold-concentration regime studied by Fukumizu et al. [10], ρ is connected to the off-
+manifold noise scale of P1 and the assumption holds when the data is concentrated near M. We
+check this spectral gap on a synthetic example in Appendix G.5.
+Corollary 1 (Local linear approximation through the OT flow). Suppose the assumptions of Proposi-
+tion 1 and Assumption 1 hold. With the notation of Definition 2, the latent tangent-plane approxima-
+tion incurs the approximation error
+γ(s) −G
+ w0 + Wv(s)
+ = O
+ ρ κ0 s2
++ O(s3),
+(8)
+while the standard ambient tangent-plane approximation incurs the approximation error
+γ(s) −
+ y0 + Tu(s)
+ = O(κ s2) + O(s3),
+(9)
+as s →0. Hence, whenever ρκ0 ≪κ, our model yields an asymptotically smaller linearization error.
+The proof of the corollary can be found in Appendix B.
+The corollary formalizes the intuition that the OT flow “does the curving for us”. Initially, the
+pullback manifold M0 in the reference space is approximated linearly with curvature error O(κ0s2).
+When the pullback manifold is mapped back to data space via JGθ, the OT map’s normal contraction
+shrinks it by a further factor of ρ, where ρ is the normal-contraction parameter in Assumption 1. By
+comparison, the tangent-plane approximation in data space does not benefit from such a contraction,
+so its linear approximation error remains at O(κs2).
+This provides a theoretical justification for our latent variable model (4): by parameterizing the signal
+as an affine subspace in reference space and pushing it through Gθ, we obtain a local approximation
+6
+
+
+Figure 3: Effective neighborhood of linear approximation in reference and data space. Across
+panels, the local neighborhood used for fitting (blue, ∥y −y0∥< r) is enlarged from r = 0.4 to
+r = 1.0. The first three panels show a linear latent model c
+M0 = w0 + c
+Wx (green) fit by Algorithm 1
+and pushed forward through the OT map Gθ (red arrows) to give the estimated manifold c
+M (magenta).
+The estimated manifold tracks the true circular manifold across the full neighborhood at every radius,
+including the largest one, despite the latent model being strictly linear. This robustness is due to the
+OT map’s normal contraction: linearization error along the direction perpendicular to the manifold is
+strongly suppressed by Gθ, so a flat latent approximation produces an accurate curved data-space
+estimate even over wide neighborhoods. Right: Local PCA fit in the data space at r = 1.0 (same
+neighborhood as the third panel), shown for comparison. Without an OT map to absorb normal error,
+the linear fit is rigid and fails to track the true manifold on both ends of the manifold. See Figures 8
+and 9 in Appendix G.1 for a more detailed and a quantitative comparison.
+that is tighter than data-space tangent approximation such as Local PCA whenever ρκ0 ≪κ. The
+corollary predicts that the reference space linear approximation is valid over a neighborhood of radius
+O(ρ−1/2) times larger than the tangent-plane approximation. By Fukumizu et al. [10], ρ scales with
+the off-manifold noise scale, and is small when the data is distributed tightly around the manifold.
+The flow-based approximation therefore enjoys a substantially larger usable neighborhood, allowing
+the method to exploit more local data along the curved manifold for estimating W. We illustrate
+this in Figure 3 and test it in Section 6.1. The normal contraction also suggests that alternate latent
+affine planes through w0 could provide an accurate local approximation to M; we illustrate this in
+Appendix C.
+4
+Likelihood-Free Inference
+We estimate W in (4) by approximate maximum likelihood. Marginalizing over the latent coordinate
+x, the likelihood of an observation y is
+p(y | W) =
+Z
+N
+ y; Gθ(w0 + Wx), σ2 Π⊥(x, W)
+
+p(x) dx.
+This integral has no closed form, because Gθ is nonlinear. Simulation, however, is straightforward:
+we sample x and ε and evaluate (4). An intractable likelihood together with a simple simulator
+motivates a simulation-based approach to inference.
+We adopt Fisher score matching (FSM) [19], a variant of score matching [42] for maximum likelihood
+estimation. FSM maximizes the likelihood by gradient ascent, where the gradient at each parameter
+iterate, the Fisher score, is estimated by a score model fitted to simulations around that iterate.
+Specifically, at the iterate W (t), the Fisher score ∇W log p(y | W) is approximated by a score model
+Sϕ(y), fitted using a local proposal distribution q(W | W (t)) = N(W (t), σ2
+wI) and the objective
+LFSM(ϕ; W (t)) = EW ∼q(·|W (t)), Y ∼p(·|W )
+∇W log p(Y | W) −Sϕ(Y )
+2.
+(10)
+From the results of Khoo et al. [19], the minimizer of (10) can be shown to be the score of the
+smoothed likelihood, ∇W (t) log
+R
+p(y | W) q(W | W (t)) dW, which approaches the Fisher score
+at W (t) as σw →0, and it can be estimated from simulated parameter–observation pairs alone. In
+our setting, the observation is the whole local dataset {Yi}N
+i=1, and the score model takes summary
+statistics of the dataset as input (Appendix D.2). We refit the score model at each iterate, evaluate it
+at the observed dataset, and use it as the gradient in a gradient-based optimization algorithm to obtain
+the estimate c
+W. The full procedure is given in Appendix D and summarized in Algorithm 1.
+7
+
+
+5
+Related Work
+Local manifold estimation aims to recover the local geometry of a target manifold M around a query
+point, using local observations. Local PCA estimates tangent spaces from the principal components of
+these local observations [16, 41], providing a first-order estimation with neighborhood selection bal-
+ancing between the curvature-induced bias and sampling variability. Higher-order approaches include
+local polynomial estimators [1] and manifold moving least squares (MMLS) [36], which construct
+local polynomial approximations. Higher-order methods are able to model nonlinear geometry, using
+only local observations. However, our setting additionally incorporates information from a broader
+data distribution through a pretrained generative map, allowing us to obtain a better local estimation.
+Generative models provide a complementary source of geometric information, either through explicit
+manifold modeling, or implicitly from pretrained models. For example, manifold-learning flows learn
+manifold embeddings and related densities directly [3, 5], while pretrained diffusion models have
+been used for intrinsic dimension estimation [38, 17] and tangent-space projections [18].
+Our approach combines a pretrained generative model with local statistical fitting. For each query
+point, we use a fixed, pretrained generative map, and directly estimate an affine subspace in its
+reference space from local observations. The image of this subspace under the generative map defines
+a nonlinear local manifold, thus allowing us to leverage the geometric information from the broader
+data distribution through the pretrained generative model. Furthermore, under conditions on the
+normal contraction property of the generative map, we are able to show how this approach reduces
+the approximation error over tangent-space approximation in data space.
+6
+Experiments
+We evaluate our proposed manifold latent variable model on a series of numerical experiments, to as-
+sess its effectiveness in performing local manifold estimation from a limited number of observations.3
+In Section 6.1, we evaluate our model on a set of synthetic manifolds, where the ground-truth mani-
+fold is known. We then proceed to more challenging, high-dimensional image datasets in Section 6.2.
+Finally, in Section 6.3, we consider the setting of submanifold estimation, where the local manifold
+is instead a submanifold of the broader global dataset which is used to train the OT flow model.
+We compare against four baseline approaches. As discussed previously in Sections 3.2 and 3.3, Local
+PCA [16] fits an affine subspace directly in data space, while Pullback PCA applies PCA to the
+inverted local observations and maps the resulting latent affine subspace through the pretrained OT
+flow. Conversely, Jacobian-SVD uses no local observations, instead constructing a latent affine
+subspace from the right singular directions of the Jacobian of the OT flow JGθ(w0), and mapping
+the resulting construction through the flow. Furthermore, MMLS [36] provides a nonlinear local
+manifold estimator using the local observations, similar to our approach, but without the use of a
+pretrained OT flow. We note here that both Local PCA and MMLS are data-space approximations and
+do not use the pretrained flow, while Pullback PCA and Jacobian-SVD, like our method, construct
+affine subspaces in latent space and map them through the flow. Further details of the baseline
+methods are provided in Appendix E.1.
+For each problem setting, our goal is to perform local manifold estimation, given a query point y0,
+and a dataset of N local observations {Yi}N
+i=1 around the query point, with observation noise where
+specified. All flow-based methods use the same pretrained OT-CFM model Gθ, which is trained on a
+global manifold dataset and held fixed during local fitting. To fit our method, we use the Fisher score
+matching procedure of Section 4 (further details are in Appendix D).
+Where the ground-truth manifold is known, our primary metric is a root-mean-squared set distance
+between the true manifold M and the estimated manifold c
+M inside a ball around the query point y0
+(we refer to this as the Set RMS). Additionally, we evaluate tangent estimation and, where the ground-
+truth manifold is unavailable, the held-out reconstruction MSE, which is the mean-squared error
+between held-out test images and their projections onto the estimated manifold. Each experiment is
+repeated over independent random draws of the local observations; for our method in particular, each
+run also includes additional randomness from Fisher score matching. Error bars are 95% confidence
+intervals over these independent runs. Further experimental details are provided in Appendix E.
+3Code to reproduce the experiments is available at https://github.com/Shermjj/ot-latent-model.
+8
+
+
+0.2
+0.4
+0.6
+0.8
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Set RMS
+(a) Circle in R³
+0.2
+0.4
+0.6
+0.8
+(b) Wavy ring
+0.2
+0.4
+0.6
+0.8
+(c) Circle on S²
+0.2
+0.4
+0.6
+0.8
+(d) Torus coord.
+0.2
+0.4
+0.6
+0.8
+(e) Torus mixed
+Neighborhood radius, r
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 4: Synthetic manifold estimation over expanding neighborhoods. Set RMS versus neigh-
+borhood radius r. N = 32 noisy local observations are drawn from the target manifold inside the
+ball B(y0, r), where N is fixed as r grows. All target manifolds have radius roughly 1. Error bars
+represent the 95% confidence intervals over 10 independent runs.
+6.1
+Synthetic Manifold Estimation
+In this section, we consider a diverse set of curved, one-dimensional target manifolds: a circle in R3,
+a wavy ring in R2, a great circle on S2, and a coordinate curve and a mixed curve on a torus in R4.
+For each example, we fix a query point y0 and sample N = 32 points from the curve segment within
+B(y0, r), perturbed with Gaussian noise.
+With respect to Figure 4, we show the local manifold estimation error over an increasing neighborhood,
+where we keep the number of observations fixed. We find that the error of Local PCA exhibits a
+U-shaped behavior, where for small radii, the error is dominated by observation noise, and for large
+radii, by the curvature of the local manifold. We find that Local PCA also performs worse for target
+manifolds with higher curvature at larger radii, such as the wavy ring example, as predicted by
+Corollary 1. In contrast, our method shows no such trade-off, with its error decreasing or remaining
+relatively stable across the radii. Pullback PCA shares the same flow model as our method, yet is also
+inaccurate, particularly at small radii, even with more observations (Appendix G.2). We attribute this
+to the magnification of off-manifold observation noise from the (inverse) OT flow, causing PCA on
+the inverted observations to be dominated by this noise for small radii. This supports our choice of
+modeling the noise in data space (Section 3.2).
+We note that the great circle and torus examples (panels (c)–(e) in Figure 4) differ from the other
+examples, in that the target manifold is a submanifold of the global manifold dataset on which the flow
+is trained, as opposed to being that manifold itself. Jacobian-SVD, which uses no local observations,
+fails on the great circle and mixed torus examples, as the information in the pretrained flow alone is
+insufficient to identify the target submanifold. We return to this setting in Section 6.3. Further details
+and observation-count sweeps are given in Appendix G.2.
+6.2
+Image Dataset Manifold Estimation
+In this section, we evaluate our method on high-dimensional image datasets with two complementary
+tasks. First, a target manifold formed by a rotation of an MNIST image provides a controlled
+experiment with a known manifold. Second, we apply our method on a series of real-world image
+datasets. We focus on the COIL-20 dataset here and provide further details on the other datasets in
+Appendix H.
+MNIST rotation curves. In this example, we use five different images of the digit 8 from the MNIST
+dataset [22], each with an OT flow trained on rotations of that image. For the local target manifold,
+we sample N local observations, without observation noise, within an angular window around the
+query point and fit an m = 1 manifold. With reference to Figure 5(a), which shows estimation error
+as N increases, our method has the lowest mean for N ≤40, and MMLS becomes comparable only
+at N = 50. Both methods achieve substantially lower errors than the other baselines. Panel (b) varies
+9
+
+
+5
+10
+20
+40
+50
+Observation count, N
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Set RMS
+a)
+10
+15
+20
+25
+30
+Neighborhood radius (degrees)
+b)
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+20
+30
+40
+50
+60
+Neighborhood radius (degrees)
+0.005
+0.015
+0.025
+0.035
+MSE
+c)
+Figure 5: Image dataset manifold estimation.
+Top (a, b): MNIST rotation, Set RMS versus ob-
+servation count, and versus neighborhood radius at
+N = 10. Error bars represent the 95% confidence
+intervals over 5 independent runs, each averaged
+over 5 different query images. Bottom (c): COIL-
+20, held-out reconstruction MSE using N = 4
+viewpoints. Error bars represent the 95% confi-
+dence intervals over 10 independent runs, each
+averaged over 6 query images.
+the neighborhood radius with a fixed N = 10,
+and we find that similarly, our method provides
+better results than all the baseline methods for
+larger radii. Furthermore, note that when ob-
+servation noise is added (Appendix H.1.2), as
+compared to MMLS, whose performance is ad-
+versely affected by the noise, our method re-
+mains relatively stable.
+COIL-20 reconstruction. We next consider a
+dataset of varying viewpoints of a single object
+from the COIL-20 [29] dataset. At six differ-
+ent query points (viewpoints), we fit an m = 1
+manifold, using a sparse set of N = 4 local
+observations around the query point. As the con-
+tinuous ground-truth manifold is unavailable,
+we evaluate the reconstruction MSE on held-out
+points. With reference to Figure 5(c), we ob-
+serve that MMLS has the lowest reconstruction
+error for smaller radii, with our method perform-
+ing comparably well at larger radii. Unlike in the
+MNIST example, the flow-based approaches do
+not outperform MMLS here, which we attribute
+to the limited data used to train the flow.
+Further experimental details and additional re-
+construction experiments are provided in Appendix H.
+6.3
+Submanifold Estimation
+Motivated by our earlier discussion on submanifold estimation in Section 6.1, in this section, we
+consider local manifold estimation when the pretrained flow is trained on a broader global dataset.
+Firstly, we consider spheres of varying dimensions embedded within a higher-dimensional parent
+sphere, before moving on to a broader training dataset for the MNIST example of Section 6.2.
+1
+2
+3
+4
+5
+Dimension, m
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Set RMS
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+(a) Spheres
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+(b) Shared MNIST
+Figure 6: Submanifold estimation. Left (a): Unit
+m-spheres embedded in R6, where the OT flow
+is trained on the full sphere S5. Set RMS versus
+intrinsic dimension m, using N = 64 noisy lo-
+cal observations. Error bars represent the 95%
+confidence intervals over 10 independent runs.
+Right (b): Shared MNIST, traversals along the
+m = 1 manifold estimated by each method, with
+the query image (top of the figure) at the center, us-
+ing N = 20 local observations and a flow trained
+on rotations of 10 different images.
+Sphere dimension. In this section, we extend
+the sphere example by embedding a unit sphere
+Sm ⊂R6 for different intrinsic dimensions m,
+where the OT flow is trained on the full sphere
+manifold of S5. Therefore, for m < 5, the target
+local manifold is a lower-dimensional manifold
+embedded within a fixed five-dimensional par-
+ent manifold, while, when m = 5, the target
+manifold matches the parent. Figure 6(a) shows
+that our method maintains good estimation ac-
+curacy across dimensions. We find that Pullback
+PCA deteriorates abruptly from m = 3, while
+Jacobian-SVD behaves oppositely, with its error
+falling as m increases. This is because Jacobian-
+SVD uses no local observations, and hence, for
+m < 5, is unable to adapt to the target subman-
+ifold. As m increases, the target fills more of
+the parent manifold, so the directions chosen by
+Jacobian-SVD overlap it more, until m = 5 is
+reached, where the two coincide. These results
+support the use of local fitting for the subman-
+ifold regime.
+Shared MNIST. We next consider the MNIST
+rotation setup in Section 6.2, with a flow pretrained on a global dataset of rotations of ten different
+digit-8 images, where the target local manifold instead is just the rotations of a single image. With
+10
+
+
+reference to Figure 6(b), we show a qualitative example of the estimated manifold around the query
+point using N = 20 local observations. We find that our method produces a visually coherent rotation
+of the digit, similar to MMLS, while the other flow-based methods, Pullback PCA and Jacobian-SVD,
+show distortions under the global flow.
+We provide further experimental details and results in Appendices G.3 and H.1.1.
+Finally, the computational cost of each method is discussed in Appendix F.
+7
+Conclusion and Limitations
+We propose a novel latent variable model for local manifold estimation leveraging a pretrained
+OT flow, which models the preimage of the target manifold in the reference space, and pushes it
+through the OT map to obtain a curved manifold in data space. We show theoretically that the normal
+contraction property of the OT map reduces the linearization error of this model. Experiments on
+controlled and real-world datasets illustrate the effectiveness of our method.
+Our method has several limitations, which suggest directions for future research. First, our method
+depends on the accuracy of the pretrained flow. In particular, the setting where the flow is trained on
+a broader dataset than the target manifold resembles transfer learning, and extending this to larger
+pretrained generative models is an interesting direction. Second, the anisotropic contraction property
+of the OT flow is verified empirically only on low-dimensional examples, and whether it continues to
+hold for higher-dimensional datasets is an open question. Third, our model assumes that the intrinsic
+dimension m is known a priori, and future work could consider how to determine it automatically.
+Finally, estimating the parameters of our latent manifold model, which in our work is based on
+simulation-based inference, remains challenging in high dimensions and computationally demanding,
+and developing more efficient estimation approaches is a useful direction.
+Acknowledgments and Disclosure of Funding
+The authors thank the three anonymous reviewers for their constructive feedback. SK was supported
+by the EPSRC Centre for Doctoral Training in Computational Statistics and Data Science, grant
+number EP/S023569/1.
+References
+[1] Eddie Aamari and Clément Levrard. Nonasymptotic rates for manifold, tangent space and
+curvature estimation. The Annals of Statistics, 47(1):177–204, 2019. doi: 10.1214/18-AOS1685.
+[2] Brandon Amos, Lei Xu, and J Zico Kolter. Input convex neural networks. In International
+Conference on Machine Learning, pages 146–155. PMLR, 2017.
+[3] Johann Brehmer and Kyle Cranmer. Flows for simultaneous manifold learning and density
+estimation. In Advances in Neural Information Processing Systems, volume 33, pages 442–453,
+2020.
+[4] Yann Brenier. Polar factorization and monotone rearrangement of vector-valued functions.
+Communications on Pure and Applied Mathematics, 44(4):375–417, 1991.
+[5] Anthony L Caterini, Gabriel Loaiza-Ganem, Geoff Pleiss, and John P Cunningham. Rectangular
+flows for manifold learning. In Advances in Neural Information Processing Systems, volume 34,
+pages 30228–30241, 2021.
+[6] Dario Cordero-Erausquin and Alessio Figalli. Regularity of monotone transport maps between
+unbounded domains. Discrete and Continuous Dynamical Systems, 39(12):7101–7112, 2019.
+doi: 10.3934/dcds.2019297.
+[7] Kyle Cranmer, Johann Brehmer, and Gilles Louppe. The frontier of simulation-based inference.
+Proceedings of the National Academy of Sciences, 117(48):30055–30062, 2020.
+[8] Marco Cuturi. Sinkhorn distances: Lightspeed computation of optimal transport. In Advances
+in Neural Information Processing Systems, volume 26, 2013.
+11
+
+
+[9] Charles Fefferman, Sanjoy Mitter, and Hariharan Narayanan. Testing the manifold hypothesis.
+Journal of the American Mathematical Society, 29(4):983–1049, 2016.
+[10] Kenji Fukumizu, Wei Huang, Han Bao, Shuntuo Xu, and Nisha Chandramoorthy. Flow matching
+from viewpoint of proximal operators. In Advances in Neural Information Processing Systems,
+2026.
+[11] Tomas Geffner, George Papamakarios, and Andriy Mnih. Compositional score modeling
+for simulation-based inference. In International Conference on Machine Learning, pages
+11098–11116. PMLR, 2023.
+[12] Xianfeng Gu, Feng Luo, Jian Sun, and Shing-Tung Yau. Variational principles for Minkowski
+type problems, discrete optimal transport, and discrete Monge–Ampère equations. Asian Journal
+of Mathematics, 20(2):383–398, 2016.
+[13] SL Happy, Anirban Dasgupta, Anjith George, and Aurobinda Routray. A video database of
+human faces under near infra-red illumination for human computer interaction applications. In
+2012 4th International Conference on Intelligent Human Computer Interaction (IHCI), pages
+1–4. IEEE, 2012.
+[14] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising diffusion probabilistic models. In
+Advances in Neural Information Processing Systems, volume 33, pages 6840–6851, 2020.
+[15] Haoyu Jiang, Yuexi Wang, and Yun Yang. Likelihood-free inference via structured score
+matching. In Proceedings of The 29th International Conference on Artificial Intelligence and
+Statistics, volume 300 of Proceedings of Machine Learning Research, pages 1567–1575. PMLR,
+02–05 May 2026.
+[16] Nandakishore Kambhatla and Todd K. Leen. Dimension reduction by local principal component
+analysis. Neural Computation, 9(7):1493–1516, 1997. doi: 10.1162/neco.1997.9.7.1493.
+[17] Hamidreza Kamkari, Brendan Leigh Ross, Rasa Hosseinzadeh, Jesse C Cresswell, and Gabriel
+Loaiza-Ganem. A geometric view of data complexity: Efficient local intrinsic dimension
+estimation with diffusion models. In Advances in Neural Information Processing Systems,
+volume 37, pages 38307–38354, 2024.
+[18] Andrey Kharitenko, Zebang Shen, Riccardo De Santi, Niao He, and Florian Dörfler. Landing
+with the score: Riemannian optimization through denoising. In International Conference on
+Learning Representations, pages 129064–129104, 2026.
+[19] Sherman Khoo, Yakun Wang, Song Liu, and Mark Beaumont. Direct Fisher score estimation for
+likelihood maximization. In Advances in Neural Information Processing Systems, volume 38,
+pages 87571–87604, 2025.
+[20] Diederik P Kingma and Jimmy Ba. Adam: A method for stochastic optimization. In Interna-
+tional Conference on Learning Representations, 2015.
+[21] Neil D Lawrence. Gaussian process latent variable models for visualisation of high dimensional
+data. In Advances in Neural Information Processing Systems, volume 16, 2004.
+[22] Yann LeCun, Corinna Cortes, and Christopher J. C. Burges. MNIST Database of Handwritten
+Digits, 1998.
+[23] John M Lee. Introduction to Riemannian Manifolds. Springer, 2nd edition, 2018.
+[24] Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow
+matching for generative modeling. In International Conference on Learning Representations,
+2023.
+[25] Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate
+and transfer data with rectified flow. In International Conference on Learning Representations,
+2023. URL https://openreview.net/forum?id=XVjTT1nw5z.
+12
+
+
+[26] Gabriel Loaiza-Ganem, Brendan Leigh Ross, Rasa Hosseinzadeh, Anthony L. Caterini, and
+Jesse C. Cresswell. Deep generative models through the lens of the manifold hypothesis:
+A survey and new connections. Transactions on Machine Learning Research, 2024. URL
+https://openreview.net/forum?id=a90WpmSi0I.
+[27] Ashok Vardhan Makkuva, Amirhossein Taghvaei, Sewoong Oh, and Jason Lee. Optimal
+transport mapping via input convex neural networks. In International Conference on Machine
+Learning, pages 6672–6681. PMLR, 2020.
+[28] Hariharan Narayanan and Sanjoy Mitter. Sample complexity of testing the manifold hypothesis.
+In Advances in Neural Information Processing Systems, volume 23, 2010.
+[29] S.A. Nene, S.K. Nayar, and H. Murase. Columbia Object Image Library (COIL-20). Technical
+Report CUCS-005-96, Department of Computer Science, Columbia University, Feb 1996.
+[30] Arkadas Ozakin and Alexander G Gray. Submanifold density estimation. In Advances in Neural
+Information Processing Systems, volume 22, 2009.
+[31] Phillip Pope, Chen Zhu, Ahmed Abdelkader, Micah Goldblum, and Tom Goldstein. The
+intrinsic dimension of images and its impact on learning. In International Conference on
+Learning Representations, 2021.
+[32] Herbert Robbins and Sutton Monro. A stochastic approximation method. The Annals of
+Mathematical Statistics, 22(3):400–407, 1951.
+[33] Sam T Roweis and Lawrence K Saul. Nonlinear dimensionality reduction by locally linear
+embedding. Science, 290(5500):2323–2326, 2000.
+[34] Louis Sharrock, Jack Simons, Song Liu, and Mark Beaumont. Sequential neural score estima-
+tion: Likelihood-free inference with conditional score based diffusion models. In International
+Conference on Machine Learning, pages 44565–44602. PMLR, 2024.
+[35] Amit Singer and Hau-Tieng Wu. Vector diffusion maps and the connection Laplacian. Commu-
+nications on Pure and Applied Mathematics, 65(8):1067–1144, 2012. doi: 10.1002/cpa.21395.
+[36] Barak Sober and David Levin. Manifold approximation by moving least-squares projection
+(MMLS). Constructive Approximation, 52(3):433–478, 2020.
+[37] Yang Song, Jascha Sohl-Dickstein, Diederik P Kingma, Abhishek Kumar, Stefano Ermon, and
+Ben Poole. Score-based generative modeling through stochastic differential equations. In
+International Conference on Learning Representations, 2021.
+[38] Jan Pawel Stanczuk, Georgios Batzolis, Teo Deveney, and Carola-Bibiane Schönlieb. Diffusion
+models encode the intrinsic dimension of data manifolds. In Proceedings of the 41st Interna-
+tional Conference on Machine Learning, volume 235 of Proceedings of Machine Learning
+Research, pages 46412–46440. PMLR, 2024. URL https://proceedings.mlr.press/
+v235/stanczuk24a.html.
+[39] Michael E Tipping and Christopher M Bishop. Probabilistic principal component analysis.
+Journal of the Royal Statistical Society: Series B, 61(3):611–622, 1999.
+[40] Alexander Tong, Kilian Fatras, Nikolay Malkin, Guillaume Huguet, Yanlei Zhang, Jarrid Rector-
+Brooks, Guy Wolf, and Yoshua Bengio. Improving and generalizing flow-based generative
+models with minibatch optimal transport. Transactions on Machine Learning Research, 2024.
+[41] Hemant Tyagi, Elif Vural, and Pascal Frossard. Tangent space estimation for smooth embeddings
+of Riemannian manifolds. Information and Inference: A Journal of the IMA, 2(1):69–114, 2013.
+doi: 10.1093/imaiai/iat003.
+[42] Pascal Vincent. A connection between score matching and denoising autoencoders. Neural
+Computation, 23(7):1661–1674, 2011.
+[43] Zhigang Yao and Yuqing Xia. Manifold fitting under unbounded noise. Journal of Machine
+Learning Research, 26(45):1–55, 2025.
+13
+
+
+A
+Proof of Proposition 1
+Proof. Since the densities f0 of P0 and f1 of P1 are smooth and strictly positive, they are bounded
+above and away from zero on every compact subset of Rd.
+By Corollary 5 of Cordero-Erausquin and Figalli [6], the Brenier potential φ is C∞, and the map
+G = ∇φ is a diffeomorphism of Rd onto itself.
+Since G−1 is a diffeomorphism, its restriction to M is a smooth embedding, with the image M0 =
+G−1(M). Thus, M0 is a smooth m-dimensional submanifold.
+For any y ∈M and z = G−1(y), the tangent space of the image of this embedding is the image of
+its differential:
+TzM0 = JG−1(y) TyM = [JG(z)]−1TyM = [∇2φ(z)]−1TyM.
+This concludes the proof.
+B
+Proof of Corollary 1
+Proof. Our proof consists of three parts: firstly, we derive a linear approximation error in the reference
+space, then analyze the error after pushing through G, and finally, derive and compare with the linear
+approximation error in the data space. Throughout, G = ∇φ is the Brenier map of Proposition 1,
+which is a C∞diffeomorphism (Appendix A), and J = JG(w0) as in Assumption 1.
+Step 1: Linear approximation in the reference space.
+The pullback curve w(s) = G−1(γ(s))
+lies on the smooth m-dimensional submanifold M0. Using the curve v(s) = W ⊤(w(s) −w0) from
+Definition 2, we have:
+w(s) −w0 −Wv(s) = (Id −WW ⊤)(w(s) −w0).
+Note that since w′(0) ∈Tw0M0, we can perform a Taylor expansion to obtain:
+w(s) = w0 + Wv(s) + 1
+2N0s2 + O(|s|3),
+(11)
+where N0 = (Id −WW ⊤) w′′(0) ∈Nw0M0 is the normal component of the acceleration w′′(0).
+Because γ is parameterized by arc length, ∥γ′(0)∥= 1, and differentiating γ(s) = G(w(s)) at s = 0
+gives Jw′(0) = γ′(0). Assumption 1 then implies:
+c∥w′(0)∥≤∥Jw′(0)∥= 1 ≤C∥w′(0)∥.
+In particular, note that ∥w′(0)∥≤1/c.
+By the second-fundamental-form characterization of submanifold curvature (e.g., Lee [23, Chap-
+ter 8]),
+∥N0∥≤κ0∥w′(0)∥2 ≤κ0
+c2 .
+Step 2: Pushing the approximation through G.
+Rearranging (11), and performing a Taylor
+expansion of the map G around the point w(s) gives:
+G(w0 + Wv(s)) = G(w(s) −1
+2N0s2 + O(|s|3))
+= G(w(s)) −1
+2JG(w(s))N0s2 + O(|s|3).
+Since φ is C∞, the Jacobian JG = ∇2φ is locally Lipschitz. Since w(s) = w0 + O(|s|), we have
+JG(w(s)) = JG(w0) + O(|s|). Thus, we can obtain:
+γ(s) −G(w0 + Wv(s)) = 1
+2JG(w0)N0s2 + O(|s|3).
+By definition, N0 ∈Nw0M0. By the normal-contraction bound in Assumption 1, this gives:
+∥JG(w0)N0∥≤ρ∥N0∥≤ρκ0
+c2 .
+14
+
+
+Therefore, we can obtain:
+∥γ(s) −G(w0 + Wv(s))∥≤ρκ0
+2c2 s2 + O(|s|3)
+= O(ρκ0s2) + O(|s|3).
+This establishes (8).
+Step 3: Comparison with the ambient tangent plane.
+Applying the same second-fundamental-
+form expansion directly to γ on the data manifold M gives the standard tangent-plane approximation
+error: ∥γ(s)−(y0 +Tu(s))∥= O(κs2)+O(|s|3), which proves (9). Comparing the two bounds, the
+latent tangent-plane approximation has an asymptotically smaller leading-order error bound whenever
+ρκ0 ≪κ.
+C
+Local Manifold Approximation with Alternative Affine Planes
+In this section, we illustrate how different affine planes in the latent (reference) space can give good
+approximations to the data manifold M, after passing through the pretrained OT flow Gθ. We use
+the noisy circle example of Figure 3 and Appendix G.1, in which M is the unit circle in R2 and the
+query point is y0 = (cos 60◦, sin 60◦), or specifically, at an angle of 60◦counterclockwise from the
+positive y1-axis. Here m = 1, so the affine planes are lines. With respect to Figure 7, we compare
+our fitted latent model with two alternative affine lines, obtained by rotating the fitted line by ±15◦
+in the latent space about the latent anchor w0 = G−1
+θ (y0). Although the three lines have different
+orientations, each of them, after passing through Gθ, gives a good approximation of the manifold
+near the query point, with the approximation quality deteriorating as the neighborhood increases.
+Further insight into this behavior can be seen from the gray segment in the figure. In the data
+space, each point on the gray segment has the same nearest point p on the circle, at angle 80◦. The
+preimage of this segment under Gθ, which we call the fiber of p, intersects the three affine lines at
+different points (colored dots). However, consistent with the normal contraction property discussed
+in Section 3.3, the flow contracts the fiber: the three points are clearly separated in the latent space,
+but are mapped to nearly the same point in the data space. This allows different affine lines in the
+latent space to give good approximations to the same local manifold in data space.
+0
+1
+2
+z1
+0.5
+1.0
+1.5
+z2
+Latent space
+0.0
+0.5
+1.0
+y1
+0.50
+0.75
+1.00
+y2
+Data space
+Fitted model (ours)
+−15° rotation
++15° rotation
+Latent twin / clean circle
+Fibre at 80°
+Query point
+Figure 7: Alternative affine lines under the same fixed flow. Left: the fitted line, its ±15◦rotations,
+and the latent twin of the circle (black dotted). Right: the three lines mapped through Gθ, and the
+circle. The gray curve is the fiber of the point at angle 80◦on the circle; the colored dots mark where
+it meets the three lines and, in the data space, where these points are mapped. Stars mark the latent
+anchor and the query point.
+D
+Likelihood-Free Inference
+In this section, we provide the details of the Fisher score matching (FSM) procedure of Section 4.
+This follows the setup of Khoo et al. [19], to which we refer for further details and derivations. Here,
+we focus on the aspects that are specific to our problem setting.
+15
+
+
+D.1
+Local Fisher Score Matching Objective
+We apply FSM with the direction matrix W ∈Rd×m as the parameter, using its vectorization in Rdm,
+and the dataset of local observations D = {Yi}N
+i=1 as the observation. At each iterate W (t), we draw
+proposal samples {Wj}B
+j=1 from the local proposal distribution q(W | W (t)) = N(W (t), σ2
+wI), and
+simulate one dataset D(j) = {Y (j)
+i
+}N
+i=1 from our proposed model (4) at each Wj. Khoo et al. [19]
+show that the objective (10) can be rewritten, up to an additive constant and, crucially, without the
+intractable Fisher score. Estimating the resulting expectation with the simulated samples gives the
+objective
+bLFSM(ϕ; W (t)) = 1
+B
+B
+X
+j=1
+hSϕ(D(j))
+2 + 2 Sϕ(D(j))⊤∇W log q(W | W (t))
+
+W =Wj
+i
+,
+(12)
+where Sϕ represents the score model, and we have ∇W log q(W | W (t)) = −(W −W (t))/σ2
+w for
+the Gaussian proposal.
+D.2
+Score Model Parameterization
+Following Khoo et al. [19], we use a linear score model, parameterized by a matrix Φ, which takes
+as input a vector of summary statistics η(D) ∈Rp of the dataset. Thus, we have SΦ(D) = Φ⊤η(D)
+with Φ ∈Rp×dm. Minimizing (12) with an added ridge penalty ν∥Φ∥2
+F then provides a closed-form
+solution for the score model:
+bΦ = 1
+σ2w
+ B
+X
+j=1
+ηjη⊤
+j + BνIp
+−1
+B
+X
+j=1
+ηj
+ Wj −W (t)⊤,
+ηj = η(D(j)).
+(13)
+Finally, the Fisher score estimator bS(D; W (t)) = bΦ⊤η(D) is evaluated at the observed dataset. Note
+that, in contrast to Khoo et al. [19], where the score model is fitted on single observations and
+summed over the dataset, we instead fit it directly on datasets of size N via summary statistics.
+Summary statistics.
+In order to reduce the dimensionality of the dataset, we summarize it by a
+vector of summary statistics. Let δi = Yi −y0 denote the query-centered observations. Each summary
+statistic is an average of first and second moments over the N observations, η(D) = 1
+N
+PN
+i=1 h(δi).
+In particular, we use three choices of h, which differ in the number of second moments that are kept:
+(i) full, with δi and the upper triangular entries of δiδ⊤
+i ; (ii) diagonal, with δi and its coordinate-wise
+squares; and (iii) projected, with U ⊤
+k δi, the upper triangular entries of U ⊤
+k δiδ⊤
+i Uk, and the squared
+norm of the component of δi orthogonal to Uk, where Uk is defined in Appendix D.4. Each coordinate
+of η is centered and scaled to unit variance over the B simulated datasets. The summary used in each
+study is listed in Table 1.
+D.3
+Likelihood-Free MLE with the Estimated Fisher Score
+Our procedure is an approximate maximum likelihood estimation. We use the estimated score model
+bS(D; W (t)) as the gradient of the log-likelihood in a first-order optimization algorithm, estimating a
+new score model at each iteration (see Algorithm 1). After performing the optimization, the estimated
+local manifold is Mc
+W = {Gθ(w0 + c
+Wx) : x ∈Rm}.
+16
+
+
+Algorithm 1 Local Manifold Estimation via Fisher Score Matching
+Input: Local dataset D = {Yi}N
+i=1, pretrained flow Gθ, query point y0, initial parameter W (0), step
+sizes ht, proposal distribution q(W | W (t)) = N(W (t), σ2
+wI), number of proposal samples B,
+number of updates K
+Output: Estimate c
+W and local manifold Mc
+W = {Gθ(w0 + c
+Wx) : x ∈Rm}
+1: w0 ←G−1
+θ (y0)
+2: for t = 0, 1, . . . , K −1 do
+3:
+Sample {Wj}B
+j=1 from the proposal distribution q(W | W (t)), and simulate a dataset
+D(j) = {Y (j)
+i
+}N
+i=1 from the model (4) at each Wj
+4:
+Estimate the Fisher score model bS( · ; W (t)) from the training samples {(Wj, D(j))}B
+j=1
+using (13)
+5:
+W (t+1) ←W (t) + ht bS(D; W (t))
+6: end for
+7: return c
+W ←W (K)
+D.4
+Implementation Details
+Reduced parameterization.
+Let UkΣkV ⊤
+k
+denote the rank-k truncated singular value decom-
+position of the flow Jacobian JGθ(w0) at the latent anchor w0, with Uk, Vk
+∈Rd×k and
+Σk = diag(s1, . . . , sk). We restrict the direction matrix to W = VkA with A ∈Rk×m, using
+k = 16 for the image studies and k = d for the synthetic studies. This restricts the latent affine
+subspace to the directions of greatest variation of the flow at the query point and, crucially, reduces
+the dimensionality of our estimation problem from dm to km parameters. Note that the observations
+and the reconstructions still use all d coordinates.
+Initialization.
+For the initialization of our parameter in Algorithm 1, we draw a k × m Gaussian
+matrix, and take its QR factor Q0, setting A(0) = a0Q0 with
+a0 = min
+
+1,
+ ˆλ1 + · · · + ˆλm
+1/2
+∥UkΣkQ0∥F
+
+,
+where ˆλ1 ≥· · · ≥ˆλd are the eigenvalues of the sample covariance of the local observations, so
+that, to first order, the variance of the initial signal does not exceed the sum of the m leading
+eigenvalues. For numerical conditioning, we also reparameterize W = β VkΘ with β = a0/
+√
+k, so
+that Θ(0) =
+√
+k Q0 has entries of order one. Algorithm 1 is thus applied with Θ in place of W, using
+the proposal distribution q(Θ | Θ(t)) = N(Θ(t), σ2
+wI).
+Proposal samples.
+For variance reduction, we draw the B proposal samples in antithetic pairs,
+Θ(t) ± σwEj for j = 1, . . . , B/2, where Ej has independent standard Gaussian entries. The two
+datasets of a pair are simulated with the same draws of the latent coordinates x and of the noise ε.
+Noise level.
+The simulations use the normal-projected noise of Definition 1. Unless a noise level is
+supplied, we set σ = c⊥ˆσ0 with ˆσ2
+0 = (ˆλm+1 + · · · + ˆλd)/(d −m). We use c⊥= 1 for the synthetic
+studies and c⊥= 0.1 for the image studies. This is a working heuristic for setting the noise level of
+the model, rather than an estimate of the measurement noise.
+Optimization and cost.
+In practice, we replace the gradient step of Algorithm 1 with the Adam
+optimizer [20], using its default moment parameters and a cosine learning-rate schedule. Each update
+requires B × N evaluations of the flow, together with the Jacobian–vector products needed to form
+the normal projector, and one closed-form ridge solve. The settings used in each study are listed in
+Table 1 (Appendix E.3).
+E
+Experimental Settings
+In this section, we provide the experimental settings shared by the experiments of Section 6. In
+every experiment, all methods are given the same query point y0, the same local observations,
+17
+
+
+and the same intrinsic dimension m, and the flow-based methods share the same pretrained flow
+Gθ. The code, the pretrained flows, and the result tables behind every figure are available at
+https://github.com/Shermjj/ot-latent-model.
+E.1
+Baselines
+We give further details of the four baselines introduced in Section 6.
+• Local PCA [16] uses the affine subspace through y0 spanned by the leading m principal
+directions of the mean-centered observations.
+• Pullback PCA inverts the observations through Gθ, applies mean-centered PCA in all latent
+coordinates, and maps the resulting latent affine subspace, anchored at w0, through Gθ.
+• Jacobian-SVD maps through the pretrained flow Gθ the latent affine subspace through w0
+spanned by the m leading right singular vectors of the flow Jacobian JGθ(w0), specifically,
+the m latent directions with the greatest flow variation at the query point. As it uses no local
+observations, it is identical across independent runs and is shown without intervals.
+• MMLS [36] fits a local polynomial surface to the observations and the query point by Gaussian-
+weighted least squares, by first fitting an m-dimensional affine coordinate system, and then a
+polynomial of degree p over it. We use the largest p, up to a cap, whose number of coefficients
+ m+p
+p
+
+does not exceed N, and a weight bandwidth proportional to the distance from the query
+point to one of its nearest observations (Table 2).
+E.2
+Evaluation Metrics
+We report the mean over independent runs with a 95% Student-t confidence interval. In the image
+studies, each run is first averaged over its query points and held-out test images.
+Set RMS.
+For an evaluation radius R, let MR and c
+MR denote the parts of the true and estimated
+manifolds inside the ball B(y0, R) that contain the query point, and let µR and bµR be the uniform
+distributions on them. The Set RMS is the root-mean-squared distance between the two sets,
+normalized by the radius:
+ER = 1
+R
+1
+2Ey∼µRd(y, c
+MR)2 + 1
+2Eby∼bµRd(by, MR)2
+1/2
+,
+where d(y, S) = infy′∈S∥y −y′∥2 is the distance from a point to a set. For the synthetic curves,
+we use two evaluation radii: a matched radius R = 0.8r, proportional to the neighborhood radius r
+(used in Figure 4), and a fixed radius R = 0.16, which measures the error over the same region as the
+neighborhood changes.
+Held-out reconstruction MSE.
+Where the true manifold is unavailable, we project each held-out
+test image onto the estimated manifold, and report the squared distance between the image and its
+projection, divided by the number of pixels, with pixel intensities in [0, 1].
+Tangent error.
+We also report the tangent angle, the largest principal angle, in degrees, between
+the estimated and the true tangent spaces at the query point. For the sphere study, we report the sine
+of this angle, which we refer to as the tangent-projector error.
+E.3
+Hyperparameter Selection
+The settings of our method are listed in Table 1, and those of MMLS in Table 2. For each dataset
+family, we select the ridge penalty ν of our method, and the degree cap and bandwidth multiplier of
+MMLS, in an initial pilot phase, using a separate random seed and, for the image studies, a set of
+images disjoint from the held-out test images.
+18
+
+
+Table 1: Hyperparameter settings of our method. For the synthetic studies, ν = 10−2 for the noisy
+circle and the spheres, and ν = 10−4 for the five curves and the ablations.
+Setting
+MNIST
+Frey Faces
+COIL-20
+Head turning
+Synthetic
+Updates K
+150
+80
+160
+80
+200
+Proposal samples B
+256
+512
+256
+256
+512
+Proposal width σw
+0.3
+0.2
+0.1
+0.2
+0.15
+Ridge penalty ν
+1
+1
+0.1
+0.1
+10−2 or 10−4
+Learning rate, initial
+0.08
+0.08
+0.03
+0.05
+0.05
+Learning rate, final
+0.002
+0.002
+0.002
+0.002
+0.002
+Summary statistics
+diagonal
+projected
+projected
+projected
+full
+Rank k
+16
+16
+16
+16
+d
+Noise multiplier c⊥
+0.1
+0.1
+0.1
+0.1
+1
+Table 2: Selected MMLS settings for each dataset family.
+Dataset family
+Degree cap
+Bandwidth multiplier
+Five curves
+2
+3
+Spheres
+1
+3
+MNIST
+4
+3
+COIL-20
+3
+5
+Frey Faces
+1
+0.2
+Head turning
+3
+0.75
+E.4
+Pretrained Flows and Compute
+All experiments use flows pretrained with OT-CFM [40], with reference distribution P0 = N(0, Id),
+which are then held fixed. The velocity field vθ(z, t) is a fully connected network with SiLU
+activations, whose depth and width are given in Table 3. For the synthetic datasets, the network
+takes z and t as input. For the image datasets, t enters through sinusoidal time features, and a
+time-dependent linear skip connection in z is added to the network output. The flows are integrated
+with a fixed-step fourth-order Runge–Kutta (RK4) scheme, and the inverse G−1
+θ
+is computed by
+backward integration.
+Table 3: Details of the OT-CFM flows used in the experiments.
+Dataset
+Data dimension d
+Hidden layers
+Hidden width
+RK4 steps
+MNIST
+784
+2
+784
+128
+Frey Faces
+560
+2
+192
+96
+COIL-20
+16,384
+2
+384
+96
+Head turning
+1,024
+2
+192
+192
+Noisy circle
+2
+3
+32
+32
+Curves and spheres
+2–6
+3
+128
+64
+All experiments were run on a single NVIDIA RTX 4090 GPU, except for the noisy circle, which
+was run on CPU.
+F
+Computational Cost
+In this section, we discuss the computational costs of our method. Our method uses the pretrained
+flow only through evaluations of Gθ and G−1
+θ , and through products with its Jacobian. In particular,
+note that the inverse Hessian of Proposition 1 is a theoretical quantity, and is not actually computed.
+Let S be the number of integration steps for the flow and Cθ the cost of one evaluation of the velocity
+field. A single query point requires the leading k singular vectors of the Jacobian JGθ(w0), computed
+once, and K updates, each of which simulates B datasets of N observations with m Jacobian–vector
+products (JVPs) per observation, for a leading cost of O
+ KBN(1 + m) S Cθ
+
+. Note that neither
+19
+
+
+step requires the use of the full Jacobian, since singular vectors can be obtained from products with
+the Jacobian alone, as we do for the COIL-20 dataset (Appendix H.2). In comparison, Jacobian-SVD
+requires only the singular vectors, at a cost of O
+ d S Cθ + d3
+when the Jacobian is formed, while
+Pullback PCA requires N evaluations of G−1
+θ , at a cost of O
+ NS Cθ
+
+, and Local PCA and MMLS
+only require an SVD of the observations, at a cost of O
+ Nd min(N, d)
+
+. Hence our method is
+relatively more computationally expensive.
+Table 4 reports the time taken to fit one query point on a single NVIDIA RTX 4090 GPU, with the
+settings of Table 1. Our method takes between 84 and 159 seconds, and the baseline approaches
+take at most 8 seconds. In particular, simulation (flow evaluations and noise projection) accounts
+for more than 96% of the time spent in the updates of our method. Pretraining a flow is a one-time
+cost of between 52 seconds and 18 minutes. The accuracy also depends on the number of updates,
+we find that on the MNIST dataset (Appendix H.1) at N = 10 and r = 20◦, with 80 updates
+instead of 150, the time roughly halves and the Set RMS increases from 0.050 to 0.092, which is
+roughly comparable to that of MMLS (0.084). The additional computational time is the price of
+simulation-based inference, which is particularly heavy in our method, as each simulation requires
+integrating the OT flow. Reducing this cost is among the directions for future work noted in Section 7.
+Table 4: Time taken to fit one query, in seconds, with N = 10, 20, 4, 20 and 32 local observations
+respectively. The first row is the number of simulated observations K × B × N of our method, and
+the indented rows break down its time.
+MNIST
+Frey Faces
+COIL-20
+Head turning
+Wavy ring
+Simulated observations
+384,000
+819,200
+163,840
+409,600
+3,276,800
+Ours
+83.6
+136.4
+88.0
+147.4
+159.1
+singular vectors
+2.4
+0.8
+24.2
+2.0
+0.6
+flow evaluations
+79.6
+93.1
+61.5
+124.0
+158.3
+noise projection
+0.1
+42.1
+0.2
+21.0
+0.1
+score estimation
+1.2
+0.2
+0.5
+0.2
+0.1
+other
+0.2
+0.2
+1.6
+0.2
+0.2
+Jacobian-SVD
+2.4
+0.8
+7.3
+2.0
+0.6
+Pullback PCA
+1.0
+0.7
+1.5
+1.5
+6.4
+MMLS, Local PCA
+< 0.01
+< 0.01
+< 0.01
+< 0.01
+< 0.01
+20
+
+
+G
+Additional Experimental Results
+In this section, we provide further details and results for the synthetic experiments. Specifically, these
+are the noisy circle example of Figure 3 (Appendix G.1), the five curves of Section 6.1 (Appendix G.2),
+and the spheres of Section 6.3 (Appendix G.3). We then present ablation studies (Appendix G.4) and
+an empirical check of Assumption 1 (Appendix G.5).
+G.1
+Noisy Circle
+The noisy circle example of Figure 3 is a unit circle in R2, with radial Gaussian noise of standard
+deviation (SD) 0.05, and the query point at an angle of 60◦. In each of 20 independent runs, we
+draw N local observations at random within distance r of the query point. We compare our method
+against Local PCA and Pullback PCA at m = 1, varying N ∈{8, 16, 32, 64, 128} at r = 0.4, and
+r ∈{0.2, 0.4, 0.6, 0.8, 1} at N = 32.
+Figure 8 shows the estimated manifolds at four neighborhood radii. As the neighborhood grows,
+the Local PCA line departs from the circle particularly at the ends, while the manifold estimated by
+our method continues to follow it. Figure 9 gives a quantitative comparison, showing that, with the
+matched evaluation radius, the Set RMS of Local PCA increases with r, while that of our method
+remains low.
+−0.2 −0.1
+0.0
+0.1
+0.2
+−0.2
+−0.1
+0.0
+0.1
+0.2
+a) r = 0.2
+−0.50 −0.25
+0.00
+0.25
+0.50
+−0.50
+−0.25
+0.00
+0.25
+0.50
+b) r = 0.5
+−1.0
+−0.5
+0.0
+0.5
+1.0
+−1.0
+−0.5
+0.0
+0.5
+1.0
+c) r = 1
+−1.2 −0.6
+0.0
+0.6
+1.2
+−1.2
+−0.6
+0.0
+0.6
+1.2
+d) r = 1.4
+Centered coordinate 1
+Centered coordinate 2
+Observations
+True curve
+Ours
+Local PCA
+Query
+Neighborhood
+Figure 8: Estimated manifolds on the noisy circle at N = 32, for four neighborhood radii r.
+G.2
+Five Curves
+The five target manifolds in Section 6.1 are: a unit circle in R3; a wavy ring in R2, with polar radius
+ρ(ϑ) = 1 + 0.3 sin(3ϑ); a great circle of the unit sphere S2 ⊂R3; and two curves on the torus
+{(cos a, sin a, cos b, sin b)/
+√
+2} ⊂R4, specifically, a coordinate curve, along which only a varies,
+and a mixed curve, along which b varies twice as fast as a. The flow is pretrained on the curve itself for
+the circle and the wavy ring, on S2 for the great circle, and on the torus for the two torus curves. The
+local observations are drawn uniformly from the segment of the curve inside B(y0, r), and perturbed
+with Gaussian noise of SD 0.075 in each normal direction. We vary N ∈{8, 16, 32, 64, 128} at
+r = 0.4, and r ∈{0.2, 0.3, 0.4, 0.6, 0.8} at N = 32, with ten independent runs.
+Figure 4 in the main text shows the radius sweep with the matched evaluation radius. Figure 10
+shows the observation-count sweep for both evaluation radii, Figure 11 the radius sweep with fixed
+21
+
+
+8
+16
+32
+64
+128
+Observation count, N
+0.00
+0.05
+0.10
+0.15
+0.20
+Set RMS
+(a) Observation count
+0.2
+0.4
+0.6
+0.8
+1.0
+Neighborhood radius, r
+(b) Neighborhood radius
+Local PCA
+Pullback PCA
+Ours
+8
+16
+32
+64
+128
+Observation count, N
+0.00
+0.05
+0.10
+0.15
+0.20
+Set RMS
+(a) Observation count
+0.2
+0.4
+0.6
+0.8
+1.0
+Neighborhood radius, r
+(b) Neighborhood radius
+Local PCA
+Pullback PCA
+Ours
+8
+16
+32
+64
+128
+Observation count, N
+0
+10
+20
+Tangent angle (°)
+(a) Observation count
+0.2
+0.4
+0.6
+0.8
+1.0
+Neighborhood radius, r
+(b) Neighborhood radius
+Local PCA
+Pullback PCA
+Ours
+Figure 9: Noisy circle. Top: Set RMS with matched evaluation radius. Middle: Set RMS with fixed
+evaluation radius. Bottom: Tangent angle at the query point. Error bars represent the 95% confidence
+intervals over 20 independent runs.
+evaluation radius, and Figure 12 the tangent angle at the query point. Compared with the three
+baseline methods that use local observations (Local PCA, Pullback PCA, and MMLS), our method
+has the lowest mean Set RMS in all conditions under the matched evaluation radius, and in all but one
+with the fixed evaluation radius, the exception being the mixed torus curve at r = 0.8, where MMLS
+is marginally lower. Jacobian-SVD, which uses no local observations, is accurate on the circle and
+the wavy ring, where the flow is trained on the target manifold itself, and on the coordinate torus
+curve. It is, however, inaccurate on the great circle and the mixed torus curve, where the pretrained
+flow alone does not identify the target manifold within the global dataset on which it is trained.
+G.3
+Spheres
+For the sphere experiment of Section 6.3, the target manifold is a unit sphere Sm ⊂R6 for m =
+1, . . . , 5, and a single flow, pretrained on the full sphere S5, is used for every m. We draw N = 64
+local observations uniformly from the part of the sphere within distance r = 0.4 of the query point,
+and add Gaussian noise in the normal directions, which is scaled such that its total RMS is 0.075 for
+every m.
+22
+
+
+8
+16 32 64 128
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Set RMS
+(a) Circle in R³
+8
+16 32 64 128
+(b) Wavy ring
+8
+16 32 64 128
+(c) Circle on S²
+8
+16 32 64 128
+(d) Torus coord.
+8
+16 32 64 128
+(e) Torus mixed
+Observation count, N
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+8
+16 32 64 128
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Set RMS
+(a) Circle in R³
+8
+16 32 64 128
+(b) Wavy ring
+8
+16 32 64 128
+(c) Circle on S²
+8
+16 32 64 128
+(d) Torus coord.
+8
+16 32 64 128
+(e) Torus mixed
+Observation count, N
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 10: Five curves, observation-count sweep at r = 0.4. Top: Set RMS with matched evaluation
+radius. Bottom: Set RMS with fixed evaluation radius. Error bars represent the 95% confidence
+intervals over 10 independent runs.
+0.2
+0.4
+0.6
+0.8
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Set RMS
+(a) Circle in R³
+0.2
+0.4
+0.6
+0.8
+(b) Wavy ring
+0.2
+0.4
+0.6
+0.8
+(c) Circle on S²
+0.2
+0.4
+0.6
+0.8
+(d) Torus coord.
+0.2
+0.4
+0.6
+0.8
+(e) Torus mixed
+Neighborhood radius, r
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 11: Five curves, radius sweep with fixed evaluation radius at N = 32. Error bars represent
+the 95% confidence intervals over 10 independent runs.
+23
+
+
+8
+16 32 64 128
+0
+25
+50
+75
+Tangent angle (°)
+(a) Circle in R³
+8
+16 32 64 128
+(b) Wavy ring
+8
+16 32 64 128
+(c) Circle on S²
+8
+16 32 64 128
+(d) Torus coord.
+8
+16 32 64 128
+(e) Torus mixed
+Observation count, N
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+0.2
+0.4
+0.6
+0.8
+0
+25
+50
+75
+Tangent angle (°)
+(a) Circle in R³
+0.2
+0.4
+0.6
+0.8
+(b) Wavy ring
+0.2
+0.4
+0.6
+0.8
+(c) Circle on S²
+0.2
+0.4
+0.6
+0.8
+(d) Torus coord.
+0.2
+0.4
+0.6
+0.8
+(e) Torus mixed
+Neighborhood radius, r
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 12: Five curves, tangent angle at the query point. Top: Observation-count sweep at r = 0.4.
+Bottom: Radius sweep at N = 32. Error bars represent the 95% confidence intervals over 10
+independent runs.
+Figure 13 shows the tangent-projector error (Appendix E.2) alongside the Set RMS of Figure 6(a).
+Our method has the lowest mean tangent-projector error for m ≤4, while Jacobian-SVD has the
+lowest at m = 5, where the target manifold coincides with the manifold on which the flow is trained.
+1
+2
+3
+4
+5
+Dimension, m
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Set RMS
+a)
+1
+2
+3
+4
+5
+Dimension, m
+0.0
+0.3
+0.6
+0.9
+Tangent-projector error
+b)
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 13: Spheres. Left (a): Set RMS with evaluation radius R = 0.32, as in Figure 6(a). Right (b):
+Tangent-projector error at the query point. Error bars represent the 95% confidence intervals over 10
+independent runs.
+24
+
+
+G.4
+Ablation Studies
+All ablation studies use the wavy ring example of Section 6.1, with N = 32, r = 0.4, and m = 1.
+The Set RMS uses a fixed evaluation radius R = 0.32.
+Flow quality.
+We first examine how the quality of the pretrained flow affects our method. We train
+flows with ten different seeds, and save each of them after 1,000, 5,000, 10,000, 15,000, and 20,000
+updates. We then fit our method with each of the resulting fifty flows, using the same set of local
+observations. The top row of Figure 14 shows that the estimated manifold improves steadily with
+pretraining: the median Set RMS falls from 0.040 to 0.006, and the median tangent angle from 3.0◦
+to 0.4◦.
+1
+5
+10
+15
+20
+0.008
+0.016
+0.024
+0.032
+0.040
+Set RMS
+a)
+1
+5
+10
+15
+20
+0
+1
+2
+3
+4
+Tangent angle (°)
+b)
+Pretraining updates (thousands)
+1
+5
+10
+15
+20
+0.0
+0.1
+0.2
+0.3
+0.4
+Singular value
+a)
+1
+5
+10
+15
+20
+0.08
+0.16
+0.24
+0.32
+0.40
+smin/smax
+b)
+Pretraining updates (thousands)
+smax
+smin
+Figure 14: Flow quality and Jacobian spectrum on the wavy ring. Top: Set RMS (a) and tangent
+angle at the query point (b) of our method, against the number of pretraining updates of the flow.
+Bottom: Largest and smallest singular values of JGθ(w0) (a) and their ratio (b), for the same flows.
+Points are medians, and error bars represent the 25th–75th percentiles, over ten training seeds.
+Noise sensitivity.
+We next examine the sensitivity of our method to the noise level σ of the model,
+over five independent runs. Here, instead of the heuristic of Appendix D.4, we set σ = 0.075 c⊥,
+where 0.075 is the true SD of the observation noise, and vary c⊥∈{0, 0.5, 1, 1.5, 2} (Figure 15(a)).
+In panel (b), we fix c⊥= 1 and add noise along the tangent directions to the simulations of the model,
+with SD equal to 0.075 times a multiplier. The Set RMS stays relatively stable in both cases. In panel
+(c), we vary the SD of the true observation noise, with σ set to the same value. We find that the Set
+RMS is stable up to SD 0.1125. At SD 0.15, two of the five runs fail, which gives the large mean and
+the wide interval, so our method becomes unreliable at this noise level.
+Likelihood trajectory.
+In order to check that the updates of Algorithm 1 increase the likelihood
+of the local observations, which our method never evaluates, we consider the following experiment.
+Since, for m = 1, the integral over the latent variable in the likelihood is one-dimensional, we can
+compute it by numerical quadrature, using the true noise SD 0.075 and a small additional smoothing.
+25
+
+
+0
+0.5
+1
+1.5
+2
+Normal multiplier
+0.010
+0.015
+0.020
+0.025
+0.030
+Set RMS
+a)
+0
+0.5
+1
+1.5
+2
+Tangent multiplier
+b)
+c)
+0
+0.0375
+0.075
+0.1125
+0.15
+Observation-noise SD
+−0.1
+0.0
+0.1
+0.2
+0.3
+0.4
+Set RMS
+Figure 15: Noise sensitivity on the wavy ring. Set RMS of our method against (a) the noise
+multiplier c⊥, (b) the tangent-noise multiplier, and (c) the SD of the true observation noise. Error
+bars represent the 95% confidence intervals over 5 independent runs.
+We evaluate the negative log-likelihood along five independent runs, at initialization and after every
+20 updates. Figure 16 shows that it decreases rapidly, and is stable after about 40 updates.
+0
+40
+80
+120
+160
+200
+Optimization update
+−1.6
+−0.8
+0.0
+0.8
+1.6
+Smoothed training NLL
+Figure 16: Likelihood trajectory on the wavy ring. Smoothed negative log-likelihood of the local
+observations along the updates of our method. Error bars represent the 95% confidence intervals over
+5 independent runs.
+G.5
+Validation of Anisotropic Contraction
+In this section, we examine the anisotropic contraction property of Assumption 1 on the wavy ring
+flows of the flow-quality ablation (Appendix G.4). For each flow, we compute the singular values
+of the flow Jacobian JGθ(w0) at the latent anchor w0. Since d = 2 and m = 1, there are two
+singular values smax ≥smin, and their ratio smin/smax measures the spectral gap between the
+leading direction and the remaining one. When the leading direction is tangent to the latent manifold,
+smax and smin correspond to c and ρ in Assumption 1.
+Table 5 and the bottom row of Figure 14 show that the largest singular value stays close to 0.4
+throughout pretraining, while the smallest decreases from 0.167 to 0.019, so that the ratio falls from
+0.42 to 0.04. The spectral gap therefore emerges as the flow is trained, together with the improvement
+of the estimated manifold in the top row of Figure 14. For the wavy ring flow used in Section 6.1, the
+leading singular direction is also closely aligned with the true tangent, as Jacobian-SVD has a small
+tangent angle at the query point (Figure 12, panel (b)).
+26
+
+
+Table 5: Singular values of the flow Jacobian at the query point of the wavy ring, during pretraining.
+Entries are medians, with the 25th–75th percentiles in brackets, over ten training seeds.
+Pretraining updates
+smax
+smin
+smin/smax
+1,000
+0.397 [0.342, 0.416]
+0.167 [0.165, 0.168]
+0.416 [0.403, 0.422]
+5,000
+0.413 [0.407, 0.457]
+0.040 [0.039, 0.044]
+0.092 [0.084, 0.111]
+10,000
+0.397 [0.340, 0.425]
+0.026 [0.024, 0.030]
+0.073 [0.056, 0.080]
+15,000
+0.402 [0.367, 0.441]
+0.021 [0.020, 0.023]
+0.055 [0.048, 0.059]
+20,000
+0.427 [0.409, 0.446]
+0.019 [0.019, 0.020]
+0.044 [0.042, 0.050]
+H
+Image Dataset Experiments
+In this section, we provide further details and results for the image dataset experiments of Sections 6.2
+and 6.3, namely the MNIST rotation curves (Appendix H.1) and COIL-20 (Appendix H.2). We also
+present additional experiments on the Frey Faces (Appendix H.3) and head-turning (Appendix H.4)
+datasets. The pretrained flows are listed in Table 3, and the hyperparameter settings of our method in
+Table 1.
+For one query image of each dataset, we also show a traversal (Figures 18, 22, 24, and 26): images
+along the manifold estimated by each method, at five equally spaced points from −ℓto +ℓ, with the
+query point at the center. The direction of the traversal is the leading principal component of the local
+observations, projected onto the tangent space of each estimated manifold at the query point, and ℓis
+the RMS displacement of the local observations from the query point along this direction.
+H.1
+MNIST Dataset
+We use five different images of the digit 8 from the MNIST training set [22]. For each image, the
+target manifold is the curve of its rotations, and the flow is pretrained on rotations of that image
+by angles in [−60◦, 60◦]. The query point is the image rotated by −10◦, and the neighborhood
+radius r is the half-width, in degrees, of the angular window around it. The local observations are
+drawn uniformly from the part of the curve inside this window, without observation noise. We
+vary N ∈{5, 10, 20, 40, 50} at r = 20◦, and r ∈{10◦, 15◦, 20◦, 25◦, 30◦} at N = 10, with five
+independent runs. For the Set RMS of Figure 5(a,b), the evaluation radius R is the smaller of the two
+distances from the query point to the images at the ends of the window. Figure 17 shows the tangent
+angle at the query point for the same experiment, and Figure 18 shows a qualitative traversal for one
+of the five images.
+5
+10
+20
+40
+50
+0
+10
+20
+30
+40
+Tangent angle (°)
+Observation count, N
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+10
+15
+20
+25
+30
+0
+10
+20
+30
+40
+50
+Tangent angle (°)
+Neighborhood radius (degrees)
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 17: MNIST rotation, tangent angle at the query point. Left: Observation-count sweep at
+r = 20◦. Right: Radius sweep at N = 10. Error bars represent the 95% confidence intervals over 5
+independent runs, each averaged over 5 query images.
+27
+
+
+Original query
+Local PCA
+−ℓ
+−ℓ/2
+0
++ℓ/2
++ℓ
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+MNIST rotation
+Figure 18: MNIST rotation, traversal along the manifold estimated by each method, at N = 20
+and r = 20◦, with the query image at the top.
+H.1.1
+MNIST Flow Variants
+To study how the data used to train the flow affects local manifold estimation, particularly when
+the local manifold is a submanifold of the global dataset, we repeat the MNIST rotation experiment
+with three pretrained flows: a flow trained on rotations of a single image (the setting above), a flow
+trained on rotations and scale changes of a single image, and finally, a flow trained on rotations of
+ten different images, which is the shared MNIST setting of Section 6.3. In all three cases, the target
+manifold and the local observations are unchanged, and consist of rotations of a single image. Local
+PCA and MMLS do not use the flow, so their results are the same in all three cases.
+Figures 19 and 20 show the Set RMS and the tangent angle, respectively. With the ten-image flow,
+MMLS has a lower mean Set RMS than our method, while both methods perform better than the other
+baselines. With the rotation-and-scale flow, MMLS is lower in the observation-count sweep, while
+in the radius sweep, our method is lower at the larger radii. Note that Jacobian-SVD deteriorates
+markedly with both of the broader flows, as it uses no local observations.
+H.1.2
+MNIST Observation Noise
+To better understand the effect of observation noise, we add independent Gaussian noise to every
+pixel of the local observations, with SD in {0, 0.0025, 0.005, 0.01, 0.02, 0.04} for pixel intensities
+in [0, 1], at N = 20 and r = 20◦, using the single-image rotation flow. The noise level σ of our
+model is set by the heuristic of Appendix D.4. Figure 21 shows that the Set RMS of our method
+remains stable at all noise levels, whereas that of MMLS increases with the noise, from 0.058 to
+0.129. Pullback PCA has no result at the two largest noise levels, as the flow can no longer invert the
+noisy observations.
+28
+
+
+5 10
+20
+40
+50
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Set RMS
+a) Rotation
+5 10
+20
+40
+50
+b) Rotation + scale
+5 10
+20
+40
+50
+c) Ten identities
+Observation count, N
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+10
+15
+20
+25
+30
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+Set RMS
+a) Rotation
+10
+15
+20
+25
+30
+b) Rotation + scale
+10
+15
+20
+25
+30
+c) Ten identities
+Neighborhood radius (degrees)
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 19: MNIST flow variants, Set RMS. Top: Observation-count sweep at r = 20◦. Bottom:
+Radius sweep at N = 10. The flow is trained on (a) rotations of a single image, (b) rotations and
+scale changes of a single image, and (c) rotations of ten different images. Error bars represent the
+95% confidence intervals over 5 independent runs, each averaged over 5 query images.
+29
+
+
+5 10
+20
+40
+50
+0
+10
+20
+30
+40
+50
+60
+Tangent angle (°)
+a) Rotation
+5 10
+20
+40
+50
+b) Rotation + scale
+5 10
+20
+40
+50
+c) Ten identities
+Observation count, N
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+10
+15
+20
+25
+30
+0
+10
+20
+30
+40
+50
+60
+Tangent angle (°)
+a) Rotation
+10
+15
+20
+25
+30
+b) Rotation + scale
+10
+15
+20
+25
+30
+c) Ten identities
+Neighborhood radius (degrees)
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 20: MNIST flow variants, tangent angle at the query point. Same setting as in Figure 19.
+0 2.5 5
+10
+20
+40
+0.0
+0.1
+0.2
+0.3
+0.4
+Set RMS
+Pixel-noise SD (10−3)
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+0 2.5 5
+10
+20
+40
+0
+5
+10
+15
+20
+25
+30
+35
+Tangent angle (°)
+Pixel-noise SD (10−3)
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 21: MNIST observation noise. Set RMS (left) and tangent angle at the query point (right)
+against the SD of the pixel noise. Error bars represent the 95% confidence intervals over 5 independent
+runs, each averaged over 5 query images.
+30
+
+
+H.2
+COIL-20 Dataset
+In this example, we use a single object of the COIL-20 dataset [29], which has 72 viewpoints of
+128 × 128 pixels, taken at 5◦steps, with pixel intensities in [0, 1]. The 36 viewpoints at multiples of
+10◦are used both to pretrain the flow and as local observations. The remaining 36 viewpoints are
+split evenly into held-out test images, and images used for validating the flow and for the pilot phase
+of Appendix E.3. The six different query points are the viewpoints at multiples of 60◦.
+The neighborhood radius r is the half-width of the window of viewing angles around the query point,
+which we vary from 20◦to 60◦. We fit an m = 1 manifold to N = 4 local observations: two are the
+viewpoints at the ends of the window, and the other two are chosen at random inside the window, one
+on each side of the query point. The reconstruction MSE is computed on the held-out test images
+inside the window. For every method, the projection onto the estimated manifold is restricted to a
+ball around the query point. The results are shown in Figure 5(c), and Figure 22 shows a traversal for
+one query point.
+Original query
+Local PCA
+−ℓ
+−ℓ/2
+0
++ℓ/2
++ℓ
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+COIL-20
+Figure 22: COIL-20, traversal along the manifold estimated by each method, at N = 4 and r = 40◦,
+with the query image at the top.
+H.3
+Frey Faces Dataset
+The Frey Faces dataset [33] consists of 1,965 images of 28 × 20 pixels of a single face. We divide
+the images into five disjoint sets (Table 6): training and validation images for the flow; observation
+images, from which the local observations are drawn; tuning images, used in the pilot phase of
+Appendix E.3; and held-out test images. The six query points are chosen among the flow-training
+images. Distances between images are measured in the leading 32 principal component coordinates.
+For each query point, the reconstruction MSE is computed on its eight nearest held-out test images.
+Table 6: Number of images in each set, for the Frey Faces and head-turning datasets.
+Dataset
+Flow training
+Flow validation
+Observation
+Tuning
+Held-out test
+Frey Faces
+983
+196
+393
+196
+197
+Head turning
+494
+103
+201
+99
+103
+In the observation-count and dimension sweeps, the local observations are drawn at random from the
+64 observation images nearest to the query point. We vary N ∈{5, 10, 20, 40, 50} at m = 2, and
+m ∈{1, . . . , 5} at N = 20. In the radius sweeps, we vary the size of the neighborhood, keeping
+31
+
+
+N = 25 fixed. Let r0 denote the distance from the query point to its 64th nearest observation image.
+The local observations are drawn at random from the observation images within distance αr0 of the
+query point, for α ∈{0.9, 1, 1.1, 1.2, 1.3} and m ∈{2, 5}. All experiments use ten independent
+runs. Note that the intrinsic dimension of this dataset is not known, so m is here only the dimension
+of the estimated manifold.
+Figure 23 shows the held-out reconstruction MSE. MMLS has the lowest mean for N ≥10 at m = 2,
+and for m ≤3 at N = 20, while Jacobian-SVD and our method have the lowest means at m = 4
+and m = 5, and are close to each other. In the radius sweeps, the error of MMLS increases with α,
+whereas the flow-based methods are comparatively stable. Figure 24 shows a qualitative traversal for
+one query point.
+5 10
+20
+40
+50
+Observation count, N
+0.00325
+0.00350
+0.00375
+0.00400
+0.00425
+0.00450
+0.00475
+0.00500
+MSE
+a)
+1
+2
+3
+4
+5
+Dimension, m
+0.0020
+0.0025
+0.0030
+0.0035
+0.0040
+0.0045
+0.0050
+MSE
+b)
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+0.9
+1
+1.1
+1.2
+1.3
+0.0015
+0.0020
+0.0025
+0.0030
+0.0035
+0.0040
+0.0045
+0.0050
+MSE
+a) m = 2
+0.9
+1
+1.1
+1.2
+1.3
+b) m = 5
+Neighborhood radius multiplier, α
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 23: Frey Faces, held-out reconstruction MSE. Top: Observation-count sweep at m = 2 (a)
+and dimension sweep at N = 20 (b). Bottom: Radius sweep at N = 25, for m = 2 (a) and m = 5
+(b). Error bars represent the 95% confidence intervals over 10 independent runs, each averaged over
+6 query images.
+H.4
+Head-Turning Dataset
+Finally, we consider 1,000 frames of 32 × 32 pixels from a video of a subject turning their head
+[13], in the version distributed by Yao and Xia [43]. The setup follows that of Frey Faces, with
+the image sets of Table 6. We similarly use six query points, local observations drawn from the 64
+nearest observation images, eight held-out test images per query point, and ten independent runs,
+with N ∈{5, 10, 20, 40, 50} at m = 2, and m ∈{1, . . . , 5} at N = 20.
+Figure 25 shows that our method and Jacobian-SVD have the two lowest means in every setting.
+Figure 26 shows a qualitative traversal for one query point.
+32
+
+
+Original query
+Local PCA
+−ℓ
+−ℓ/2
+0
++ℓ/2
++ℓ
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Frey Faces — PC 1 slice
+Figure 24: Frey Faces, traversal along the manifold estimated by each method, at N = 20 and
+m = 2, with the query image at the top.
+5 10
+20
+40
+50
+Observation count, N
+0.0000
+0.0005
+0.0010
+0.0015
+0.0020
+MSE
+a)
+1
+2
+3
+4
+5
+Dimension, m
+0.0000
+0.0005
+0.0010
+0.0015
+0.0020
+MSE
+b)
+Local PCA
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Figure 25: Head turning, held-out reconstruction MSE. Left (a): Observation-count sweep at
+m = 2. Right (b): Dimension sweep at N = 20. Error bars represent the 95% confidence intervals
+over 10 independent runs, each averaged over 6 query images.
+33
+
+
+Original query
+Local PCA
+−ℓ
+−ℓ/2
+0
++ℓ/2
++ℓ
+Pullback PCA
+Jacobian-SVD
+MMLS
+Ours
+Head turning — PC 1 slice
+Figure 26: Head turning, traversal along the manifold estimated by each method, at N = 20 and
+m = 2, with the query image at the top.
+34

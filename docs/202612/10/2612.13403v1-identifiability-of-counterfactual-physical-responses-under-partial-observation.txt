@@ -1,0 +1,1145 @@
+PhysCast | Identifiability of counterfactual responses
+Identifiability of counterfactual physical responses under partial
+observation
+Tianyi Yu1,2 and Lilin Wang1,2,∗
+1State Key Laboratory of Ocean Sensing & Ocean College, Zhejiang University, Zhoushan 316021, China.
+2Institute of Fundamental and Transdisciplinary Research, Zhejiang University, Hangzhou 310058, China.
+∗e-mail: lilin.wang@zju.edu.cn
+Abstract
+When an intervention alters a physical system’s governing law, nature follows only one trajectory, leaving the
+alternative unseen. Predicting the difference between those two futures from sparse, noisy pre-intervention
+measurements depends first on what the observations themselves make identifiable. We formalize observa-
+tional equivalence and response ambiguity, prove a model-independent minimax error floor, and establish
+a linear noiseless identifiability criterion. To separate observation limits from numerical propagation and
+learned correction, we introduce PhysCast, a dual-path framework pairing an executable physical solver with
+a graph-coupled Physical-Exchange Diffusion Transformer (PX-DiT). Across six canonical partial differen-
+tial equations, honouring the sensor operator during initialization reverses a frozen corrector’s unanimous
+sweep from 576/576 wins to 0/576, and matched five-seed retraining attributes 89% of the initial margin to
+repairing interpolation artefacts. Further stress tests pinpoint where learned sub-grid closure outperforms
+classical assimilation as unresolved physics grows, expose a false self-consistency trap under misspecified
+equations, and demonstrate that moving sensors or changing the measured physical quantity shrinks response
+ambiguity before any neural weight is trained. Audited engineering archives serve strictly as independent
+passive checks rather than randomized physical intervention trials. Observation-limited identifiability thus
+sets the primary physical ceiling on counterfactual prediction.
+Introduction
+Predicting how a physical system responds when its governing law changes is a fundamentally different
+problem from forecasting passive evolution. A controller alters flow forcing, a coastal breakwater reshapes
+incoming waves, or an operating policy reconfigures a wind farm. At the moment of intervention, the system
+occupies a single hidden state, yet nature runs only one branch: the old-law future and the new-law future
+can never both be observed. What matters for science and engineering is their difference, the counterfactual
+physical response.1 Estimating that unseen difference from sparse, noisy pre-intervention readings demands
+more than a sharp integrator. It asks what the measurements themselves make knowable. Partial observations
+make this question acute because they can hide state differences that sit quietly before a fork and erupt
+afterward. Two fine-scale tracer fields can produce identical block-averaged sensor readings for arbitrarily
+long times, yet shoot in opposite directions the moment transport reverses or a coupling channel breaks. By
+contrast, an unobserved mode that cancels identically between the old-law and new-law branches does no
+harm at all. Counterfactual predictability is therefore governed by how widely responses diverge across all
+physically admissible states consistent with the sensor record, and only loosely by total state uncertainty.
+Scientific machine learning has transformed passive physical forecasting through Earth-system foundation
+models,2–4 hybrid dynamical cores,5,6 neural operators7–10 and compositional generative architectures.11–13
+Those successes make it tempting to pair learned models with executable equations, yet a single post-
+intervention trajectory score blends three very different mechanisms: accurate numerical propagation of the
+1
+arXiv:2612.13403v1  [cs.LG]  8 Dec 2026
+
+
+PhysCast | Identifiability of counterfactual responses
+new law, neural repair of an initial state that violated the sensor operator, and genuine sub-grid closure missing
+from a coarse solver. Recent meta-analyses warn that weak numerical baselines and forgiving evaluation
+protocols can inflate apparent neural gains in fluid benchmarks.14 Generative branching frameworks such
+as PhysDial probe conditional responsiveness to altered forcing,15 while RealPDEBench confronts neural
+surrogates with laboratory instruments.16
+Here we tackle two linked questions: how large is the irreducible uncertainty in a counterfactual response
+when distinct pre-intervention states look identical to the sensors, and how can computational experiments
+disentangle that observation limit from numerical propagation and learned correction? For the first question,
+we formalize observational equivalence and response ambiguity, prove a deterministic minimax lower bound,
+and state a necessary-and-sufficient null-space criterion strictly scoped to finite-dimensional linear noiseless
+dynamics rather than general nonlinear, noisy flows. For the second, we introduce PhysCast, a dual-path
+framework pairing an executable numerical solver (handling differential operators, directed inter-field
+exchanges and explicit boundary stencils) with a permutation-equivariant, graph-coupled Physical-Exchange
+Diffusion Transformer (PX-DiT) that outputs zero-mean deterministic corrections and sampleable residuals.
+Crossing old and new laws independently across the solver and corrector (arms OO, ON, NO and NN),
+alongside alternative state reconstructions, boundary shifts17 and routing-replacement falsification,18,19
+isolates every mechanism cleanly (Fig. 1). We audit this separation across six canonical partial differential
+equations, check wave-flume, wind-farm and wind-tunnel archives strictly as passive evaluations, and test
+how intervention-targeted sensor placement and observable switching contract response ambiguity before
+any neural weight is trained.
+The Results trace this arc in three stages. First, we establish the dual-path architecture, contrast controlled
+equations with real engineering archives, and show how observation-consistent initialization overturns
+apparent neural sweeps while crossed law swaps isolate solver execution from learned conditioning. Second,
+through transfer tests, multi-step rollouts, matched five-seed retraining, spectral diagnosis, unresolved-closure
+sweeps, boundary shifts and routing falsification, we chart the exact boundaries where hybrid neural closure
+delivers verified gains. Finally, we turn identifiability into an experimental design principle, showing why
+both sensor placement and the measured physical quantity should target the planned intervention rather than
+passive state reconstruction.
+Results
+A dual-path physical model makes counterfactual interventions auditable
+Feed the same smooth concentration peak into heat diffusion and linear advection, and it reacts in opposite
+ways. Diffusion reads curvature and flattens the crest on contact, whereas advection reads slope and shifts
+both flanks sideways while leaving the peak height untouched to first order. Scalar parameters such as
+diffusivity or flow speed name the medium, yet only acting with the differential operators on the live field
+reveals where rapid change is about to strike. PX-DiT therefore reads both normalized scalar coefficients
+and the local and inter-field rates evaluated directly from the prescribed equation. Across coupled scalar
+fields ui sharing a spatial mesh, our canonical family is written as
+∂tui = ∑
+k
+cikDk[ui]+∑
+j
+Ai j(uj −ui).
+(1)
+The first sum blends anisotropic diffusion, linear advection, cubic reaction, viscous Burgers steepening
+and fourth-order biharmonic damping. The second encodes directed coupling from field j to field i through
+Ai j, with boundary conditions built straight into the finite-difference stencil. An executable second-order
+Runge–Kutta (RK2) solver integrates this entire family with zero learned parameters. Alongside it, PX-DiT
+2
+
+
+PhysCast | Identifiability of counterfactual responses
+a
+Branching two unchosen physical futures across five audited worlds
+b
+2×2 factorial law attribution
+Interp.
+2-frame RMSE
+c
+Error waterfall: assimilation & PX-DiT
+Figure 1: Branching two physical futures from one sparse sensor history across five physical worlds. a, Multi-physics
+domains audited in this study (coastal breaking waves and seabed, offshore wind turbines and sensor buoys, two-
+dimensional turbulence and sheared transport, Western Pacific typhoons, and relativistic Kerr tidal orbits) feed noisy
+4×4 block observations reconstructed either by block-centre interpolation or by observation-consistent two-frame
+or 4D-Var analysis, then forked at t = 0 under continued (O) and intervened (N) laws so common pre-fork errors
+cancel in the response ∆u = uN −uO. b, Two-by-two factorial attribution assigning O or N independently to the
+numerical solver (rows) and neural corrector (columns), pairing real ∆u fields with 32-origin transport-reversal RMSE
+(interpolation vs. two-frame). Comparing NO against NN isolates the corrector’s pure law-switching contribution.
+c, Quantitative decomposition of six-PDE equal-weight lead-2 RMSE (64 fresh origins, five independent seeds):
+consistent reconstruction alone cuts bare RK2 error nearly in half (0.1054 to 0.0541), and removing stride-4 patch
+seams from PX-DiT-patch (0.0401) in spectral-gated PX-DiT (0.0305, −23.9%) places it first overall ahead of Graph-
+FNO (0.0334) and Graph-U-Net (0.0306, Supplementary Note S11).
+ingests the evaluated rates, the candidate RK2 prior and the observation history. Inside each block, directed
+graph exchange routes local imbalances along Ai j before spatial mixing couples distant regions within each
+field (Fig. 2a). Because every field shares the same weights, relabelling fields, coefficients and graph indices
+permutes the output equivariantly, while zeroing a single entry of Ai j severs one coupling channel cleanly
+without disturbing local physics.
+Before trusting a single forecast, we opened the frozen weights with 252 internal routing probes that
+bypass the numerical solver altogether (Fig. 2d). Injecting a local perturbation into a single patch of sender
+field 2 right before the first graph exchange shifts receiver field 1 cleanly across both the mean and residual
+branches, whereas severing the directed edge from field 2 to field 1 drives all paired readouts to exact
+zero. Jointly permuting three coupled fields, their parameters, graph and noise alters the inverse-permuted
+output by at most 1.8 × 10−7, and subtracting the spatial mean from both learned branches keeps every
+field average strictly under solver control. These probes certify architectural routing compliance. They
+do not by themselves guarantee local mass, momentum or energy conservation, nor do they imply causal
+3
+
+
+PhysCast | Identifiability of counterfactual responses
+a
+Spectral-gated PX-DiT architecture
+b
+Fourier seam diagnosis
+c
+32-step free rollout
+d
+Causal routing probes
+Figure 2: Spectral-gated PX-DiT architecture, Fourier seam diagnosis and 32-step rollout stability. a, Macro-to-micro
+architecture diagram of PhysCast’s custom Physical-Exchange Diffusion Transformer (PX-DiT, 298k parameters). On
+the left, end-to-end physical tensor flow maps 12-channel inputs (history, RK2 prior, evaluated local and exchange
+rates, RK2−Euler truncation-error proxy and periodic sin/cos coordinates) through an overlapping circular stem,
+three stacked spectral–graph exchange blocks (3× SGBlock), a solver-trust gated mean head with smooth Nyquist
+rolloff and a four-step clean-flow residual head added to pn+1 to produce an eight-member ensemble preserving
+exact per-field spatial-mean invariance under solver control. On the right, an expanded view of a single SGBlock
+details directed graph exchange, GroupNorm and AdaLN conditioning from the physics-context MLP, and parallel
+low-k 2D rFFT and circular 3×3 spatial mixing. b, Lead-2 radial Fourier error power spectrum across six PDEs
+(five seeds × 64 fresh origins): compared with the stride-4 patch ablation (PX-DiT-patch), spectral-gated PX-DiT
+suppresses block-Nyquist (k = 8) seam power by 74% (3.8-fold) and high-wavenumber (k = 14–15) aliasing 11-
+to 25-fold. c, Unassimilated 32-step free rollout (24 fresh origins, lead 0.5 to 16.0): under every-step invocation
+Graph-FNO diverges to NaN by lead 4.0 and Graph-U-Net drifts 14.6-fold to 0.312, whereas PX-DiT cuts every-step
+drift nearly in half versus PX-DiT-patch (0.0448 to 0.0242) and first-step-only PX-DiT (0.00242) beats bare consistent
+RK2 (0.00273) through step 32 (Supplementary Note S11). d, Tier-A architectural routing probes (252 probes across
+three checkpoints × four analytic inputs): perturbing patch 27 of field 2 shifts field 1 by 0.011–0.035 (mean) and
+0.010–0.022 (residual) with the directed edge intact, drops to exact zero in all 12 combinations upon disconnection,
+and relabelling three fields alters members by at most 1.79×10−7.
+4
+
+
+PhysCast | Identifiability of counterfactual responses
+discovery from data. Why the stride-4 patch ablation (PX-DiT-patch) breaks down spectrally and motivates
+spectral-gated PX-DiT (Fig. 2a–c) is diagnosed below.
+Canonical equations and engineering archives define distinct validation regimes
+To test one frozen weight set across contrasting physical mechanisms under a single sensor geometry, we
+assembled a six-equation atlas on a periodic grid observed through noisy 4×4 block averages: heat diffusion,
+linear advection, cubic reaction–diffusion, viscous Burgers, biharmonic damping and two-field exchange.
+Scoring against double-precision fourth-order Runge–Kutta (RK4) on the same spatial stencil cleanly isolates
+temporal integration error here, while spatial discretization and sub-grid closure gaps are audited separately
+on fine-to-coarse 1282 Burgers, wave-tank and turbulent Navier–Stokes benchmarks below. Aggregate
+RMSE easily blurs whether a forecast missed wave height or arrival timing, two failures that carry very
+different engineering costs.20 Slicing horizontally across all six fields makes amplitude and phase errors
+visible in native coordinates (Fig. 3a). In linear advection, interpolated RK2 hits the peak position yet shaves
+off roughly a quarter of its height, whereas PX-DiT lifts the crest back to the reference almost completely. In
+biharmonic diffusion, both forecasts trail the reference peak by a single grid cell, leaving an unmistakable
+dipole in the signed error map. Supplementary Fig. S10 overlays observation-consistent two-frame RK2 on
+the exact same transect, foreshadowing the initialization reversal that follows.
+Real-world instruments flip the observation problem from spatial snapshots to point time series. Figure 3b–
+d audits domain-trained models passively on three public engineering archives in native physical units, kept
+strictly distinct from our controlled numerical counterfactuals. At the 31.1-m Marseille wave-flume gauge
+(Fig. 3b), wave-trained PX-DiT recovers nearly a third of the crest-height shortfall left by the original physical
+model, though both predictions still arrive late.21–23 At the Hill of Towie wind farm (Fig. 3c), predicting active
+power for two 2.3-MW turbines from 60 s of SCADA history cuts continuous ranked probability score (CRPS)
+by more than 70 kW below persistence, with increment diffusion edging ahead at 10 s before a Gaussian
+ensemble overtakes it at 60 s.24 Across seven physical channels spanning wake-steering layouts (motivated
+by utility-scale field campaigns25), held-out wave packets and 88 Western Pacific typhoons (Fig. 3d), domain
+PX-DiT reduces CRPS by 13%–24% relative to a deterministic transformer on every channel and beats
+velocity-output diffusion (V-DiT) by 25% on wave spectra, while V-DiT retains a modest 2%–5% edge on
+yaw power and typhoon tracks.26,27 Full channel-level tables appear in Supplementary Note S9.
+Observation-consistent initialization reverses apparent neural gains
+Many neural-PDE benchmarks treat coarse block averages as point values at block centres and linearly
+interpolate them onto the fine grid. That interpolated field looks smooth, yet it breaks the measurement
+operator: re-averaging it over the sensor blocks smooths the field a second time and systematically clips every
+crest. A neural corrector trained in that setting can post sweeping wins simply by restoring the clipped peaks.
+To see what survives once the numerical solver honours the measurements first, we crossed bare RK2 and
+frozen PX-DiT against block-centre interpolation and a measurement-consistent two-frame analysis across
+24 origins, six equations and four leads. The consistent analysis lifts the earlier frame through the exact right
+inverse of block averaging, evolves it forward under the historical law and assimilates the latest innovation.
+Across those exact 24 origins, equations and leads, the apparent neural victory flips unanimously into defeat
+(Figs. 4a and 7c). Under block-centre interpolation, frozen PX-DiT wins all 576 paired comparisons, whereas
+under two-frame consistent analysis it wins zero out of 576. Because these 576 entries reuse 24 origins
+across equations and leads, they document systematic initialization sensitivity inside this protocol rather than
+576 independent physical systems. In heat diffusion at lead 2, consistent analysis alone cuts bare RK2 error
+fourfold, overtaking interpolated PX-DiT outright, whereas layering the frozen corrector on top pushes error
+back up more than threefold (Supplementary Note S1).
+5
+
+
+PhysCast | Identifiability of counterfactual responses
+a
+Six governing laws on a common periodic mesh
+b
+31.1-m wave gauge
+c
+Two 2.3-MW turbines
+d
+7-channel domain audit
+Figure 3: Six governing laws and three real-world engineering audits on comparable axes. a, Lead-2 spatial atlas
+across six canonical PDEs on periodic [0,2π)2: RK4 reference, PX-DiT eight-member mean and signed errors of
+RK2 and PX-DiT (forecast minus reference, field limits ±1.6, error limits ±0.65). Dashed transects at y = 33π
+32 map
+to the 32-cell profiles below, highlighting amplitude recovery in linear advection (0.948 to 1.240 versus reference
+1.262) and a shared one-cell phase shift in biharmonic diffusion (prespecified origin 25112531, checkpoint 111, native
+interpolation). b, 31.1-m laboratory wave-gauge envelope comparing the original physical model and wave-trained
+PX-DiT, separating crest recovery (+3.13 mm toward 36.25 mm) from uncorrected arrival lag (8.17 versus 11.25). c,
+Hill of Towie 2.3-MW turbine power CRPS across 10–60 s leads showing a 73.6 kW mean gain over persistence and a
+lead-dependent crossover between diffusion and Gaussian ensembles. d, Paired CRPS percentage changes across
+seven physical channels covering four yaw-steered wind-farm layouts, 21 held-out wave packets and 88 Western
+Pacific typhoons (negative favours PX-DiT).
+6
+
+
+PhysCast | Identifiability of counterfactual responses
+a
+Two-frame analysis flips PX-DiT unanimously
+b
+Pythagorean MSE split
+c
+Half-wavelength observability landscape
+Figure 4: Initial reconstruction and sensor placement. a, Lead-2 field RMSE of frozen PX-DiT minus RK2 on six
+periodic equations, with the same 24 origins in each equation. Points show origins, and bars show the mean and
+its pointwise 95% interval from 10,000 paired origin resamples. All 24 differences are negative under block-centre
+interpolation and positive under two-frame observation-consistent analysis for each equation. Fig. 7c extends
+this comparison to four leads, giving 576 paired scores from the same 24 origins. b, The change in squared
+field error separates into block-mean and within-block contributions (×10−3). c, For a tracer of unknown sign
+(±Asinkx, k = 8, noise standard deviation 0.4), moving a half-wavelength sensor from a zero crossing to a crest
+reduces Bayes response RMSE from 1.409 to 0.573. Diamonds denote estimates from 131,072 simulated draws
+(Supplementary Note S1).
+This clean reversal exposes how measurement-inconsistent baselines manufacture inflated neural
+margins.14 Against single-frame interpolation, frozen PX-DiT enjoyed two silent advantages: an extra earlier
+frame and pre-clipped baseline peaks. Once two-frame analysis hands both back to the solver, the frozen
+corrector keeps firing the aggressive peak boost it learned on clipped inputs and overshoots an already
+faithful state. Decomposing squared error orthogonally across the disjoint 4×4 sensor blocks separates
+visible block-mean bias from unresolved within-block variance (Fig. 4b). Even when initial block averages
+match the sensors exactly, advection and exchange carry unresolved sub-block structure across block walls
+and feed it back into later readings. Frozen reversal proves severe initialization sensitivity rather than ruling
+out learned physics, and matched five-seed retraining below separates interpolation repair from covariate
+shift directly.
+7
+
+
+PhysCast | Identifiability of counterfactual responses
+Crossed law swaps separate physical propagation from learned correction
+To separate numerical equation execution from learned conditioning, we forked a coupled two-field system
+under two sharp interventions: reversing transport velocity in both fields, and severing the directed coupling
+edge from field 2 to field 1. Independent RK4 integrations under the continued (O) and intervened (N) laws
+define the reference response, while every forecasting arm starts from the identical pre-fork sensor record
+and shared noise so pre-fork bias cancels identically. Crossing old and new laws across five arms (OO, ON,
+NO, NN and bare RK2) slices response error into three transparent layers (Fig. 5a). Updating only the neural
+corrector while holding the solver on the old law (OO to ON) barely dents the error, whereas switching the
+solver (OO to NO) drops response error by roughly 90% in a single cliff. Moving from NO to NN updates
+the entire first-step corrector pathway (candidate prior, live rates and law conditioning) and flips sign with
+the initial reconstruction (Fig. 5b). Under interpolation, updating the corrector improves nearly every origin
+and pushes NN threefold ahead of bare RK2. Under two-frame consistent analysis on the identical origins,
+that margin evaporates and bare consistent RK2 outperforms NN by more than threefold (full counts and
+intervals in Supplementary Note S2). What looks like pure neural law-switching is thus tightly entangled
+with how the state is reconstructed at the fork.
+A disjoint cohort of 32 origins asks whether the residual diffusion branch still carries law-dependent
+distributional information once the deterministic forecast mean is locked (Fig. 5c). Holding both solver
+and mean corrector on the new law, swapping only the residual branch’s equation input and recentering
+both ensembles onto the exact same cellwise mean lowers lead-0.5 marginal CRPS on three-quarters of
+reversal origins and nearly all edge-deletion origins. Shuffling the condition degrades covariance accuracy
+and CRPS similarly in an analytic linear-Gaussian control (Supplementary Note S2). Together, these tests
+confirm a genuine law-dependent distributional signal in the audited regimes without claiming full posterior
+calibration.
+Transfer, scaling and rollout expose false self-consistency and drift
+Reusing a single trained model across unseen operators, boundary conditions and coupling graphs is a central
+promise of equation-conditioned architectures. On the 960-case P3 benchmark, frozen PX-DiT lowers RMSE
+by 34%–50% relative to the interpolated RK2 prior across every withheld split (Fig. 6a,b), and 16 disjoint
+target support cases yield modest further gains before saturating (Fig. 6c). Even within this family, however,
+architectural ceilings stay visible: FNO with Gaussian residuals and component-exchange flows still achieve
+lower all-lead mean error on every split (Supplementary Note S3). A far more dangerous failure appears
+when the governing law is unknown and must be inferred from noisy pre-fork data by integral regression.28–30
+Passing the true law, the inferred law and a deliberately misspecified law through the exact same predictor
+at lead 8 uncovers a false self-consistency trap (Fig. 6d). Relative to the true law, the inferred law inflates
+forecast RMSE nearly eightfold and the wrong law inflates it more than twentyfold. Yet judged solely by how
+smoothly the trajectory obeys its own declared equation, the wrong-law forecast actually looks cleaner than
+the true-law forecast, even as its defect against the real physics explodes 28.5-fold (Supplementary Note S5).
+Across six PDEs, 26 structured misspecifications and four model architectures, wrong laws appeared more
+internally self-consistent than truth in roughly half of all pairs (Supplementary Note S10). Internal equation
+residuals alone can never certify that a model is tracking the real world.
+Because per-state PX-DiT shares identical weights across fields, one frozen checkpoint also transfers
+unchanged to two-, four-, six- and eight-field coupling graphs. Across 288 held-out origins at lead 4,
+frozen PX-DiT beats both interpolated RK2 and adapted FNO at every graph size, cutting error by up to
+58% on eight-field systems (Fig. 7a). Because operator composition also shifts as fields are added, this
+confirms structural scalability across graph sizes rather than proving that larger systems are intrinsically
+easier. Scaling cleanly in space, however, buys no immunity against drift in time (Fig. 7b). Over 32
+8
+
+
+PhysCast | Identifiability of counterfactual responses
+a
+Normalized counterfactual factorial response
+b
+Pure corrector relative gain
+c
+Fixed-mean CRPS gain
+Figure 5: Assigning the future law to the solver and corrector. a, Normalized counterfactual factorial response at
+lead 2 across 32 origins for transport reversal (OO = 0.379) and directed-edge deletion (OO = 0.051), paired with
+three-dimensional reliefs of the true counterfactual field ∆u = u(N)−u(O) (left). OO, ON, NO and NN specify the old
+(O) or new (N) law for the solver and corrector, respectively, and bare RK2 executes the new law alone. Updating
+only the corrector (ON) cuts error by at most 6%, switching the solver (NO) produces a 90%–94% drop, and the
+NN-versus-RK2 ranking reverses between interpolation (teal, NN better by 2.7–3.0-fold) and two-frame consistent
+analysis (coral, RK2 better by 3.2–3.3-fold). b, Pure corrector relative gain, (NO −NN)/NO (%), with the solver
+already switched, across earlier interpolation, fresh interpolation and fresh two-frame analysis: positive values favour
+supplying the new law to the corrector, flipping from 63/64 positive origins under fresh interpolation (+25.1% reversal,
++10.5% deletion) to 2/64 under two-frame analysis (−17.0% and −22.0%). c, Fixed-mean lead-0.5 marginal CRPS
+gain (×10−6) across 32 ranked disjoint origins when only the residual diffusion branch receives the new law after
+locking cellwise ensemble means, lowering CRPS at 24/32 origins for reversal (mean +141, 95% CI [+46, +241]) and
+31/32 for deletion (mean +73, 95% CI [+60, +87], Supplementary Note S2).
+unassimilated steps, applying adapted PX-DiT once on step 1 holds below both RK2 and FNO all the way to
+lead 16, whereas reapplying the same corrector at every step destabilizes every single origin and inflates
+terminal error more than twentyfold while bare RK2 remains steady.31,32 Periodic assimilation recovers
+most of that lost accuracy (Supplementary Note S4). Placing this rollout drift right beside the unanimous
+interpolation-versus-consistent crossover (Fig. 7c) sharpens two decisive questions: how much learned
+skill survives matched training on consistent inputs, and what internal flaws inside PX-DiT caused both its
+consistent-regime lag and its multi-step instability?
+9
+
+
+PhysCast | Identifiability of counterfactual responses
+a
+Counterfactual field response and residual error
+b
+P3 transfer gain
+c
+Few-shot adaptation
+d
+False self-consistency
+Figure 6: Single-origin counterfactual fields, 960-case P3 transfer and the false self-consistency trap. a, Field-1
+counterfactual response (switched minus continued law) at lead 2 for the prespecified first origin and checkpoint 111,
+comparing independent RK4 reference ∆u⋆, shared RK2 numerical prior, first-step PX-DiT and absolute residual error
+maps |∆u−∆u⋆| under advection reversal (limits ±1.0; error cut 50% from 0.072 to 0.036) and edge deletion (limits
+±0.05; error cut 44% from 0.0052 to 0.0029). b, All-lead RMSE reduction relative to the common RK2 prior across
+source and withheld operator, boundary and coupling splits (48 queries per split), where FNO with Gaussian residuals
+and component-exchange flows achieve lower all-lead mean error than PX-DiT. c, Few-shot target adaptation of
+PX-DiT using 0, 8 and 16 disjoint support cases showing 8-case saturation (Supplementary Note S3). d, Upstream
+law-identification audit at lead 8 in the operator-holdout split: passing true, fitted and deliberately wrong laws through
+the same predictor reveals that a wrong-law trajectory attains a smaller self-consistent defect under its declared
+equation (0.100) than a true-law forecast (0.119), even while its true-law defect explodes 28.5-fold (2.862) and field
+RMSE rises 22.5-fold (0.071 to 1.608, bottom strip; Supplementary Note S5).
+Matched retraining and spectral diagnosis isolate learned capability
+To disentangle interpolation repair from train–test covariate shift, we trained four five-seed cohorts of PX-DiT
+from scratch on interpolation, two-frame consistent analysis, mixed reconstruction and seven-frame 4D-Var,
+then crossed all four trained models against all four test analyses on 64 disjoint origins (Fig. 8a,b and
+Supplementary Note S10). Covariate shift is real, yet matching training and testing on consistent analysis
+strips away 89% of the solver-relative gain. Across the six PDEs at lead 2, upgrading bare RK2 from
+interpolation to consistent analysis nearly cuts RMSE in half (from 0.105 to 0.055). Matched retraining
+turns the frozen overshoot back into a genuine improvement, trimming RMSE further to 0.052, yet that
+residual gain is just 11% of the headline margin seen under clipped interpolation. At matched parameter
+counts (~260k) on consistent inputs, Graph-FNO and Graph-U-Net outperform the stride-4 patch ablation
+(PX-DiT-patch) on all six equations, while solver-free DeepONet and Pure-DiT lag hybrid models by more
+than twofold. Meanwhile, a seven-frame 32-member ensemble Kalman filter (EnKF)33 beats seven-frame
+4D-Var on five of six equations (complete five-decimal tables in Supplementary Note S10).
+10
+
+
+PhysCast | Identifiability of counterfactual responses
+a
+2–8 field weight sharing
+b
+Off-manifold rollout drift
+c
+Unanimous flip at all leads
+Figure 7: Shared weights across system sizes and forecasts across lead times. a, Field RMSE at lead 4 for two,
+four, six and eight coupled fields, with 72 query origins per size. Bars give 95% intervals from 5,000 origin resamples.
+Operator composition also changes with system size. b, Free rollout for 32 steps from 24 origins with no further
+measurements. Applying PX-DiT at every step inflates lead-16 field RMSE 22.9-fold over first-step-only correction
+(0.194 versus 0.0085, Supplementary Note S4). c, PX-DiT minus RK2 field RMSE at leads 0.5, 1, 2 and 4 across six
+periodic equations (coloured individually with bold family mean). The same 24 origins contribute all 576 comparisons:
+the frozen corrector lowers error in every interpolated case (576/576) and raises it in every two-frame case (0/576,
+Supplementary Note S1).
+a
+Consistent analysis halves RK2 error
+b
+Matched retraining strips 89% of gain
+c
+Transport reversal: NO − NN
+d
+Edge deletion: NO − NN
+Figure 8: Reconstruction, retraining and the response to a changed law at lead 2. a, RK2 field RMSE for four initial
+analyses, showing 48.1% error reduction from interpolation to two-frame analysis. b, Proportional radial-disc matrix of
+RK2 minus corrected field RMSE (multiplied by 1,000) across training policies and test analyses, where disc area and
+colour encode magnitude (teal positive, coral negative) and matched two-frame retraining lowers the apparent gain by
+89% (+28.6 to +3.2). The six equations are weighted equally. c,d, Response RMSE with the old corrector law minus
+that with the new corrector law (NO minus NN), multiplied by 1,000, for transport reversal and directed-edge deletion.
+Each cohort has 64 origins. Field tests and forks have disjoint origins. The learned arms use five training seeds. Bars
+show pointwise 95% intervals from 10,000 paired resamples of origins and, where applicable, training seeds.
+11
+
+
+PhysCast | Identifiability of counterfactual responses
+Radial Fourier spectra of PX-DiT-patch pinpoint the exact three structural flaws behind both its consistent-
+regime lag and its 32-step drift (Fig. 2b,c and Supplementary Note S11). First, discontinuous linear coordi-
+nates broke periodic translation symmetry at domain edges. Second, non-overlapping stride-4 patches etched
+sharp 4×4 grid seams directly at the block-Nyquist wavenumber k = 8 and aliased spurious power into
+the highest modes. Third, numerical tendencies entered the network without any scale cue telling it where
+local truncation error was actually large. Repairing all three flaws yields the unified spectral-gated PX-DiT
+(298k parameters, Fig. 2a), which pairs periodic trigonometric coordinates, an explicit RK2-minus-Euler
+local error proxy, circular overlapping convolutions, low-wavenumber 2D FFT mixing inside directed graph
+blocks, a solver-trust gate γ with smooth Nyquist rolloff and two-step unrolled consistency training. Across
+five independent seeds on 64 consistent origins, spectral-gated PX-DiT cuts six-equation lead-2 RMSE by
+23.9% below PX-DiT-patch (from 0.0401 to 0.0305, Fig. 1c), ranking first overall ahead of Graph-FNO and
+Graph-U-Net while knocking down k = 8 seam power nearly fourfold and high-wavenumber aliasing by more
+than an order of magnitude (Fig. 2b). The sharpest separation opens in 32-step free rollout (Fig. 2c): under
+every-step invocation, Graph-FNO blows up to NaN by lead 4 and Graph-U-Net drifts nearly fifteenfold,
+whereas PX-DiT halves terminal drift relative to PX-DiT-patch with zero NaNs, and first-step-only PX-DiT
+stays below bare consistent RK2 through lead 16.
+Consistent forks also uncover a clear trade-off between single-step law sensitivity and multi-step sta-
+bility. On single-scale periodic PDEs, spectral-gated PX-DiT boosts total fork gain over RK2 by more
+than 50% and nudges the reversal NO-minus-NN estimate back into positive territory (Fig. 8c,d and
+Supplementary Note S11). Once genuine unresolved sub-grid physics enters multiscale or non-periodic
+flows, learned law conditioning turns decisively positive. Across fine-to-coarse 1282 →322 Burgers walls,
+NO minus NN remains positive until measurement noise drowns the signal. In a non-periodic shallow-water
+wave tank stepping wavemaker frequency from 0.50 to 0.85 Hz, updating a ridge corrector alongside the
+switched solver slashes response RMSE more than fourfold (from 0.762 to 0.172 mm). And in aeroelastic
+FAST.Farm simulations whose pre-fork channels match byte for byte, a 20◦yaw lifts downstream turbine
+power by over 300 kW even as total farm output over the final 40 s dips slightly (Supplementary Note S10).
+Unresolved physics marks the limit of classical assimilation
+Four stress tests in Fig. 9 map structural boundaries that scaling up network size alone cannot cross
+(Supplementary Note S11). First, cranking up PDE-residual regularization deepens the false self-consistency
+trap instead of curing it. Earlier work traced physics-informed training pathologies to stiff optimization
+under known equations.34 Sweeping the residual penalty weight λphys from 0 to 1.50 under misspecified
+laws uncovers an epistemic failure instead (Fig. 9a). Heavier penalties polish both hybrid PX-DiT and
+parameter-matched Pure-DiT into smoother obedience to the wrong equation while leaving true forecast
+error exposed, pushing hybrid PX-DiT’s wrong-law illusion ratio from 2.19× up to 2.60×. Only external
+observations break that spell: withheld future checkerboard sensors pick out the true law in over 93% of
+PX-DiT pairs and nearly 100% of Pure-DiT pairs, whereas uncalibrated absolute noise thresholds misfire
+almost constantly until anchored to historical bias (Supplementary Notes S10 and S11).
+As unresolved nonlinear physics intensifies, classical assimilation and learned closure divide the error
+landscape along a crisp phase boundary (Fig. 9b), explaining quantitatively why hybrid dynamical cores5,6
+earn their keep. Sweeping an unmodelled, law-coupled nonlinear closure of strength α ∈[0,2] unseen by
+coarse RK2 and strong-constraint 4D-Var triggers two clean crossovers. When the governing equation is
+exact (α = 0), seven-frame 4D-Var cuts endpoint RMSE nearly threefold below interpolation and comfortably
+beats Pure-DiT. Once unresolved physics reaches α ≥1.0, forcing an incomplete model through seven past
+frames triggers assimilation collapse, dragging 4D-Var below naive interpolation. Coupling 4D-Var with
+learned closure (4D-Var + PX-DiT) rides the lower error envelope across the entire sweep, tripling its margin
+over bare 4D-Var while its pure law-switch gain (NO minus NN) climbs 4.5-fold. The exact same division
+12
+
+
+PhysCast | Identifiability of counterfactual responses
+of labour emerges in nonlinear fluid turbulence (Fig. 9c). Coarse-graining dealiased 1282 two-dimensional
+Navier–Stokes turbulence onto a 322 solver stripped of fine eddies, flipping shear-jet forcing orthogonally at
+t = 0 excites a vigorous vorticity response. Two-frame consistent assimilation nearly halves coarse-solver
+error, updating the neural corrector alone fails outright, and pairing the switched coarse solver with a learned
+sub-grid corrector trims response RMSE by a further 9.1% with a strictly positive pure law-switch gain.
+Finally, boundary-condition shifts17 and an 11-seed routing-replacement audit18 draw a bright line be-
+tween structural generalization and nominal accuracy (Supplementary Fig. S11 and Supplementary Note S11).
+Trained only on periodic, zero-Neumann and zero-Dirichlet walls, solver-free Pure-DiT edges past PX-DiT
+in-distribution yet stumbles on unseen walls, echoing boundary-indexed operator behaviour.17 Keeping
+boundary stencils explicit inside the solver lets hybrid PX-DiT preserve 9%–17% gains across unseen Robin,
+inhomogeneous and mixed-face walls, while a DiTS-inspired dual-stream check19 confirms that explicit
+boundary execution outweighs input wiring. The 11-seed three-field audit delivers an equally sharp warning:
+a soft learned-routing network matches explicit-graph PX-DiT in nominal RMSE and wins all 11 seeds
+on edge-cut forks, yet collapses under mechanistic falsification. Its learned weights align only weakly
+with the true graph, cutting the physical edge fails to silence its internal channel, and zeroing the router
+altogether actually nudges RMSE slightly lower, confirming that strong predictive scores never certify a
+claimed internal mechanism.18
+Observation design and physical projection expand identifiability
+Up to this point we kept the sensor array fixed. Yet across ocean moorings, wind farms and coastal warning
+networks, where we place the next instrument often outweighs every architectural tweak. Consider a unit-
+amplitude sinusoidal tracer of wavenumber eight with unknown sign, watched through full-wavelength block
+averages. Because every sensor integrates across a complete cycle, two opposite fields return identical zero
+readings forever, yet spring apart with opposite signs once transport reverses. At lead 2, no deterministic
+predictor of any capacity can breach the minimax RMSE floor of 1.409. Adding a single noisy probe exposes
+the geometry immediately (Fig. 4c). A full-wavelength probe stays blind, and a half-wavelength probe
+centred on a zero crossing still cancels its positive and negative lobes. Sliding that same half-wavelength
+probe just a quarter wavelength onto a crest slashes Bayes-optimal response RMSE by 59.3% (to 0.573) and
+cuts sign error from 50% to 5.6% (Supplementary Note S1).
+That simple prototype generalizes into an identifiability rule that reframes sparse sensor placement35 and
+Bayesian experimental design.36,37 Missing parts of the state does not automatically doom a counterfactual
+forecast. Unobserved modes that cancel identically between the two futures (kerO∩kerR) are harmless,
+whereas modes amplified by the intervention (kerO \ kerR) set the response ambiguity ∆amb(y) across
+observationally equivalent states Eε(y) and enforce an architecture-independent error wall ≥1
+2∆amb(y)
+(Methods). Because that wall shifts with the planned law change, sensors positioned to reconstruct today’s
+state are rarely optimal for predicting tomorrow’s intervention. Minimizing counterfactual risk tr(RC(O)R⊤)
+aims probes along kerO \ kerR rather than spending sensor budget on energetic background eddies that
+cancel out. Across linear benchmarks, counterfactual-targeted arrays cut response MSE by 57%–69% below
+state-optimal designs (Supplementary Note S10). In two-dimensional Navier–Stokes turbulence (Fig. 9d),
+state-optimal placement chases energetic vortices outside the control corridor and trails even a uniform grid,
+whereas ensemble Counterfactual-OED clusters probes over dynamically coupled upstream structures and
+cuts target-zone MSE by 13.5% at 16 probes (Supplementary Note S11). Even on real 31.1-m Marseille
+wave-flume records, two response-targeted upstream gauges halve downstream crest error relative to a
+uniform array (Supplementary Note S10). Without changing a single equation or network weight, aiming
+the instruments at the intervention expands what can be known.
+Moving sensors cures geometric blind spots, yet stratified oceans and sheared atmospheres hide a
+13
+
+
+PhysCast | Identifiability of counterfactual responses
+a
+Physics regularization paradox
+b
+Assimilation–closure phase frontier
+c
+2D Navier–Stokes turbulent fork
+d
+Counterfactual sensor design
+Figure 9: Frontiers of counterfactual physical AI across regularization, unresolved closure and 2D Navier–Stokes
+turbulence. a, Physics-residual regularization sweep (λphys ∈[0,1.5], five independent seeds × 48 fresh origins × six
+PDEs): raising λphys amplifies the wrong-law illusion ratio (true divided by declared step-1 PDE defect) to 2.60× in
+hybrid PX-DiT and 1.51× in solver-free Pure-DiT (top), while binary false self-consistency remains 36.9%–46.9%
+and 26.5%–27.7% respectively. Withheld future checkerboard sensors break the illusion in 93.8%–100.0% of pairs
+(bottom). b, Assimilation–closure phase frontier across unresolved nonlinear physical closure strength α ∈[0,2.0]
+(five seeds × 48 origins): strong-constraint seven-frame 4D-Var beats native interpolation nearly threefold at α = 0
+yet collapses above naive interpolation once α ≥1.0, whereas hybrid 4D-Var + PX-DiT remains lowest error across
+every regime (top) and its pure counterfactual law-switch gain (NO minus NN) rises monotonically 4.5-fold (bottom). c,
+2D incompressible Navier–Stokes turbulent jet-control fork (1282 RK4 ground truth coarse-grained to a 322 executable
+prior, five seeds × 64 flows): three-dimensional relief of the 1282 truth vorticity response ∆ω paired with coarse-solver
+and hybrid-corrected error maps (top, dashed square marks the downstream control corridor) and five-arm response
+RMSE bars (bottom), showing coarse NS capturing most of the fork while neural sub-grid closure adds strictly positive
+pure law-switch gain (+0.0351, −9.1% beyond coarse NS). d, Pre-training nonlinear ensemble Counterfactual-OED in
+2D turbulence (64 held-out flows, σ = 0.08): counterfactual-targeted probing outperforms both uniform and state-
+reconstruction-optimal arrays, cutting target-corridor MSE by 13.5% versus state-OED at 16 probes (95% hierarchical
+CI strictly excludes zero, inset shows 8-probe placement relative to the target corridor, Supplementary Note S11).
+14
+
+
+PhysCast | Identifiability of counterfactual responses
+deeper symmetry barrier: blindness to the physical quantity being measured. Picture two equal-thickness
+fluid layers gliding past each other at opposite velocity offsets ±s around a known mean flow, monitored
+solely by depth-averaged sensors. Swapping the upper and lower layers leaves every depth-mean reading
+unchanged. Near zero shear, the depth-averaged signal bends only quadratically (cos(kxst)), opening a flat
+basin where pre-fork history barely constrains shear magnitude and hides which way the two layers are
+sliding. Independent confirmation across 191,424 scored trajectories (Fig. 10 and Supplementary Note S12)
+traces this hidden-shear blind spot from diagnosis to cure. Propagating the exact physical trajectory posterior
+outperforms single-point Gauss–Newton in field accuracy, beats a moment-matched Gaussian sharing the
+identical mean and variance in probe CRPS and restores near-nominal 90% coverage (Fig. 10b, right). Yet
+a history-only anomaly alarm calibrated to catch out-of-design shear splits cleanly along physical lines
+(Fig. 10b, left): it flags all 124 large errors in the high-shear gap, while missing all 36 errors in the near-zero
+basin because depth-mean history stays quadratically silent near s = 0.
+Holding the total measurement budget and sensor coordinates strictly fixed while switching solely the
+final frame from depth-mean to upper-layer concentration (Fig. 10a) breaks layer-exchange symmetry on
+the spot. Upper-layer quadrature responds linearly (−kxst) to shear sign, collapsing near-zero upper-layer
+RMSE 13.9-fold (from 0.321 to 0.023) and depth-mean RMSE 4.1-fold (Supplementary Note S12). Once
+the observable exposes shear direction, combining neural predictors with physical inference obeys a clean
+engineering recipe (Fig. 10c). Anchoring PX-DiT to a one-step physical fit and clamping its shift cuts lead-8
+upper-layer error by 21.7% below direct neural regression. Projecting that frozen output just once back onto
+the measured block averages, via a single exact step of observation-consistent posterior projection,38 closes
+the remaining gap altogether, matching three-step physical Gauss–Newton and the exact physical posterior
+within 1.6×10−6 (Supplementary Note S12).
+The same discipline of bounding learned updates by explicit numerical error scales stabilizes multi-step
+rollouts across the six periodic PDEs without retraining (Fig. 10d). Reapplying two-frame correction blindly
+at every step sends PX-DiT drifting to 0.305 RMSE by lead 16 (and drives Graph-U-Net past 1.0). Capping
+subsequent neural updates with a Richardson step-doubling truncation-error estimate cuts PX-DiT drift
+10.9-fold to 0.0280, cleanly beating bare two-frame RK2. Returning finally to hardware records from the
+Oldenburg wind tunnel confirms that observational alignment bites just as hard in physical experiments:
+holding the ±30◦wake forecast fixed, a small apparent increment gain flips sign solely depending on whether
+cross-scan baseline comparisons use all eight colocated sections or restrict strictly to the seven in-domain
+sections (Fig. 10d inset and Supplementary Note S12).
+Discussion
+PhysCast points to a simple physical principle: counterfactual prediction is governed first by what pre-
+intervention observations make knowable.1 An imperfectly reconstructed state can still yield a sharp response
+whenever its unseen components cancel identically between the old-law and new-law futures. Whenever
+observationally equivalent states Eε(y) span a nonzero response ambiguity ∆amb(y), however, any determin-
+istic predictor relying on that record faces a worst-case error of at least 1
+2∆amb(y) (Supplementary Note S1).
+Response ambiguity therefore separates an observation-limited problem from an algorithmically hard one
+without referencing any specific model family. Unresolved modes in kerO \ kerR also anchor ensemble
+spread and non-Gaussian posteriors in tangible physics: they trace the fan of admissible futures emerging
+from indistinguishable present states. That minimax bound applies strictly to deterministic estimators on
+the stated feasible domain, and the null-space test kerO ⊆kerR is a finite-dimensional linear noiseless
+specialization rather than a blanket theorem for arbitrary nonlinear, noisy flows.
+Our controlled experiments show why this accounting matters whenever hybrid physics–AI models are
+benchmarked.2–4,14 Against measurement-inconsistent block-centre interpolation, frozen PX-DiT sweeps all
+15
+
+
+PhysCast | Identifiability of counterfactual responses
+a
+Probe switch breaks a 13.9× blind spot
+b
+Alarm blind spot & physical posterior
+c
+Bounded PX-DiT + 1-step projection
+d
+Step-doubling bound & wind tunnel
+Figure 10: Changing what the instrument sees, physics-anchored projection and bounded multi-step rollout. a, Two-
+layer sheared transport with opposite layer offsets ±s: depth-mean sensing responds only quadratically (cos(kxst))
+and cannot resolve shear sign near zero, whereas switching only the final frame at equal read budget (7 frames ×
+64 noisy reads) to upper-layer sensing unveils first-order quadrature phase (−kxst), collapsing lead-8 upper-layer
+RMSE 13.9-fold from 0.32060 to 0.02313 (and depth-mean RMSE 4.1-fold from 0.05583 to 0.01359) across 128
+independent near-zero origins. b, History-only prior-switching alarms (384 calibration origins, 128 test origins per gap)
+catch all 124 large errors in the upper-shear gap yet miss all 36 in the near-zero gap (0% triggered, left), while on 192
+in-design origins the exact physical trajectory posterior beats a moment-matched Gaussian of identical mean and
+variance in probe CRPS (0.01995 versus 0.02221, right). c, On signed-shear forecasts (five paired seeds, 130,291
+parameters per head), bounding learned shifts around a one-step physical fit lowers lead-8 RMSE by 21.7% versus
+direct regression (0.03158 versus 0.04034 across 96 origins), and projecting the frozen bounded network once back
+onto measured block averages across 128 disjoint origins lowers RMSE from 0.03012 to 0.02133, matching three-
+step physical Gauss–Newton (0.02133) within −1.6×10−6 (inside the prespecified ±0.002 equivalence band). d,
+Independent 32-step free rollout across six periodic PDEs (64 origins × five paired seeds): Richardson step-doubling
+local-error bounds cut PX-DiT lead-16 error 10.9-fold from blind every-step correction (0.30535 to 0.02804, beating
+bare two-frame RK2 at 0.03666), with bounded Graph-U-Net reaching 0.02095 and seven-frame modal RK4 0.00555.
+Inset highlights Oldenburg ±30◦wind-tunnel cross-scan alignment sensitivity reversing sign from −0.012 pp (184
+colocated points) to +0.075 pp (161 in-domain points, Supplementary Note S12).
+16
+
+
+PhysCast | Identifiability of counterfactual responses
+576 paired comparisons, whereas against two-frame observation-consistent analysis it wins none. Matched
+five-seed retraining then removes 89% of the apparent solver-relative margin, proving that most of the
+headline gain came from undoing interpolation clipping. Crossing old and new laws independently across the
+solver and corrector separates equation execution from learned conditioning cleanly, echoing hard-correction
+ablations in climate emulators39 while complementing generative branching in PhysDial15 and laboratory
+audits in RealPDEBench.16 Initial reconstructions and sensor operators belong in the main protocol of every
+scientific machine learning benchmark, not in footnotes. At the same time, our stress tests draw a fair,
+non-dogmatic map between classical assimilation and learned closure. When the governing equation is exact,
+classical methods such as 4D-Var, EnKF33 and physical posteriors routinely match or beat neural correctors.
+Once unresolved, law-coupled nonlinear physics grows strong enough to break strong-constraint assimilation,
+pairing an executable solver with learned sub-grid closure5,6 slashes response error where neither path
+succeeds alone. Heavier PDE-residual penalties deepen false self-consistency under misspecified laws
+(pushing the wrong-law illusion ratio up to 2.60-fold), and strong nominal accuracy certifies neither boundary
+extrapolation17 nor active internal graph routing.18 Radial spectral diagnosis, Richardson step-doubling
+bounds and one-step observation projection38 cure PX-DiT’s rollout drift and enforce sensor consistency,
+reminding us that scaling across graph sizes never guarantees stability in time.
+Framing identifiability mathematically turns a negative ceiling into a practical rule for designing observing
+systems. Linking targeted atmospheric observing,40 PDE Bayesian experimental design35–37 and held-out
+instrument audits,41,42 our results argue that sensors should be placed where the planned intervention
+amplifies unseen modes. Across our analytic probe bound, linear benchmarks, two-dimensional turbulence
+and Marseille wave-flume records, counterfactual-targeted arrays consistently outperform state-reconstruction
+arrays. Where moving a sensor hits a symmetry wall, changing the measured physical quantity breaks
+layer-exchange symmetry near zero shear, and a single physical projection locks predictions back onto
+recorded block averages. Across the systems studied here, redesigning what is measured often buys far more
+accuracy than scaling up the neural network.
+Scope and empirical boundaries must stay just as explicit. Compositional generative architectures
+highlight the promise of recombining physical modules,11,12 while PhysCast pairs that modularity with
+verification discipline: keep known laws executable on the numerical path, confine learned closures to
+bounded residuals, and distinguish constitutive-law interventions from observation-operator shifts. Neither
+zero-mean output centring nor field-permutation equivariance enforces local conservation laws on its own.
+Likewise, the lossless mechanical-port balance (PA+PB = 0)43 in Supplementary Note S7 defines an interface
+specification rather than validating arbitrary mechanical assemblies, and the relativistic tidal clock analysis in
+Supplementary Note S8 stands as an independent inverse-problem audit. Controlled numerical forks deliver
+exact paired counterfactual references because both branches depart from one resolved state. By contrast,
+the audited wave-flume, wind-farm and wind-tunnel records serve as independent prediction and alignment
+audits rather than randomized physical interventions sharing identical pre-fork histories (Supplementary
+Notes S10 and S12). This work therefore supplies a mathematical identifiability framework, controlled
+numerical counterfactuals and independent engineering audits. Certifying counterfactual physical AI on
+operating infrastructure will require dedicated physical experiments that prepare matched pre-intervention
+states and deliberately branch the governing condition.
+17
+
+
+PhysCast | Identifiability of counterfactual responses
+Methods
+Defining a physical problem and replacing its law
+A problem specification fixes the ordered state fields, the differential operators acting on each field, the
+admissible directed exchanges, the spatial domain and boundary conditions, the observation map and the
+output units. Throughout, we keep three time coordinates strictly separate: observation times determine
+which readings enter the forecast origin, physical lead specifies the future state or measurement being scored,
+and the generative sampling coordinate indexes denoising steps of a single forecast member. Keeping these
+three axes distinct ensures that changing the sampling schedule can never masquerade as altering physical
+propagation speed. The elementary equations share a nondimensional square domain and scalar state fields.
+The eight columns of the local coefficient array multiply, in order, the two second derivatives, the negative
+first derivatives along both axes, a linear term, negative cubic reaction, nonlinear transport along the first axis
+and the negative biharmonic operator, with signed coefficients permitting propagation reversal. Each row
+of the exchange matrix specifies which neighbouring fields drive that state, so severing field 2’s influence
+on field 1 simply zeros row 1, column 2 and re-evaluates both the updated tendency and its numerical prior.
+Boundary conditions enter directly through the finite-difference stencil, using periodic wrapping in the
+six-law atlas and reflected ghost cells (with signs chosen for zero normal derivative or zero boundary value)
+in the broader transfer suite. Boundary behaviour thus reaches the state-wise transformer through computed
+fields and rates, whereas the separate joint two-field model also conditions explicitly on a boundary label.
+This interface gives law replacement an exact operational meaning. Any coefficient, directed edge or
+implemented stencil can be swapped at inference while keeping the state-wise weights fixed, whereas adding
+a genuinely new operator requires a numerical discretization, compatible units, observable verification targets
+and renewed testing of whether learned corrections still help. Every feature slot must preserve the physical
+meaning used during training. For a mechanical module in generalized coordinates q, a point force F acting
+at velocity J ˙q contributes generalized force J⊤F, preserving equality between point power and generalized
+power. With outward powers defined consistently, an ideal lossless interface satisfies PA +PB = 0, while
+explicit energy storage or dissipation enters the balance at its own rate. Drawing a directed edge inside
+the field transformer imposes none of these mechanical invariants on its own. They belong to the physical
+module and provide independent audits of any learned closure.
+Reconstructing the origin from measurements
+The reference field lives on 32×32 cell centres over [0,2π)2, initialized from 14 Fourier modes and sampled
+across seven frames spaced by 0.1 time units. Each instrument reading averages a disjoint 4×4 block and
+adds independent Gaussian noise of standard deviation 0.01, and the state-wise forecast reads the second
+and seventh frames, separated by one physical forecast step. Native interpolation applies periodic linear
+interpolation from block centres along each axis. To satisfy the sensor operator exactly, let I denote the
+one-dimensional interpolation matrix, H1 the block-averaging operator and L = I(H1I)−1. Because H1L
+equals the identity on the coarse grid, the two-dimensional lift L (y) = LyL⊤satisfies HL (y) = y. Given
+readings y2,y7 and numerical propagator P, the observation-consistent analysis is
+b = P(L (y2)),
+xa = b+L (y7 −Hb).
+(2)
+Here the innovation modifies the background solely through the specified lift, leaving the orthogonal
+component of b to carry dynamical information forward from the earlier frame while recovering the final
+reading (noise included) exactly. A noise-aware filter with known error covariances could damp that
+18
+
+
+PhysCast | Identifiability of counterfactual responses
+innovation further, whereas choosing the exact right inverse keeps the baseline transparent, deterministic and
+directly comparable when isolating initialization sensitivity.
+For general evolution within a physically feasible state domain F (bounded by energy, amplitude
+or constitutive limits so ambiguity remains well-posed), let O map an initial state u ∈F to its allowed
+observation history and let R(u) = ΦN(u)−ΦO(u) map that state to the target response under a governing-law
+change from O to N. Given noisy readings y with tolerance ε ≥0, define the observationally equivalent state
+set Eε(y) = {u ∈F : ∥O(u)−y∥≤ε} and its response ambiguity ∆amb(y) = supu1,u2∈Eε(y) ∥R(u1)−R(u2)∥.
+Any deterministic predictor depending solely on y incurs worst-case error at least 1
+2∆amb(y), whereas an
+exact probabilistic posterior over Eε(y) reflects the irreducible fan of physically admissible responses. In the
+linear noiseless limit (ε = 0), R is uniquely identifiable from O if and only if kerO ⊆kerR:44 unobservable
+modes inside kerO∩kerR cancel out between branches without harming response accuracy, whereas modes
+in kerO\kerR are amplified by the law change. Adding a sensor while retaining existing measurements, or
+augmenting the observation with an additional quantity, contracts Eε(y) monotonically, shrinking ∆amb(y)
+and, under a fixed-prior linear-Gaussian model, posterior covariance risk tr(RC(O)R⊤) before any neural
+weight is trained. These statements distinguish irreducible observation-limited ambiguity from numerical
+discretization error and from error introduced by learning.
+Identifiability statements and their scope
+Definition 1 (observational equivalence). For a feasible state set F, observation map O and tolerance ε ≥0,
+two states are observationally equivalent at record y when both belong to Eε(y) = {u ∈F : ∥O(u)−y∥≤ε}.
+Definition 2 (counterfactual response). For the original and intervened evolution maps ΦO and ΦN at
+the specified forecast lead, the response is R(u) = ΦN(u) −ΦO(u). The target may be the full state or a
+stated linear measurement of that state, while the observation map and response target must be kept distinct.
+Definition 3 (response ambiguity). The diameter ∆amb(y) = sup{∥R(u1)−R(u2)∥: u1,u2 ∈Eε(y)} measures
+the largest separation between responses compatible with the same observation record and feasible-state
+constraints.
+Proposition 1 (deterministic minimax lower bound). For any deterministic estimate ˆr(y) based only
+on y, supu∈Eε(y) ∥ˆr(y)−R(u)∥≥1
+2∆amb(y). To see this, choose any admissible pair u1,u2 ∈Eε(y). By the
+triangle inequality, ∥R(u1)−R(u2)∥≤∥R(u1)−ˆr(y)∥+∥ˆr(y)−R(u2)∥, so at least one of the two errors is
+no smaller than half the pairwise response separation. Taking the supremum over admissible pairs gives
+the stated bound. This is a worst-case statement for deterministic prediction, not a lower bound on every
+average-case or Bayesian risk.
+Proposition 2 (linear noiseless criterion). If O and R are linear on the admissible state-difference space,
+the response is uniquely determined by noiseless observations if and only if kerO ⊆kerR. If the inclusion
+holds, states with the same observation differ only by directions that leave the response unchanged, so R
+factors through O on the observable range. If it fails, an admissible null direction of O changes R and produces
+indistinguishable observations with different counterfactual responses. This criterion is the finite-dimensional
+linear specialization used in Supplementary Note S1. It is not asserted as a complete characterization for
+arbitrary nonlinear, noisy systems. Corollary (nested observations). If an added sensor or an augmented
+observable supplies additional information without removing the original measurements, the new feasible
+set is a subset of the old one for a data record consistent with both. Its response diameter therefore cannot
+increase. A corresponding monotonic reduction in posterior covariance risk additionally requires the stated
+linear-Gaussian, fixed-prior assumptions and is not claimed for arbitrary nonlinear posterior models.
+19
+
+
+PhysCast | Identifiability of counterfactual responses
+PX-DiT architecture for a variable number of coupled fields
+Throughout this study, PX-DiT denotes PhysCast’s Physical-Exchange Diffusion Transformer, a permutation-
+equivariant, graph-coupled clean-output diffusion transformer. The numerical prior integrates each 0.5-unit
+physical step with the explicit midpoint method (RK2) at substeps of 0.125, evaluating linear operators
+with centred finite differences and nonlinear transport with a skew-symmetric stencil. For each state, the
+network ingests nine fine-grid channels: the current and earlier analyses, the upcoming midpoint prior, local
+and exchange rates scaled by the 0.5-unit physical step, the current residual iterate, two spatial coordinates
+and a binary marker locating nominal block centres (while the block-averaging operator itself is tracked
+separately). In the deterministic mean branch, both the residual sample and sampling coordinate are fixed to
+zero. A stride-4, kernel-4 convolution embeds each 4×4 patch into 48 features (64 spatial tokens per state)
+augmented with fixed sine–cosine positional encodings, while a two-layer SiLU multilayer perceptron maps
+11 per-state conditioning scalars to width 48 to modulate every patch of that field. Eight PDE coefficients are
+normalized by fixed scales (0.05, 0.05, 0.35, 0.35, 0.25, 0.4, 0.55 and 0.00006), alongside incoming and
+outgoing exchange-weight sums and the sampling coordinate. Fixing these scales up front accommodates
+the wide magnitude gap between biharmonic and transport coefficients without peeking at query statistics.
+Each of three transformer blocks exchanges local imbalances across connected fields before mixing
+patches spatially: for patch feature vi,p, the incoming message applies a learned linear projection and scalar
+gate to ∑j Ai j(v j,p −vi,p). Four attention heads then mix the 64 tokens within each field, followed by a GELU
+feed-forward block expanding width 48 to 144 and back, with shifts, scales and residual gates supplied
+by the context vector through adaptive layer normalization.45,46 Because identical weights act on every
+state, jointly relabelling states, coefficients and both graph indices permutes the output equivariantly, though
+because the exchanged channels are learned features this symmetry does not by itself enforce physical
+conservation. A final layer normalization and linear projection decode each 48-dimensional token back into
+16 grid cells. The mean and residual branches carry independent weights of 130,291 parameters each, and a
+source-only refit on 288 trajectories updated only their two output projections (1,568 parameters total). Three
+frozen checkpoint pairs were evaluated on the fresh six-equation cohort, while target support trajectories in
+the adaptation experiments remained strictly disjoint from queries. Supplementary Note S9 documents the
+separate two-field direct-lead model alongside full dataset, seed and compute records.
+Tracing a single 16-cell patch shows how a law swap propagates through the corrector. Flipping the
+transport coefficient alters the finite-difference rate across those 16 cells, updates their midpoint prior and
+shifts the scalar context broadcast to every patch of that field, while pre-fork observation channels (and, in
+the residual branch, initial Gaussian noise) stay strictly identical. Self-attention spreads the change across
+distant patches and graph edges relay it to coupled fields, yet once the network runs on step 1 only the
+numerical solver carries subsequent steps forward. For that reason, the crossed assignments in Fig. 5 switch
+the entire corrector pathway at once, separating solver propagation from full corrector conditioning while the
+internal edge perturbation below isolates inter-field message flow inside the frozen weights.
+20
+
+
+PhysCast | Identifiability of counterfactual responses
+The object generated by PX-DiT
+Let p be the numerical prior at the next physical step, m its learned mean correction and x⋆the resolved
+training target. After scaling the clean residual x⋆−p−m by its source training scale, denote it by r. An
+independent standard Gaussian field ε supplies the starting point. The training input at a uniformly sampled
+coordinate s and the corresponding velocity used at inference are
+zs = (1−s)ε +sr,
+vθ(zs,s,c) = dθ(zs,s,c)−zs
+1−s
+.
+(3)
+Here c includes the reconstructed history, numerical prior, rates and coefficient and graph inputs. The
+network regresses the clean target with squared error, connecting the transformer to clean-output denoising
+and straight-path flow matching.45,47,48 Starting at s = 0, four Euler updates at s = j
+4 take z to z+ dθ−z
+4−j for
+j = 0,1,2,3. The final update returns the last clean estimate without any singular evaluation at s = 1, and all
+four updates concern the next half-unit physical step. For ensemble member k, the two network outputs meet
+the numerical solution only when the next field is assembled. Write C(v) = v−⟨v⟩xy for subtraction of the
+per-state spatial mean, mφ(c) for the raw mean output and z(k)
+1
+for the final sampled residual. The source
+training scales σm and σr convert each output back to field units, yielding
+u(k)
+n+1 = pn+1 +σmC
+ mφ(c)
+
++σrC
+
+z(k)
+1
+
+.
+(4)
+Both learned corrections integrate to zero over each field, leaving the spatial mean strictly to the physical
+step (including mean shifts driven by reaction or directed exchange), while local fluxes can still differ from
+the reference. Physics thus enters at three explicit points: the discretized equation advances the prior, live
+local and exchange rates feed the network, and zero-mean centring constrains the output without imposing
+auxiliary PDE-residual training penalties.49,50
+Testing the directed exchange in frozen PX-DiT weights
+We distinguished a physical-field perturbation from one injected directly inside the network. In the two-state
+system, we first perturbed the sending field and recomputed all physical inputs. In the internal test, we held
+every physical input fixed and added a 48-component vector, evenly spaced from −1 to 1, at sender patch
+27 (zero-based) immediately before the first exchange. Recording the largest absolute shift in both the first
+received message and the raw final readout on the receiving field, we ran each pair with the directed edge
+intact and then severed, holding the mean branch at sampling coordinate zero and the residual branch on the
+same Gaussian latent at coordinate 0.5. Because the internal perturbation never enters the numerical solver,
+this contrast isolates feature transmission across the graph itself. In a three-state system, we simultaneously
+permuted the current and previous analyses, coefficients, both graph indices and the matched Gaussian noise,
+then compared the permuted prior, mean, residual and final draw against the relabelled originals to verify
+invariance to arbitrary channel numbering. We also checked the instrumented single-step forecast against the
+standard sampler. Across four analytic input seeds and three frozen checkpoint pairs (12 combinations, 21
+readouts each), Source Data archive all 252 values together with code hashes and replay scripts. Whereas
+this test audits internal information routing at fixed weights, the forecast experiments below score that same
+network against independent physical truth.
+21
+
+
+PhysCast | Identifiability of counterfactual responses
+Paired forecasts, reference and scoring
+Before running predictions in the fresh evaluation, we prespecified 24 origins, two analyses, four leads
+and a primary comparison at lead 2, pairing origin indices and observation noise across all methods and
+all six equations. From each analysis, an uncorrected RK2 arm runs alongside a learned arm that applies
+PX-DiT on the first physical step before rolling each member forward independently with RK2. Three frozen
+network pairs each draw eight members, and at every origin we take the ensemble-mean field within each
+checkpoint, compute RMSE against the reference across states and cells, and average across checkpoints.
+Because cells, ensemble members and reused seeds across equations are not independent realizations, the
+origin serves as the sole resampling unit, with pointwise 95% percentile intervals formed from 10,000 paired
+origin resamples characterizing sampling variability under the specified generator at that equation and lead.
+An independent reference solver implements the identical spatial discretization in double precision using
+fourth-order Runge–Kutta (RK4) steps of 0.025. Halving this step on the first two origins per setting yielded
+a maximum field RMSE of 4.05 × 10−9 across the checked leads, tightly bounding temporal integration
+error on this mesh. In Fig. 4, subtracting each block’s mean error and expanding the square splits total
+mean squared error identically into mean squared block bias and within-block mean squared deviation.
+Complete equation specifications, paired initializations and the earlier independent reconstruction study are
+documented in the Supplementary Information.
+For each law switch, we scored the forecast response between divergent futures against the reference
+difference from the same resolved origin. Both analyses in the joint experiment ingested readings 2 and 7,
+with the consistent analysis propagating reading 2 forward under the historical law up to the fork. Across the
+four assignments OO, ON, NO and NN, the first letter designates the propagator and the second designates
+the complete first-step corrector (candidate prior, evaluated rates and conditioning), with O retaining the
+historical law and N applying the intervention. Subtracting the matching all-old forecast at every origin,
+while sharing history and random draws across branches and analyses, isolates the forecast response, and
+uncorrected RK2 uses the identical analysis. At lead 2 we scored each checkpoint’s eight-member ensemble-
+mean response against the independent RK4 difference by field RMSE and averaged the three checkpoint
+scores per origin prior to inference. Both switches and analyses reused all 32 origins, producing 1,664
+repeated-measurement rows, so we resampled whole origins 10,000 times to form pointwise percentile
+intervals for every prespecified paired contrast and for its shift across reconstructions. In a companion
+distribution experiment at lead 0.5, we kept both the mean corrector and propagator on the changed law,
+swapped only the residual condition, and recentered both ensembles cell by cell onto the same deterministic
+mean. Using two independent noise batches yields an unbiased estimate of the squared conditional variance
+difference without finite-sample squaring bias. Marginal CRPS, the multivariate energy score, coverage,
+interval width and realized decision loss probe distinct distributional properties.51–53 Full protocols and
+sampling units appear in Supplementary Note S2 and Supplementary Note S9.
+Crossed retraining and independent fork tests
+All four retraining policies shared identical source fields, trajectories and targets drawn from 96 source
+origins, each supplying three causal seven-frame windows. The policies differed solely in initial analysis:
+interpolation, two-frame block-consistent reconstruction, a mixed batch (four interpolations, two one-frame
+lifts and two consistent reconstructions), or a seven-frame variational analysis linking seven readings across
+six differentiable RK2 advances via 16 Adam updates that penalize observation mismatch alongside initial-
+increment magnitude and roughness. Across five seeds per policy, both PX-DiT heads were trained from
+scratch for 120 AdamW updates (batch size 8, learning rate 0.0003, weight decay 0.0001), with eight
+generated members sharing the first-step correction schedule. Core large-scale multi-equation, transfer and
+engineering-domain suites ran on a 4× NVIDIA H100 GPU server, whereas these fixed-budget retraining
+22
+
+
+PhysCast | Identifiability of counterfactual responses
+contrasts ran on a local NVIDIA RTX 5060 Laptop GPU and the standalone fine-to-coarse Burgers closure
+calculation ran on CPU.
+Training origins, the 64 field-test origins and the 64 fork-test origins were strictly disjoint, with equations
+and leads reusing origins within each split. Within every origin and training seed, the six-equation mean
+weights equations equally, and we then resampled origins and training seeds independently with replacement
+10,000 times while preserving their crossing and method, law and analysis pairings (deterministic contrasts
+resample origins only). All reported bands are pointwise percentile intervals. The lead-2 locked-mean
+distribution contrast uses the same fork origins with explicitly coupled noise, and we report field-error
+reduction relative to RK2 separately from the response-error difference between NO and NN. Seven-frame
+ensemble Kalman filtering used 32 members, a background spectrum estimated from source training
+fields, and localization and inflation tuned on 16 held-out development origins, forecasting on the identical
+grid, output horizon and reference as the learned correctors. Comparing two-frame and seven-frame
+analyses simultaneously varies both algorithm and historical window length. Neural baselines, component
+ablations, compute records, spatial refinement and three-seed cross-architecture wrong-law audits appear in
+Supplementary Note S10, where withheld future measurements are released exclusively for retrospective
+law discrimination.
+Physical observation records
+In the laboratory wave experiment, time is aligned to the archived packet coordinate, envelopes are restored
+to millimetres using case-specific scales, and the last-gauge trace was verified directly against the held packet
+in the original wave-flume archive. The Hill of Towie benchmark uses active power, wind speed, rotor speed
+and blade pitch sampled every 10 s over the 60 s preceding each origin: four January dates trained the site
+model, 24 January guided model selection, 27 January handled calibration, and held-out origins spaced
+every 120 s on 30 January and 2 February 2026 provided evaluation. Each stochastic arm drew 64 members
+across three sampling seeds, averaging marginal power scores equally across both turbines and both dates at
+each lead. Individual turbine scores, point forecasts, packet comparisons and storm results are itemized in
+Supplementary Note S6. In the computational wave tank, paired old and new frequency programs shared
+identical pre-fork forcing and phase, scored across 51 downstream elevations per origin with readout-gain
+uncertainty quantified across five ridge fits and 64 origins. In FAST.Farm, six initial yaw contrasts already
+diverged at the last pre-intervention sample and were excluded. Shifting the yaw command from 160.0 to
+160.5 s produced six admissible contrasts across two farm layouts, each matching all 21,996 channel-time
+entries through 160.0 s. Native generator power was averaged across the 80 half-second samples in (280,
+320] s against a shared baseline within each layout, while the physical gauge-placement study used separate
+wave packets for sensor selection and spatial reconstruction testing.
+In the independent confirmation bundle (Supplementary Note S12), 191,424 row-level scores across
+seven tables were audited with paired origin-level resampling and multiplicity-adjusted 95% confidence
+intervals. The 32-step free-rollout comparison across six periodic PDEs (64 confirmation origins, five paired
+seeds) bounded subsequent corrections by the Richardson step-doubling local error estimate (one full RK2
+step minus two half steps). In the two-layer sheared transport system (equal-thickness layers translating at
+±s around a known mean velocity), non-Gaussian trajectory posteriors were integrated over observation
+likelihoods (192 in-design and 64 prior-gap origins), history-only log-Bayes-factor alarms were calibrated
+on 384 origins and tested on 320 origins, and the equal-budget instrument switch (128 near-zero origins,
+seven frames of 64 noisy reads) replaced only the final frame’s depth-mean reading with an upper-layer
+reading. Signed-shear PX-DiT heads (130,291 parameters each, five paired seeds, 768 train / 64 dev / 96
+confirm origins) were reproduced byte-identically from random initialization on an RTX 5060 GPU (95.4 s)
+and evaluated on 128 disjoint origins before and after one Gauss–Newton observation projection against a
+prespecified ±0.002 equivalence band. Oldenburg wind-tunnel ±30◦transverse profiles were normalized by
+23
+
+
+PhysCast | Identifiability of counterfactual responses
+reference inflow speed Uref, averaged equally across stations within each angle and then across angles under
+both colocated (8 sections, 184 points) and strictly in-domain interpolation support (7 sections, 161 points)
+criteria.
+Data availability
+All Source Data underlying main-text Figs. 1–10 and Supplementary Figs. S1–S11, including governing-
+equation protocols, frozen checkpoint weights, random seeds, per-origin forecast and intervention scores,
+paired bootstrap contrasts, and figure plotting tables, accompany this manuscript for peer review and will be
+deposited in a permanent public archive (Zenodo) with a citable DOI upon publication. Public engineering
+and geophysical benchmarks audited here derive from the Marseille laboratory wave-flume dataset,21,22 the
+Hill of Towie wind-farm SCADA archive,24 the Oldenburg wind-tunnel wake campaign, and the IBTrACS
+Western Pacific tropical-cyclone archive.26 Exact case indices, gauge locations, physical unit scales, and file
+provenance are itemized in Supplementary Note S9.
+Code availability
+The PhysCast dual-path solver, PX-DiT training and inference code, replay verification scripts (verify.
+py), and figure-generation scripts are provided with the submission for editorial and peer-review evalua-
+tion and will be archived in a permanent, DOI-minting public repository upon publication to ensure full
+computational reproducibility in accordance with Nature Computational Science standards.
+Acknowledgements
+We acknowledge computational support from the State Key Laboratory of Ocean Sensing, Ocean College,
+and the Institute of Fundamental and Transdisciplinary Research at Zhejiang University. AI-assisted tools
+were used solely to assist with language polishing, plotting-code refactoring, and typesetting. All numerical
+experiments, verification scripts, and scientific claims were authored, executed, and audited by the authors.
+Author contributions
+T.Y. conceived the study, formulated the theoretical identifiability framework and PX-DiT architecture,
+implemented the numerical solvers and experiments, analysed the data, generated the figures, and wrote the
+original manuscript. L.W. supervised the project, guided the physical formulation and engineering-domain
+interpretation, acquired resources, and critically revised the manuscript. Both authors reviewed and approved
+the final manuscript.
+24
+
+
+PhysCast | Identifiability of counterfactual responses
+Competing interests
+The authors declare no competing interests.
+References
+[1] Judea Pearl. Causality: Models, Reasoning, and Inference. Cambridge University Press, 2nd edn (2009).
+https://doi.org/10.1017/CBO9780511803161
+[2] Remi Lam, Alvaro Sanchez-Gonzalez, Matthew Willson, Peter Wirnsberger, Meire Fortunato, Ferran Alet et al. Learning skillful
+medium-range global weather forecasting. Science 382(6677), 1416–1421 (2023).
+https://doi.org/10.1126/science.adi2336
+[3] Ilan Price, Alvaro Sanchez-Gonzalez, Ferran Alet, Tom R. Andersson, Andrew El-Kadi, Dominic Masters et al. Probabilistic
+weather forecasting with machine learning. Nature 637, 84–90 (2025).
+https://doi.org/10.1038/s41586-024-08252-9
+[4] Cristian Bodnar, Wessel P. Bruinsma, Ana Lucic, Megan Stanley, Anna Allen, Johannes Brandstetter et al. A foundation model
+for the Earth system. Nature 641, 1180–1187 (2025). https://doi.org/10.1038/s41586-025-09005-y
+[5] Dmitrii Kochkov, Janni Yuval, Ian Langmore, Peter Norgaard, Jamie Smith, Griffin Mooers et al. Neural general circulation
+models for weather and climate. Nature 632, 1060–1066 (2024). https://doi.org/10.1038/s41586-024-07744-y
+[6] Enrui Zhang, Adar Kahana, Alena Kopaniˇcáková, Eli Turkel, Rishikesh Ranade, Jay Pathak et al. Blending neural operators and
+relaxation methods in PDE numerical solvers. Nature Machine Intelligence (2024).
+https://www.nature.com/articles/s42256-024-00910-x
+[7] Lu Lu, Pengzhan Jin, Guofei Pang, Zhongqiang Zhang, George Em Karniadakis. Learning nonlinear operators via DeepONet
+based on the universal approximation theorem of operators. Nature Machine Intelligence 3, 218–229 (2021).
+https://doi.org/10.1038/s42256-021-00302-5
+[8] Zongyi Li, Nikola Kovachki, Kamyar Azizzadenesheli, Burigede Liu, Kaushik Bhattacharya, Andrew Stuart et al. Fourier
+Neural Operator for Parametric Partial Differential Equations. International Conference on Learning Representations (2021).
+https://arxiv.org/abs/2010.08895
+[9] Maximilian Herde, Bogdan Raoni´c, Tobias Rohner, Roger Käppeli, Roberto Molinaro, Emmanuel de Bézenac et al. Poseidon:
+Efficient Foundation Models for PDEs. Advances in Neural Information Processing Systems 37, 72525–72624 (2024).
+https://proceedings.neurips.cc/paper_files/paper/2024/hash/
+84e1b1ec17bb11c57234e96433022a9a-Abstract-Conference.html
+[10] Zhanhong Ye, Xiang Huang, Leheng Chen, Zining Liu, Bingyang Wu, Hongsheng Liu et al. PDEformer-1: A Foundation
+Model for One-Dimensional Partial Differential Equations. Preprint at arXiv:2407.06664 (2024).
+https://arxiv.org/abs/2407.06664
+[11] Tailin Wu, Takashi Maruyama, Long Wei, Tao Zhang, Yilun Du, Gianluca Iaccarino et al. Compositional Generative Inverse
+Design. International Conference on Learning Representations (2024). https://arxiv.org/abs/2401.13171
+[12] Tao Zhang, Zhenhai Liu, Feipeng Qi, Yongjun Jiao, Tailin Wu. M2PDE: Compositional Generative Multiphysics and
+Multi-component PDE Simulation. Proceedings of Machine Learning Research 267, 75638–75666 (2025).
+https://proceedings.mlr.press/v267/zhang25bb.html
+[13] Tianrun Gao, Haoren Zheng, Wenhao Deng, Haodong Feng, Tao Zhang, Ruiqi Feng et al. GenCP: Towards Generative
+Modeling Paradigm of Coupled Physics. International Conference on Learning Representations (2026).
+https://arxiv.org/abs/2601.19541
+[14] Nick McGreivy, Amir Hakim. Weak baselines and reporting biases lead to overoptimism in machine learning for fluid-related
+partial differential equations. Nature Machine Intelligence 6, 1256–1269 (2024).
+https://doi.org/10.1038/s42256-024-00897-5
+[15] Yilong Dai, Yiming Sun, Shengyu Chen, Jiaqi Gong, Xiaowei Jia, Runlong Yu. PhysDial: Adapting Pretrained Video Models
+for PDE Simulation under Changing Physical Conditions. Preprint at arXiv:2611.23498 (2026).
+https://arxiv.org/abs/2611.23498
+[16] Peiyan Hu, Haodong Feng, Hongyuan Liu, Tongtong Yan, Wenhao Deng, Tianrun Gao et al. RealPDEBench: A Benchmark for
+Complex Physical Systems with Real-World Data. International Conference on Learning Representations (2026).
+https://arxiv.org/abs/2601.01829
+[17] Lennon J. Shikhman. One Operator to Rule Them All? On Boundary-Indexed Operator Families in Neural PDE Solvers. ICLR
+Workshop on AI & PDEs (arXiv:2603.01406) (2026). https://arxiv.org/abs/2603.01406
+[18] Anupam Rawat, Manikandan Padmanaban, Jagabondhu Hazra. COSMOS: Soft Mechanism Mixtures with Verifiable Routing
+for Long-Horizon PDE Forecasting. Preprint at arXiv:2610.04427 (2026). https://arxiv.org/abs/2610.04427
+[19] Haoran Zhang, Haixuan Liu, Yong Liu, Yunzhong Qiu, Yuxuan Wang, Jianmin Wang et al. DiTS: Multimodal Diffusion
+Transformers Are Time Series Forecasters. Preprint at arXiv:2602.06597 (2026). https://arxiv.org/abs/2602.06597
+25
+
+
+PhysCast | Identifiability of counterfactual responses
+[20] Heini Wernli, Marcus Paulat, Martin Hagen, Christoph Frei. SAL—A Novel Quality Measure for the Verification of
+Quantitative Precipitation Forecasts. Monthly Weather Review 136(11), 4470–4487 (2008).
+https://doi.org/10.1175/2008MWR2415.1
+[21] D. Eeltink, H. Branger, C. Luneau, Y. He, A. Chabchoub, J. Kasparian et al. Nonlinear wave evolution with data-driven
+breaking. Nature Communications 13, 2343 (2022). https://doi.org/10.1038/s41467-022-30025-z
+[22] Debbie Eeltink. Data Nonlinear wave evolution with data-driven breaking. Zenodo (dataset) (2022).
+https://doi.org/10.5281/zenodo.6326470
+[23] Debbie Eeltink. Code Nonlinear wave evolution with data-driven breaking. Zenodo (software, v1) (2022).
+https://doi.org/10.5281/zenodo.6338618
+[24] Alex Clerc, Elizabeth Lingkan. Hill of Towie wind farm open dataset. Zenodo, version 2.1.0 (2026).
+https://doi.org/10.5281/zenodo.22662930
+[25] Michael F. Howland, Jesús Bas Quesada, Juan José Pena Martínez, Felipe Palou Larrañaga, Neeraj Yadav, Jasvipul S. Chawla
+et al. Collective wind farm operation based on a predictive model increases utility-scale energy production. Nature Energy 7,
+818–827 (2022). https://doi.org/10.1038/s41560-022-01085-8
+[26] Rafael M Mudafort, paulf81, Chris Bay, misi9170, Rob Hammond, ejsimley et al. NREL/floris: v4.6. Zenodo (software, v4.6)
+(2025). https://doi.org/10.5281/zenodo.18039100
+[27] Christopher J. Bay, Paul Fleming, Bart Doekemeijer, Jennifer King, Matt Churchfield, Rafael Mudafort. Addressing deep array
+effects and impacts to wake steering with the cumulative-curl wake model. Wind Energy Science 8, 401–419 (2023).
+https://doi.org/10.5194/wes-8-401-2023
+[28] Steven L. Brunton, Joshua L. Proctor, J. Nathan Kutz. Discovering governing equations from data by sparse identification of
+nonlinear dynamical systems. Proceedings of the National Academy of Sciences 113, 3932–3937 (2016).
+https://doi.org/10.1073/pnas.1517384113
+[29] Samuel H. Rudy, Steven L. Brunton, Joshua L. Proctor, J. Nathan Kutz. Data-driven discovery of partial differential equations.
+Science Advances 3, e1602614 (2017). https://doi.org/10.1126/sciadv.1602614
+[30] Daniel A. Messenger, David M. Bortz. Weak SINDy for partial differential equations. Journal of Computational Physics 443,
+110525 (2021). https://doi.org/10.1016/j.jcp.2021.110525
+[31] Kiwon Um, Robert Brand, Yun (Raymond) Fei, Philipp Holl, Nils Thuerey. Solver-in-the-Loop: Learning from Differentiable
+Physics to Interact with Iterative PDE-Solvers. Advances in Neural Information Processing Systems 33, 6111–6122 (2020).
+https://proceedings.neurips.cc/paper_files/paper/2020/hash/
+43e4e6a6f341e00671e123714de019a8-Abstract.html
+[32] Phillip Lippe, Bas Veeling, Paris Perdikaris, Richard Turner, Johannes Brandstetter. PDE-Refiner: Achieving Accurate Long
+Rollouts with Neural PDE Solvers. Advances in Neural Information Processing Systems 36, 67398–67433 (2023).
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/
+d529b943af3dba734f8a7d49efcb6d09-Abstract-Conference.html
+[33] Geir Evensen. Data Assimilation: The Ensemble Kalman Filter. Springer, 2nd edn (2009).
+https://doi.org/10.1007/978-3-642-03711-5
+[34] Aditi S. Krishnapriyan, Amir Gholami, Shandian Zhe, Robert M. Kirby, Michael W. Mahoney. Characterizing possible failure
+modes in physics-informed neural networks. Advances in Neural Information Processing Systems 34, 26548–26560 (2021).
+https://proceedings.neurips.cc/paper/2021/hash/
+df438e5206f31600e6ae4af72f2725f1-Abstract.html
+[35] Krithika Manohar, Bingni W. Brunton, J. Nathan Kutz, Steven L. Brunton. Data-Driven Sparse Sensor Placement for
+Reconstruction: Demonstrating the Benefits of Exploiting Known Patterns. IEEE Control Systems Magazine 38(3), 63–86 (2018).
+https://doi.org/10.1109/MCS.2018.2810460
+[36] Tom Rainforth, Adam Foster, Desi R. Ivanova, Freddie Bickford Smith. Modern Bayesian Experimental Design. Statistical
+Science 39(1), 100–114 (2024). https://doi.org/10.1214/23-STS915
+[37] Alen Alexanderian. Optimal experimental design for infinite-dimensional Bayesian inverse problems governed by PDEs: a
+review. Inverse Problems 37(4), 043001 (2021). https://doi.org/10.1088/1361-6420/abe10c
+[38] Hyungjin Chung, Jeongsol Kim, Michael T. McCann, Marc L. Klasky, Jong Chul Ye. Diffusion Posterior Sampling for General
+Noisy Inverse Problems. International Conference on Learning Representations (2023).
+https://arxiv.org/abs/2209.14687
+[39] Tianyu Zhang, Xinyu Wang, Zhenghan Tai, Xiao-Wen Chang, Yoshua Bengio. Evaluating Predictor-Corrector Dependence in
+Hard-Constrained Climate Emulators. Preprint at arXiv:2610.23561 (2026). https://arxiv.org/abs/2610.23561
+[40] Edward N. Lorenz, Kerry A. Emanuel. Optimal Sites for Supplementary Weather Observations: Simulation with a Small
+Model. Journal of the Atmospheric Sciences 55(3), 399–414 (1998).
+https://doi.org/10.1175/1520-0469(1998)055%3C0399:OSFSWO%3E2.0.CO;2
+[41] François Rozet, Gilles Louppe. Score-based Data Assimilation. Advances in Neural Information Processing Systems 36,
+40521–40541 (2023). https://doi.org/10.52202/075280-1763
+26
+
+
+PhysCast | Identifiability of counterfactual responses
+[42] Ruichen Xu, Siyao Wang, Fang Wan, Jiacheng Qiu, Wenhan Gao, Jiaxing Zhang et al. SCOPE: Observation-Conditioned
+Full-Target Prediction for Sparse PDE Inference. Preprint at arXiv:2609.36527 (2026).
+https://arxiv.org/abs/2609.36527
+[43] Cyrus Neary, Ufuk Topcu. Compositional Learning of Dynamical System Models Using Port-Hamiltonian Neural Networks.
+Proceedings of Machine Learning Research 211, 679–691 (2023).
+https://proceedings.mlr.press/v211/neary23a.html
+[44] Arthur N. Montanari, Chao Duan, Luis A. Aguirre, Adilson E. Motter. Functional observability and target state estimation in
+large-scale networks. Proceedings of the National Academy of Sciences 119, e2113750119 (2022).
+https://doi.org/10.1073/pnas.2113750119
+[45] William Peebles, Saining Xie. Scalable Diffusion Models with Transformers. Proceedings of the IEEE/CVF International
+Conference on Computer Vision, 4195–4205 (2023). https://openaccess.thecvf.com/content/ICCV2023/
+html/Peebles_Scalable_Diffusion_Models_with_Transformers_ICCV_2023_paper.html
+[46] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez et al. Attention Is All You Need.
+Advances in Neural Information Processing Systems 30 (2017). https://proceedings.neurips.cc/paper/2017/
+hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html
+[47] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, Matt Le. Flow Matching for Generative Modeling.
+International Conference on Learning Representations (2023). https://arxiv.org/abs/2210.02747
+[48] Tianhong Li, Kaiming He. Back to Basics: Let Denoising Generative Models Denoise. Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition, 36115–36125 (2026).
+https://openaccess.thecvf.com/content/CVPR2026/html/Li_Back_to_Basics_Let_Denoising_
+Generative_Models_Denoise_CVPR_2026_paper.html
+[49] M. Raissi, P. Perdikaris, G.E. Karniadakis. Physics-informed neural networks: A deep learning framework for solving forward
+and inverse problems involving nonlinear partial differential equations. Journal of Computational Physics 378, 686–707 (2019).
+https://doi.org/10.1016/j.jcp.2018.10.045
+[50] George Em Karniadakis, Ioannis G. Kevrekidis, Lu Lu, Paris Perdikaris, Sifan Wang, Liu Yang. Physics-informed machine
+learning. Nature Reviews Physics 3, 422–440 (2021). https://doi.org/10.1038/s42254-021-00314-5
+[51] Tilmann Gneiting, Adrian E Raftery. Strictly Proper Scoring Rules, Prediction, and Estimation. Journal of the American
+Statistical Association 102, 359–378 (2007). https://doi.org/10.1198/016214506000001437
+[52] Tilmann Gneiting, Fadoua Balabdaoui, Adrian E. Raftery. Probabilistic Forecasts, Calibration and Sharpness. Journal of the
+Royal Statistical Society Series B: Statistical Methodology 69, 243–268 (2007).
+https://doi.org/10.1111/j.1467-9868.2007.00587.x
+[53] C. A. T. Ferro. Fair scores for ensemble forecasts. Quarterly Journal of the Royal Meteorological Society 140, 1917–1923
+(2014). https://doi.org/10.1002/qj.2270
+27

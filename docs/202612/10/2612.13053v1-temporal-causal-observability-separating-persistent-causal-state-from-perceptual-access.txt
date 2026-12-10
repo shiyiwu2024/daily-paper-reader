@@ -1,0 +1,4069 @@
+Temporal Causal Observability: Separating Persistent Causal
+State from Perceptual Access
+Shang Gao, Franz Götz-Hahn, and Bernhard Sick
+University of Kassel, Germany
+Abstract
+Temporal causal representation learning can recover latent causal factors and their dynamics,
+yet still fail when perceptual access changes over time: a change in observation need not
+imply a change in the underlying causal state. We formalize this distinction as Temporal
+Causal Observability (TCO), separating causal-state evolution from time-varying factor-wise
+perceptual access, and study controlled interventions that alter access while preserving the
+causal trajectory. We establish an identifiability boundary: when inaccessible factors are
+replaced by samples from their conditional distributions, access cannot be identified from a
+single frame. Under conditional orthogonality, synchronized reference evidence can evaluate
+the expected benefit of a fixed correction without observing the true state, but does not
+determine when that correction should be applied. This motivates Regime-Marginalized
+Elimination (RME), which maintains causal states inferred by frozen temporal CRL models
+by marginalizing over latent access regimes rather than making hard validity decisions. On
+four backbones (CITRIS, BISCUIT, CaRiNG, and DMS), changing access lowers factor
+recovery to about the level expected from an encoder that faithfully reports the replaced
+content. In recursive updates on eight frozen CITRIS representations, RME lowers the error
+on frames with a hidden view by 22–74% compared with the median of views, by 7–34%
+compared with hard validity decisions, and by 17–78% compared with robust filters. On
+CITRIS–Voronoi, the recursive advantage over hard validity decisions remains without known
+block boundaries and with replacements that bring tested single-frame detectors close to
+chance. In one-step updates on five BISCUIT systems, RME also beats the hard-validity rule
+on every system. RME remains limited when multiple views share misleading evidence or no
+valid view remains. These results establish TCO as a distinct post-identification problem:
+learning causal factors and their dynamics does not determine when new perceptual evidence
+should update their maintained states.
+1
+Introduction
+Temporal CRL recovers causal variables from high-dimensional observations and learns how they evolve
+(Lippe et al., 2022; 2023a; Yao et al., 2022). Consider a cyclist who passes behind a car and reappears
+(Figure 1a). A temporal CRL model may represent the cyclist’s position and dynamics well. The cyclist
+keeps moving the whole time. What changes is the camera’s view of the cyclist. Identifying the causal factors
+leaves open a question that comes up at every frame: given a learned causal state and its dynamics, when
+should a new encoding change the current state estimate?
+The learned dynamics predict the state, Dt, and the encoder reads the current frame, Mt. When the two
+disagree, there are two possible reasons. The state may have really changed, for example because the cyclist
+braked. Or the camera may have lost sight of the cyclist, so the encoder reads whatever now covers it. A
+faithful encoder reports what is in the image in both cases. Identifying the causal factors therefore does not
+tell us how to keep the state estimate correct.
+We call this problem Temporal Causal Observability (TCO). It starts after the causal factors have
+been identified. TCO separates the persistent causal state Ct from the factor-wise perceptual access Ot, that
+1
+arXiv:2612.13053v1  [cs.LG]  8 Dec 2026
+
+
+Figure 1: The state persists while access changes. (a) In a nuScenes sequence, a bicycle passes behind a
+car and reappears (Caesar et al., 2020); percentages are the dataset’s visibility bins. The bicycle’s causal
+state Ck
+t keeps evolving while its perceptual access Ok
+t drops. (b) State and access enter the observation
+through separate mechanisms. (c) RME passes the previous estimate and its variance through the frozen
+transition F to get the prediction (Dt, qt). Using three synchronized encodings M 1:3
+t
+, it gives each of the 23
+access patterns s of the current block a weight wt(s) and averages the pattern-specific updates µt(s).
+is, from whether the current observation still shows each factor. We study TCO by intervening on access
+instead of on the world. For one factor at a time, we replace the image content that shows the factor with a
+plausible alternative, while the causal trajectory and all transition inputs stay fixed. Each factor is seen in
+three synchronized views, and access fails independently in each view. A hidden factor is usually still visible
+in some view. The task is to maintain the state from a mix of valid and replaced evidence.
+The paper follows one chain of questions, and each answer leads to the next.
+1. Is the representation at fault? No. Encoders pass the replaced content through, close to what a one-line
+calculation predicts (Section 3.1, Table 1). If the replacement follows the factor’s conditional distribution,
+no per-frame model can detect it (Proposition 1).
+2. Can synchronized evidence decide the update?
+Not on its own.
+A synchronized reference measures
+the average benefit of a fixed correction when its error is, on average, orthogonal to the correction
+(Proposition 2). A replaced reference breaks this condition, so which views are valid must itself be inferred.
+3. How can the causal state be maintained? RME averages the state update over the possible access patterns
+(Section 4). With a scale calibrated to the representation and with propagated uncertainty, it maintains
+the state over time and makes smaller errors on frames with a hidden view than rules that commit to a
+single pattern (Sections 5.2–5.3).
+On eight frozen CITRIS representations, recursive RME makes smaller errors on frames where some view
+is hidden (the hidden error) than each of the following: the median of views, hard decisions about which
+views are valid, and recursive χ2-gated and Student-t filters. This holds in every representation (Table 2;
+Appendix F.1). The advantage over hard decisions remains without known block boundaries, with correlated
+view errors, and with approximately conditional donors (Table 5; Appendix F). It also holds in one-step
+updates on BISCUIT (Table 3). Sharing one access pattern across the coordinates of each learned causal
+2
+
+
+factor helps (Section 5.3). RME fails when views lose access together and show the same replacement, and
+when no view is valid (Section 6). Together, these results make TCO a testable problem, and the errors it
+describes do not come from poor factor recovery.
+Our contributions are:
+(i) TCO, a framework that intervenes on perceptual access after learning. It separates the persistent causal
+state from access to that state and comes with a closed-form manipulation check (Section 3, Eq. 4,
+Table 1A).
+(ii) An information boundary for updating a learned causal state. Under distribution-matched replacement,
+access cannot be identified from a single frame (Proposition 1). A synchronized reference identifies
+the benefit of a fixed correction under a conditional orthogonality condition, which replaced references
+violate (Proposition 2, Figure 2a).
+(iii) RME, a minimal update rule that maintains the state of a frozen causal representation when evidence
+about access validity is available (Section 4; Tables 2 and 3). Matched ablations show the roles of
+the representation-specific scale, the propagated state uncertainty, and the alignment between access
+regimes and the learned causal factors (Section 5.3, Table 4). Further tests relax the protocol (Table 5)
+and show where RME fails (Section 6, Appendix F).
+2
+Related Work
+Temporal causal representation learning.
+CRL recovers latent variables that match the causal structure
+of a system (Schölkopf et al., 2021). In time series, identifiability comes from observed intervention targets
+(Lippe et al., 2022; 2023b), binary interactions (Lippe et al., 2023a), temporal structure and nonstationarity
+(Yao et al., 2022; Song et al., 2023), or sparse mechanisms (Lachapelle et al., 2022). These methods study
+which latent variables and mechanisms can be identified. TCO starts after this step. Given the learned
+factors and dynamics, it asks when new evidence should change the state.
+Partial observability.
+Multi-view CRL identifies what is shared across partial views (Yao et al., 2024),
+sparsity principles handle instance-dependent partial observability (Xu et al., 2024), and CaRiNG recovers
+latent processes under non-invertible generation from temporal context (Chen et al., 2024). These works
+recover information from incomplete observations during learning. TCO keeps the trajectory fixed and
+changes access after learning, including replacements that look like valid evidence.
+State estimation with unreliable measurements.
+Filtering separates dynamics from measurement
+noise (Särkkä, 2013). Robust filters down-weight measurements that deviate strongly from the prediction
+(Agamennoni et al., 2012; Fang et al., 2018), probabilistic data association averages over which measurement
+comes from the target (Bar-Shalom & Tse, 1975), and interacting multiple models average over switching
+regimes (Blom & Bar-Shalom, 1988). Learned state-space models filter in learned feature spaces (Fraccaro
+et al., 2017; Becker et al., 2019), and trackers learn object permanence through occlusion (Tokmakov et al.,
+2021). RME uses the standard idea of averaging over regimes, and we do not claim it as a new filtering
+method. Our contribution is the TCO problem in temporal CRL, its information boundary, and tests of
+what it takes to maintain a frozen learned causal state when access changes. Our reference score is related to
+learning from noisy targets (Lehtinen et al., 2018; Batson & Royer, 2019).
+3
+Temporal Causal Observability
+Temporal causal representation learning aims to recover causal factors that persist and evolve over time.
+Whether a factor exists and evolves is a different question from whether the current observation gives reliable
+evidence about it. We call this distinction Temporal Causal Observability (TCO).
+3
+
+
+Causal state and perceptual access.
+Let Ct = (C1
+t , . . . , CK
+t ) denote the causal state at time t. Each
+factor evolves according to
+Ck
+t = fk
+
+CPa(k)
+t−1 , Ut−1, ϵk
+t
+
+,
+(1)
+where Ut−1 is an optional observed input, omitted for autonomous dynamics. We add factor-wise perceptual
+access Ot = (O1
+t , . . . , OK
+t ) through the observation mechanism
+Xt = g(Ct, Ot, ηt).
+(2)
+The two equations play different roles. Eq. 1 describes how the state evolves, and Eq. 2 describes how the
+state appears in the observation. A factor can therefore persist and evolve while its current access changes.
+An intervention do(Ok
+t = 0) changes only the observation mechanism. It leaves the structural equation for
+Ck
+t , the causal trajectory, and the transition inputs unchanged.
+Prediction and current encoding.
+We consider a pretrained and frozen temporal CRL model with
+encoder Eθ and learned transition F. The dynamics predict the current state from the previous estimate,
+and the encoder reads the current observation:
+Dt = F( ˆZt−1, Ut−1),
+Mt = Eθ(Xt).
+(3)
+Here Dt is the prediction from the learned causal dynamics and Mt is the current encoding. A disagreement
+Dt̸ = Mt has two possible causes: a real change of the causal state, or a change in perceptual access. In both
+cases the encoding correctly reflects the observation.
+3.1
+What the current observation can reveal
+When a factor is made inaccessible, we replace the image content that carries it with a plausible value taken
+from another sample. We call this sample the donor. The new observation is rendered through the same
+mechanism. For a standardized factor and a least-squares probe with full-access fit R2
+full, if a fraction p of
+observations keeps access and the replacement is independent of the target, then
+R2
+changed = (2p −1)R2
+full.
+(4)
+Appendix A.1 gives the derivation. We use this relation as a manipulation check. If the observed drop follows
+Eq. 4, the encoder passes the replaced evidence through as it should, and the drop is not a failure to represent
+the factor.
+Proposition 1 (Single-frame non-identifiability). Suppose the replacement satisfies
+˜Ck
+t ∼P(Ck
+t | C−k
+t
+),
+˜Ck
+t ⊥Ck
+t | C−k
+t
+,
+and is rendered through the same observation mechanism with the same exogenous-noise law. Then Xt has
+the same distribution under Ok
+t = 1 and Ok
+t = 0. Consequently, any detector of Ok
+t that observes only Xt has
+ROC AUC 1/2, and
+p(Ok
+t = 1 | Xt) = p(Ok
+t = 1).
+(5)
+Appendix A.2 gives the proof. Under this construction, a better encoder for the current frame cannot recover
+access validity, and additional evidence must come from outside the current observation. Our donors are
+drawn from an empirical pool and only approximate the condition of Proposition 1. Appendix F.6 measures
+how detectable they are from a single frame and repeats the main test with approximately conditional donors.
+3.2
+What a synchronized reference can reveal
+Consider a correction rule fixed in advance, Ut = u(Dt, Mt), and let Z⋆
+t be the persistent causal state
+expressed in the learned coordinates. The benefit of correcting is
+∆t = ∥Dt −Z⋆
+t ∥2
+Q −∥Ut −Z⋆
+t ∥2
+Q,
+∥a∥2
+Q = a⊤Qa.
+(6)
+4
+
+
+We cannot compute ∆t, because the target is not observed. A synchronized reference Wt = Z⋆
+t + ξt, such as
+another view of the same moment, gives the score Γt = ∥Dt −Wt∥2
+Q −∥Ut −Wt∥2
+Q. Expanding both squares
+gives
+Γt −∆t = 2⟨Ut −Dt, ξt⟩Q.
+(7)
+Proposition 2 (Reference identification). Let the correction rule be fixed before scoring. If E[⟨Ut −Dt, ξt⟩Q |
+Ht] = 0 for conditioning information Ht, then E[Γt | Ht] = E[∆t | Ht].
+The reference does not need to be free of noise. It is enough that its error is orthogonal to the correction
+direction in expectation. A replaced reference usually breaks this condition, because its error is no longer
+centered on the maintained causal state. The learned dynamics cannot act as the reference either, since
+setting Wt = Dt makes every non-trivial correction look harmful.
+Propositions 1 and 2 mark the information boundary of TCO. The current frame may not show whether its
+evidence still refers to the maintained factor. Synchronized evidence can evaluate a fixed correction when
+the reference is suitable. Even then, knowing the average benefit of a correction does not, in general, tell
+us which correction to apply to an individual sample. Access validity stays hidden and has to be inferred
+together with the causal state.
+4
+Maintaining Learned Causal State with RME
+Section 3 showed what the available evidence can and cannot identify. RME handles the remaining update
+problem by treating perceptual access as a hidden regime. It does not pick one access hypothesis and commit
+to its state update. It keeps the competing hypotheses and averages their state estimates.
+Latent access regimes.
+Assume V synchronized encodings M 1
+t , . . . , M V
+t
+of the same factor. An access
+pattern
+s = (s1, . . . , sV ) ∈{0, 1}V
+(8)
+states which encodings currently show that factor. We call each pattern an access regime. We assume
+that access stays the same within a block of L frames with known boundaries (Appendix F.2 drops this
+assumption), and we use the prior
+π(s) =
+VY
+v=1
+psv(1 −p)1−sv,
+(9)
+where p is the assumed access probability. With the three synchronized encodings of our main setting, there
+are 23 = 8 regimes.
+For each learned coordinate, we use a simple channel model. The dynamics prediction defines
+Zt | Dt ∼N(Dt, qt),
+(10)
+and an encoding is modeled as
+M v
+t | Zt, sv ∼
+
+
+
+N(Zt, r),
+sv = 1,
+N(m0, σ2
+0 + r),
+sv = 0,
+(11)
+where m0 and σ2
+0 are the mean and variance of the learned coordinate on training data. TCO defines
+perceptual access per causal factor. The coordinates that the frozen CRL model assigns to the same factor
+Ck
+t share its access variable Ok
+t and one access regime. In this way the update follows the factors of the
+learned causal representation, and the coordinates of one factor do not get separate access patterns.
+Regime-marginalized update.
+Let It be the frames of the current block observed so far. Integrating out
+the latent state in Eqs. 10–11 gives a likelihood ℓu(s) for each regime, and the posterior weight of the regime
+is
+wt(s) ∝π(s)
+Y
+u∈It
+ℓu(s).
+(12)
+5
+
+
+For a given pattern s, the state estimate combines the dynamics prediction with the encodings that are valid
+under that pattern:
+µt(s) = Dt/qt + P
+v:sv=1 M v
+t /r
+1/qt + |s|/r
+,
+|s| =
+X
+v
+sv.
+(13)
+If no encoding is valid, the estimate stays at Dt. RME then averages over the regimes,
+ˆZt =
+X
+s
+wt(s)µt(s)
+(14)
+instead of committing to the most probable pattern. The same weights give the posterior variance of the
+maintained state through the law of total variance (Appendix A.5).
+Relation to the reference analysis.
+Proposition 2 says when a synchronized reference can evaluate
+the expected benefit ∆t of a correction fixed before scoring. It does not determine the access regimes that
+an adaptive update needs. RME instead puts a measurement model on these regimes and averages the
+corresponding state estimates. The two are linked through the objective. Since ∥Dt −Z⋆
+t ∥2
+Q does not depend
+on the correction, minimizing the expected squared error given the evidence is the same as maximizing the
+expected benefit E[∆t | evidence]. Under the model, the posterior mean does this for a given prediction
+(Appendix A.5). The recursive version remains an approximate inference procedure. Two other results shape
+the rule. Under matched replacement, Proposition 1 rules out detecting validity from a single frame, so RME
+uses synchronized views and the recent past. When reference scores are used to choose a correction for each
+sample, they are in general no longer unbiased (Appendix A.4). RME therefore weights regimes by their
+likelihood and does not threshold Γt. The reference analysis sets the information boundary, and RME is one
+update rule that works within it under additional assumptions about the observations.
+Learned coordinates and recursive maintenance.
+Two more quantities matter when Eq. 14 is applied
+to a frozen causal representation. First, learned coordinates have no natural physical scale. We therefore
+estimate the measurement variance r from the frozen encoder on training data, and the transition residual
+variance from held-out training trajectories. No test state and no access label is used in this calibration.
+Second, under recursive maintenance the previous estimate ˆZt−1 is itself uncertain. We propagate its variance
+through the frozen transition to get the predictive uncertainty qt, so the previous estimate is not treated as
+exact.
+We use two protocols. In a one-step update, the dynamics prediction starts from the clean encoding of the
+previous frame, so a single update can be studied on its own. In recursive maintenance, the model receives
+one clean encoding at t = 0 and afterwards feeds back its own state estimate. Both protocols use only
+observations up to the current time. Appendix A.5 gives the calibration, the uncertainty propagation, the
+integrated likelihood, and the full recursive algorithm.
+5
+Experiments
+Setup.
+We freeze temporal CRL backbones trained on full observations. CITRIS is trained on interventional
+Pong (three representation seeds) and on Voronoi (five seeds), and BISCUIT on robotic-arm Voronoi (five
+independently generated and trained systems). We use CaRiNG and a mechanism-sparsity backbone (DMS)
+to test the limits of the approach. Each test sequence is rendered as three synchronized views of one scene,
+each with its own replacement mask. For every factor and view, access is withheld on 20% of four-frame
+blocks (p = 0.8), with masks drawn separately for each view. Withheld content is replaced in one of two ways.
+IND draws a new donor value independently at each frame. COH copies a temporally coherent segment from
+another trajectory.
+We report two errors. Both are averaged over factors and measured in standardized factor units through
+probes fitted on training data. The hidden error EH is computed on frames where at least one view misses
+the factor, and the all-valid error EV on frames where all three views show it. We also report aggregate R2.
+Among the frames counted in EH, 78–79% keep two valid views, 19–20% keep one, and 1.5–1.7% keep none,
+6
+
+
+Table 1: Changing access breaks recovery, and the current observation alone is not enough.
+p = 0.8. (A) Probe R2 under full and changed access with IND or COH replacement, and the prediction
+of Eq. 4. CaRiNG is scored on frames whose target is hidden (effective p = 0). (B) Aggregate R2 on
+CITRIS–Voronoi when a model receives more information. The GRU is trained on state labels. It measures
+the value of extra information and is not a matched baseline for RME.
+A. Faithful encoders pass donors through
+System
+Full
+IND
+COH
+(2p−1)R2
+full
+CITRIS–Voronoi
+.985
+.557
+.595
+.591
+BISCUIT–Arm-Voronoi .985
+.534
+.593
+.591
+CaRiNG–NG
+.802 −.802 −.805
+−.802
+DMS, native
+.599
+.363
+–
+.359
+B. What additional information helps?
+Model
+IND
+COH
+Frozen encoder
+.557
+.595
+Access-matched retraining
+.548
+.585
+Supervised GRU, one view
+.691
+.679
+so EH mainly measures maintenance from a mix of valid and replaced evidence. The unit of replication is a
+representation or system, and intervals are paired bootstraps over these units. Within each seed, all compared
+methods share the same frozen encodings, transitions, masks, and donors (Appendix E). Appendix F relaxes
+the assumptions of this protocol, and Table 5 summarizes the results.
+5.1
+Changing perceptual access breaks causal-state recovery
+Table 1A shows the same pattern on four backbones. Under changed access, recovery falls to about the
+value that Eq. 4 predicts: 0.6 × 0.985 = 0.591 on both Voronoi systems, where recovery under full access
+is nearly perfect, 0.359 on DMS, and −0.802 on CaRiNG frames whose target is hidden. The encoders do
+what they should and report the donor. Table 1B asks what extra information helps. Retraining the encoder
+on partially observed data leaves recovery at 0.548. This is below the 0.591 of Eq. 4, and far below the
+p R2
+full ≈0.79 or more that a per-frame model could reach if it detected every replacement. Retraining stays
+this low even though these donors are weakly detectable from one frame (AUROC up to 0.62; Appendix F.6).
+A supervised GRU that sees the history of one view reaches 0.691, so temporal history recovers part of the
+lost information. The GRU is trained on state labels. We use it only to measure the value of this information,
+not as a baseline for RME.
+We also test the value of synchronized evidence directly. We score the fixed correction Ut = M v
+t with a
+reference that averages the two other views. We then compare how well the score ranks the realized benefit
+∆t with the ranking obtained from a shuffled reference. With two valid references, the Spearman correlation
+improves by 0.55–0.60 (Figure 2a). With one valid reference the improvement shrinks to 0.14–0.20, and with
+none it becomes negative. Spearman correlation measures ranking, not unbiasedness. Still, this is the pattern
+we expect when replaced references break the condition of Proposition 2. Synchronized evidence helps where
+it is valid, so its validity must be inferred together with the state.
+5.2
+RME maintains state under ambiguous evidence
+Table 2 is the main test of causal-state maintenance. Each method receives one clean encoding at t = 0.
+After that it sees only the incoming views and its own state estimate, whose mean and variance it propagates
+through the frozen transition with the same Monte Carlo draws. The methods share the evidence, the scale,
+the access prior, and the propagation. They differ only in the decision rule. RME averages over access regimes,
+Block MAP commits to the most probable regime, and hard validity keeps the views whose posterior validity
+is at least 0.5. Recursive RME has the lowest hidden error in every column. Across the four columns, its
+mean hidden error is lower by 0.083–0.119 (22–74%) than that of the memoryless median, and by 0.015–0.028
+(7–34%) than those of the two hard decisions. It is also lower in each of the eight representations and for
+both replacement types (paired intervals in Appendix C.3). Figure 2b shows that the advantage over the
+median holds at every frame of a hidden block, and that on Voronoi it grows as the block collects evidence.
+The result does not depend much on the assumed access probability. Over assumed values of p from 0.6
+to 0.95, RME’s mean hidden error changes by at most 7.5% and stays below that of hard validity in every
+representation (Appendix F.2).
+7
+
+
+Table 2: Recursive causal-state maintenance: same evidence, different decisions. Every method
+starts from one clean encoding at t = 0 and then feeds back its own mean and variance through the frozen
+transition. All methods share the calibrated scale, the evidence of the current block so far, and the same
+Monte Carlo draws. p = 0.8; means over three Pong and five Voronoi representations; lower is better. Block
+MAP commits to the most probable access regime, hard validity keeps the views whose posterior validity is
+at least 0.5, and RME averages over access regimes.
+Pong, IND
+Pong, COH
+Voronoi, IND
+Voronoi, COH
+Recursive update
+EH
+EV
+EH
+EV
+EH
+EV
+EH
+EV
+Median of views (memoryless)
+.3770
+.2409
+.3797
+.2409
+.1615
+.0119
+.1540
+.0119
+Block MAP regime
+.3104
+.2572
+.3247
+.2607
+.0639
+.0177
+.0764
+.0200
+Hard validity at 0.5
+.3107
+.2565
+.3214
+.2589
+.0577
+.0169
+.0715
+.0187
+RME (average regimes)
+.2901
+.2527
+.2972
+.2530
+.0424
+.0117
+.0514
+.0124
+Table 3: One-step updates with the same evidence. One update from the clean previous encoding with
+the calibrated scale; IND replacement, p = 0.8. BISCUIT uses its native action-conditioned transition. Lower
+is better. COH replacement is in Appendix C.5.
+CITRIS–Pong
+CITRIS–Voronoi
+BISCUIT–Arm-Voronoi
+One-step update
+EH
+EV
+EH
+EV
+EH
+EV
+RME (average regimes)
+.2570
+.2433
+.0326
+.0116
+.0424
+.0146
+Block MAP regime
+.2613
+.2437
+.0409
+.0116
+.0484
+.0153
+Hard validity at 0.5
+.2610
+.2437
+.0378
+.0116
+.0474
+.0151
+Frame MAP regime
+.2793
+.2461
+.0645
+.0116
+.0630
+.0137
+χ2 innovation gate, 99%
+.2913
+.2565
+.1010
+.0147
+.0967
+.0199
+Local Student-t, ν = 4
+.2961
+.2418
+.0991
+.0116
+.0750
+.0119
+Frames where all views are valid show a second difference. Under recursion, hard decisions also raise the
+all-valid error relative to RME, by 1.5–3% on Pong and by 44–61% on Voronoi. RME matches the median
+on Voronoi and costs 0.012 (5%) on Pong, the backbone with the weakest full-observation probes (R2 from
+0.69 to 0.88). Splitting the hidden frames by the number of valid views shows where the gain comes from
+(Appendix C.4). When only one view is valid, RME reduces the error substantially in every representation.
+When two views agree, the median is slightly better. RME helps most when the valid evidence is in the
+minority.
+Table 3 repeats the comparison for single updates from the clean previous encoding. It adds classical robust
+updates and a second backbone, BISCUIT. RME again has the lowest hidden error in every column, and
+hard validity loses to it on all 13 representations and systems for both replacement types. The gap is much
+smaller in one step. With IND replacement, hard decisions exceed RME’s hidden error by 0.004 on Pong
+and by 0.005–0.008 on Voronoi, compared with 0.020–0.021 and 0.015–0.022 under recursion. On CITRIS
+they also match RME on all-valid frames. On CITRIS, committing to one regime costs about three to five
+times more when the state is maintained recursively. This fits the view that each wrong commitment is
+carried forward in the maintained state. In known coordinates with true scales, the cost grows only 1.5 to 1.9
+times (Appendix F.10). A χ2 gate and a local Student-t update judge each encoding by its own innovation,
+that is, by its distance from the prediction. RME also checks whether the encodings agree with each other.
+Both robust updates fall behind on hidden frames, although the Student-t update has the lowest all-valid
+error on Pong and BISCUIT. Under recursion they fall further behind. RME’s mean hidden error is 30–78%
+lower than that of the χ2 gate and 17–72% lower than that of the Student-t update, and it is lower in every
+representation (Appendix F.1).
+8
+
+
+Table 4: Requirements for maintaining a learned causal state. Lower is better; means over three
+Pong and five Voronoi representations; p = 0.8. (A) One update from the clean previous encoding, IND
+replacement; access validity is ignored, inferred, or read from the true access labels, and the scale is a universal
+constant or calibrated to the representation. (B) Recursive RME from one clean encoding; point estimate:
+the previous estimate is fed back as if exact; propagated: its uncertainty is pushed through the learned
+transition. COH in panel A gives the same ordering (Appendix C.1).
+A. One update
+CITRIS–Pong
+CITRIS–Voronoi
+Update
+Validity
+Scale r
+EV
+EH
+EV
+EH
+Median of views
+–
+–
+.2409
+.3770
+.01189
+.1614
+Precision-weighted, all views
+ignored
+calibrated
+.2404
+.4828
+.01158
+.3036
+RME
+inferred
+fixed 0.49
+.2615
+.2891
+.04599
+.1003
+RME
+inferred
+calibrated
+.2433
+.2570
+.01159
+.0326
+Validity-informed update
+given
+calibrated
+.2404
+.2431
+.01158
+.0149
+B. Recursive maintenance
+Pong, IND
+Pong, COH
+Voronoi, IND Voronoi, COH
+Scale r
+Previous state
+EH
+EV
+EH
+EV
+EH
+EV
+EH
+EV
+fixed 0.49
+point estimate
+.4011
+.3312
+.4128
+.3396
+.2070
+.1046
+.2332
+.1122
+fixed 0.49
+propagated
+.3723
+.2933
+.3811
+.2956
+.1384
+.0453
+.1577
+.0466
+calibrated point estimate
+.3184
+.2730
+.3174
+.2691
+.0605
+.0209
+.0789
+.0292
+calibrated propagated
+.2901 .2527 .2972 .2530 .0424
+.0117
+.0514
+.0124
+Table 5: Relaxing the protocol. Recursive EH on CITRIS–Voronoi, IND replacement, five representations;
+lower is better. Each row changes one assumption of Table 2. The last two rows use new masks in which
+views share their access state with probability 0.5 and are not comparable with the rows above. Paired
+intervals over whole representations. Without boundaries, RME also wins in 3/3 Pong representations for
+both replacements (Appendix F.2).
+Condition
+RME Hard validity Hard −RME [95% CI] RME wins
+Main setting (known block boundaries)
+.0424
+.0577
++.0153 [.0109, .0197]
+5/5
+No boundary input (constant hazard 0.25)
+.0536
+.0710
++.0174 [.0143, .0206]
+5/5
+Common-error channel fitted on training data
+.0427
+.0576
++.0148 [.0118, .0182]
+5/5
+Independent pixel noise per view
+.0464
+.0617
++.0153 [.0104, .0203]
+5/5
+Donors approximately matched to P(Ck | C−k)
+.0473
+.0716
++.0243 [.0189, .0306]
+5/5
+Views lose access together, 8-frame blocks
+.1016
+.1274
++.0259 [.0173, .0343]
+5/5
+Views lose access together, 16-frame blocks
+.0747
+.0945
++.0198 [.0149, .0241]
+5/5
+5.3
+What causal-state maintenance requires
+RME itself is the regime average of Eq. 14. The ablations ask what else is needed to apply this update reliably
+in learned causal coordinates. Table 4A isolates one update from the clean previous encoding. An update
+that ignores access validity trusts every donor. With the calibrated scale, its hidden error reaches 0.304 on
+Voronoi, almost twice the median’s 0.161. Inferring validity is not enough on its own either. In coordinates
+with arbitrary units, one fixed scale for all coordinates gives the wrong relative weight to prediction and
+encoding. With r = 0.49, RME rejects donors but gives the prediction too much weight, and on frames
+where every view is valid its error is 0.046 against the median’s 0.012. With the scale calibrated to the
+representation, RME nearly matches the median on all-valid frames and reduces the hidden error by 32% on
+Pong and 80% on Voronoi. Appendix B.3 gives the calibration details and validity diagnostics.
+Recursive maintenance adds one more requirement, because the previous state is estimated, not observed. In
+Table 4B, the calibrated scale and uncertainty propagation each reduce the recursive hidden error. Together
+9
+
+
+they give the lowest mean hidden error in every column. With the calibrated scale, propagation lowers the
+mean hidden error by a further 0.018–0.028 across the four columns, and it lowers the error in every seed.
+With a fixed scale and point-estimate feedback, recursive RME is worse than the memoryless median in
+every column. Propagation improves the weighting, but the propagated variance tracks only short-term
+error. It misses the slow growth of error over long horizons and should not be read as calibrated uncertainty
+(Appendix C.2).
+Causal-factor alignment.
+TCO assigns access per factor, so RME shares one regime across the coordinates
+of each learned causal factor. With observations, dynamics, calibration, and inference held fixed, the learned
+partition gives about 30% lower hidden error than size-matched shuffled partitions on CITRIS–Voronoi. It is
+better in all five representations under both replacement policies (Appendix C.11). We also tried groupings
+learned without access labels, from the dependence between coordinates in training encodings. The closest of
+them, grouping by mutual information, is within about 1% of the learned partition on Pong, and the learned
+partition is 6–8% lower on Voronoi. Against one regime shared by all coordinates, the learned partition is
+32–76% lower (Appendix F.9).
+Evidence boundary.
+On native single-view DMS, RME’s hidden error is higher than that of the dynamics
+prior in all five seeds, because the available evidence does not separate a change of state from a change of
+access. Its aggregate R2 is slightly higher (0.582 against 0.572). Three synchronized views give a modest gain
+(0.746→0.726; Appendix C.9). CITRIS with one view shows the same pattern (Appendix F.5). RME can
+only combine the information that the views contain.
+6
+Discussion
+What TCO adds to CRL.
+Temporal CRL is usually judged by the causal variables and dynamics it
+identifies under full observation. TCO adds a second requirement. The learned causal state should stay
+accurate when perceptual access changes and the causal state itself does not. Our experiments show that
+this needs more than identifiable factors and dynamics. The update must respect the scale of the learned
+representation. It must also keep two kinds of uncertainty apart: uncertainty about the state, and uncertainty
+about whether the current evidence still refers to that state. The difference matters most under recursion.
+Turning the uncertainty about access into a hard decision costs little in a single update, but under recursion
+a wrong decision becomes part of the maintained state. Each step of the chain in Section 1 appears in the
+data. Retraining the encoder does not remove the loss (Table 1B). A reference score stops ranking corrections
+when no reference is valid (Figure 2a). An update that ignores access validity trusts the donors, recursion
+with point estimates drifts (Table 4), and recursive hard decisions fall behind regime averaging (Table 2).
+Limits of the current setting.
+RME fails in two cases. When no view is valid, updating is worse than
+keeping RME’s own prediction in all four main settings, and a larger prior on this case reduces the harm but
+does not remove it. When views lose access together and show the same wrong evidence, hard decisions or
+robust gating can do better than RME. A prior that allows correlated loss of access and a regime for shared
+replacements are natural next steps. Our interventions also differ from real occlusion. They replace evidence
+in a controlled way, whereas physical occlusion also removes and distorts evidence and can change the access
+of several factors at once. These limits concern RME and our benchmarks. The separation of causal state
+from perceptual access in Section 3 does not depend on them.
+7
+Conclusion
+Recovering causal factors and maintaining their states are different problems: CRL can identify a causal state
+and its dynamics without identifying whether current evidence should update that state. When perceptual
+access changes, a faithful encoder reports the wrong thing, and under conditionally matched replacement, a
+single frame cannot reveal whether the factor was replaced. Treating factor-wise perceptual access as a latent
+regime, aligning that regime with the learned causal factors, marginalizing the corresponding state updates,
+and respecting the scale and uncertainty of the learned representation lets a frozen temporal CRL model
+10
+
+
+maintain its causal state from a single clean start. We suggest judging temporal causal representations not
+only by the factors they recover, but also by how their beliefs respond when evidence changes.
+AI use statement
+Generative AI tools were used to assist with research ideation and critique, theoretical discussion, feedback
+on experimental design, software implementation and debugging, analysis checking and result interpretation,
+literature organization, figure and table preparation, and manuscript refinement. The authors made the
+research decisions, evaluated the experimental evidence, reviewed AI-assisted claims and artifacts, and take
+full responsibility for the content of this paper.
+Reproducibility statement
+The appendix documents the benchmark construction, causal sanity checks, model and data sources, experi-
+mental configurations, seed protocol, information available to each estimator, metric definitions, and paired
+statistical comparisons. The implementation and scripts for reproducing the reported tables and figures from
+the saved per-seed results will be made publicly available at a later stage.
+References
+Gabriel Agamennoni, Juan I. Nieto, and Eduardo M. Nebot. Approximate inference in state-space models
+with heavy-tailed noise. IEEE Transactions on Signal Processing, 60(10):5024–5037, 2012.
+Yaakov Bar-Shalom and Edison Tse. Tracking in a cluttered environment with probabilistic data association.
+Automatica, 11(5):451–460, 1975.
+Joshua Batson and Loic Royer. Noise2Self: Blind denoising by self-supervision. In ICML, pp. 524–533, 2019.
+URL https://proceedings.mlr.press/v97/batson19a.html.
+Philipp Becker, Harit Pandya, Gregor Gebhardt, Cheng Zhao, C. James Taylor, and Gerhard Neumann.
+Recurrent Kalman networks: Factorized inference in high-dimensional deep feature spaces. In ICML, 2019.
+Henk A. P. Blom and Yaakov Bar-Shalom. The interacting multiple model algorithm for systems with
+Markovian switching coefficients. IEEE Transactions on Automatic Control, 33(8):780–783, 1988. doi:
+10.1109/9.1299.
+Holger Caesar, Varun Bankiti, Alex H. Lang, Sourabh Vora, Venice Erin Liong, Qiang Xu, Anush Krishnan,
+Yu Pan, Giancarlo Baldan, and Oscar Beijbom. nuScenes: A multimodal dataset for autonomous driving. In
+Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp. 11621–11631,
+2020.
+Guangyi Chen, Yifan Shen, Zhenhao Chen, Xiangchen Song, Yuewen Sun, Weiran Yao, Xiao Liu, and Kun
+Zhang. CaRiNG: Learning temporal causal representation under non-invertible generation process. In
+Proceedings of the 41st International Conference on Machine Learning, volume 235 of Proceedings of
+Machine Learning Research, pp. 7236–7259, 2024.
+Huazhen Fang, Mulugeta Haile, and Yebin Wang. Robustifying the Kalman filter against measurement
+outliers: An innovation saturation mechanism. In IEEE Conference on Decision and Control, 2018. doi:
+10.1109/CDC.2018.8619140. URL https://www.merl.com/publications/TR2018-173.
+Marco Fraccaro, Simon Kamronn, Ulrich Paquet, and Ole Winther. A disentangled recognition and nonlinear
+dynamics model for unsupervised learning.
+In Advances in Neural Information Processing Systems,
+volume 30, 2017.
+Sébastien Lachapelle, Pau Rodriguez, Yash Sharma, Katie E. Everett, Rémi Le Priol, Alexandre Lacoste,
+and Simon Lacoste-Julien. Disentanglement via mechanism sparsity regularization: A new principle for
+nonlinear ICA. In Proceedings of the First Conference on Causal Learning and Reasoning, volume 177 of
+Proceedings of Machine Learning Research, pp. 428–484. PMLR, 2022. URL https://proceedings.mlr.
+press/v177/lachapelle22a.html.
+11
+
+
+Jaakko Lehtinen, Jacob Munkberg, Jon Hasselgren, Samuli Laine, Tero Karras, Miika Aittala, and Timo
+Aila. Noise2Noise: Learning image restoration without clean data. In ICML, pp. 2965–2974, 2018. URL
+https://proceedings.mlr.press/v80/lehtinen18a.html.
+Phillip Lippe, Sara Magliacane, Sindy Löwe, Yuki M. Asano, Taco Cohen, and Efstratios Gavves. CITRIS:
+Causal identifiability from temporal intervened sequences. In ICML, 2022.
+Phillip Lippe, Sara Magliacane, Sindy Löwe, Yuki M. Asano, Taco Cohen, and Efstratios Gavves. BISCUIT:
+Causal representation learning from binary interactions. In UAI, 2023a.
+Phillip Lippe, Sara Magliacane, Sindy Löwe, Yuki M. Asano, Taco Cohen, and Efstratios Gavves. Causal
+representation learning for instantaneous and temporal effects in interactive systems. In ICLR, 2023b.
+Simo Särkkä. Bayesian Filtering and Smoothing. Cambridge University Press, 2013. URL https://users.
+aalto.fi/~ssarkka/pub/cup_book_online_20131111.pdf.
+Bernhard Schölkopf, Francesco Locatello, Stefan Bauer, Nan Rosemary Ke, Nal Kalchbrenner, Anirudh Goyal,
+and Yoshua Bengio. Toward causal representation learning. Proceedings of the IEEE, 109(5):612–634, 2021.
+doi: 10.1109/JPROC.2021.3058954.
+Xiangchen Song, Weiran Yao, Yewen Fan, Xinshuai Dong, Guangyi Chen, Juan Carlos Niebles, Eric P. Xing,
+and Kun Zhang. Temporally disentangled representation learning under unknown nonstationarity. In
+Advances in Neural Information Processing Systems, volume 36, 2023.
+Pavel Tokmakov, Jie Li, Wolfram Burgard, and Adrien Gaidon. Learning to track with object permanence.
+In Proceedings of the IEEE/CVF International Conference on Computer Vision, 2021.
+Danru Xu, Dingling Yao, Sébastien Lachapelle, Perouz Taslakian, Julius von Kügelgen, Francesco Locatello,
+and Sara Magliacane. A sparsity principle for partially observable causal representation learning. In ICML,
+2024.
+Dingling Yao, Danru Xu, Sébastien Lachapelle, Sara Magliacane, Perouz Taslakian, Georg Martius, Julius
+von Kügelgen, and Francesco Locatello. Multi-view causal representation learning with partial observability.
+In ICLR, 2024.
+Weiran Yao, Guangyi Chen, and Kun Zhang. Temporally disentangled representation learning. Advances in
+Neural Information Processing Systems, 35:26492–26503, 2022.
+A
+Theory
+All statements concern a fixed learned representation and the measurement model stated with each result.
+A.1
+Faithful encoding under replacement
+Let the target factor C be standardized, let ˆC = h(X) be a probe fitted by least squares, and let R2
+full be
+its fit on full observations. For a least-squares fit, Var( ˆC) = Cov( ˆC, C) = R2
+full, so E( ˆC −C)2 = 1 −R2
+full
+on accessible frames. On a replaced frame the encoder reports the donor, ˆC′ = h(X′) with X′ rendered
+from ˜C. If ˜C has the law of C and is independent of it, then Var( ˆC′) = R2
+full and Cov( ˆC′, C) = 0, hence
+E( ˆC′ −C)2 = 1 + R2
+full. Mixing a fraction p of accessible frames with 1 −p replaced frames gives
+1 −R2
+changed = p(1 −R2
+full) + (1 −p)(1 + R2
+full)
+=⇒
+R2
+changed = (2p −1) R2
+full.
+Rendering nonlinearities, cross-factor perturbations of the encoding, and probe error move the observed
+values slightly away from this prediction; Table 14 lists the deviations.
+12
+
+
+A.2
+Proof of Proposition 1
+Write C−k
+t
+for the other factors. Under Ok
+t = 1, Xt = g
+ (Ck
+t , C−k
+t
+), ηt
+
+; under Ok
+t = 0, Xt = g
+ ( ˜Ck
+t , C−k
+t
+), ηt
+
+.
+Because ˜Ck
+t is drawn from the law of Ck
+t given C−k
+t
+, the pairs ( ˜Ck
+t , C−k
+t
+) and (Ck
+t , C−k
+t
+) have the same joint
+law, and ηt is independent of both. Hence Xt has the same law under both values of Ok
+t . Any score ϕ(Xt)
+then has identical class-conditional distributions, so its ROC curve is the diagonal and its AUC is 1/2. By
+Bayes’ rule, P(Ok
+t = 1 | Xt) = P(Ok
+t = 1).
+□
+A.3
+Reference identification
+Let D, U, Z⋆, W ∈Rd, let Q ⪰0 be symmetric, and let the quadratic losses be integrable. The correction U
+is fixed before scoring. Write W = Z⋆+ ξ and a = U −D. Expanding both scores,
+Γ = D⊤QD −U ⊤QU + 2(U −D)⊤QW,
+∆= D⊤QD −U ⊤QU + 2(U −D)⊤QZ⋆,
+so Γ −∆= 2a⊤Qξ, and E[a⊤Qξ | H] = 0 implies E[Γ | H] = E[∆| H]. This projected orthogonality is weaker
+than independence. With G = σ(Z⋆, D, U, Q), the stronger condition E[ξ | G] = 0 gives E[Γ | G] = ∆.
+Validity and orthogonality.
+A replaced reference ˜W drawn independently of (Z⋆, D, U) has E[⟨U−D, ξ⟩Q |
+G] = ⟨U −D, E ˜W −Z⋆⟩Q, which is nonzero unless U = D or E ˜W = Z⋆, so it violates the condition in general.
+A valid reference W = Z⋆+ ε satisfies the stronger condition E[ξ | G] = 0 only if its error is conditionally
+centered given (Z⋆, D, U); an error shared with the candidate, such as a common encoding error across
+replicated renderings, breaks it. Access validity therefore governs the condition in our benchmarks without
+being equivalent to it, and the rank diagnostics of Figure 2a measure ranking quality, not unbiasedness.
+Finite references.
+Suppose m references have conditionally independent projected errors Yj = a⊤Qξj given
+G, each sub-Gaussian with E[exp(λYj) | G] ≤exp(λ2σ2
+a/2). The averaged score satisfies ¯Γ −∆= 2m−1 P
+j Yj,
+a sub-Gaussian variable with variance proxy 4σ2
+a/m, so
+Pr
+ |¯Γ −∆| ≥u | G
+
+≤2 exp
+
+−mu2
+8σ2a
+
+.
+A guarantee on the sign of a single update additionally requires a margin |∆| > u.
+Two references.
+Direct expansion gives (D −W1)⊤Q(D −W2) −(U −W1)⊤Q(U −W2) = (Γ1 + Γ2)/2.
+Removing the reference-reference term does not relax the orthogonality condition.
+Likelihood-ratio form.
+With Q = Σ−1, the score is twice a Gaussian log-likelihood ratio, Γ =
+2
+
+log N(W; U, Σ) −log N(W; D, Σ)
+
+: it compares how well the corrected and the uncorrected state ex-
+plain the reference. RME weighs access regimes with likelihoods of the same kind (Appendix A.5), but over
+regimes rather than over a fixed candidate.
+A.4
+When a score cannot act as a gate
+Shared anchor.
+Let D ∼N(0, a), e ∼N(0, c) and Nv, Nw ∼N(0, b) be mutually independent, with
+Z⋆= D + e and two replaced measurements Mv = Nv, Mw = Nw. Each donor is independent of the target,
+yet the residuals rv = Nv −D and rw = Nw −D share the anchor and satisfy Cov(rv, rw) = a. For the
+candidate U = Mv scored with W = Mw, the score is S = 2rvrw −r2
+v and the true benefit is ∆= 2rve −r2
+v.
+Gaussian fourth moments give Cov(rvrw, r2
+v) = 2a(a + b) and Var(r2
+v) = 2(a + b)2, while every term involving
+e vanishes. Therefore
+Cov(S, ∆) = −4a(a + b) + 2(a + b)2 = 2(a + b)(b −a),
+which is negative whenever a > b: agreement between two invalid views then predicts harm, not benefit.
+13
+
+
+Decision ambiguity.
+Take identical evidence D = 0, M = m̸ = 0 in two worlds: Z⋆= 0 with an invalid
+M, and Z⋆= m with a valid M. An estimator that sees only this evidence returns the same x in both worlds,
+with worst-case squared error max{x2, (x −m)2} ≥m2/4, attained at x = m/2; Jensen’s inequality extends
+the bound to randomized estimators. Additional channels, such as synchronized measurements, are what
+separate the two worlds.
+Selection.
+Two candidates with zero true benefit and independent Rademacher scores Γ1, Γ2 have unbiased
+scores, yet E[max(Γ1, Γ2)] = 1/2. Scores stay unbiased only for candidates fixed before scoring, or when an
+independent reference evaluates the selected candidate.
+A.5
+RME: likelihood, variance, and algorithm
+For pattern s with valid set Js = {v : sv = 1}, the valid measurements share one state.
+Integrating
+Zt ∼N(Dt, qt) gives the coordinate likelihood
+ℓt(s) = N
+ Mt,Js; Dt1, rI + qt11⊤ Y
+v /∈Js
+N
+ M v
+t ; m0, σ2
+0 + r
+
+,
+with the valid factor equal to one when Js is empty. The rank-one term carries the shared state uncertainty;
+the determinant lemma and the Sherman–Morrison formula evaluate it in O(|Js|). Coordinate likelihoods
+multiply within a factor group, which shares one pattern. For each factor and block, the implementation (i)
+initializes log weights with log π(s); (ii) adds the integrated log likelihood of each new frame in the block
+prefix; (iii) normalizes by log-sum-exp and returns ˆZt and Pt from Eqs. 12–15. With three views there are
+eight patterns, and the cost per block is proportional to 2V LV dg for a group of dg coordinates. No score
+threshold and no access label enter the weights.
+Uncertainty of the maintained state.
+The weights of Eq. 12 also give the posterior variance of the
+maintained causal state by the law of total variance,
+Pt =
+X
+s
+wt(s)
+h
+(1/qt + |s|/r)−1 +
+ µt(s) −ˆZt
+2i
+,
+(15)
+which the recursive update propagates to the next step.
+Recursive algorithm.
+Algorithm 1 states the recursive update for one factor group. The anchored protocol
+replaces step 2 by the prediction from the clean previous encoding, Dt = F(M clean
+t−1 , Ut−1), with qt = qres.
+Algorithm 1 Recursive RME for one factor group
+Require: frozen encoder Eθ and transition F; calibrated r and residual variance qres; nominal p; block length L;
+clean initial encoding ˆZ0 with P0 = r
+1: for t = 1, 2, . . . do
+2:
+Draw 32 antithetic pairs z(i) ∼N ( ˆZt−1, Pt−1); set Dt ←meani F(z(i), Ut−1) and qt ←Vari F(z(i), Ut−1) + qres
+3:
+Encode the synchronized views: M v
+t ←Eθ(Xv
+t ) for v = 1, . . . , V
+4:
+if t starts a block then set log w(s) ←log π(s) for all s ∈{0, 1}V
+5:
+For every pattern s: log w(s) ←log w(s) + log ℓt(s) and compute µt(s)
+6:
+Normalize w; output ˆZt = P
+s w(s)µt(s) and Pt from Eq. 15
+7: end for
+Posterior mean.
+For conditioning information Y and µ = E[Z | Y ] under the channel model, every
+Y -measurable a satisfies E[∥a−Z∥2
+Q | Y ] = ∥a−µ∥2
+Q +tr{Q Cov(Z | Y )}. The average over patterns therefore
+minimizes conditional quadratic risk under the model, whereas the most probable pattern need not. This
+statement concerns one update given its prediction (Dt, qt). The recursive algorithm is an assumed-density
+approximation (Särkkä, 2013): after every frame it collapses the regime mixture to its mean and diagonal
+variance, and the regime weights of later frames in the block are computed from these collapsed predictions.
+Exact inference under the model would carry a regime-conditioned state posterior for each access pattern
+14
+
+
+Table 6: Benchmarks, their role, and the unit of replication.
+System
+Role
+Unit
+CITRIS–Pong
+visual coordinates, fitted transition
+3 representation seeds
+CITRIS–Voronoi
+four factors, fitted transition
+5 representation seeds
+BISCUIT–Arm-Voronoi
+six factors, native action prior
+5 independent systems
+CaRiNG–NG
+non-invertible observation
+5 training seeds
+DMS
+single-view and repeated-view interfaces
+5 seeds, fixed generator
+Known-coordinate SCM
+inference without representation learning
+5 simulation seeds
+through the block; the collapse discards the dependence between the state history and the regime. The regime
+weights are therefore weights of this approximate model, and the optimality statement does not extend to the
+recursive algorithm as a whole. An invertible affine reparameterization z′ = Az + b with Q′ = A−⊤QA−1
+preserves all quadratic comparisons.
+B
+Benchmarks, calibration, and information access
+B.1
+Access interventions and units
+A carrier replacement changes the rendered evidence for one factor while leaving the stored causal trajectory
+and transition inputs unchanged. IND replacement independently resamples the donor value at each frame
+from the factor’s empirical pool, whereas COH replacement copies a temporally coherent segment from
+another trajectory. We avoid calling IND replacement i.i.d., because the empirical donor pool can retain
+cross-factor dependence.
+Each view receives its own replacement mask with marginal access probability p = 0.8, held constant within
+four-frame blocks. Pong masks hide a fixed 20% of blocks per factor and view, whereas Voronoi masks
+threshold separately seeded block-level uniform variables. Methods compared within a representation share
+the same underlying states, masks, and donors.
+Figure 3 illustrates representative realizations of this intervention principle. In every case, the causal state
+continues to follow its original trajectory while only the factor-specific observation carrier is replaced during
+Ok
+t = 0.
+BISCUIT uses the same carrier-level Voronoi intervention principle, while DMS applies the analogous access
+manipulation through its native or repeated-view measurement interface. Table 6 summarizes the role and
+unit of replication of each benchmark.
+B.2
+Backbones and qualification
+CITRIS.
+Encoders and factor assignments are frozen. The three Pong representations (seeds 42–44) reach
+full-observation probe R2 of 0.877, 0.698 and 0.694 against a qualification threshold of 0.65; the angle’s sine
+and cosine count as one of five factors. Two additional Pong trainings did not qualify: seed 45 assigns no
+latent to one factor, and seed 46 fails the separation gate. Pong uses at most 20,000 training and 5,000 test
+examples. Voronoi uses four factors, temporal edge probability 0.5, no instantaneous edges, single-target
+interventions and two flow layers; trajectories have 30,000, 3,000 and 3,000 steps for training, validation
+and test. CITRIS uses eight latents, hidden width 32, batch size 512, learning rate 10−3, 200 epochs, and a
+100-epoch causal encoder. Transitions are 96-tree ExtraTrees regressors fitted on training encodings; probes
+are ridge regressions with regularization 1.
+BISCUIT.
+Arm-Voronoi has six factors and two-dimensional actions with unknown interaction targets.
+Five independently generated systems (150,000 examples, temporal edge probability 0.4, two flow layers) are
+trained with 12 latents, hidden width 32, batch size 256, learning rate 10−3 and 100 epochs. Qualification
+requires probe R2 ≥0.95; the systems reach grouped R2 0.9888 ± 0.0038, held-out probe R2 0.9849 ± 0.0028
+and interaction F1 0.9929 ± 0.0007. RME uses the native action-conditioned prior mean and variance.
+15
+
+
+CaRiNG.
+Five seeds reach MCC 0.9066 ± 0.0100 under the official protocol. The target-hidden R2 is
+0.802 ± 0.022 under full access and −0.802 ± 0.056 and −0.805 ± 0.119 under the two donor policies. Training
+on a 40,000-example partial-access mixture gives −0.607 ± 0.067 and −0.614 ± 0.074; a supervised GRU gives
+0.679 ± 0.019 and 0.575 ± 0.020.
+DMS.
+The mechanism-sparsity backbone uses five training seeds on one fixed generator with 20-dimensional
+observations and two-frame trajectories. The native interface offers one measurement of the second frame and
+a full-observation first frame. The repeated interface renders three synchronized views of the second frame
+through the fixed decoder with independent renderer noise; RME uses L = 1. The selected configuration uses
+the true latent dimension (10) and the true temporal edge count (55) as structural hyperparameters.
+Known-coordinate SCM.
+Three factors follow C1
+t = 0.75C1
+t−1+I1
+t +ϵ1
+t, C2
+t = 0.55C2
+t−1+0.35 tanh(C1
+t−1)+
+I2
+t + ϵ2
+t and C3
+t = 0.50C3
+t−1 + 0.30 sin(C2
+t−1) + I3
+t + ϵ3
+t, with innovation standard deviation 0.7, interventions
+with probability 0.08 and scale 0.8, and measurement noise 0.7. Seeds 542–546 each provide 80 episodes of
+192 frames.
+B.3
+Scale calibration and uncertainty propagation
+Measurement scale.
+For each CITRIS representation, 4,096 training frames at evenly spaced indices are
+encoded 16 times by sampling the frozen encoder posterior and passing each sample through the trained
+flow. Samples are normalized with the training latent mean and standard deviation used by RME, and
+rj = max{mediant Vars[zj | xt], 10−4}. The estimate ranges from 2.7 × 10−4 to 1.4 × 102 across Pong
+coordinates and from 4.3 × 10−3 to 6.1 × 102 across Voronoi coordinates. BISCUIT uses the same posterior-
+sampling principle with 16 samples on 4,096 training frames. The invalid channel uses the training latent
+moments plus r.
+Process scale.
+The transition residual variance q is estimated from five contiguous out-of-fold partitions of
+the training trajectory, conditioned on the intervention regime when at least 32 examples are available, and
+floored at 10−4.
+Propagation.
+At each step, 32 standard normal vectors and their negatives define 64 particles ˆZt−1+ϵ⊙P 1/2
+t−1
+for every propagating method. All particles pass through the frozen transition in one call with the known
+intervention input; Dt is the particle mean and qt is the particle variance plus the residual variance. Random
+numbers are shared across the compared conditions of a seed, and the recursion starts from P0 = r.
+Fixed-precision and validity-informed updates propagate their analytical posterior variance; the median is
+memoryless.
+B.4
+Information available to each method
+Table 7: Information available to each method. An anchor is a clean encoding of the previous frame. No
+method receives future frames.
+Method
+Measurements
+Clean anchor
+Propagated var.
+Access labels
+Median / mean of views
+current
+–
+–
+no
+Dynamics only
+none
+anchored or t=0
+–
+no
+Precision-weighted, all views
+current
+anchored or t=0
+recursive
+no
+RME update
+block prefix
+anchored or t=0
+recursive
+no
+MAP, hard, χ2, t (one step)
+current or prefix
+anchored
+–
+no
+MAP, hard (recursive)
+block prefix
+t=0
+recursive
+no
+Validity-informed
+valid current views
+anchored or t=0
+recursive
+yes
+Supervised GRU
+1 or 3 views, history
+–
+–
+no (state labels)
+16
+
+
+B.5
+Metrics and uncertainty
+For factor k, let Htk = 1 if at least one view misses the factor at time t and Vtk = 1 −Htk. The any-hidden
+error EH averages squared error over Htk = 1 and the all-valid error EV over Vtk = 1, both in standardized
+factor coordinates through probes fitted on training data, then averaged over factors. Any-hidden frames
+may still contain two valid views. Intervals resample whole representations or systems with replacement, pair
+methods within each unit, and use percentile endpoints; frames are never treated as independent units.
+C
+Additional results
+C.1
+Anchored update
+Table 8: One-step update from the clean previous encoding, both replacement types. Means over three Pong
+and five Voronoi representations; EV / EH.
+Update
+Pong, IND
+Pong, COH
+Voronoi, IND
+Voronoi, COH
+Median of views
+.2409 / .3770
+.2409 / .3798
+.01189 / .1614
+.01189 / .1540
+RME update, r = 0.49
+.2615 / .2891
+.2615 / .2895
+.04599 / .1003
+.04582 / .1022
+RME update, calibrated
+.2433 / .2570
+.2432 / .2588
+.01159 / .03262
+.01162 / .03434
+Validity-informed, calibrated
+.2404 / .2431
+.2402 / .2435
+.01158 / .01492
+.01159 / .01487
+Calibration lowers the paired hidden error of the RME update by 0.0321 on Pong IND (95% interval
+[0.0285, 0.0372], 3/3 seeds) and by 0.0677 on Voronoi IND ([0.0647, 0.0702], 5/5), and its all-valid error by
+0.0182 and 0.0344. Aggregate R2 rises by 0.026 and 0.061. With the fixed scale, the fixed-precision and
+validity-informed updates already pay an all-valid error of 0.0434 on Voronoi IND, against 0.0119 for the
+median; with the calibrated scale both reach 0.0116. The macro AUROC of the RME validity posterior rises
+from 0.857 to 0.913 on Pong IND and from 0.897 to 0.996 on Voronoi IND (COH: 0.806 to 0.907 and 0.880
+to 0.994). A sweep over scalar multiples of 0.49, fixed before execution, never reaches the coordinate-wise
+estimate: its smallest value, 0.49 × 0.125, gives EV/EH = 0.0149/0.0502 on Voronoi IND and 0.2458/0.2628
+on Pong IND.
+C.2
+Recursive maintenance
+Table 9: Recursive 2 × 2 ablation: aggregate R2 / EH / EV. Point estimate: the previous estimate is fed
+back as if exact. The median row is memoryless.
+Update
+Pong, IND
+Pong, COH
+Voronoi, IND
+Voronoi, COH
+r = 0.49, point estimate
+.629 / .401 / .331
+.619 / .413 / .340
+.815 / .207 / .105
+.796 / .233 / .112
+r = 0.49, propagated
+.664 / .372 / .293
+.658 / .381 / .296
+.891 / .138 / .045
+.879 / .158 / .047
+calibrated, point estimate
+.701 / .318 / .273
+.703 / .317 / .269
+.952 / .061 / .021
+.936 / .079 / .029
+calibrated, propagated
+.726 / .290 / .253
+.722 / .297 / .253
+.968 / .042 / .012
+.962 / .051 / .012
+Median of views
+– / .377 / .241
+– / .380 / .241
+– / .162 / .012
+– / .154 / .012
+Against the median, recursive RME with the calibrated scale and propagated uncertainty reduces hidden
+error by 0.0868 on Pong IND ([0.0799, 0.1002], 3/3), 0.0825 on Pong COH ([0.0775, 0.0911], 3/3), 0.1191 on
+Voronoi IND ([0.1103, 0.1287], 5/5) and 0.1026 on Voronoi COH ([0.0987, 0.1062], 5/5). With the calibrated
+scale, propagation reduces hidden error by 0.0283, 0.0202, 0.0181 and 0.0275 in the same order, winning in
+every seed. The all-valid difference to the median is +0.0119 on Pong IND ([0.0037, 0.0201]), +0.0120 on
+Pong COH ([0.0055, 0.0194]), −0.0002 on Voronoi IND ([−0.0004, −0.0001], 5/5) and +0.0005 on Voronoi
+COH ([−0.0001, 0.0014]).
+Error by block position and by sequence age.
+With IND replacement, hidden error of recursive RME
+at positions 0–3 of a hidden block is 0.286, 0.289, 0.296 and 0.291 on Pong (median 0.383, 0.375, 0.371,
+17
+
+
+0.380) and 0.0536, 0.0465, 0.0378 and 0.0321 on Voronoi (median 0.175, 0.166, 0.148, 0.156). Using the
+full-observation encoding as a proxy target, the mean propagated variance on Pong IND is 0.316 at ages 1–8
+and 0.311 beyond age 512, while the squared one-step prediction error rises from 0.245 to 0.496; on Voronoi
+the variance moves from 0.427 to 0.430 while the error rises from 0.304 to 0.429. The propagated variance
+therefore tracks local uncertainty but not the slow growth of error over long horizons.
+C.3
+Recursive same-evidence controls
+The recursive controls use exactly the evidence of recursive RME: the same frozen encodings, masks, donors,
+calibrated scale, residual variance, access prior, block-prefix likelihood, and Monte Carlo draws. Each control
+feeds back its own mean and diagonal variance through the frozen transition, with the same particles as
+RME; at the first step all three methods have identical predictive means and variances, which every run
+checks. Block MAP takes the regime-conditioned update µt(s⋆) and conditional variance of the most probable
+pattern s⋆of the current block prefix; hard validity thresholds RME’s marginal validity probabilities at 0.5
+and applies a precision-weighted update to the retained views, with its analytical posterior variance. No test
+state or access label enters any update. The RME latent predictions in this comparison coincide exactly
+with those of the recursive ablation (maximum absolute difference 0 over all 16 seed–replacement runs), so
+Tables 2 and 4B share one RME row.
+Table 10: Recursive same-evidence controls: hidden-error difference, control minus RME, with 95% intervals
+from 20,000 resamples of whole representations. Positive values favor RME, which wins in 3/3 Pong and 5/5
+Voronoi representations in every cell.
+Benchmark, replacement
+Block MAP −RME
+Hard 0.5 −RME
+Pong, IND
++.0203 [.0180, .0245]
++.0206 [.0146, .0247]
+Pong, COH
++.0275 [.0192, .0347]
++.0242 [.0220, .0286]
+Voronoi, IND
++.0215 [.0135, .0305]
++.0153 [.0109, .0197]
+Voronoi, COH
++.0250 [.0143, .0357]
++.0201 [.0139, .0271]
+RME also has lower all-valid error than either control in every paired representation: control-minus-RME
+differences range from +.0037 to +.0077 on Pong and from +.0053 to +.0076 on Voronoi, with positive intervals
+in every cell. RME’s aggregate R2 is .7255/.7219 (Pong IND/COH) and .9679/.9623 (Voronoi IND/COH).
+With three Pong representations, the whole-representation intervals are coarse; the per-representation win
+counts carry the Pong evidence.
+C.4
+Recursive errors by number of valid views
+Access labels enter only this evaluation. RME and median predictions are those of Table 2.
+RME wins every representation with one or no valid view. With two valid views, the median wins every
+Pong and every Voronoi COH representation; Voronoi IND is mixed (2/5). The no-valid stratum (52 and
+22 factor-blocks per representation) compares RME with a median of replaced views, not with the learned
+dynamics alone.
+C.5
+One-step same-evidence controls
+The BISCUIT controls were specified after the CITRIS comparison had been run. On BISCUIT, the hard
+validity rule has higher hidden error than RME by 0.0050 with IND ([0.0038, 0.0062]) and 0.0048 with COH
+([0.0037, 0.0060]), and block MAP by 0.0061 ([0.0046, 0.0076]) and 0.0055 ([0.0043, 0.0067]); RME wins all
+five systems in each case. On CITRIS, the hard rule exceeds RME’s hidden error by 0.0041 and 0.0050 on
+Pong IND and COH and by 0.0052 and 0.0058 on Voronoi IND and COH, with no seed in which it wins;
+block MAP exceeds it by 0.0043 and 0.0051 on Pong and by 0.0083 and 0.0086 on Voronoi. All controls use
+the calibrated scale and fixed hyperparameters: a 99% χ2 gate with factor-group degrees of freedom, and five
+iterations of Student-t reweighting with ν = 4.
+18
+
+
+Table 11: Recursive RME versus the memoryless median by number of valid views. Share of any-hidden factor-
+frames, factor-macro MSE, and the paired difference (median minus RME) with 95% whole-representation
+intervals.
+Benchmark
+Valid
+Share
+Median
+RME
+Median −RME
+Pong, IND
+2
+79.2%
+.2401
+.2655
+−.0254 [−.0329, −.0205]
+1
+19.1%
+.8644
+.3658
++.4986 [.4403, .6007]
+0
+1.7%
+1.3363
+.6247
++.7117 [.6120, .8361]
+Pong, COH
+2
+79.2%
+.2408
+.2677
+−.0269 [−.0410, −.0196]
+1
+19.1%
+.8825
+.3984
++.4841 [.4262, .5971]
+0
+1.7%
+1.2618
+.5434
++.7183 [.6447, .7860]
+Voronoi, IND
+2
+78.4%
+.0124
+.0129
+−.0005 [−.0015, .0002]
+1
+20.0%
+.6641
+.1233
++.5409 [.5016, .5802]
+0
+1.5%
+1.2037
+.5063
++.6975 [.4255, .8858]
+Voronoi, COH
+2
+78.4%
+.0123
+.0170
+−.0047 [−.0066, −.0028]
+1
+20.0%
+.6294
+.1527
++.4767 [.4458, .5076]
+0
+1.5%
+1.2336
+.5427
++.6909 [.5483, .8294]
+Table 12: Same-evidence controls on BISCUIT–Arm-Voronoi, aggregate R2 / EH / EV; five systems, one-step
+updates.
+Update
+IND
+COH
+RME update (average regimes)
+.9626 / .04239 / .01458
+.9642 / .04054 / .01457
+Block MAP regime
+.9583 / .04844 / .01533
+.9602 / .04602 / .01535
+Hard validity at 0.5
+.9590 / .04742 / .01514
+.9607 / .04537 / .01514
+Frame MAP regime
+.9510 / .06301 / .01372
+.9548 / .05783 / .01370
+χ2 innovation gate, 99%
+.9272 / .09669 / .01994
+.9258 / .09904 / .01988
+Local Student-t, ν = 4
+.9458 / .07497 / .01188
+.9420 / .08066 / .01164
+C.6
+Supervised GRU information budget
+Table 13: Supervised GRU on CITRIS–Voronoi, aggregate R2 / EH / EV; five systems, p = 0.8. Diagnostic
+only; not a matched RME baseline.
+Input
+IND
+COH
+One view
+.6911 / .4534 / .0752
+.6793 / .4724 / .0766
+Three views
+.8522 / .2327 / .0214
+.8534 / .2311 / .0210
+Both GRUs are trained on rendered training trajectories with IND access masks and causal-state supervision,
+using the same recipe: 20 epochs, hidden width 64, sequence length 32, learning rate 10−3. They measure
+how much information one or three views carry for a supervised learner; they are not an information-matched
+comparison with RME. Three views raise aggregate R2 by 0.161 with IND ([0.158, 0.165]) and 0.174 with
+COH ([0.164, 0.184]), 5/5 systems each. The three-view model has 18,308 parameters, the one-view model
+15,236.
+C.7
+Channel dependence and the manipulation check
+On every frame where all factors are valid in all views, the three frozen encodings are identical (176 frames
+per Pong seed and policy, 212–280 per Voronoi seed and policy). When the target factor is valid in all views
+but other factors may be replaced, pairwise residual correlations average 0.76 on Pong and 0.65 on Voronoi,
+and the participation rank of the three-view residual covariance averages 1.50 and 1.68. These diagnostics
+use test access labels only to form strata; they enter neither calibration nor inference.
+19
+
+
+Table 14: Observed changed R2 against Eq. 4.
+System, replacement
+Effective p
+Observed
+Prediction
+Difference
+CITRIS–Voronoi, IND
+0.8
+.5573
+.5911
+−.0338
+CITRIS–Voronoi, COH
+0.8
+.5952
+.5911
++.0041
+BISCUIT–Arm-Voronoi, IND
+0.8
+.5344
+.5909
+−.0565
+BISCUIT–Arm-Voronoi, COH
+0.8
+.5927
+.5909
++.0018
+CaRiNG–NG, hidden target, IND
+0
+−.8016
+−.8021
++.0005
+CaRiNG–NG, hidden target, COH
+0
+−.8046
+−.8021
+−.0025
+COH donors are not independent across frames, so their close agreement with the formula reflects the
+per-frame marginal rather than the independence premise.
+C.8
+Reference diagnostics
+Table 15: Spearman correlation between the score of the fixed correction Ut = M v
+t and its realized benefit,
+p = 0.8. The aligned reference averages the two other views; the residual score is −∥M v
+t −Dt∥2
+Q. Mean and
+sample SD over seeds.
+System
+Replacement
+Aligned
+Shuffled
+Residual
+CITRIS–Pong
+IND
+0.236.024
+−0.104.008
+0.154.037
+CITRIS–Pong
+COH
+0.237.027
+−0.105.002
+0.153.036
+CITRIS–Voronoi
+IND
+0.417.037
+0.019.023
+−0.067.044
+CITRIS–Voronoi
+COH
+0.417.039
+−0.001.020
+−0.096.044
+Known-coordinate SCM
+IND
+0.558.002
+0.110.003
+0.170.005
+Known-coordinate SCM
+COH
+0.559.002
+0.111.003
+0.170.005
+Figure 2a stratifies the aligned-minus-shuffled correlation by the true number of valid scoring references, which
+is used only after inference. For Voronoi IND/COH and the SCM IND/COH, the values are −0.077/−0.109/−
+0.142/ −0.134 with no valid reference, 0.137/0.145/0.202/0.201 with one, and 0.574/0.602/0.546/0.548 with
+two.
+C.9
+DMS transfer
+Table 16: DMS at p = 0.8, five seeds, L = 1: aggregate R2 / EH / EV within the partially accessible stream.
+Update
+Native, one view
+Repeated, three views
+Paired full render
+.599 / .701 / .701
+.600 / .700 / .701
+Dynamics only
+.572 / .747 / .747
+.572 / .746 / .748
+Current measurement or view mean
+.363 / 2.615 / .714
+.506 / 1.092 / .632
+Coordinate median
+–
+.540 / .948 / .661
+Fixed precision
+.373 / 2.544 / .712
+.507 / 1.088 / .632
+RME, frame
+.582 / .793 / .716
+.594 / .726 / .698
+Validity-informed
+.589 / .747 / .712
+.631 / .665 / .632
+With one view, RME’s hidden error exceeds that of the dynamics prior in all five seeds; its aggregate R2
+is slightly higher (0.582 against 0.572) and close to the validity-informed update (0.589), while using the
+measurement directly raises hidden error to 2.615. With three views it falls from 0.746 to 0.726, while all-valid
+error rises from 0.632 for mean fusion to 0.698. On an entirely clean re-rendering the corresponding all-valid
+errors are 0.7007 and 0.7010.
+20
+
+
+Table 17: Update rules in known causal coordinates, p = 0.8, IND replacement, five seeds: aggregate R2 /
+EH / EV. Both fusion rows include the dynamics prediction.
+Update
+R2 / EH / EV
+Dynamics only
+.495 / .488 / .493
+Precision fusion of prior and all views
+.747 / .382 / .122
+Median of views fused with prior
+.747 / .317 / .179
+Smallest-residual view
+.604 / .443 / .328
+Hard elimination
+.733 / .361 / .165
+MAP regime
+.771 / .312 / .138
+RME update, one frame
+.791 / .280 / .130
+RME update, block prefix
+.800 / .264 / .128
+RME update, full block (uses future frames)
+.810 / .245 / .127
+Validity-informed
+.843 / .184 / .122
+Table 18: Breaking causal-factor alignment degrades recursive maintenance on CITRIS–Voronoi.
+Shuffled values are within-representation means over eight pre-specified non-trivial repartitions that preserve
+the assigned coordinate pool and group sizes. Positive ∆EH means that breaking the learned factor alignment
+increases hidden-state error.
+Any-hidden error EH
+All-valid error EV
+Replacement
+Learned
+Shuffled
+∆EH [95% CI]
+Learned
+Shuffled
+IND
+.04240
+.06086
++.01846 [.01621, .02070]
+.01165
+.01320
+COH
+.05139
+.07281
++.02142 [.01845, .02390]
+.01244
+.01364
+C.10
+Known-coordinate SCM
+With known coordinates and correct scales, the ordering of Table 3 appears without representation learning:
+averaging over regimes beats the most probable regime, which beats hard elimination and residual selection,
+and block evidence adds to the per-frame update.
+C.11
+Causal-factor partition ablation
+In TCO, perceptual access is indexed by causal factor: changing Ok
+t changes how Ck
+t is exposed to perception
+without changing the structural equation that evolves Ck
+t . A learned CRL factor may occupy multiple latent
+coordinates, so RME assigns those coordinates a shared access regime. E51 asks whether this factor-wise
+alignment matters after identification.
+We rerun recursive RME on the five frozen CITRIS–Voronoi representations while changing only the partition
+of latent coordinates into factor groups. For each representation, eight deterministic non-trivial repartitions
+preserve the complete assigned-coordinate pool and the original group-size multiset while breaking the
+original within-factor co-membership. Whole-group permutations are excluded because they only relabel
+factors. The encoder, transition, observations, masks, donors, calibration, access prior, block boundaries, and
+uncertainty-propagation draws are unchanged.
+The eight shuffled results are averaged within each representation before computing paired differences, so the
+statistical unit remains the five frozen representations rather than the forty individual repartitions.
+The learned causal-factor partition has lower hidden-state error than the mean matched repartition in all five
+representations under both replacement mechanisms. Relative to the shuffled-partition mean, it lowers EH by
+30.3% under IND and 29.4% under COH. The EV comparison has the same 5/5 ordering, so this gain is not
+obtained by sacrificing all-valid frames relative to the matched partition control. The same ordering holds
+when only one of the three views remains valid, the common regime in which valid evidence is a minority: EH
+is .1233 versus .1589 under IND and .1527 versus .1876 under COH, with the learned partition winning all five
+representations in both cases. The zero-valid stratum is sparse and is not used for the primary claim. This is
+21
+
+
+a post-identification structural ablation, not a causal-discovery test. It shows that causal-state maintenance
+benefits from aligning factor-wise access with the factorization supplied by the frozen CRL model; it does not
+establish that this factorization is unique or recoverable from arbitrary observations. Appendix F.9 adds
+groupings learned from observational dependence and a single shared regime, and extends the comparison to
+Pong.
+D
+Preliminary executions
+Preliminary executions used the fixed scale r = 0.49 and point-estimate feedback. Their RME results are
+superseded by the paired comparisons of Tables 2–4 and are not used for any claim. Four exhibits come from
+these executions because they do not involve the measurement scale: the recovery measurements of Table 1A
+and the retraining row of Table 1B, the reference diagnostics (Figure 2a and Appendix C.8), the DMS results
+(Appendix C.9), and the known-coordinate SCM (Appendix C.10). One preliminary result supports the
+Discussion: on BISCUIT, an RME update that used full-block evidence with block boundaries shifted by half
+a block performed worse than the per-frame update despite seeing future frames (hidden error 0.067 against
+0.053).
+E
+Reproducibility and provenance
+The confirmatory paired experiments underlying Tables 2–4 were specified before execution. Each run records
+hashes of its source and configuration at start and end, aborts if either changes, and archives the executed
+source, checkpoint hashes, calibration indices, random seeds, and raw predictions. Within a representation,
+compared conditions use the same frozen checkpoint, cached encodings, transition, masks, donors, and,
+where applicable, matched Monte Carlo draws. Tree-based transitions can amplify small hardware-dependent
+differences between encodings, so paired comparisons are computed from a shared cache rather than from
+independently regenerated inputs.
+The valid-view analysis in Appendix C.4 is a post-hoc descriptive evaluation of archived predictions rather
+than a new inference experiment. Its stratification protocol was fixed before inspecting stratum-specific errors,
+and true access labels are used only for evaluation. The causal-factor partition ablation in Appendix C.11 was
+registered before E51 inference. For each CITRIS–Voronoi representation, all eight deterministic, non-trivial,
+size-matched repartitions and the within-representation aggregation rule were fixed in advance. The learned-
+partition condition reproduces the corresponding E50 recursive RME latent predictions exactly (maximum
+absolute difference zero). No test causal state or true access label is available to inference in either experiment.
+The tests of Appendix F were specified before execution and run in the same harness, which reproduces
+the archived recursive predictions of Table 2 exactly (maximum absolute difference zero). Every quantity
+they estimate, such as the common-error fraction, the pixel-noise level, the donor neighbourhood size, the
+detectors, and the data-driven groupings, is estimated on training data only, and test access labels enter
+only evaluation and stratification. The analysis of the access prior in Appendix F.8 is a post-hoc descriptive
+evaluation of archived runs.
+The supplement contains experiment configurations, executed-source snapshots, per-representation summaries,
+aggregation scripts, and unit tests covering the regime likelihood, mixture variance, recursive uncertainty
+propagation, one-step and recursive controls, causal-factor repartition checks, and information-access con-
+straints. These checks include that future measurements cannot change past estimates, access labels reach only
+evaluation or the explicit validity-informed control, shuffled factor partitions preserve the assigned-coordinate
+pool and group-size multiset, and the learned-partition E51 condition reproduces E50. Training datasets and
+checkpoint binaries are regenerated from the official generators and training scripts described in Appendix B.
+Table 19 maps each reported exhibit to the supplement experiment or analysis that produces it.
+22
+
+
+Table 19: Reported exhibits and the supplement experiments or analyses that produce them.
+Exhibit
+Source experiment / analysis
+Table 2, Table 10
+e50_{pong,voronoi}_corrected_recursive_controls
+Table 4B, Figure 2b, Table 9
+e43t_{pong,voronoi}_recursive_uncertainty
+Table 3 (CITRIS)
+e44_{pong,voronoi}_matched_controls
+Table 3 (BISCUIT), Table 12
+e47_biscuit_matched_controls
+Table 4A, Table 8
+e42s_{pong,voronoi}_paired_calibration
+Table 11
+e49_valid_view_strata (post-hoc descriptive analysis
+of archived predictions)
+Table 18
+e51_voronoi_causal_grouping_ablation
+Table 13
+e46_voronoi_fair_gru
+Table 14, channel-dependence diagnostics
+e45_replacement_r2_sanity
+Table 1A, Figure 2a, Tables 15–17
+Preliminary executions described in Appendix D
+Table 5
+e52, e56, e59, e60
+Appendix F.1
+e53 (recursive robust filters)
+Appendix F.2
+e52 (block boundaries and access prior)
+Appendix F.3
+e56 (view correlation and independent pixel noise)
+Appendix F.4
+e54 (initialization)
+Appendix F.5
+e57 (single view)
+Appendix F.6
+e59 (detectability and conditional donors)
+Appendix F.7
+e60 (joint and sustained loss of access)
+Appendix F.8
+e55; post-hoc analysis of archived e50 and e52 runs
+Appendix F.9
+e58 (data-driven groupings)
+Appendix F.10
+e61 (known-coordinate recursion)
+0
+1
+2
+valid scoring references (true count)
+−0.2
+0.0
+0.2
+0.4
+0.6
+aligned − shuffled
+Spearman ρ
+(a) A reference works only when valid
+Voronoi, IND
+Voronoi, COH
+Known SCM, IND
+Known SCM, COH
+0
+1
+2
+3
+frame position within a hidden block
+0.00
+0.25
+0.50
+0.75
+1.00
+hidden MSE,
+RME / median
+median fusion = 1
+(b) Recursive RME, one clean start
+Pong (CITRIS)
+Voronoi (CITRIS)
+Figure 2: Valid references help, and recursive RME keeps its advantage across a hidden block.
+(a) Spearman correlation between the synchronized score and the realized correction benefit, minus that of a
+shuffled reference, grouped by how many of the two scoring references are valid. (b) Recursive RME with
+calibrated scale and propagated uncertainty. Hidden error relative to the median of views (median fusion) at
+each frame of a hidden block, IND replacement.
+23
+
+
+Figure 3: Representative factor-wise perceptual-access interventions. TCO interventions change the
+observation carrier of a selected causal factor while leaving its underlying causal trajectory and transition
+inputs unchanged. Shaded intervals denote Ok
+t = 0; outside them, Ok
+t = 1. Panels (a)–(b) show carrier
+replacement in visual systems, panel (c) separates the unchanged causal state from its replaced measurement
+in known causal coordinates, and panel (d) shows the same state–carrier distinction for CaRiNG-NG.
+24
+
+
+F
+Relaxing the protocol: additional tests
+This appendix relaxes the assumptions of the main protocol one at a time. Each test was specified before
+running and uses the frozen encoders, transitions, calibration, and harness of the main experiments; unless
+a test changes them on purpose, it also uses the same encodings, masks, donors, and Monte Carlo draws.
+Whole representations are the statistical unit (three for Pong, five for Voronoi), with paired percentile 95%
+intervals from 20,000 resamples and win counts per representation. No test causal state or access label enters
+inference, calibration, or any selection step. Table 5 summarizes the Voronoi results. Below, “original” masks
+and donors are those of the main experiments.
+F.1
+Robust filters under recursion
+The χ2 gate and the Student-t update of Table 3 now run recursively. Each feeds back its own mean and
+analytical variance through the frozen transition with the same 64 Monte Carlo draws as RME, and keeps the
+one-step hyperparameters: a 99% gate with factor-group degrees of freedom, and ν = 4 with five reweighting
+iterations. The gate tests each view on its own innovation M v
+t −Dt with variance qt + r, fuses the retained
+views with the prediction, and keeps (Dt, qt) when no view is retained.
+Table 20: Recursive hidden-state error EH of robust filters; means over three Pong and five Voronoi
+representations; lower is better. The RME row is that of Table 2.
+Benchmark, replacement
+RME
+χ2 gate, 99%
+Student-t, ν = 4
+Pong, IND
+.290
+.433
+.349
+Pong, COH
+.297
+.426
+.379
+Voronoi, IND
+.042
+.192
+.148
+Voronoi, COH
+.051
+.221
+.184
+RME has lower hidden error than both filters in every representation; on average its error is 30–78% lower
+than the gate’s and 17–72% lower than that of the Student-t update. Recursion widens the gap. On Pong
+with IND replacement, the gate’s excess over RME grows from 0.034 in one-step updates (Table 3) to 0.142,
+because the gate locks out: once its prediction drifts, it keeps rejecting valid views. Under the original masks
+it rejects every view although at least two are valid in 7% of factor-frames on Pong and 2% on Voronoi, and
+its longest run of fully rejected frames reaches 17–18 frames on Pong, against access blocks of 4 frames. In the
+joint-loss test of Appendix F.7 (8-frame blocks), in the first two frames after access returns, the gate rejects
+a valid view in 31% of frames on Pong and 8% on Voronoi, against 6% and 0.3% for RME. The Student-t
+update has slightly lower all-valid error on Pong (0.244 against 0.253); on Voronoi RME is lower on both
+measures. Table 29 gives the paired differences.
+F.2
+Block boundaries and the nominal access probability
+Known boundaries are removed in two ways. Shifted boundaries reset the regime weights δ ∈{1, 2, 3} frames
+after each true block start. A constant hazard replaces the reset: at every frame, the access regime of each
+view is redrawn from its prior with probability h,
+wt(s) ∝ℓt(s)
+X
+s′
+T(s | s′) wt−1(s′),
+T(s | s′) =
+Y
+v
+h
+(1 −h) 1[sv = s′
+v] + h πv(sv)
+i
+.
+The block reset of Section 4 is the special case h = 1 at known block starts and h = 0 elsewhere. We use
+h = 1/L = 0.25 from the nominal block length, without tuning. A redraw can keep the same regime, so this
+is not a switch every four frames. No realized boundary or access label enters inference.
+Without boundaries, RME’s hidden error rises by 1–3% on Pong and 21–26% on Voronoi and stays 19–67%
+below median fusion (Table 21); RME keeps lower hidden error than hard validity in every representation
+(Table 22). With any shift, even by one frame, RME’s hidden error is higher than with no boundary input,
+either L = 1 or the hazard, in all four settings, and every shift raises it relative to known boundaries in every
+25
+
+
+Table 21: Recursive RME hidden-state error EH with and without known block boundaries; means over
+representations. Median fusion is memoryless and uses no boundaries.
+Benchmark, replacement
+Known
+Constant hazard 0.25
+Shifted by 2 frames
+Median fusion
+Pong, IND
+.2901
+.2939
+.3092
+.3770
+Pong, COH
+.2972
+.3072
+.3260
+.3797
+Voronoi, IND
+.0424
+.0536
+.0749
+.1615
+Voronoi, COH
+.0514
+.0621
+.0853
+.1540
+Table 22: Without boundary input (constant hazard 0.25): hidden-state error of hard validity minus that of
+RME, with paired 95% intervals and the number of representations in which RME is lower.
+Benchmark, replacement
+Hard −RME [95% CI]
+RME wins
+Pong, IND
++.021 [.016, .026]
+3/3
+Pong, COH
++.021 [.011, .031]
+3/3
+Voronoi, IND
++.017 [.014, .021]
+5/5
+Voronoi, COH
++.027 [.019, .036]
+5/5
+representation (Tables 30 and 31). Unless boundaries are exact, the constant hazard is the safer choice. The
+hazard was not tuned: with h = 0.50 RME’s hidden error changes by less than 3%, and with h = 0.10 it rises
+by 1–2% on Pong and 14% on Voronoi.
+Nominal access probability.
+The assumed p took the values 0.6, 0.7, 0.8, 0.9, and 0.95 while the true p
+stayed at 0.8, with known boundaries and with the constant hazard. Relative to p = 0.8, mean RME hidden
+error changes by at most 1.6% on Pong and 4.0% on Voronoi with known boundaries, and by at most 1.0%
+and 7.5% with the hazard; the largest change is Voronoi with COH replacement, the hazard, and p = 0.95
+(0.0621 to 0.0667). RME has lower hidden error than hard validity in every representation at every p, in both
+boundary conditions. The reported method keeps p = 0.8; the sweep was not used to select p. Table 32 lists
+all values with EV and paired differences.
+F.3
+View correlation and independent pixel noise
+Common-error channel.
+Valid views may share one error term: M v
+t = Zt + ct + ev
+t with Var(ct) = ρr
+and Var(ev
+t ) = (1 −ρ)r. A single view keeps variance r, and the valid block of the likelihood has covariance
+(1 −ρ)r I + (qt + ρr)11⊤, still diagonal plus rank one, so three agreeing views no longer count as three
+independent measurements. RME, Block MAP, and hard validity use the same channel. We run uniform
+ρ ∈{0, 0.25, 0.5, 0.75, 0.9} and a per-coordinate estimate ˆρj = clip(1 −ˆre,j/rj, 0, 0.99), where ˆre,j is half the
+mean squared difference between two valid views on rendered training frames with fresh mask and donor
+seeds; no test data enter the estimate. On Voronoi with ˆρ, RME has hidden error 0.0427 against 0.0607 for
+Block MAP and 0.0576 for hard validity under IND replacement (5/5), and 0.0501 against 0.0724 and 0.0677
+under COH. On Pong the training estimate did not meet the pre-specified eligibility rule, so only the uniform
+sweep is reported there. Across the sweep, both hard rules have higher hidden error than RME at every ρ, in
+every representation and for both replacements, on both benchmarks, in recursive and in one-step updates.
+Independent pixel noise.
+View-specific Gaussian pixel noise is added after rendering; trajectories, masks,
+and donors are unchanged. Before any test run, the noise level is chosen per representation on held-out
+training frames, from a fixed grid of standard deviations, as the level whose drop in full-observation probe R2
+is closest to 0.03 (N2; N1 targets 0.01), and r is recalibrated on noisy training frames with the procedure
+of Appendix B.3. On Pong the achieved drop is 0.012–0.032. On Voronoi even the largest level of the grid
+lowers R2 by only 0.003–0.006, so N1 and N2 coincide, and one representation selected zero noise; it remains
+in the averages. The noise lowers the mean cross-view residual correlation of Appendix C.7 only from 0.76 to
+0.69 on Pong and does not lower it on Voronoi (0.65 to 0.67). This test therefore checks robustness to added
+independent noise, not to independent latent errors. With the independent channel and IND replacement at
+26
+
+
+N2, RME has hidden error 0.326 on Pong against 0.373 for Block MAP and 0.382 for hard validity, and 0.046
+on Voronoi against 0.070 and 0.062; COH gives the same ordering. Table 33 lists every condition.
+F.4
+Initialization
+The recursion restarts every 100 frames. At each restart it starts from the clean encoding of the restart frame
+with P0 = r, as in the main protocol; from that encoding plus Gaussian noise with standard deviation κσ0,
+κ ∈{0.5, 1}; from the training prior mean with the prior variance; or from the prior updated with the three,
+possibly replaced, views alone. After 16 frames, the hidden error of the prior-mean restart differs from that
+of the clean restart by at most 0.0002 on Pong and by less than 0.00001 on Voronoi, and all paired intervals
+include zero. Averaged over all frames, including those right after each restart, RME has lower hidden error
+than Block MAP and hard validity in every representation under every initialization (Table 34). The result
+concerns restarts within an episode, not arbitrary initial states.
+F.5
+A single view
+Each view is run alone, with its own mask and donors, and the three single-view results are averaged within
+a representation. In the one-step protocol, the prediction from the clean previous encoding is also reported
+on its own (dynamics only); it never updates. With one view, a replaced frame carries no information about
+the state, so on hidden frames the prediction is the best available estimate; the question is how much a rule
+gains on valid frames for what it loses on hidden ones.
+Table 23: One view on CITRIS, one-step updates from the clean previous encoding: aggregate R2 and
+hidden-state error EH of the dynamics prediction and of one-view RME; means over representations.
+Benchmark, replacement
+Dynamics R2
+One-view RME R2
+Dynamics EH
+One-view RME EH
+Pong, IND
+.6463
+.7137
+.3490
+.3819
+Pong, COH
+.6463
+.7125
+.3490
+.3883
+Voronoi, IND
+.7358
+.9053
+.2216
+.2982
+Voronoi, COH
+.7358
+.9052
+.2216
+.2992
+One view raises aggregate R2 above the dynamics prediction in every representation: the paired gains are
++0.067 [0.064, 0.072] and +0.066 [0.063, 0.070] on Pong (IND and COH, 3/3) and +0.170 [0.162, 0.176] and
++0.169 [0.161, 0.177] on Voronoi (5/5). The gain comes from valid frames. On hidden frames one-view RME
+stays above the prediction: a rule that cannot see which frames are hidden cannot accept every real change
+and reject every donor (Appendix A.4). With three views, 78–79% of hidden frames keep two valid views,
+and one-step RME reaches EH 0.257 on Pong and 0.033 on Voronoi (Table 3). Under recursion from one
+clean start, one-view aggregate R2 is 0.575 and 0.536 on Pong and 0.784 and 0.731 on Voronoi (IND and
+COH), against 0.726, 0.722, 0.968, and 0.962 with three views. DMS shows the same one-view pattern
+(Appendix C.9).
+F.6
+Donor detectability and conditional donors
+Original donors.
+Per-factor detectors are trained to tell replaced from valid frames using one view, on
+rendered training trajectories with simulated masks (p = 0.8, seeds disjoint from test): logistic regression
+and gradient boosting on the frozen encoding, and a small convolutional network on pixels. Selection uses a
+training-side validation split only.
+Conditional donors.
+For factor k at test frame t, the donor is drawn from training states whose other
+factors are close to the current ones: C−k
+t
+is standardized with training moments, the K nearest states in a
+pool of at least 100,000 training states are found, and the Ck of one of them, chosen uniformly, is rendered.
+K is chosen from {10, 25, 50} by a training-only balance test, a classifier that tries to separate (Ck, C−k)
+from ( ˜Ck, C−k); K = 10 passes it in all five representations. This approximates the law P(Ck | C−k) of
+27
+
+
+Proposition 1; it is not an exact match. Test sequences keep the causal trajectory and masks, with separate
+donors per view, and the detectors are retrained on renders with conditional donors.
+Table 24: CITRIS–Voronoi, IND replacement, original masks: single-frame detection AUROC (macro over
+factors) and recursive hidden-state error. RME has lower EH than hard validity in 5/5 representations in
+both rows.
+Detection AUROC
+Recursive EH
+Donor
+Logistic
+Gradient boosting
+CNN
+RME
+Hard validity
+Original empirical pool
+.548
+.620
+.595
+.0424
+.0577
+Approximately conditional (K = 10)
+.499
+.502
+.494
+.0473
+.0716
+With conditional donors the detectors are near chance, and recursive RME keeps its advantage: its hidden
+error is 34% lower than that of hard validity, against 26% with the original donors. Replacing one factor at a
+time gives EH 0.0477 for RME, 0.0617 for hard validity, and 0.0634 for Block MAP (5/5).
+Eq. 4 and retraining.
+Eq. 4 assumes a donor independent of the target. A conditional donor is correlated
+with the target through the other factors. If the probe residual on a replaced frame is uncorrelated with the
+replaced target, then to first order
+R2
+changed ≈R2
+full
+
+(2p −1) + 2(1 −p) R2
+k|−k
+
+,
+R2
+k|−k = Var
+ E[Ck | C−k]
+
+,
+which reduces to Eq. 4 when R2
+k|−k = 0. With conditional donors the observed R2 lies 0.01–0.06 above this
+first-order value in every representation (0.643–0.669 against 0.593–0.631, means over factors; Eq. 4 gives
+0.589–0.593). The exact split of the change puts the difference in the cross-moment term; the second-moment
+term stays within ±0.012. On replaced frames the probe output therefore remains more correlated with
+the true value than the out-of-fold estimate of R2
+k|−k implies, and we use the first-order formula as an
+approximation, not as a test of the donor law (Table 35). The same quantity gives a reference point for
+retraining: a per-frame pipeline that detected every replacement and returned E[Ck | C−k] on replaced frames
+would reach about p R2
+full + (1 −p)R2
+k|−k ≥p R2
+full ≈0.79. Access-matched retraining reaches 0.548 (IND)
+and 0.585 (COH; Table 1B), below the 0.591 of Eq. 4: it does not close the gap, although the original donors
+are weakly detectable.
+F.7
+Joint and sustained loss of access
+Masks keep the marginal access probability p = 0.8 per view and factor but couple the views: for each factor
+and block, a common Bernoulli(p) outcome is drawn, and each view copies it with probability ρm ∈{0, 0.5, 1}
+and otherwise draws its own. Blocks last 4, 8, or 16 frames. Hidden views receive separate donors or one
+shared donor per factor-frame. Test sequences are re-rendered with the same causal trajectories; models and
+calibration are unchanged, and RME uses the true block length.
+With separate donors, RME keeps lower hidden error than hard validity: with ρm = 0.5 on Voronoi, 0.1016
+against 0.1274 with 8-frame blocks and 0.0747 against 0.0945 with 16-frame blocks (5/5; Table 5). With a
+shared donor, hidden views show the same wrong value, and their agreement misleads RME. On Voronoi
+a χ2 gate is then better, 0.313 against 0.341 for RME with ρm = 0.5 and 0.908 against 1.332 with ρm = 1.
+With ρm = 1 the gate is best on Pong as well, and both hard rules match or beat RME there (within 0.002
+with IND replacement, lower by 0.017 with COH). When access returns, RME recovers quickly: on Voronoi
+its error over the first two frames is 0.012, against 0.298 for the gate (8-frame blocks); Table 36 lists every
+condition and rule.
+F.8
+Frames without a valid view, and calibration
+No valid view.
+On factor-frames of the original masks where no view is valid, updating is worse than
+keeping RME’s own prediction Dt: the mean squared error rises by 0.084 and 0.061 on Pong and by 0.143
+28
+
+
+and 0.162 on Voronoi (IND and COH). The independent access prior gives this pattern (1 −0.8)3 = 0.8%
+prior mass, and on these frames RME’s median posterior weight on it is 0.08 and 0.01 on Pong and 0.16
+and 0.09 on Voronoi, below 0.5 in every representation. To check the role of the prior, we reuse the runs of
+Appendix F.2 with other assumed values of p (Table 25).
+Table 25: Increase in mean squared error from updating, relative to keeping RME’s own prediction, on frames
+with no valid view, for three assumed values of p (true p = 0.8); prior mass on the all-invalid pattern in
+parentheses. Positive values mean that the update hurts.
+Benchmark, replacement
+p = 0.6 (6.4%)
+p = 0.8 (0.8%)
+p = 0.95 (0.0125%)
+Pong, IND
++.0662
++.0840
++.1090
+Pong, COH
++.0381
++.0607
++.0892
+Voronoi, IND
++.1034
++.1431
++.2065
+Voronoi, COH
++.1248
++.1620
++.2048
+The harm grows monotonically through p = 0.6, 0.7, 0.8, 0.9, and 0.95 in all four settings as the prior mass
+on the all-invalid pattern falls from 6.4% to 0.0125%, and it is not concentrated at the start of a hidden
+block. The rare all-invalid prior thus contributes to the failure, but a larger prior does not remove it; with the
+constant hazard the harm also grows with p in all four settings. Changing p also changes the rest of the prior,
+so this analysis supports a contribution of the prior without isolating a unique cause; the reported method
+keeps p = 0.8. A prior that allows correlated loss of access, and an explicit regime for shared replacements,
+are natural extensions. Table 37 gives all five values of p with intervals. On these frames every update rule is
+harmed: RME less than Block MAP in all four settings, and less than hard validity on Pong but more on
+Voronoi. With one valid view, RME gains the most.
+Calibration.
+The propagated variance tracks short-term error but not its slow growth over long horizons
+(Appendix C.2), so improved state estimates should not be read as calibrated long-horizon uncertainty.
+Table 38 reports, by sequence age and against the full-observation encoding as a proxy target, the 95%
+coverage of ˆZt ± 1.96P 1/2
+t
+, the Gaussian negative log-likelihood, and the ratio of squared error to predicted
+variance. On Pong this ratio rises from 0.3–0.5 in the first 8 frames to 3–4 after 512 frames, while the coverage
+of the median coordinate stays at 0.94–0.97, so a few large errors dominate the squared error. On Voronoi
+the ratio stays between 0.2 and 1.1, and for the prediction itself between 0.3 and 1.4 on both benchmarks.
+The marginal validity posterior still ranks access well (macro AUROC 0.91–0.996; Appendix C.1); under
+recursion its expected calibration error is 0.007–0.010 on Voronoi and 0.07–0.08 on Pong.
+F.9
+Data-driven groupings
+Appendix C.11 compares the learned causal partition with size-matched repartitions on Voronoi. Here we add
+groupings learned from observational dependence on training encodings, without access labels, and extend the
+comparison to Pong. MI grouping clusters coordinates agglomeratively, with average linkage, on the distance
+1 −NMI(zi, zj), where NMI = I/
+p
+HiHj is computed from 16 equal-frequency bins per coordinate on 20,000
+training frames; the number of groups equals that of the learned partition. MI on increments applies the same
+procedure to zt −zt−1. One shared regime puts all coordinates in a single group. Shuffled partitions follow
+Appendix C.11: eight size-matched repartitions per representation, averaged within the representation. Only
+the partition changes; observations, transition, calibration, prior, boundaries, and draws are those of Table 2.
+The learned partition has the lowest mean hidden error in every setting except Pong with IND replacement,
+where MI grouping is 1% lower. MI grouping comes closest: the learned partition’s error is within about 1%
+of it on Pong and 6–8% lower on Voronoi. Against the other alternatives its error is lower in every setting:
+by 4–16% against MI on increments, 32–76% against one shared regime, and 3–4% on Pong and about 30%
+on Voronoi against the shuffles.
+29
+
+
+Table 26: Recursive hidden-state error EH for different partitions of the latent coordinates into access groups:
+the learned causal partition, MI grouping of the encodings and of their increments, one regime shared
+by all coordinates, and the mean of eight size-matched shuffles. Means over three Pong and five Voronoi
+representations; lower is better.
+Benchmark, replacement
+Learned causal
+MI
+MI of increments
+One regime
+Shuffles (8)
+Pong, IND
+.29013
+.28679
+.30228
+.42943
+.30044
+Pong, COH
+.29721
+.29874
+.31820
+.44160
+.31097
+Voronoi, IND
+.04240
+.04537
+.05045
+.17320
+.06086
+Voronoi, COH
+.05139
+.05589
+.05934
+.18588
+.07281
+Table 27: Mean over representations of the hidden-state error of each of the eight size-matched shuffles minus
+that of the learned partition.
+Benchmark, replacement
+S0
+S1
+S2
+S3
+S4
+S5
+S6
+S7
+Pong, IND
+.00648 .00634 .00692 .01439 .01771 .00644 .00949 .01471
+Pong, COH
+.01259 .01092 .01282 .01663 .01851 .01163 .01147 .01548
+Voronoi, IND
+.02319 .01679 .01584 .02318 .02029 .01481 .01616 .01738
+Voronoi, COH
+.02975 .01948 .01988 .02937 .02041 .01470 .01640 .02141
+F.10
+Known coordinates with true scales
+The known-coordinate SCM of Appendix B (seeds 542–546) is run recursively with the true transition,
+r = 0.49, and qres = 0.49, so no scale is fitted. RME’s advantage therefore cannot come from a fitted scale.
+Table 28: Known-coordinate SCM, recursive maintenance with the true transition and noise scales: hidden-
+state error EH, five simulation seeds; lower is better.
+Replacement
+RME
+Hard validity
+Block MAP
+Student-t
+IND
+.318
+.348
+.359
+.376
+COH
+.341
+.375
+.391
+.384
+RME has the lowest hidden error under both replacements (Table 28). Run with the same code, recursion
+widens its advantage: with IND replacement, the gap to Block MAP grows from 0.027 [0.025, 0.028] in one-step
+updates to 0.041 [0.037, 0.046], and the gap to hard validity from 0.020 to 0.030; with COH replacement,
+from 0.026 to 0.050 and from 0.019 to 0.034 (5/5 seeds throughout). Recursion thus amplifies the cost of
+committing to one regime in known coordinates as well, but 1.5- to 1.9-fold rather than three- to fivefold as
+on CITRIS. The one-step values of this harness differ slightly from Table 17, which used the earlier evaluation
+code; Table 39 lists every update rule.
+F.11
+Full results
+The tables below list every condition of the tests in this appendix. They are exported by script from the
+archived per-unit results, with no number typed by hand. Unless stated otherwise, values are means over
+representations, intervals are paired percentile 95% intervals over whole representations (20,000 resamples),
+and n+ is the number of representations with a positive difference.
+30
+
+
+Table 29: Recursive robust filters: paired differences in EH and EV against RME, with 95% intervals and win
+counts.
+EH
+EV
+Setting
+Filter
+Filter −RME [95% CI]
+n+
+Filter −RME [95% CI]
+n+
+Pong, IND
+χ2 gate, 99%
++.142 [.128, .169]
+3/3
++.107 [.100, .115]
+3/3
+Student-t, ν = 4
++.059 [.049, .069]
+3/3
+−.008 [−.016, .000]
+0/3
+Precision, all views
++.194 [.177, .227]
+3/3
+−.012 [−.021, −.004]
+0/3
+Pong, COH
+χ2 gate, 99%
++.129 [.117, .150]
+3/3
++.105 [.093, .124]
+3/3
+Student-t, ν = 4
++.082 [.073, .088]
+3/3
+−.006 [−.013, −.001]
+0/3
+Precision, all views
++.190 [.175, .217]
+3/3
+−.013 [−.020, −.006]
+0/3
+Voronoi, IND
+χ2 gate, 99%
++.150 [.135, .168]
+5/5
++.0549 [.0501, .0584]
+5/5
+Student-t, ν = 4
++.106 [.100, .110]
+5/5
++.0019 [.0006, .0031]
+5/5
+Precision, all views
++.263 [.257, .272]
+5/5
++.0000 [−.0001, .0000]
+3/5
+Voronoi, COH
+χ2 gate, 99%
++.169 [.152, .185]
+5/5
++.0719 [.0542, .0935]
+5/5
+Student-t, ν = 4
++.132 [.124, .141]
+5/5
++.0018 [.0012, .0024]
+5/5
+Precision, all views
++.232 [.229, .237]
+5/5
+−.0008 [−.0018, −.0001]
+0/5
+31
+
+
+Table 30: Block boundaries, recursive EH and EV (means over representations) for known boundaries,
+boundaries shifted by 1–3 frames, no boundary knowledge (L = 1), and a constant hazard. RME alone was
+also run with h = 0.10 and 0.50.
+EH
+EV
+Setting
+Boundary input
+RME
+Block MAP
+Hard
+RME
+Block MAP
+Hard
+Pong, IND
+Known
+.2901
+.3104
+.3107
+.2527
+.2572
+.2565
+Shifted by 1
+.3114
+.3415
+.3376
+.2559
+.2637
+.2623
+Shifted by 2
+.3092
+.3458
+.3439
+.2585
+.2711
+.2694
+Shifted by 3
+.3082
+.3419
+.3407
+.2599
+.2760
+.2740
+None, L = 1
+.3015
+.3483
+.3298
+.2516
+.2650
+.2583
+Hazard h = 0.25
+.2939
+.3169
+.3148
+.2567
+.2651
+.2643
+Hazard h = 0.10
+.2978
+–
+–
+.2586
+–
+–
+Hazard h = 0.50
+.2952
+–
+–
+.2554
+–
+–
+Pong, COH
+Known
+.2972
+.3247
+.3214
+.2530
+.2607
+.2589
+Shifted by 1
+.3234
+.3631
+.3494
+.2568
+.2659
+.2630
+Shifted by 2
+.3260
+.3579
+.3488
+.2614
+.2810
+.2760
+Shifted by 3
+.3225
+.3572
+.3546
+.2676
+.2827
+.2843
+None, L = 1
+.3072
+.3502
+.3246
+.2534
+.2672
+.2578
+Hazard h = 0.25
+.3072
+.3340
+.3278
+.2622
+.2713
+.2694
+Hazard h = 0.10
+.3136
+–
+–
+.2643
+–
+–
+Hazard h = 0.50
+.3027
+–
+–
+.2590
+–
+–
+Voronoi, IND
+Known
+.0424
+.0639
+.0577
+.0117
+.0177
+.0169
+Shifted by 1
+.0698
+.1078
+.1018
+.0134
+.0252
+.0250
+Shifted by 2
+.0749
+.1241
+.1115
+.0140
+.0282
+.0288
+Shifted by 3
+.0681
+.1084
+.1063
+.0136
+.0262
+.0276
+None, L = 1
+.0643
+.1041
+.0861
+.0119
+.0265
+.0207
+Hazard h = 0.25
+.0536
+.0822
+.0710
+.0127
+.0208
+.0193
+Hazard h = 0.10
+.0613
+–
+–
+.0133
+–
+–
+Hazard h = 0.50
+.0521
+–
+–
+.0117
+–
+–
+Voronoi, COH
+Known
+.0514
+.0764
+.0715
+.0124
+.0200
+.0187
+Shifted by 1
+.0863
+.1335
+.1223
+.0143
+.0294
+.0273
+Shifted by 2
+.0853
+.1282
+.1174
+.0139
+.0275
+.0246
+Shifted by 3
+.0787
+.1302
+.1194
+.0151
+.0335
+.0295
+None, L = 1
+.0733
+.1152
+.0943
+.0139
+.0273
+.0202
+Hazard h = 0.25
+.0621
+.0963
+.0893
+.0127
+.0246
+.0218
+Hazard h = 0.10
+.0706
+–
+–
+.0127
+–
+–
+Hazard h = 0.50
+.0604
+–
+–
+.0129
+–
+–
+32
+
+
+Table 31: Block boundaries: paired differences in recursive EH with 95% intervals over representations; n+ is
+the number of representations with a positive difference. The last pair of columns compares RME under each
+boundary input with RME under known boundaries.
+Block MAP −RME
+Hard −RME
+RME −RME (known)
+Setting
+Boundary input
+Diff. [95% CI]
+n+
+Diff. [95% CI]
+n+
+Diff. [95% CI]
+n+
+Pong, IND
+Known
++.020 [.018, .024] 3/3 +.021 [.015, .025] 3/3
+–
+Shifted by 1
++.030 [.028, .032] 3/3 +.026 [.022, .032] 3/3 +.021 [.019, .024]
+3/3
+Shifted by 2
++.037 [.034, .038] 3/3 +.035 [.030, .040] 3/3 +.019 [.015, .022]
+3/3
+Shifted by 3
++.034 [.029, .037] 3/3 +.033 [.031, .035] 3/3 +.018 [.016, .020]
+3/3
+None, L = 1
++.047 [.042, .052] 3/3 +.028 [.025, .034] 3/3 +.011 [.009, .013]
+3/3
+Hazard h = 0.25 +.023 [.020, .027] 3/3 +.021 [.016, .026] 3/3 +.004 [.002, .006]
+3/3
+Pong, COH
+Known
++.027 [.019, .035] 3/3 +.024 [.022, .029] 3/3
+–
+Shifted by 1
++.040 [.027, .050] 3/3 +.026 [.017, .034] 3/3 +.026 [.022, .029]
+3/3
+Shifted by 2
++.032 [.020, .039] 3/3 +.023 [.013, .029] 3/3 +.029 [.021, .035]
+3/3
+Shifted by 3
++.035 [.025, .044] 3/3 +.032 [.022, .039] 3/3 +.025 [.024, .026]
+3/3
+None, L = 1
++.043 [.037, .046] 3/3 +.017 [.015, .020] 3/3 +.010 [.004, .014]
+3/3
+Hazard h = 0.25 +.027 [.015, .033] 3/3 +.021 [.011, .031] 3/3 +.010 [.005, .015]
+3/3
+Voronoi, IND
+Known
++.022 [.014, .030] 5/5 +.015 [.011, .020] 5/5
+–
+Shifted by 1
++.038 [.028, .047] 5/5 +.032 [.023, .041] 5/5 +.027 [.026, .030]
+5/5
+Shifted by 2
++.049 [.041, .055] 5/5 +.037 [.030, .041] 5/5 +.032 [.029, .036]
+5/5
+Shifted by 3
++.040 [.032, .048] 5/5 +.038 [.032, .043] 5/5 +.026 [.022, .029]
+5/5
+None, L = 1
++.040 [.031, .049] 5/5 +.022 [.018, .026] 5/5 +.022 [.021, .023]
+5/5
+Hazard h = 0.25 +.029 [.021, .037] 5/5 +.017 [.014, .021] 5/5 +.011 [.008, .015]
+5/5
+Voronoi, COH Known
++.025 [.014, .036] 5/5 +.020 [.014, .027] 5/5
+–
+Shifted by 1
++.047 [.040, .053] 5/5 +.036 [.027, .043] 5/5 +.035 [.028, .040]
+5/5
+Shifted by 2
++.043 [.035, .052] 5/5 +.032 [.029, .036] 5/5 +.034 [.028, .039]
+5/5
+Shifted by 3
++.051 [.045, .057] 5/5 +.041 [.032, .049] 5/5 +.027 [.022, .033]
+5/5
+None, L = 1
++.042 [.041, .043] 5/5 +.021 [.018, .025] 5/5 +.022 [.019, .025]
+5/5
+Hazard h = 0.25 +.034 [.028, .040] 5/5 +.027 [.019, .036] 5/5 +.011 [.008, .013]
+5/5
+33
+
+
+Table 32: Assumed access probability p (true p = 0.8), recursive, with known boundaries (a) and with the
+constant hazard (b): EH and EV of RME and hard validity (means over representations), and the paired
+difference in EH with its 95% interval; n+ is the number of representations in which hard validity has higher
+error.
+EH
+EV
+Hard −RME, EH
+Setting
+Assumed p
+RME
+Hard
+RME
+Hard
+Difference [95% CI]
+n+
+(a) Known boundaries
+Pong, IND
+0.6
+.2947
+.3131
+.2552
+.2610
++.018 [.015, .024]
+3/3
+0.7
+.2925
+.3092
+.2538
+.2589
++.017 [.011, .022]
+3/3
+0.8
+.2901
+.3107
+.2527
+.2565
++.021 [.015, .025]
+3/3
+0.9
+.2878
+.3059
+.2490
+.2540
++.018 [.013, .024]
+3/3
+0.95
+.2857
+.3040
+.2471
+.2507
++.018 [.016, .023]
+3/3
+Pong, COH
+0.6
+.3006
+.3237
+.2559
+.2642
++.023 [.018, .028]
+3/3
+0.7
+.2986
+.3251
+.2542
+.2613
++.026 [.021, .031]
+3/3
+0.8
+.2972
+.3214
+.2530
+.2589
++.024 [.022, .029]
+3/3
+0.9
+.2942
+.3192
+.2507
+.2581
++.025 [.020, .029]
+3/3
+0.95
+.2929
+.3133
+.2481
+.2559
++.020 [.019, .023]
+3/3
+Voronoi, IND
+0.6
+.0431
+.0607
+.0117
+.0185
++.018 [.014, .020]
+5/5
+0.7
+.0426
+.0582
+.0117
+.0169
++.016 [.011, .020]
+5/5
+0.8
+.0424
+.0577
+.0117
+.0169
++.015 [.011, .020]
+5/5
+0.9
+.0428
+.0587
+.0116
+.0150
++.016 [.012, .020]
+5/5
+0.95
+.0439
+.0599
+.0116
+.0150
++.016 [.011, .021]
+5/5
+Voronoi, COH
+0.6
+.0512
+.0725
+.0127
+.0204
++.021 [.015, .028]
+5/5
+0.7
+.0518
+.0735
+.0126
+.0203
++.022 [.014, .030]
+5/5
+0.8
+.0514
+.0715
+.0124
+.0187
++.020 [.014, .027]
+5/5
+0.9
+.0524
+.0722
+.0123
+.0157
++.020 [.018, .022]
+5/5
+0.95
+.0534
+.0719
+.0124
+.0143
++.018 [.016, .021]
+5/5
+(b) Constant hazard h = 0.25
+Pong, IND
+0.6
+.2968
+.3195
+.2586
+.2685
++.023 [.019, .027]
+3/3
+0.7
+.2952
+.3190
+.2577
+.2671
++.024 [.018, .027]
+3/3
+0.8
+.2939
+.3148
+.2567
+.2643
++.021 [.016, .026]
+3/3
+0.9
+.2928
+.3125
+.2555
+.2618
++.020 [.018, .022]
+3/3
+0.95
+.2928
+.3110
+.2547
+.2609
++.018 [.017, .020]
+3/3
+Pong, COH
+0.6
+.3080
+.3315
+.2639
+.2745
++.023 [.015, .033]
+3/3
+0.7
+.3074
+.3287
+.2630
+.2712
++.021 [.011, .032]
+3/3
+0.8
+.3072
+.3278
+.2622
+.2694
++.021 [.011, .031]
+3/3
+0.9
+.3072
+.3280
+.2611
+.2677
++.021 [.013, .034]
+3/3
+0.95
+.3084
+.3311
+.2596
+.2674
++.023 [.014, .037]
+3/3
+Voronoi, IND
+0.6
+.0534
+.0746
+.0128
+.0209
++.021 [.016, .026]
+5/5
+0.7
+.0532
+.0719
+.0128
+.0195
++.019 [.014, .024]
+5/5
+0.8
+.0536
+.0710
+.0127
+.0193
++.017 [.014, .021]
+5/5
+0.9
+.0552
+.0715
+.0127
+.0182
++.016 [.011, .020]
+5/5
+0.95
+.0575
+.0753
+.0127
+.0179
++.018 [.011, .023]
+5/5
+Voronoi, COH
+0.6
+.0612
+.0870
+.0130
+.0242
++.026 [.016, .035]
+5/5
+0.7
+.0612
+.0860
+.0128
+.0219
++.025 [.016, .035]
+5/5
+0.8
+.0621
+.0893
+.0127
+.0218
++.027 [.019, .036]
+5/5
+0.9
+.0639
+.0912
+.0125
+.0213
++.027 [.021, .034]
+5/5
+0.95
+.0667
+.0926
+.0128
+.0200
++.026 [.019, .033]
+5/5
+34
+
+
+Table 33: View correlation, recursive: uniform ρ sweep, training-estimated ˆρ (Voronoi only), and independent
+pixel noise at levels N1 and N2 with the independent channel. EH (means over representations) and paired
+differences against RME with 95% intervals; n+ is the number of representations in which the control has
+higher error.
+EH
+Block MAP −RME
+Hard −RME
+Setting
+Condition
+RME Block MAP Hard
+Diff. [95% CI]
+n+
+Diff. [95% CI]
+n+
+Pong, IND
+ρ = 0
+.2901
+.3104
+.3107 +.020 [.018, .024] 3/3 +.021 [.015, .025] 3/3
+ρ = 0.25
+.2902
+.3097
+.3085 +.020 [.017, .022] 3/3 +.018 [.014, .025] 3/3
+ρ = 0.5
+.2904
+.3096
+.3091 +.019 [.016, .023] 3/3 +.019 [.014, .023] 3/3
+ρ = 0.75
+.2915
+.3127
+.3143 +.021 [.018, .023] 3/3 +.023 [.021, .027] 3/3
+ρ = 0.9
+.2955
+.3214
+.3236 +.026 [.025, .027] 3/3 +.028 [.023, .032] 3/3
+Pixel noise N1 .3142
+.3529
+.3580 +.039 [.028, .050] 3/3 +.044 [.029, .067] 3/3
+Pixel noise N2 .3257
+.3733
+.3821 +.048 [.035, .057] 3/3 +.056 [.038, .067] 3/3
+Pong, COH
+ρ = 0
+.2972
+.3247
+.3214 +.027 [.019, .035] 3/3 +.024 [.022, .029] 3/3
+ρ = 0.25
+.2973
+.3255
+.3221 +.028 [.020, .034] 3/3 +.025 [.021, .030] 3/3
+ρ = 0.5
+.2974
+.3249
+.3226 +.028 [.019, .035] 3/3 +.025 [.020, .030] 3/3
+ρ = 0.75
+.3016
+.3311
+.3297 +.029 [.020, .035] 3/3 +.028 [.021, .032] 3/3
+ρ = 0.9
+.3058
+.3400
+.3378 +.034 [.023, .043] 3/3 +.032 [.027, .036] 3/3
+Pixel noise N1 .3258
+.3704
+.3797 +.045 [.025, .059] 3/3 +.054 [.029, .071] 3/3
+Pixel noise N2 .3428
+.3935
+.4119 +.051 [.042, .060] 3/3 +.069 [.047, .089] 3/3
+Voronoi, IND
+ρ = 0
+.0424
+.0639
+.0577 +.022 [.014, .030] 5/5 +.015 [.011, .020] 5/5
+ρ = 0.25
+.0425
+.0625
+.0577 +.020 [.013, .029] 5/5 +.015 [.011, .019] 5/5
+ρ = 0.5
+.0427
+.0646
+.0582 +.022 [.015, .031] 5/5 +.016 [.012, .019] 5/5
+ρ = 0.75
+.0429
+.0649
+.0625 +.022 [.015, .030] 5/5 +.020 [.016, .025] 5/5
+ρ = 0.9
+.0438
+.0720
+.0692 +.028 [.022, .037] 5/5 +.025 [.020, .031] 5/5
+ˆρ (training)
+.0427
+.0607
+.0576 +.018 [.012, .023] 5/5 +.015 [.012, .018] 5/5
+Pixel noise N1 .0464
+.0699
+.0617 +.024 [.015, .033] 5/5 +.015 [.010, .020] 5/5
+Pixel noise N2 .0464
+.0699
+.0617 +.024 [.015, .033] 5/5 +.015 [.010, .020] 5/5
+Voronoi, COH ρ = 0
+.0514
+.0764
+.0715 +.025 [.014, .036] 5/5 +.020 [.014, .027] 5/5
+ρ = 0.25
+.0509
+.0753
+.0700 +.024 [.017, .032] 5/5 +.019 [.015, .023] 5/5
+ρ = 0.5
+.0500
+.0733
+.0681 +.023 [.017, .029] 5/5 +.018 [.014, .022] 5/5
+ρ = 0.75
+.0492
+.0744
+.0683 +.025 [.021, .030] 5/5 +.019 [.016, .023] 5/5
+ρ = 0.9
+.0509
+.0772
+.0722 +.026 [.021, .033] 5/5 +.021 [.018, .024] 5/5
+ˆρ (training)
+.0501
+.0724
+.0677 +.022 [.018, .028] 5/5 +.018 [.015, .020] 5/5
+Pixel noise N1 .0554
+.0814
+.0735 +.026 [.020, .032] 5/5 +.018 [.014, .023] 5/5
+Pixel noise N2 .0554
+.0814
+.0735 +.026 [.020, .032] 5/5 +.018 [.014, .023] 5/5
+35
+
+
+Table 34: Initialization, restarts every 100 frames: recursive EH over all frames, including those right after
+each restart, for each initialization and decision rule; means over representations.
+Setting
+Restart from
+RME
+Block MAP
+Hard
+Pong, IND
+Clean encoding, P0 = r
+.2889
+.3074
+.3089
+Noisy encoding, κ = 0.5
+.2913
+.3102
+.3113
+Noisy encoding, κ = 1
+.2984
+.3187
+.3189
+Training prior mean
+.2996
+.3228
+.3236
+Views only
+.2910
+.3125
+.3161
+Pong, COH
+Clean encoding, P0 = r
+.2966
+.3220
+.3210
+Noisy encoding, κ = 0.5
+.2996
+.3250
+.3237
+Noisy encoding, κ = 1
+.3069
+.3340
+.3321
+Training prior mean
+.3083
+.3372
+.3340
+Views only
+.2996
+.3305
+.3264
+Voronoi, IND
+Clean encoding, P0 = r
+.0416
+.0613
+.0557
+Noisy encoding, κ = 0.5
+.0439
+.0638
+.0584
+Noisy encoding, κ = 1
+.0509
+.0707
+.0652
+Training prior mean
+.0514
+.0732
+.0657
+Views only
+.0436
+.0670
+.0587
+Voronoi, COH
+Clean encoding, P0 = r
+.0510
+.0755
+.0708
+Noisy encoding, κ = 0.5
+.0532
+.0785
+.0731
+Noisy encoding, κ = 1
+.0591
+.0841
+.0789
+Training prior mean
+.0598
+.0855
+.0798
+Views only
+.0526
+.0787
+.0728
+Table 35: Fixed-probe R2 under conditional donors on CITRIS–Voronoi, per factor, means over five represen-
+tations: full-observation R2, the out-of-fold estimate of R2
+k|−k (negative estimates set to zero), the observed
+changed R2, Eq. 4, the first-order value, and the exact split of the observed change into cross-moment and
+second-moment terms.
+Changed R2
+Observed −full
+Factor
+R2
+full
+R2
+k|−k
+Observed
+Eq. 4
+First order
+Cross-moment
+Second-moment
+Factor 1
+.988
+.028
+.659
+.593
+.604
+−.329
++.000
+Factor 2
+.986
+.036
+.656
+.592
+.606
+−.337
++.006
+Factor 3
+.983
+.051
+.670
+.590
+.610
+−.308
+−.006
+Factor 4
+.982
+.047
+.634
+.589
+.608
+−.338
+−.011
+Mean
+.985
+.041
+.655
+.591
+.607
+−.328
+−.003
+36
+
+
+Table 36: Joint and sustained loss of access, recursive, known block length; means over representations.
+Top: EH by coupling ρm, block length, and donor sharing; the lowest error in each row is in bold. Bottom:
+ρm = 0.5, 8-frame blocks, separate donors; mean squared error over the first two frames after a hidden run
+ends with all views valid, and the share of those frames in which a valid view gets marginal validity below 0.5.
+Setting
+ρm
+Block Donor
+RME
+Block MAP
+Hard
+χ2 gate Student-t Median
+Pong, IND
+0
+4
+separate .2867
+.3067
+.3071
+.4111
+.3556
+.3764
+0.5 4
+separate .3307
+.3656
+.3536
+.4720
+.4262
+.5297
+0.5 8
+separate .3421
+.3561
+.3661
+.4818
+.4275
+.5346
+0.5 16
+separate .3249
+.3349
+.3417
+.4856
+.4365
+.5151
+1
+4
+separate .6576
+.7173
+.6720
+.7771
+.8578
+1.374
+0
+4
+shared
+.3602
+.3725
+.3721
+.4171
+.3763
+.5642
+0.5 4
+shared
+.4858
+.4996
+.4994
+.4933
+.4946
+.8133
+1
+4
+shared
+1.172
+1.174
+1.174
+.7745
+1.324
+1.727
+Pong, COH
+0
+4
+separate .3001
+.3202
+.3217
+.4345
+.3975
+.3919
+0.5 4
+separate .3682
+.4056
+.4003
+.5038
+.4672
+.5251
+0.5 8
+separate .3965
+.4271
+.4194
+.5306
+.4917
+.5358
+0.5 16
+separate .3911
+.3991
+.4041
+.5553
+.5138
+.5068
+1
+4
+separate .7179
+.7751
+.7353
+.7895
+.8492
+1.322
+0
+4
+shared
+.3912
+.3969
+.3977
+.4644
+.4413
+.5675
+0.5 4
+shared
+.5332
+.5272
+.5288
+.5353
+.5740
+.7970
+1
+4
+shared
+1.205
+1.188
+1.188
+.8546
+1.491
+1.685
+Voronoi, IND
+0
+4
+separate .0440
+.0656
+.0611
+.1970
+.1515
+.1719
+0.5 4
+separate .0980
+.1357
+.1253
+.2814
+.2310
+.3422
+0.5 8
+separate .1016
+.1332
+.1274
+.3054
+.2519
+.3479
+0.5 16
+separate .0747
+.0953
+.0945
+.2824
+.2390
+.3312
+1
+4
+separate .5863
+.6793
+.6225
+.7299
+.7850
+1.315
+0
+4
+shared
+.1771
+.1934
+.1928
+.2252
+.1983
+.4031
+0.5 4
+shared
+.3410
+.3732
+.3730
+.3132
+.3516
+.6936
+1
+4
+shared
+1.332
+1.357
+1.357
+.9083
+1.530
+1.827
+Voronoi, COH 0
+4
+separate .0521
+.0815
+.0791
+.2341
+.1721
+.1546
+0.5 4
+separate .1147
+.1528
+.1424
+.2929
+.2527
+.3028
+0.5 8
+separate .1070
+.1361
+.1328
+.3181
+.2736
+.3142
+0.5 16
+separate .1078
+.1274
+.1210
+.3129
+.2690
+.2893
+1
+4
+separate .6022
+.6922
+.6406
+.7109
+.7443
+1.169
+0
+4
+shared
+.1909
+.2125
+.2104
+.2765
+.2390
+.3432
+0.5 4
+shared
+.3828
+.4023
+.4051
+.3617
+.4060
+.6186
+1
+4
+shared
+1.246
+1.251
+1.251
+.8992
+1.449
+1.628
+Re-acquisition error, first two frames
+Lock-out rate, first two frames
+Setting
+RME Block MAP Hard
+χ2
+Student-t RME Block MAP Hard
+χ2
+Pong, IND
+.321
+.331
+.361
+.720
+.283
+.064
+.066
+.079
+.315
+Pong, COH
+.311
+.316
+.316
+.817
+.245
+.059
+.062
+.062
+.344
+Voronoi, IND
+.012
+.012
+.012
+.298
+.028
+.003
+.003
+.003
+.084
+Voronoi, COH
+.013
+.043
+.055
+.286
+.012
+.002
+.011
+.013
+.081
+37
+
+
+Table 37: Increase in mean squared error from updating, relative to each rule’s own prediction, original
+masks and known boundaries; positive values mean that the update hurts. (a) Frames with no valid view,
+every assumed p (true p = 0.8), with paired 95% intervals; n+ is the number of representations with a
+positive increase, and the prior mass on the all-invalid pattern is in parentheses. (b) All update rules at
+p = 0.8, on factor-frames with zero or one valid view; means over representations, with the same sign in every
+representation.
+(a) RME and hard validity, every assumed p
+RME
+Hard validity
+Setting
+Assumed p (prior mass)
+Increase [95% CI]
+n+
+Increase [95% CI]
+n+
+Pong, IND
+0.6 (6.4%)
++.066 [.049, .092]
+3/3
++.071 [.042, .120]
+3/3
+0.7 (2.7%)
++.075 [.059, .099]
+3/3
++.091 [.057, .125]
+3/3
+0.8 (0.8%)
++.084 [.070, .106]
+3/3
++.110 [.084, .139]
+3/3
+0.9 (0.1%)
++.097 [.085, .115]
+3/3
++.130 [.100, .164]
+3/3
+0.95 (0.0125%)
++.109 [.098, .123]
+3/3
++.136 [.109, .161]
+3/3
+Pong, COH
+0.6 (6.4%)
++.038 [.022, .071]
+3/3
++.060 [.027, .120]
+3/3
+0.7 (2.7%)
++.048 [.027, .081]
+3/3
++.085 [.031, .154]
+3/3
+0.8 (0.8%)
++.061 [.036, .095]
+3/3
++.106 [.048, .172]
+3/3
+0.9 (0.1%)
++.078 [.050, .113]
+3/3
++.114 [.050, .184]
+3/3
+0.95 (0.0125%)
++.089 [.062, .125]
+3/3
++.122 [.059, .193]
+3/3
+Voronoi, IND
+0.6 (6.4%)
++.103 [.066, .141]
+5/5
++.100 [.086, .126]
+5/5
+0.7 (2.7%)
++.121 [.080, .166]
+5/5
++.118 [.098, .147]
+5/5
+0.8 (0.8%)
++.143 [.097, .195]
+5/5
++.128 [.113, .142]
+5/5
+0.9 (0.1%)
++.175 [.120, .238]
+5/5
++.193 [.143, .241]
+5/5
+0.95 (0.0125%)
++.206 [.147, .278]
+5/5
++.223 [.171, .275]
+5/5
+Voronoi, COH
+0.6 (6.4%)
++.125 [.060, .189]
+5/5
++.111 [.040, .188]
+4/5
+0.7 (2.7%)
++.142 [.078, .207]
+5/5
++.110 [.057, .186]
+5/5
+0.8 (0.8%)
++.162 [.099, .226]
+5/5
++.134 [.074, .199]
+5/5
+0.9 (0.1%)
++.187 [.128, .248]
+5/5
++.197 [.152, .242]
+5/5
+0.95 (0.0125%)
++.205 [.146, .265]
+5/5
++.208 [.150, .267]
+5/5
+(b) All update rules at p = 0.8
+Setting
+Valid views
+RME
+Block MAP
+Hard
+Precision, all views
+Median
+Pong, IND
+0
++.084
++.124
++.110
++.390
++.387
+1
+−.085
+−.058
+−.054
++.119
++.197
+Pong, COH
+0
++.061
++.108
++.106
++.285
++.366
+1
+−.063
+−.030
+−.035
++.107
++.193
+Voronoi, IND
+0
++.143
++.172
++.128
++.439
++.592
+1
+−.158
+−.113
+−.119
++.132
++.252
+Voronoi, COH
+0
++.162
++.180
++.134
++.551
++.632
+1
+−.133
+−.086
+−.086
++.112
++.231
+38
+
+
+Table 38: Calibration of RME’s maintained belief by sequence age, recursive, original masks: 95% coverage,
+Gaussian negative log-likelihood (NLL), and dispersion ratio (mean squared error over mean predicted
+variance), against the full-observation encoding.
+Each value is the median over coordinates within a
+representation, averaged over representations.
+Any-hidden frames
+All-valid frames
+Setting
+Age (frames)
+Coverage
+NLL
+Dispersion
+Coverage
+NLL
+Dispersion
+Pong, IND
+1–8
+1.000
+−2.04
+.47
+1.000
+−2.46
+.30
+9–64
+.988
+−2.03
+.34
+.972
+−2.61
+.46
+65–512
+.975
+−1.81
+1.38
+.973
+−2.28
+.93
+>512
+.950
+−.77
+3.06
+.965
+−1.94
+3.83
+Pong, COH
+1–8
+1.000
+−1.84
+.50
+1.000
+−2.78
+.26
+9–64
+.960
+−1.64
+.46
+.957
+−2.47
+.76
+65–512
+.967
+−1.20
+1.70
+.974
+−2.61
+.82
+>512
+.935
+1.22
+3.59
+.965
+−1.94
+4.24
+Voronoi, IND
+1–8
+1.000
+−.15
+.27
+1.000
+−.61
+.44
+9–64
+.981
+.35
+.72
+.982
+−.53
+.51
+65–512
+.963
+−.01
+1.02
+.973
+−.48
+.68
+>512
+.965
+−.09
+1.00
+.969
+−.47
+.68
+Voronoi, COH
+1–8
+1.000
+−.10
+.24
+1.000
+−.54
+.41
+9–64
+.974
+.14
+.75
+.986
+−.55
+.47
+65–512
+.965
+.07
+1.07
+.975
+−.49
+.63
+>512
+.962
+.13
+1.11
+.968
+−.47
+.81
+Table 39: Known-coordinate SCM: EH of every update rule, one-step and recursive, with the true transition
+and with a transition fitted on training episodes; means over five seeds.
+One step, true
+Recursive, true
+Recursive, fitted
+Update
+IND
+COH
+IND
+COH
+IND
+COH
+RME, block prefix
+.271
+.272
+.318
+.341
+.326
+.349
+RME, L = 1
+.288
+.287
+.338
+.358
+.346
+.366
+RME, hazard h = 0.25
+.280
+.280
+.329
+.353
+.337
+.361
+Block MAP
+.298
+.298
+.359
+.391
+.371
+.402
+Hard validity
+.291
+.291
+.348
+.375
+.358
+.384
+Student-t
+.319
+.317
+.376
+.384
+.386
+.394
+χ2 gate
+.344
+.344
+.416
+.431
+.431
+.444
+Median of views fused with prior
+.325
+.323
+.386
+.390
+.394
+.398
+Precision fusion of all views
+.388
+.386
+.430
+.440
+.437
+.446
+Dynamics only
+.502
+.502
+–
+–
+–
+–
+Validity-informed (reference)
+.189
+.189
+.202
+.202
+.205
+.205
+39
