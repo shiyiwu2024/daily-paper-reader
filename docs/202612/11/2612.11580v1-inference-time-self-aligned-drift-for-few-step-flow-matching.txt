@@ -1,0 +1,1332 @@
+Title: Inference-Time Self-Aligned Drift for Few-Step Flow Matching
+
+URL Source: https://arxiv.org/pdf/2612.11580v1
+
+Published Time: Tue, 08 Dec 2026 07:01:54 GMT
+
+Number of Pages: 23
+
+Markdown Content:
+# Inference-Time Self-Aligned Drift for Few-Step Flow Matching 
+
+Shigui Li 1, 2* Jian Xu 3 Wei Chen 1 Junmei Yang 1
+
+Fei Wang 2 Daiguo Zhou 2 Delu Zeng 1†
+
+> 1
+
+South China University of Technology 2MiLM Plus, Xiaomi Inc. 3AIP, RIKEN 
+
+# Abstract 
+
+Flow Matching (FM) provides an efficient formulation for continuous-time genera-tive modeling through deterministic transport. However, coarse ordinary differen-tial equation (ODE) inference can suppress variation in the generated distribution when sampling is reduced to only a few steps. Stochastic differential equation (SDE) sampling offers a source of random fluctuations, but simply adding isotropic noise to a coarse update cannot generally restore the lost covariance. To improve few-step generation, we propose Self-Aligned Drift (SADrift), an inference-time framework that combines a velocity-history drift correction with local stochastic refinement. Specifically, SADrift forms the drift from the difference between the current velocity and a moving average of past predictions, and integrates it with Gaussian fluctuations through an exact local Ornstein–Uhlenbeck transition whose noise scale is calibrated from the model’s response to previous sampling pertur-bations. For linear FM, we quantify the covariance omitted by a population Euler step and relate it to velocity changes along the flow. By accounting for stochastic history and calibration bias, we derive conditions for reducing the leading local covariance error. The refinement requires no retraining, external guidance models, or additional neural function evaluations (NFE). On ImageNet-256 with pretrained SiT-XL/2, SADrift reduces Euler FID from 8.35 to 3.82 at 10 NFE and achieves FID 2.00 with Heun2 at 20 steps. It also improves VBench temporal consistency scores on few-step video generation with a distilled Wan2.1 pipeline. 
+
+# 1 Introduction 
+
+Flow matching (FM) learns a velocity field that transports noise into data [1, 2], providing an efficient framework for continuous-time generative modeling. Together with diffusion models, it underlies modern image and video generators [3–5]. In linear FM, training uses straight paths between paired noise and data samples, while generation follows the learned field through an ordinary differential equation (ODE). Reducing the number of neural function evaluations (NFE) accelerates generation, but each step must then approximate the transport over a longer interval. This coarse approximation can suppress variation present in the continuous-time flow. In linear FM, the population velocity exactly transports the target marginals in continuous time. A finite Euler step, however, returns the conditional mean of the next state on the paired interpolation, omitting variation around that mean. For an input drawn from the FM marginal, the law of total covariance gives the exact covariance deficit. Independent source–target pairing provides an extreme example: a single population Euler step from noise to data maps every initial sample to the data mean. We refer to this finite-step averaging effect as conditional-mean concentration . Since the missing covariance need not be isotropic, adding independent isotropic noise cannot generally restore it.        
+
+> *Work done during an internship at Xiaomi Inc. Email: sgl.shiguili@gmail.com.
+> †Corresponding author: Delu Zeng (dlzeng@scut.edu.cn). 40th Conference on Neural Information Processing Systems (NeurIPS 2026). arXiv:2612.11580v1 [cs.LG] 7 Dec 2026 Base Ours
+> t= 0 .0 s t= 1 .5 s t= 3 .5 s t= 5 .0 s
+
+Figure 1: Qualitative comparison at few-step settings (4 NFE). Both sequences are generated using the prompt: “ A stylish woman walks down a Tokyo street filled with warm glowing neon and animated city signage. She wears a black leather jacket, a long red dress, and black boots, and carries a black purse. She wears sunglasses and red lipstick. She walks confidently and casually. The street is damp and reflective, creating a mirror effect of the colorful lights. Many pedestrians walk about. ” Results are obtained using TurboDiffusion [19] on the Wan2.1 text-to-video model [20]. Existing approaches improve few-step generation through changes to training or sampling. Distilla-tion and consistency training learn predictors for short trajectories [6–8], while path design modifies the transport learned during training [9–11]. For pretrained models, high-order solvers improve integration accuracy by combining velocity or score predictions [12–14]. Stochastic refinement is provided by predictor–corrector methods [4] and restart sampling, which alternates noise injec-tion with backward ODE integration [15]. Previous evaluations can also supply information for subsequent updates: adaptive momentum samplers reuse past predictions to stabilize or accelerate diffusion sampling [16, 17], while Free Hunch estimates denoiser covariance without additional model evaluations [18]. We investigate how velocity history and the model’s response to previous sampling perturbations can jointly guide a few-step FM update. To mitigate conditional-mean concentration without retraining or extra model calls, we introduce 
+
+Self-Aligned Drift (SADrift). It estimates a corrective drift from the difference between the current velocity and an exponential moving average of past predictions, and integrates it with Gaussian fluctuations via a local Ornstein–Uhlenbeck (OU) transition. Calibrating the noise scale from the model’s response to the previous perturbation yields a damped non-equilibrium memory process [21, 22] that helps restore omitted variation at coarse step sizes. In summary, our contributions are threefold. First, we develop an inference-time correction that combines a history-based drift with Gaussian fluctuations through a local OU transition, without retraining or additional model evaluations. Second, we quantify the covariance deficit of a population Euler step in linear FM and relate it to material acceleration. Accounting for stochastic history and calibration bias, we derive conditions for reducing the leading local covariance error. Third, we demonstrate improvements with pretrained image and video models. On ImageNet-256, SADrift reduces Euler FID from 8.35 to 3.82 at 10 NFE ( 54 .3% ) and Heun2 FID from 2.20 to 2.00 at 20 steps (9.1% ; Table 1). The gains persist with a SiT-adapted DPM-Solver++ at matched sampling budgets. With Wan2.1-1.3B and TurboDiffusion, SADrift improves the VBench temporal flickering, subject consistency, and background consistency scores at 4 NFE (Figure 2). 
+
+# 2 Preliminaries 
+
+We begin by reviewing score-based diffusion and its connection to probability-flow ODEs. We then introduce linear flow matching and use Doob’s h-transform to describe how conditioning on a target endpoint modifies the generative dynamics. 
+
+2.1 Score-based diffusion and stochastic exploration 
+
+Consider a generative diffusion xt ∈ RD with smooth marginal density pt, evolving from noise at 
+
+t = 0 to data at t = 1 :
+
+dxt = b(xt, t ) d t + g(t) d wt, s(x, t ) = ∇x log pt(x). (1) 2Here wt is standard Brownian motion, g(t) is a scalar diffusion coefficient, and s is the score. The probability-flow velocity associated with this SDE is [4] 
+
+v(x, t ) = b(x, t ) − g(t)2
+
+2 s(x, t ). (2) The Fokker–Planck equation reduces to the continuity equation, which defines the associated probability-flow ODE: 
+
+∂tpt + ∇ · (ptv) = 0 , ˙x(t) = v(x(t), t ). (3) The SDE and ODE thus share the same marginal densities. Conversely, given a probability-flow velocity v, we can introduce Brownian motion while preserving these marginals by choosing b =
+
+v + g2s/2. The score correction compensates for the diffusion introduced by the noise. 
+
+2.2 Flow matching and conditional-mean concentration 
+
+Flow matching learns a probability-flow velocity directly [1]. Let ϵ ∼ N (0, I) and xdata ∼ pdata be independent, with finite second moments. Here I is the identity matrix in RD . For linear interpolation, define 
+
+xt = (1 − t)ϵ + txdata , u = xdata − ϵ. (4) The population minimizer of the squared-error objective is the conditional mean velocity v. We denote the conditional covariance around this mean by C:
+
+v(x, t ) = E[u | xt = x], C(x, t ) = Cov( u | xt = x). (5) Here C(x, t ) ∈ RD×D is symmetric and positive semidefinite, and v satisfies Eq. (3). Although the paired paths in Eq. (4) are straight, the marginal ODE paths can curve as the conditional velocity changes. Gaussian conditioning also gives 
+
+s(x, t ) = tv(x, t ) − x
+
+1 − t , 0 < t < 1. (6) Under the usual regularity conditions, this score can be substituted into Eq. (2) to construct a diffusion with the same continuous-time marginals as linear FM. An Euler approximation introduces a further averaging effect: the conditional mean velocity advances the sample to the conditional mean of the next paired state. We quantify the resulting loss of variation in Section 3.1. 
+
+2.3 Conditional bridges and the Doob h-transform 
+
+The score–flow relation also describes how endpoint conditioning changes the probability current. Let 
+
+q1|t(y | x) be the transition density of the diffusion in Eq. (1) to a terminal point y with p1(y) > 0.For hy(x, t ) = q1|t(y | x) > 0, the Doob h-transform gives the conditioned drift [23] 
+
+b(y)(x, t ) = b(x, t ) + g(t)2∇x log hy(x, t ), (7) while leaving the diffusion coefficient g(t) unchanged. At intermediate times 0 < t < 1 where these quantities are smooth, the conditioned marginal density is p(y) 
+
+> t
+
+(x) = pt(x)hy(x, t )/p 1(y).Consequently, its score and probability-flow velocity satisfy 
+
+s(y)(x, t ) = s(x, t ) + ∇x log hy(x, t ), v(y)(x, t ) = v(x, t ) + g(t)2
+
+2 ∇x log hy(x, t ). (8) In linear FM, this bridge structure connects directly to the paired interpolation in Eq. (4). Reversing the linear Gaussian noising process associated with pt|1(x | y) = N (ty, (1 − t)2I) yields a canonical generative SDE on 0 < t < 1 with diffusion coefficient g(t)2 = 2(1 − t)/t . As shown in Appendix A, its forward transition density matches the FM posterior exactly, q1|t(y | x) = p1|t(y | x). Using Bayes’ rule and Eq. (6) yields the Doob bridge score, and substituting it into Eq. (8) gives the conditioned velocity: 
+
+∇x log hy(x, t ) = t
+
+1 − t
+
+ u(x, y, t ) − v(x, t ), v(y)(x, t ) = u(x, y, t ), (9) 3where u(x, y, t ) = ( y − x)/(1 − t) is the paired velocity corresponding to (xt, xdata ) = ( x, y).Thus, each paired velocity in linear FM is the exact Doob-conditioned probability-flow velocity for its endpoint, and the marginal field v(x, t ) = E[v(y)(x, t ) | xt = x] averages these endpoint-specific bridges over the posterior q1|t(· | x). The spread removed by this averaging is governed directly by the Doob score: 
+
+C(x, t ) = Cov  v(y)(x, t ) | xt = x =
+
+ 1 − tt
+
+2
+
+Cov  ∇x log hy(x, t ) | xt = x, (10) which equals ((1 − t)/t )2 times the posterior Fisher information matrix of q1|t(· | x) with respect to x. In Section 3, these bridge identities link the finite-step covariance deficit of Euler sampling directly to the Jacobian of the velocity field. 
+
+# 3 Method 
+
+We first quantify the covariance deficit of a population Euler step in linear FM and relate it to material acceleration. We then use velocity history to construct a correction and integrate it with Gaussian fluctuations through a local OU process. Finally, we analyze the resulting sampler’s leading local distributional error. 
+
+3.1 Conditional-mean concentration and its corrective current 
+
+For h > 0 with t + h ≤ 1 and an input xt ∼ pt, the population Euler proposal satisfies 
+
+y = xt + hv(xt, t ) = E[xt+h | xt]. (11) This follows directly from the paired interpolation xt+h = xt + hu. Taking the conditional mean preserves the overall mean but removes the conditional variation, as formalized below. 
+
+Proposition 3.1 (Conditional-mean concentration) . The proposal in Eq. (11) has the same mean as 
+
+xt+h. For every convex φ with finite expectations, E[φ(y)] ≤ E[φ(xt+h)] , and 
+
+Cov( xt+h) − Cov( y) = h2E[C(xt, t )] . (12) 
+
+The covariance deficit is positive semidefinite and vanishes exactly when u is determined by xt almost surely. 
+
+At t = 0 and h = 1 , independence in Eq. (4) gives y = E[xdata ]: a single Euler step collapses all initial samples to the data mean. The proposition quantifies the same averaging effect over shorter intervals. Continuous integration of the population field reproduces the target marginals; the covariance loss arises from replacing that transport with a finite Euler update. To recover the omitted covariance, we relate it to how the population velocity changes along an ODE trajectory. Writing the velocity Jacobian as Jv = ( ∂xj vk)1≤k,j ≤D, we define the material acceleration by 
+
+a(x, t ) = ∂tv(x, t ) + Jv(x, t )v(x, t ). (13) For a matrix field B, we use the row-wise divergence (∇ · B)k = P 
+
+> j
+
+∂xj Bkj . Since u is constant along each paired path, its velocity moment equation is 
+
+∂t(ptv) + ∇ ·  ptvv ⊤ + ptC = 0. (14) Combining this equation with continuity gives 
+
+pta = −∇ · (ptC) . (15) For a smooth test function φ, integration by parts expresses the effect of this acceleration in terms of the conditional covariance. With B : H = tr( B⊤H) and vanishing boundary terms, we obtain 
+
+E[∇φ(xt)⊤a(xt, t )] = E[C(xt, t ) : ∇2φ(xt)] . (16) Taylor expansion of the next paired state and the Euler proposal, under the corresponding smoothness and moment conditions, gives 
+
+E[φ(xt+h)] − E[φ(y)] = h2
+
+2 E[C(xt, t ) : ∇2φ(xt)] + O(h3). (17) 4Comparing Eqs. (16) and (17) shows that a displacement h2a/2 matches the leading weak contribu-tion omitted by an Euler step, yielding the corrected proposal 
+
+y⋆ = xt + hv(xt, t ) + h2
+
+2 a(xt, t ). (18) In particular, Eq. (15) gives 
+
+E[a(xt, t )] = 0, Cov( xt, a(xt, t )) = E[C(xt, t )] . (19) From the bridge perspective of Section 2.3, the Euler deficit h2E[C(xt, t )] arises because replacing the endpoint-conditioned velocities v(y) with their marginal average v eliminates the posterior score 
+
+∇x log hy. Unlike explicit Doob conditioning, which shifts the terminal distribution toward a specific endpoint, the acceleration displacement h2a/2 satisfies E[a(xt, t )] = 0, preserving the marginal mean while recovering the omitted covariance at leading order via its correlation with xt. We thus estimate a from velocity history to form a corrective drift without external targets or explicit derivatives (derivations in Appendix A). 
+
+3.2 Self-aligned memory and stochastic refinement 
+
+At inference time, we have access to the frozen field vθ, including its conditioning inputs and any guidance rule. We approximate its material acceleration using the difference between the current velocity and an exponential moving average of past predictions. For a grid 0 = t0 < · · · < t N = 1 ,write hi = ti+1 − ti and vi = vθ (xi, t i), where xi is the numerical state. We update the velocity history once per integration interval using only vi, and compare vi with the prior moving average: 
+
+di = vi − mi, mi+1 = βmi + (1 − β)vi, 0 ≤ β < 1. (20) With m0 = v0, expanding the recursion expresses the residual as a weighted sum of velocity changes: 
+
+di =
+
+> i−1
+
+X
+
+> j=0
+
+βi−1−j (vj+1 − vj ), d0 = 0. (21) Because the residual accumulates velocity changes across several intervals, we divide by their effective time lag to obtain an acceleration estimate: 
+
+ℓ0 = 0 , ℓi+1 = hi + βℓ i, ˆai = di
+
+ℓi
+
+(i ≥ 1) . (22) We set ˆa0 = 0. The effective lag equals P 
+
+> j<i
+
+βi−1−j hj > 0 for i ≥ 1 and reduces to ℓi =
+
+h(1 − βi)/(1 − β) on a uniform grid. Along a smooth ODE trajectory, a Taylor expansion shows that 
+
+ˆai approximates the material acceleration; under stochastic refinement, past predictions also reflect responses to the injected noise, which we account for in Section 3.3. Feature modulation within this history-drift branch is noted in Appendix E. To complement the directed history correction with isotropic noise, we use the closest isotropic approximation to the conditional velocity covariance as the scalar calibration target: 
+
+c(x, t ) = tr C(x, t )
+
+D = arg min 
+
+> s≥0
+
+∥C(x, t ) − sI∥2 
+
+> F
+
+. (23) Here ∥ · ∥ F is the Frobenius norm, and c(x, t ) is the mean conditional velocity variance per coordinate. Differentiating v(x, t ) = R u(x, y, t ) hy(x, t ) d y with respect to x and applying the Doob score identity in Eq. (9) directly yields, for 0 < t < 1,
+
+tC(x, t ) = I + (1 − t)Jv(x, t ). (24) Taking the trace expresses c(x, t ) through the velocity divergence. We estimate this divergence from the model’s response to the previous Gaussian perturbation, reusing information already available during sampling. We write the previous Gaussian perturbation as νi−1ξi−1 with ξi−1 ∼ N (0, I)
+
+and coordinate standard deviation νi−1 > 0. For 1 ≤ i < N , Gaussian integration by parts (Stein’s identity [24]) yields the estimator 
+
+˜ci = 1
+
+ti
+
+
+
+1 + 1 − ti
+
+Dν i−1
+
+d⊤ 
+
+> i
+
+ξi−1
+
+
+
+, ˆci = clip(˜ ci). (25) 5Here the inner product measures the velocity response along the known perturbation. Because the prior memory is independent of this draw, subtracting it acts as a control variate that bounds the small-step probe variance while leaving its expectation unchanged (Appendix C). The clipping rule and fixed initial scale ˆc0 are described in Appendix B. Applying clip constrains the noise scale to a bounded positive interval while introducing a bias quantified in the analysis. We combine the history correction and calibrated noise in a local OU process around the base solver’s proposal. Let yi denote this proposal, computed using the starting velocity vi; for Euler, 
+
+yi = xi + hivi. Mean reversion provides step-size-adaptive damping of the history drift, while the diffusion amplitude is variance-matched to the remaining isotropic budget. The refinement displacement follows 
+
+dzi(τ ) = ( −κzi(τ ) + ri) d τ + phiσi dwi(τ ), zi(0) = 0, 0 ≤ τ ≤ hi. (26) The Brownian motion is independent across steps. The factor √hi ensures that the random displace-ment scales as O(hi) for bounded σi, so its covariance matches the O(h2 
+
+> i
+
+) scale of the Euler deficit. Choose a fixed history weight 0 < λ < 1 and damping rate κ > 0, and define 
+
+bi = 1 − e−κh i
+
+κ , αi = λb i
+
+hi
+
+, ν2 
+
+> i
+
+= h2 
+
+> i
+
+(1 − αi)ˆ ci. (27) To obtain these coefficients from the OU transition, set 
+
+ri = λh i
+
+2 ˆai, σ2 
+
+> i
+
+= 2κν 2
+
+> i
+
+hi(1 − e−2κh i ) . (28) Here αi = λ(1 − e−κh i )/(κh i) decreases with hi, applying stronger damping on coarser steps and approaching λ as hi → 0; since 0 < α i < λ < 1, the noise variance is positive. The two components satisfy 
+
+biri = αih2
+
+> i
+
+2 ˆai, αi + ν2
+
+> i
+
+h2 
+
+> i
+
+ˆci
+
+= 1 . (29) We use Euler’s leading covariance deficit as the reference for this allocation. By Eq. (19), for an input from pti , the ideal history displacement αih2 
+
+> i
+
+a/2 contributes αih2 
+
+> i
+
+E[C] to the covariance at leading order. We assign the remaining fraction 1 − αi of the estimated isotropic component to the noise. Since αi = λb i/h i includes the damping factor bi < h i, the allocation uses the drift actually accumulated during the OU refinement. For steps 0 ≤ i < N − 1, the exact OU transition gives 
+
+xi+1 = yi + αih2
+
+> i
+
+2 ˆai + νiξi, ξi ∼ N (0, I) . (30) Let Hi contain all states, model evaluations, and previous Gaussian draws available before sampling 
+
+ξi. Conditional on Hi, every coefficient in the update is fixed and ξi is independent. In particular, 
+
+E[∥xi+1 − yi∥2 | H i] = α2 
+
+> i
+
+h4
+
+> i
+
+4 ∥ˆai∥2 + Dν 2 
+
+> i
+
+. (31) At the final step i = N − 1, the Gaussian term νiξi is omitted. In the next iteration of Algorithm 1, the field evaluation at the refined state supplies the starting velocity for the base solver and updates both the history and noise estimate. The base solver may use further evaluations to form its proposal; the OU refinement adds none. For the next update, we store the velocity memory, the previous Gaussian draw, the effective time lag, and the previous noise scale. Appendix D gives the Markov representation obtained by including this history in the sampling state. 
+
+3.3 Distributional effect of stochastic self-correction 
+
+Because random perturbations affect both the sample and the velocities stored in memory, we analyze the history error jointly with the numerical state. We consider Algorithm 1 with Euler base proposals. Let h = max i hi and consider quasi-uniform grids, ρh ≤ hi ≤ h, for a fixed ρ > 0. The assumptions in Appendix B ensure uniform moments and justify Taylor expansion along the stochastic updates. 6Algorithm 1 SADrift with memory and noise-response calibration 
+
+Require: Frozen field vθ , x0 ∼ N (0, I), grid {ti}Ni=0 
+
+Require: 0 ≤ β < 1, 0 < λ < 1, κ > 0
+
+Require: Base ODE solver and fixed initial scale ˆc0 (Appendix B)  
+
+> 1:
+
+ℓ0 ← 0 
+
+> 2:
+
+for i = 0 , . . . , N − 1 do  
+
+> 3:
+
+hi ← ti+1 − ti, vi ← vθ (xi, t i) 
+
+> 4:
+
+if i = 0 then  
+
+> 5:
+
+m0 ← v0, ˆa0 ← 0 
+
+> 6:
+
+else  
+
+> 7:
+
+di ← vi − mi, ˆai ← di/ℓ i 
+
+> 8:
+
+Compute ˜ci, ˆci from Eq. (25)  
+
+> 9:
+
+end if  
+
+> 10:
+
+Compute bi, α i, ν i from Eq. (27)  
+
+> 11:
+
+yi ← base solver proposal using xi, vi, h i 
+
+> 12:
+
+if i < N − 1 then  
+
+> 13:
+
+Draw independent ξi ∼ N (0, I) 
+
+> 14:
+
+xi+1 ← yi + ( αih2 
+
+> i
+
+/2)ˆ ai + νiξi 
+
+> 15:
+
+else  
+
+> 16:
+
+xi+1 ← yi + ( αih2 
+
+> i
+
+/2)ˆ ai 
+
+> 17:
+
+end if  
+
+> 18:
+
+mi+1 ← βmi + (1 − β)vi, ℓi+1 ← hi + βℓ i 
+
+> 19:
+
+Store ξi, ν i for the next probe if i < N − 1 
+
+> 20:
+
+end for  
+
+> 21:
+
+return xN
+
+We bound the joint-moment history error at O(h) (Proposition B.1, Appendix B) and obtain the exact mean of the unclipped probe ˜ci via Gaussian integration by parts (Proposition C.1, Appendix C). We now combine the history bound and calibration identity to compare one corrected step with exact transport from the same numerical input. Let x+ 
+
+> i
+
+= Φ ti,t i+1 (xi), where Φ is the population ODE flow. Write Ci = C(xi, t i) and define 
+
+¯Ci = E[Ci], ¯ci = tr ¯Ci
+
+D , εi = E[ˆ ci − ˜ci]. (32) Here ¯ci = E[c(xi, t i)] , and εi is the mean bias introduced by clipping. 
+
+Theorem 3.2 (Local correction of conditional-mean concentration) . Suppose the sampler uses Euler base proposals under the population field and starts from the standard Gaussian prior. Under the conditions of Appendix C, for steps 1 ≤ i < N − 1 and φ ∈ C4 
+
+> b
+
+(RD ),
+
+E[φ(x+ 
+
+> i
+
+)] − E[φ(xi+1 )] = h2 
+
+> i
+
+(1 − αi)2 E[( Ci − ˆciI) : ∇2φ(xi)] + O(h3). (33) 
+
+The means differ by O(h3), and 
+
+Cov( x+ 
+
+> i
+
+) − Cov( xi+1 ) = h2 
+
+> i
+
+(1 − αi)[ ¯Ci − (¯ ci + εi)I] + O(h3). (34) 
+
+The covariance remainder is bounded in Frobenius norm. 
+
+The history displacement supplies an αi fraction of the leading covariance deficit, while the Gaussian term compensates for the isotropic component of the remainder. The residual covariance error depends on the anisotropy of ¯Ci and the clipping bias εi. Compared with the Euler error h2 
+
+> i
+
+¯Ci + O(h3), the leading corrected error has Frobenius norm at most 1 − αi times that of Euler when |εi| ≤ ¯ci. If 
+
+εi = 0 , the leading error has zero trace, so total variance is recovered to this order; the remaining covariance error is proportional to ¯Ci − ¯ciI. For other smooth test functions, Eq. (33) retains the explicit dependence on the state-dependent covariance, calibrated scale, and Hessian of the test function. These estimates describe the sampler through a local expansion with a finite-step remainder; the analytical exactness of Eq. (30) applies to the local OU subproblem with fixed coefficients. Although the leading error in Theorem 3.2 vanishes in the deterministic limit αi → 1 under the exact population field as h → 0, finite step sizes and learned-field errors introduce history lag, acceleration 7Figure 2: VBench evaluation scores for the Wan2.1 baseline and SADrift at 4 NFE. bias, and quadratic drift variance. Keeping αi < 1 limits the size of these finite-step drift terms and keeps the probe-variance bound finite, while the calibrated Gaussian term restores the remaining 
+
+(1 − αi) isotropic variance budget. Appendix C establishes non-asymptotic probe-variance and clipping-bias bounds and analyzes the learned-field velocity, acceleration, and divergence errors. 
+
+# 4 Experiments 
+
+We evaluate SADrift on ImageNet-256 × 256 image synthesis and few-step video generation to assess whether velocity-history drift and noise-response calibration improve sample quality under fixed sampling budgets. Across all evaluations, baseline and corrected samplers share the same pretrained model, guidance scale, random draws, and evaluation protocol. 
+
+4.1 Experimental setup 
+
+For image synthesis, we use the frozen pretrained SiT-XL/2 model (675M parameters) [5] with classifier-free guidance (CFG) [25] at scale 1.5, measuring FID, sFID, Inception Score (IS), precision, and recall over 50,000 generated samples. We apply SADrift to three base solvers: Euler, Heun2 [26], and a SiT-adapted DPM-Solver++ (2M) [13]. We apply SADrift to Euler, Heun2 [26], and a SiT-adapted DPM-Solver++ (2M) [13], distinguishing integration steps from neural function evaluations (NFEs). Euler and DPM-Solver++ (2M) use one new call per step (the latter reuses the prior data prediction), whereas Heun2 uses two (current state and predicted endpoint). For each solver, the baseline and SADrift share the time grid and NFE budget, as SADrift adds no extra calls. Unless noted otherwise, we fix (β, κ ) = (0 .9, 1.0) and vary only the correction strength, reported as the overall scale 1 + λ (baseline solvers disable both correction branches). Full evaluation protocols and ablation definitions are provided in Appendix E. 
+
+4.2 Few-step image generation 
+
+Table 1 summarizes few-step generation across step budgets and correction scales for Euler and Heun2. SADrift consistently improves sample quality at every budget without extra NFE. Gains are largest in the coarsest regimes where conditional-mean concentration is most severe: at 5 and 10 NFE, SADrift reduces Euler FID by 63 .8% (52 .64 → 19 .06 ) and 54 .3% (8.35 → 3.82 ), respectively, alongside substantial gains in IS, sFID, and precision. On the stronger second-order Heun2 baseline, SADrift likewise lowers FID from 14 .64 to 8.45 at 5 steps and from 3.15 to 2.36 at 10 steps. At 20 steps, Heun2 with SADrift achieves FID 2.00 , outperforming both 100-step ODE/SDE base-lines on the same backbone and the published 250-step SiT-XL/2 benchmark ( 2.06 ; Table 2). Under classifier-free guidance and pretrained-field approximation error, surpassing high-NFE ODE integra-tion suggests that finite-step history extrapolation may offer beneficial trajectory-level refinement beyond purely asymptotic truncation-error reduction, consistent with the higher precision and nearly unchanged recall at 20 steps. The same trend transfers to multistep high-order solvers. With SiT-adapted DPM-Solver++ (2M), a fixed moderate scale ( 1 + λ = 1 .50 ) reduces FID by 40 .0% at 5 steps ( 12 .31 → 7.38 ), 23 .3% 
+
+8Table 1: Performance of SiT-XL/2 on ImageNet 256 × 256 . Within each base solver, we compare the baseline and SADrift at the same step budget (1 NFE per step for Euler) using the same random seed. Parentheses denote the overall correction scale 1 + λ. Baseline rows are shaded gray, and best / second best results within each group are highlighted. 
+
+Steps Method ( 1 + λ) IS ↑ (∆ IS) FID ↓ (∆ FID) sFID ↓ Prec. ↑ Rec. ↑
+
+5Baseline (Euler) 58.02 - 52.64 - 44.10 0.3692 0.4353 SADrift (1.25) 79.37 (+36.8%) 36.33 (-31.0%) 29.53 0.4707 0.4417 SADrift (1.50) 98.94 (+70.5%) 25.66 (-51.3%) 19.21 0.5554 0.4501 SADrift (1.70) 112.93 (+94.6%) 20.14 (-61.7%) 13.61 0.6068 0.4647 SADrift (1.75) 116.03 (+100.0%) 19.06 (-63.8%) 12.52 0.6172 0.4660 
+
+10 Baseline (Euler) 184.11 - 8.35 - 8.83 0.7303 0.5234 SADrift (1.25) 205.38 (+11.6%) 5.44 (-34.8%) 5.86 0.7717 0.5297 SADrift (1.50) 217.89 (+18.3%) 4.23 (-49.3%) 5.09 0.7939 0.5326 SADrift (1.70) 223.84 (+21.6%) 3.87 (-53.7%) 5.54 0.8065 0.5328 SADrift (1.75) 224.74 (+22.1%) 3.82 (-54.3%) 5.75 0.8082 0.5346 
+
+20 Baseline (Euler) 231.60 - 3.33 - 5.33 0.7902 0.5736 SADrift (1.25) 242.07 (+4.5%) 2.70 (-18.9%) 4.44 0.8040 0.5769 
+
+SADrift (1.50) 248.75 (+7.4%) 2.46 (-26.1%) 4.40 0.8132 0.5742 SADrift (1.70) 251.91 (+8.8%) 2.44 (-26.7%) 4.80 0.8151 0.5683 SADrift (1.75) 252.60 (+9.1%) 2.45 (-26.4%) 4.94 0.8162 0.5682 5Baseline (Heun2) 148.39 - 14.64 - 22.11 0.6590 0.5155 SADrift (1.25) 165.57 (+11.6%) 11.04 (-24.6%) 17.61 0.6899 0.5334 SADrift (1.50) 175.83 (+18.5%) 9.07 (-38.0%) 15.08 0.7096 0.5442 SADrift (1.70) 179.47 (+20.9%) 8.46 (-42.2%) 14.55 0.7143 0.5472 
+
+SADrift (1.75) 179.37 (+20.9%) 8.45 (-42.3%) 14.64 0.7137 0.5458 10 Baseline (Heun2) 233.24 - 3.15 - 6.59 0.7882 0.5852 SADrift (1.25) 241.66 (+3.6%) 2.65 (-15.9%) 5.88 0.7977 0.5860 SADrift (1.50) 247.84 (+6.3%) 2.41 (-23.5%) 5.78 0.8027 0.5910 SADrift (1.70) 250.00 (+7.2%) 2.36 (-25.1%) 6.01 0.8056 0.5906 SADrift (1.75) 250.27 (+7.3%) 2.36 (-25.1%) 6.11 0.8059 0.5937 
+
+20 Baseline (Heun2) 250.65 - 2.20 - 4.73 0.8009 0.6000 SADrift (1.25) 253.43 (+1.1%) 2.10 (-4.5%) 4.61 0.8043 0.5996 SADrift (1.50) 256.40 (+2.3%) 2.04 (-7.3%) 4.57 0.8071 0.5992 SADrift (1.70) 258.97 (+3.3%) 2.00 (-9.1%) 4.60 0.8094 0.6005 
+
+SADrift (1.75) 259.38 (+3.5%) 2.00 (-9.1%) 4.62 0.8091 0.5986 100 ODE (Euler) 253.16 - 2.12 - 4.47 0.8059 0.5981 100 SDE (Heun) 270.29 - 2.08 - 4.63 0.8260 0.5867 
+
+at 10 steps ( 3.57 → 2.73 ), and 12 .7% at 20 steps ( 2.46 → 2.15 ; Table 5 in Appendix E). Because second-order solvers already capture the leading acceleration term, the best correction weight shifts downward from λ = 0 .75 at 5 steps to λ = 0 .50 at 10 and 20 steps as the step size shrinks, consistent with avoiding over-correction on finer grids (Table 6; see Appendix D for discussion). 
+
+4.3 Component analysis and sensitivity 
+
+Table 3 isolates the contributions of the directed history drift ri and calibrated stochastic refinement 
+
+νiξi at 10 steps. Removing the history drift leaves FID close to the base solver ( 3.24 vs. 3.25 for Heun2; 8.57 vs. 8.45 for Euler), whereas retaining only the deterministic history correction captures the bulk of the FID reduction ( 3.25 → 2.23 for Heun2; 8.45 → 4.72 for Euler). Reintroducing calibrated Gaussian fluctuations provides a modest further FID improvement ( 2.20 and 4.71 ), accom-panied by minor trade-offs in IS, sFID, and recall on Heun2 and slight shifts in sFID and recall on Euler (Table 8). Thus, under this 10-step guided setting, the directed history correction drives most of the observed FID gain, while the stochastic branch offers a smaller incremental reduction in FID. Sensitivity checks confirm that SADrift does not require brittle tuning. With adapted DPM-Solver++, every tested positive scale improves FID over the base solver across 5, 10, and 20 steps (Table 6). 9Table 2: Contextual comparison of generative models on ImageNet 256 ×256 . Epochs denote training epochs for published methods and additional fine-tuning epochs for SADrift ( 0, using the pretrained SiT-XL/2 checkpoint). The SADrift row reports the best 20-step Heun2 result from Table 1.                                                        
+
+> Setting Method #Params Epochs Steps IS ↑FID ↓Prec. ↑Rec. ↑
+> Training-based DiT-XL/2 [27] 675M 1400 250 278.2 2.27 0.83 0.57 SiT-XL/2 [5] 675M 1400 250 270.3 2.06 0.82 0.59 LightningDiT [28] 675M 800 125 295.3 1.35 0.79 0.65 MDTv2 [29] 675M 1080 250 314.7 1.58 0.79 0.65 REPA [30] 675M 800 250 305.7 1.42 0.80 0.65
+> Inference-time (Ours) SADrift (w. SiT) 675M 020 259.4 2.00 0.81 0.60
+
+Table 3: Component ablations at 10 steps ( 1 + λ = 1 .70 , 50K matched samples per solver). Full metrics and the variant with uniform feature weights appear in Table 8.                          
+
+> Heun2 Euler Variant FID ↓sFID ↓FID ↓sFID ↓
+> Base solver 3.25 6.57 8.45 8.83 Without history drift 3.24 6.62 8.57 8.83 Without stochastic noise 2.23 4.75 4.72 5.69 Full (SADrift) 2.20 4.79 4.71 5.70
+
+Sweeping the EMA decay over β ∈ [0 .50 , 0.99] in a controlled 10-NFE Euler evaluation shifts FID by only 0.16 , with β = 0 .90 within 0.05 of the best value (Table 7). 
+
+4.4 Video generation 
+
+Beyond image latent spaces, we apply SADrift to 4-NFE TurboDiffusion [19] on Wan2.1-1.3B [20]. Qualitatively, SADrift preserves global scene layout while reducing frame-to-frame flicker (Figure 1). On VBench [31] (Figure 2), it improves temporal stability by raising the temporal flickering, subject consistency, and background consistency scores, alongside gains in human action and appearance style, with a negligible drop in dynamic degree ( 0.831 → 0.828 ). 
+
+# 5 Conclusion 
+
+We proposed SADrift, an inference-time framework that couples velocity-history drift with noise-response-calibrated Gaussian refinement via a local Ornstein–Uhlenbeck transition. For linear flow matching, we linked the finite-step covariance deficit of Euler sampling to material acceleration and characterized the leading local error under stochastic history and clipping bias. Empirically, SADrift substantially improves few-step ImageNet-256 generation across Euler, Heun2, and DPM-Solver++ (reaching FID 2.00 in 20 Heun2 steps with pretrained SiT-XL/2) and improves temporal consistency in few-step video generation on Wan2.1-1.3B. 
+
+Limitations and broader impact. Our theory covers unguided linear FM and local Euler steps; formal guarantees under CFG and higher-order solvers remain open. Sample quality depends on the pretrained velocity field, while sampling uses auxiliary memory for history and perturbations. Faster synthesis improves accessibility, yet may also facilitate the creation of misleading synthetic media. 
+
+# Acknowledgments and Disclosure of Funding 
+
+This work was supported in part by grants from the National Natural Science Foundation of China (52539005), the China Scholarship Council (202306150167), the fundamental research program of Guangdong, China (2023A1515011281), the Guangdong Basic and Applied Basic Research Foundation (24202107190000687), and the Foshan Science and Technology Research Project (2220001018608). We also thank Xiaomi Technology Group for providing resources for this research. The authors declare no competing interests. 10 References 
+
+[1] Lipman, Y., R. T. Q. Chen, H. Ben-Hamu, et al. Flow matching for generative modeling. In 
+
+International Conference on Learning Representations . 2023. [2] Liu, X., C. Gong, Q. Liu. Flow straight and fast: Learning to generate and transfer data with rectified flow. In International Conference on Learning Representations . 2023. [3] Ho, J., A. Jain, P. Abbeel. Denoising diffusion probabilistic models. In Advances in Neural Information Processing Systems , vol. 33, pages 6840–6851. 2020. [4] Song, Y., J. Sohl-Dickstein, D. P. Kingma, et al. Score-based generative modeling through stochastic differential equations. In International Conference on Learning Representations .2021. [5] Ma, N., M. Goldstein, M. S. Albergo, et al. SiT: Exploring flow and diffusion-based generative models with scalable interpolant transformers. In European Conference on Computer Vision ,pages 23–40. Springer, 2024. [6] Salimans, T., J. Ho. Progressive distillation for fast sampling of diffusion models. In Interna-tional Conference on Learning Representations . 2022. [7] Song, Y., P. Dhariwal, M. Chen, et al. Consistency models. In International Conference on Machine Learning , pages 32211–32252. PMLR, 2023. [8] Liu, X., X. Zhang, J. Ma, et al. InstaFlow: One step is enough for high-quality diffusion-based text-to-image generation. In International Conference on Learning Representations . 2024. [9] Albergo, M. S., E. Vanden-Eijnden. Building normalizing flows with stochastic interpolants. In 
+
+International Conference on Learning Representations . 2023. [10] Lee, S., B. Kim, J. C. Ye. Minimizing trajectory curvature of ODE-based generative models. In 
+
+International Conference on Machine Learning , pages 18957–18973. PMLR, 2023. [11] Tong, A., K. Fatras, N. Malkin, et al. Improving and generalizing flow-based generative models with minibatch optimal transport. Transactions on Machine Learning Research , 2024. [12] Lu, C., Y. Zhou, F. Bao, et al. DPM-Solver: A fast ODE solver for diffusion probabilistic model sampling in around 10 steps. In Advances in Neural Information Processing Systems , vol. 35, pages 5775–5787. 2022. [13] Lu, C., Y. Zhou, F. Bao, et al. DPM-Solver++: Fast solver for guided sampling of diffusion probabilistic models. Machine Intelligence Research , pages 1–22, 2025. [14] Zhao, W., L. Bai, Y. Rao, et al. UniPC: A unified predictor-corrector framework for fast sampling of diffusion models. In Advances in Neural Information Processing Systems . 2023. [15] Xu, Y., M. Deng, X. Cheng, et al. Restart sampling for improving generative processes. In 
+
+Advances in Neural Information Processing Systems , vol. 36, pages 76806–76838. 2023. [16] Wang, X., A.-D. Dinh, D. Liu, et al. Boosting diffusion models with an adaptive momentum sampler. arXiv preprint arXiv:2308.11941 , 2023. [17] Wen, Z., X. Deng, P. Luo, et al. Score-based generative models with adaptive momentum. arXiv preprint arXiv:2405.13726 , 2024. [18] Rissanen, S., M. Heinonen, A. Solin. Free Hunch: Denoiser covariance estimation for diffusion models without extra costs. In International Conference on Learning Representations . 2025. [19] Zhang, J., K. Zheng, K. Jiang, et al. TurboDiffusion: Accelerating video diffusion models by 100–200 times. arXiv preprint arXiv:2512.16093 , 2025. [20] Wan Team, A. Wang, B. Ai, et al. Wan: Open and advanced large-scale video generative models. 
+
+arXiv preprint arXiv:2503.20314 , 2025. 11 [21] Zwanzig, R. Memory effects in irreversible thermodynamics. Physical Review , 124:983–992, 1961. [22] Mori, H. Transport, collective motion, and Brownian motion. Progress of Theoretical Physics ,33(3):423–455, 1965. [23] Doob, J. Stochastic Processes . Probability and Statistics Series. Wiley, 1953. [24] Kattumannil, S. K. On Stein’s identity and its applications. Statistics & Probability Letters ,79(12):1444–1449, 2009. [25] Ho, J., T. Salimans. Classifier-free diffusion guidance. In NeurIPS 2021 Workshop on Deep Generative Models and Downstream Applications . 2021. [26] Karras, T., M. Aittala, T. Aila, et al. Elucidating the design space of diffusion-based generative models. In Advances in Neural Information Processing Systems . 2022. [27] Peebles, W., S. Xie. Scalable diffusion models with transformers. In Proceedings of the IEEE/CVF International Conference on Computer Vision , pages 4195–4205. 2023. [28] Yao, J., B. Yang, X. Wang. Reconstruction vs. generation: Taming optimization dilemma in latent diffusion models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 15703–15712. 2025. [29] Gao, S., P. Zhou, M.-M. Cheng, et al. Masked diffusion transformer is a strong image synthesizer. In Proceedings of the IEEE/CVF International Conference on Computer Vision , pages 23164– 23173. 2023. [30] Yu, S., S. Kwak, H. Jang, et al. Representation alignment for generation: Training diffusion transformers is easier than you think. In International Conference on Learning Representations .2025. [31] Huang, Z., Y. He, J. Yu, et al. VBench: Comprehensive benchmark suite for video genera-tive models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 21807–21818. 2024. [32] Batifol, S., A. Blattmann, F. Boesel, et al. FLUX.1 Kontext: Flow matching for in-context image generation and editing in latent space. arXiv preprint arXiv:2506.15742 , 2025. [33] Batzolis, G., J. Stanczuk, C.-B. Schönlieb, et al. Conditional image generation with score-based diffusion models. arXiv preprint arXiv:2111.13606 , 2021. [34] Blattmann, A., R. Rombach, H. Ling, et al. Align your latents: High-resolution video synthesis with latent diffusion models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 22563–22575. 2023. [35] Chefer, H., P. Esser, D. Lorenz, et al. Self-supervised flow matching for scalable multi-modal synthesis. arXiv preprint arXiv:2603.06507 , 2026. [36] Deng, M., H. Li, T. Li, et al. Generative modeling via drifting. arXiv preprint arXiv:2602.04770 ,2026. [37] Dhariwal, P., A. Nichol. Diffusion models beat GANs on image synthesis. In Advances in Neural Information Processing Systems , vol. 34, pages 8780–8794. 2021. [38] Du, Y., M. Plainer, R. Brekelmans, et al. Doob’s Lagrangian: A sample-efficient variational approach to transition path sampling. In Advances in Neural Information Processing Systems .2024. [39] Lee, K., H. Liu, M. Ryu, et al. Aligning text-to-image models using human feedback. arXiv preprint arXiv:2302.12192 , 2023. [40] Luo, S., Y. Tan, L. Huang, et al. Latent consistency models: Synthesizing high-resolution images with few-step inference. arXiv preprint arXiv:2310.04378 , 2023. 12 [41] Peluchetti, S. Diffusion bridge mixture transports, Schrödinger bridge problems and generative modeling. Journal of Machine Learning Research , 24(374):1–51, 2023. [42] Podell, D., Z. English, K. Lacey, et al. SDXL: Improving latent diffusion models for high-resolution image synthesis. In International Conference on Learning Representations . 2024. [43] Rombach, R., A. Blattmann, D. Lorenz, et al. High-resolution image synthesis with latent diffusion models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 10684–10695. 2022. [44] Sauer, A., D. Lorenz, A. Blattmann, et al. Adversarial diffusion distillation. In European Conference on Computer Vision , pages 87–103. Springer, 2024. [45] Shi, Y., V. De Bortoli, A. Campbell, et al. Diffusion Schrödinger bridge matching. In Advances in Neural Information Processing Systems , vol. 36, pages 62183–62223. 2023. [46] Sohl-Dickstein, J., E. Weiss, N. Maheswaranathan, et al. Deep unsupervised learning using nonequilibrium thermodynamics. In International Conference on Machine Learning , pages 2256–2265. PMLR, 2015. [47] Wallace, B., M. Dang, R. Rafailov, et al. Diffusion model alignment using direct preference optimization. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 8228–8238. 2024. [48] Xiao, X., X. Li, C. Han, et al. Adapting vision foundation models with cascaded semantics. 
+
+Transactions on Machine Learning Research , 2026. [49] Xiao, X., X. Li, Y. Zhang, et al. Layer-specific prompt fusion discovery via differentiable search in vision foundation models. In European Conference on Computer Vision , pages 391–409. Springer, 2026. [50] Xiao, X., C. Liu, C.-T. Liao, et al. Staying vigil ant: Mitigating visual laziness via counterfactual visual alignment in mllms. In European Conference on Computer Vision , pages 287–305. Springer, 2026. [51] Xu, J., X. Liu, Y. Wu, et al. ImageReward: Learning and evaluating human preferences for text-to-image generation. In Advances in Neural Information Processing Systems . 2023. [52] Yin, T., M. Gharbi, R. Zhang, et al. One-step diffusion with distribution matching distillation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition ,pages 6613–6623. 2024. [53] Zheng, H., W. Nie, A. Vahdat, et al. Fast sampling of diffusion models via operator learning. In 
+
+International Conference on Machine Learning , pages 42390–42402. PMLR, 2023. [54] Anderson, B. D. Reverse-time diffusion equation models. Stochastic Processes and their Applications , 12(3):313–326, 1982. [55] Li, S., W. Chen, D. Zeng. EVODiff: Entropy-aware variance optimized diffusion inference. In 
+
+Advances in Neural Information Processing Systems , vol. 38, pages 148134–148181. Curran Associates, Inc., 2025. [56] Li, S., D. Zeng. Mitigating the contractivity trap in diffusion ODEs via stein stabilization. In 
+
+Proceedings of the 43rd International Conference on Machine Learning , vol. 306 of Proceedings of Machine Learning Research , pages 72171–72202. PMLR, 2026. [57] Li, S., D. Zeng. DiFA: Inference-time forward-process alignment for diffusion models. In 
+
+Proceedings of the 43rd International Conference on Machine Learning , vol. 306 of Proceedings of Machine Learning Research , pages 72134–72156. PMLR, 2026. 13 A Conditional moments and the corrective current 
+
+Proposition 3.1 requires only finite second moments, with the convex inequality valid whenever both expectations exist. For the differential identities below, we work on intervals where the densities and conditional moments are smooth, assume sufficient integrability to interchange differentiation and integration, and assume that boundary terms vanish in each integration by parts. 
+
+Proof of Proposition 3.1. The paired interpolation xt+h = xt + hu implies y = E[xt+h | xt].Conditional Jensen’s inequality gives the convex inequality, and taking expectations establishes equality of the means. Moreover, Cov( xt+h | xt) = h2C(xt, t ), so the law of total covariance gives 
+
+Cov( xt+h) = Cov( y) + h2E[C(xt, t )] ,
+
+where the covariance deficit is positive semidefinite and vanishes precisely when E∥u − E[u |
+
+xt]∥2 = 0 . At t = 0 , independence yields v(ϵ, 0) = E[xdata ] − ϵ, which establishes the one-step example. 
+
+Derivation of Eqs. (14) –(16) . Let pt(x, u) be the joint density of the paired state and velocity. Be-cause the paired velocity is constant along each path, 
+
+∂tpt(x, u) + ∇x · [upt(x, u)] = 0 .
+
+Integrating over u yields the continuity equation, whereas multiplying by u before integrating gives 
+
+∂t(ptv) + ∇x ·  ptE[uu ⊤ | xt = x] = 0.
+
+Substituting E[uu ⊤ | xt = x] = vv ⊤ + C and canceling the terms multiplying v via the continuity equation yields pta = −∇ · (ptC). Integrating by parts componentwise then gives Eq. (16): 
+
+Z
+
+pt∇φ⊤a dx = − X
+
+> k,j
+
+Z
+
+∂xk φ ∂ xj (ptCkj ) d x
+
+= X
+
+> k,j
+
+Z
+
+ptCkj ∂xj xk φ dx.
+
+Applying Eq. (16) to linear test functions gives E[a(xt, t )] = 0, so that Cov( xt, a(xt, t )) = 
+
+E[xta(xt, t )⊤]. Integrating xkptaj = −xk(∇ · (ptC)) j by parts yields E[xt,k aj (xt, t )] =
+
+E[Cjk (xt, t )] , and symmetry of C completes Eq. (19). 
+
+Derivation of Eq. (17) . Assume φ ∈ C3 
+
+> b
+
+(RD ) and E∥u∥3 < ∞, and expand φ(xt + hu) and 
+
+φ(xt + hv(xt, t )) around xt. The first-order terms share the same expectation by conditional averaging, leaving the quadratic difference 
+
+h2
+
+2 E  E[uu ⊤ | xt] − vv ⊤ : ∇2φ(xt) = h2
+
+2 E[C : ∇2φ(xt)] .
+
+The boundedness of ∇3φ and conditional Jensen’s inequality ( E∥v∥3 ≤ E∥u∥3) bound the cubic remainder by O(h3).
+
+Score, flow, and bridge identities. For a scalar diffusion coefficient depending only on time, the Fokker–Planck equation reads ∂tpt = −∇ · (ptb) + g2∆pt/2, where ∆ = ∇ · ∇ is the spatial Laplacian; substituting pts = ∇pt and Eq. (2) recovers Eq. (3). For the independent Gaussian interpolation, writing μ(x, t ) = E[xdata | xt = x] and differentiating the Gaussian conditional density pt|1(x | y) = N (ty, (1 − t)2I) inside pt(x) = R pt|1(x | y) pdata (y) d y yields Eq. (6): 
+
+s(x, t ) = − x − tμ(x, t )(1 − t)2 , μ(x, t ) = x + (1 − t)v(x, t ).
+
+For 0 < t < 1 and a positive smooth transition density of the reference diffusion, the bridge function hy(x, t ) = q1|t(y | x) satisfies (∂t + Lt)hy = 0 , where Ltf = b⊤∇f + g2∆f / 2. By the product rule, the transformed generator L(y) 
+
+> t
+
+f = h−1 
+
+> y
+
+[Lt(hyf ) − f Lthy] has drift b + g2∇ log hy.Reweighting the initial law by hy(x, 0) /p 1(y) produces the marginal density pthy/p 1(y), whose logarithmic gradient combined with Eq. (2) yields Eq. (8). 14 Canonical linear-FM SDE and Doob velocity. In reverse time τ = 1 − t ∈ [0 , 1) , consider the linear Gaussian SDE 
+
+d˜ xτ = − 11 − τ ˜xτ dτ +
+
+r 2τ
+
+1 − τ d ˜ wτ , ˜x0 = xdata ∼ pdata .
+
+Solving the linear mean and variance ODEs conditioned on ˜x0 = y gives E[˜ xτ | ˜x0 = y] = (1 − τ )y
+
+and Cov(˜ xτ | ˜x0 = y) = τ 2I, so ˜x1−t | (˜ x0 = y) ∼ N (ty, (1 − t)2I) = pt|1(· | y). Hence 
+
+(˜ x1−t, ˜x0) has the same joint law as (xt, xdata ) in Eq. (4). By time reversal on 0 < t < 1 [54], the generative SDE 
+
+dxt =
+
+ 1
+
+t xt + 2(1 − t)
+
+t s(xt, t )
+
+
+
+dt +
+
+r 2(1 − t)
+
+t dwt
+
+shares the path measure of (˜ x1−t) and therefore satisfies q1|t(y | x) = p1|t(y | x). Its diffusion coefficient is g(t)2 = 2(1 −t)/t , and substituting Eq. (6) into Eq. (2) confirms that its probability-flow velocity is 
+
+b(x, t ) − g(t)2
+
+2 s(x, t ) = 1
+
+t x + 1 − tt · tv(x, t ) − x
+
+1 − t = v(x, t ).
+
+For hy(x, t ) = q1|t(y | x) = pt|1(x | y)p1(y)/p t(x), taking the spatial logarithmic gradient yields 
+
+∇x log hy(x, t ) = − x − ty
+
+(1 − t)2 − tv(x, t ) − x
+
+1 − t
+
+= t
+
+1 − t
+
+ y − x
+
+1 − t − v(x, t )
+
+
+
+= t
+
+1 − t
+
+ u(x, y, t ) − v(x, t ),
+
+and substituting this expression with g(t)2 = 2(1 − t)/t into Eq. (8) gives v(y)(x, t ) = u(x, y, t ),proving Eq. (9). Since R ∇xq1|t(y | x) d y = ∇x1 = 0, the Doob score has zero conditional mean given xt = x, so its conditional covariance equals the posterior Fisher information matrix 
+
+E[∇x log hy(∇x log hy)⊤ | xt = x], establishing Eq. (10). 
+
+Proof of Eq. (24) via the Doob bridge score. For 0 < t < 1, write v(x, t ) =R u(x, y, t ) hy(x, t ) d y with u(x, y, t ) = (y − x)/(1 − t) and hy(x, t ) = q1|t(y | x).Differentiating under the integral sign with (Jv)kj = ∂xj vk gives 
+
+Jv(x, t ) = 
+
+Z  ∂xu(x, y, t )hy(x, t ) d y
+
++
+
+Z
+
+u(x, y, t ) ∇x log hy(x, t )⊤hy(x, t ) d y.
+
+Using ∂xu(x, y, t ) = − 11−t I and Eq. (9), we obtain 
+
+Jv(x, t ) = − 11 − t I + t
+
+1 − t Eu(u − v(x, t )) ⊤ | xt = x
+
+= − 11 − t I + t
+
+1 − t C(x, t ),
+
+and multiplying by 1 − t yields tC(x, t ) = I + (1 − t)Jv(x, t ).
+
+# B History along the stochastic sampling trajectory 
+
+To analyze the history estimator along the actual sampling trajectory, we decompose each velocity increment into its material-acceleration and noise-response components, which leads to Proposi-tion B.1. 
+
+Noise-scale stabilization. We use fixed positive clipping bounds: 
+
+clip( s) = min {cmax , max {cmin , s }} , 0 < c min < c max < ∞.
+
+The fixed initial scale satisfies ˆc0 ∈ [cmin , c max ], with cmin chosen as a small positive constant to prevent division by zero in Eq. (25) and cmax as a moderate upper bound to control perturbation vari-ance uniformly over the grid. Exact implementation constants and optional variants are documented in the code repository. 15 Regularity and moment conditions. For the asymptotic error analysis ( h → 0) with Euler base proposals, assume that the evaluated field is jointly C3 in state and time and globally Lipschitz in the state uniformly in time, with at most linear growth in its time derivative and polynomial growth in its derivatives through order three. Assume further that x0 has finite moments of all orders, the grid satisfies ρh ≤ hi ≤ h for a fixed ρ > 0, and β, λ, κ, c min , c max remain fixed as h → 0.The arguments below apply to both the population and learned fields; within this section, we write 
+
+v and a for the evaluated field and its material acceleration, and denote ∥z∥Lp = ( E∥z∥p)1/p .Throughout, K denotes a positive constant that may vary from line to line and is independent of h
+
+and i (for fixed dimension, time horizon, and ρ). 
+
+Proposition B.1 (History accuracy under stochastic feedback) . For the given field, set ei = ˆ ai −
+
+a(xi, t i). Under the stated regularity conditions, for every globally Lipschitz vector test function ψ
+
+and 1 ≤ i < N ,
+
+E[e⊤ 
+
+> i
+
+ψ(xi)] ≤ Kψ h, ∥ sym Cov( xi, ei)∥F ≤ Kh, (35) 
+
+where sym B = ( B + B⊤)/2 is the symmetric part of B, and the constants are independent of h
+
+and i.
+
+Although the noise responses in past velocity increments form a weighted sum of martingale differ-ences that remain in the history estimate, their expected inner product with any Lipschitz function of the current state is O(h), which is the exact error entering the local weak expansion when ˆai replaces 
+
+a(xi, t i).
+
+Moment bounds for the sampling update. The clipping bounds and Eq. (27) give 
+
+hi
+
+p(1 − λ)cmin ≤ νi ≤ hi
+
+√cmax , ensuring that every probe denominator is strictly positive. For any fixed p ≥ 1, write Xi = ∥xi∥Lp and Di = ∥di∥Lp . Because ℓi ≥ ρh for i ≥ 1, linear growth of the field, the boundedness of νi, and the independence of each Gaussian draw from Hi
+
+yield the coupled recursions 
+
+Xi+1 ≤ (1 + Kh )Xi + Kh + KhD i, Di+1 ≤ (β + Kh )Di + Kh (1 + Xi).
+
+Adding the two inequalities gives Xi+1 + Di+1 ≤ (1 + 2 Kh )( Xi + Di) + 2 Kh (since β < 1), so the discrete Grönwall inequality implies sup i Xi ≤ Kp. Substituting this bound back into the Di
+
+recursion with β + Kh < 1 (for sufficiently small h) then yields sup i Di ≤ Kph, and hence 
+
+sup 
+
+> i
+
+Xi ≤ Kp, sup 
+
+> i
+
+Di ≤ Kph, sup 
+
+> i
+
+∥ˆai∥Lp ≤ Kp, ∥xi+1 − xi∥Lp ≤ Kh i.
+
+Proof of Proposition B.1. Taylor expansion of the evaluated velocity along one sampling step gives 
+
+vj+1 − vj = hj a(xj , t j ) + νj Jv(xj , t j )ξj + ρj , ∥ρj ∥L2 ≤ Kh 2 
+
+> j
+
+. (36) Here both the directed OU displacement and the quadratic Taylor terms have Lp norms of order h2 
+
+> j
+
+,because the state increment satisfies ∥xj+1 − xj ∥Lp ≤ Kh j and the derivatives have polynomial growth. Using ℓi = P 
+
+> j<i
+
+βi−1−j hj in the exact history kernel yields 
+
+ˆai − a(xi, t i) = 1
+
+ℓi
+
+X
+
+> j<i
+
+βi−1−j νj Jv(xj , t j )ξj + ρhist  
+
+> i
+
+.
+
+By smoothness, polynomial growth, and the increment bounds, ∥a(xj , t j ) − a(xi, t i)∥L2 ≤ K(i −
+
+j)h; summing the acceleration differences and Taylor remainders against the exponentially decaying weights (with P
+
+> k≥0
+
+(k + 1) βk < ∞ and ℓi ≥ ρh ) yields ∥ρhist  
+
+> i
+
+∥L2 ≤ Kh .For each j < i , the coefficient νj Jv(xj , t j ) is Hj -measurable and ξj is independent, so its inner product with ψ(xj ) has zero expectation. Subtracting ψ(xj ) inside the expectation and applying Cauchy–Schwarz together with Lipschitz continuity gives 
+
+1
+
+ℓi
+
+X
+
+> j<i
+
+βi−1−j ∥νj Jv(xj , t j )ξj ∥L2 ∥ψ(xi) − ψ(xj )∥L2 ≤ Kψ h. 
+
+Combining this estimate with the bound on ρhist  
+
+> i
+
+(paired with ψ(xi), which has finite second moment) proves the first inequality in Eq. (35). Taking constant vectors and coordinate-linear maps 
+
+ψ(x) = xkem then controls both the mean of ei and every entry of Cov( xi, ei), establishing the second bound. 16 Relation to smooth-history approximation. On a smooth deterministic velocity trajectory, the normalized history admits an explicit Taylor bound. 
+
+Lemma B.2 (Approximation by normalized smooth history) . Suppose i ≥ 1, vj = g(tj ), and 
+
+∥g′′ (s)∥ ≤ K over [t0, t i]. With the prior EMA weights ωi0 = βi−1 and ωij = (1 − β)βi−1−j
+
+(1 ≤ j < i ), 
+
+∥ˆai − g′(ti)∥ ≤ K
+
+2ℓi
+
+X
+
+> j<i
+
+ωij (ti − tj )2. (37) 
+
+On a uniform grid, the bound is at most Kh (1 + β)/(2(1 − β)) .Proof. The weights satisfy P 
+
+> j<i
+
+ωij = 1 and ℓi = P 
+
+> j<i
+
+ωij (ti − tj ), so expanding g(tj ) about ti
+
+gives Eq. (37). On a uniform grid, the tail weight at lags of at least k steps is βk−1, giving 
+
+P 
+
+> j<i
+
+ωij (ti − tj )2
+
+ℓi
+
+= h
+
+Pik=1 (2 k − 1) βk−1
+
+Pik=1 βk−1 ≤ h 1 + β
+
+1 − β ,
+
+since 2k − 1 is increasing in k and the truncated geometrically weighted average is bounded above by its infinite-horizon limit. 
+
+# C Noise calibration and local distributional correction 
+
+We analyze one corrected step from the state produced by the preceding numerical updates. To apply the population moment identities to this state, we first bound the distributional discrepancy between the numerical iterate and the exact FM marginal, and then use this bound to prove Theorem 3.2. 
+
+Exact OU transition. For 0 ≤ i < N − 1, conditional on Hi, the local coefficients are fixed and the integrating-factor solution of Eq. (26) is 
+
+zi(hi) = biri + phiσi
+
+Z hi
+
+> 0
+
+e−κ(hi−s) dwi(s),
+
+whose stochastic term is zero-mean Gaussian with covariance 
+
+hiσ2
+
+> i
+
+Z hi
+
+> 0
+
+e−2κs ds I = hiσ2
+
+> i
+
+2κ (1 − e−2κh i )I = ν2 
+
+> i
+
+I.
+
+Substituting Eq. (28) recovers the transition in Eq. (30) with per-coordinate variance ν2 
+
+> i
+
+and condi-tional second moment (31), where bi ≤ hi and αi = λ + O(hi).To evaluate the mean calibrated noise scale under the population field, we condition on Hi−1,which fixes mi and νi−1 while leaving xi affine in the independent draw ξi−1. Applying Gaussian integration by parts together with Eq. (24) yields the following calibration identity. 
+
+Proposition C.1 (Noise-response calibration) . With vθ = v and 1 ≤ i < N , the unclipped probe in Eq. (25) satisfies 
+
+E[˜ ci | H i−1] = 1
+
+D E[tr C(xi, t i) | H i−1], (38) 
+
+where expectations are taken under the sampling distribution generated by Algorithm 1. The probe therefore targets the expected covariance scale of the states reached by the sampler. Proof of Proposition C.1. Conditional on Hi−1, the prior memory mi is fixed and xi is affine in 
+
+ξi−1 with derivative νi−1I. Gaussian integration by parts gives 
+
+E
+
+ (v(xi, t i) − mi)⊤ξi−1
+
+νi−1
+
+Hi−1
+
+
+
+= E[tr Jv(xi, t i) | H i−1],
+
+and combining this identity with Eq. (24) proves Eq. (38). The same integration-by-parts argument yields a weighted identity: for any smooth scalar function f
+
+satisfying the corresponding integrability and vanishing-boundary conditions, 
+
+E[(˜ ci − c(xi, t i)) f (xi)] = 1 − ti
+
+Dt i
+
+E[d⊤ 
+
+> i
+
+∇f (xi)] , (39) where c(x, t ) is given by Eq. (23). The right-hand side is O(h/t i) whenever ∇f is bounded and vanishes at f ≡ 1, recovering Eq. (38); clipping shifts the resulting expectation by εi in Eq. (32). 17 Distribution along the sampling trajectory. In addition to the conditions in Appendix B, assume that the population field generates a global ODE flow Φ, that C, a, and their state derivatives through order two have polynomial growth uniformly in time, and that the moment identities of Appendix A hold with vanishing boundary terms. We consider test functions f whose state derivatives through order two have polynomial growth such that the compositions u(x, t ) = f (Φ t,t i (x)) satisfy the same bounds uniformly over 0 ≤ t ≤ ti ≤ 1; these sufficient conditions include smooth linear population fields with full-rank Gaussian data. For every such test function f and grid index 0 ≤ i ≤ N , the numerical sampler satisfies 
+
+E[f (xi)] − Epti [f ] = O(h). (40) Indeed, for a fixed comparison time ti, the composition u(x, t ) = f (Φ t,t i (x)) (0 ≤ t ≤ ti) satisfies the transport equation ∂tu + ∇u⊤v = 0 with u(x, t i) = f (x). Conditioning on Hj and averaging over the independent Gaussian draw ξj , a Taylor expansion of u along step j cancels the first-order transport term; because the history correction has L2 norm of order h2 
+
+> j
+
+and the noise has zero conditional mean and second moment of order h2 
+
+> j
+
+, each step incurs an expected local error of O(h2 
+
+> j
+
+).Summing over j < i with P 
+
+> j<i
+
+h2 
+
+> j
+
+≤ h proves Eq. (40). Applying Eq. (40) to the population identities under pti yields 
+
+E[a(xi, t i)] = O(h), sym Cov( xi, a(xi, t i)) = ¯Ci + O(h),
+
+so both the moment identities and Eq. (16) hold under the numerical input distribution up to O(h).
+
+Proof of Theorem 3.2. For 1 ≤ i < N − 1, write x = xi, v = v(xi, t i), a = a(xi, t i), and 
+
+y = x + hiv. The exact ODE step satisfies x+ 
+
+> i
+
+= y + ( h2 
+
+> i
+
+/2) a + OL2 (h3 
+
+> i
+
+), whereas the SADrift update is xi+1 = y + ( αih2 
+
+> i
+
+/2)ˆ ai + νiξi. Expanding φ(xi+1 ) conditionally over the independent Gaussian draw and evaluating derivatives at x rather than y (at an O(h3) cost) gives 
+
+E[φ(xi+1 )] − E[φ(y)] = h2
+
+> i
+
+2 E[αi ˆa⊤ 
+
+> i
+
+∇φ(x) + (1 − αi)ˆ ci∆φ(x)] + O(h3).
+
+Applying Proposition B.1 with ψ = ∇φ replaces ˆai by a up to O(h3); subtracting from the exact-flow expansion and invoking the approximate weak-current identity gives Eq. (33). Taking expectations directly in the one-step updates, together with the history error mean and E[a] = O(h), yields the 
+
+O(h3) mean error. Because νiξi has zero mean conditional on Hi, its cross terms with Hi-measurable quantities vanish, giving 
+
+Cov( xi+1 ) = Cov( y) + αih2 
+
+> i
+
+sym Cov( x, ˆai) + E[ν2 
+
+> i
+
+]I + O(h3),
+
+compared with Cov( x+ 
+
+> i
+
+) = Cov( y) + h2 
+
+> i
+
+sym Cov( x, a) + O(h3). By Proposition B.1 and Eq. (40), both cross-covariances equal ¯Ci + O(h), and substituting E[ν2 
+
+> i
+
+] = h2 
+
+> i
+
+(1 − αi)(¯ ci + εi) from Proposition C.1 yields Eq. (34). 
+
+Covariance allocation and its calibration condition. For any positive semidefinite matrix C with 
+
+c = tr( C)/D ≥ 0, the identity ∥C − sI∥2 
+
+> F
+
+= ∥C − cI∥2 
+
+> F
+
++ D(s − c)2 yields Eq. (23). Because the trace-free part of ¯Ci is orthogonal to I under the Frobenius inner product, 
+
+∥ ¯Ci − (¯ ci + εi)I∥2 
+
+> F
+
+= ∥ ¯Ci − ¯ciI∥2 
+
+> F
+
++ Dε 2 
+
+> i
+
+,
+
+which is at most ∥ ¯Ci∥2 
+
+> F
+
+whenever |εi| ≤ ¯ci; multiplying by 1 − αi < 1 then strictly reduces the leading local covariance error for any ¯Ci̸ = 0. Taking the trace of Eq. (34) further gives 
+
+tr Cov( x+ 
+
+> i
+
+) − Cov( xi+1 ) = −Dh 2 
+
+> i
+
+(1 − αi)εi + O(h3),
+
+so the leading total-variance deficit vanishes when εi = 0 (for one step from the same numerical input, whose accumulated weak error is bounded by Eq. (40)). 18 Probe variance, clipping bias, and the finite-step role of damping. Under the global Lipschitz assumption from Appendix B (with constant L, so the Euclidean operator norm of the evaluated field’s Jacobian satisfies ∥Jv∥op ≤ L; the same bound applies directly to a globally L-Lipschitz learned field vθ), we quantify the conditional variance of the unclipped probe ˜ci. Conditional on 
+
+Hi−1, write xi = ¯ xi + νi−1ξi−1 and ¯di = v(¯ xi, t i) − mi, where ¯xi, mi, νi−1, and ¯di are fixed and ξi−1 ∼ N (0, I). For F (ξ) = ( v(¯ xi + νi−1ξ, t i) − mi)⊤ξ, differentiating yields ∇ξF (ξ) = 
+
+di + νi−1Jv(xi, t i)⊤ξ. Using ∥di − ¯di∥ ≤ Lν i−1∥ξi−1∥ and applying ∥p + q∥2 ≤ 2∥p∥2 + 2 ∥q∥2
+
+twice gives 
+
+∥∇ ξF (ξi−1)∥2 ≤ 2∥di∥2 + 2 L2ν2
+
+> i−1
+
+∥ξi−1∥2 ≤ 4∥¯di∥2 + 6 L2ν2
+
+> i−1
+
+∥ξi−1∥2.
+
+Because F has at most quadratic growth and ∇ξF has at most linear growth in ξ, the Gaussian Poincaré inequality Var( F (ξi−1) | H i−1) ≤ E[∥∇ ξF (ξi−1)∥2 | H i−1] holds. Using E[∥ξi−1∥2 |Hi−1] = D and substituting ν2 
+
+> i−1
+
+= h2
+
+> i−1
+
+(1 − αi−1)ˆ ci−1 gives the non-asymptotic conditional variance bound 
+
+Var(˜ ci | H i−1) ≤ 2(1 − ti)2
+
+Dt 2
+
+> i
+
+ 2∥¯di∥2/D 
+
+(1 − αi−1)h2 
+
+> i−1
+
+ˆci−1
+
++ 3 L2
+
+
+
+. (41) Equation (41) clarifies three properties of the calibration mechanism. First, subtracting the prior memory mi acts as a control variate for the small-step variance bound: because ˆci−1 ≥ cmin and the Appendix B moment bounds imply E∥¯di∥2 = O(h2), the squared residual cancels the h2 
+
+> i−1
+
+factor in the denominator, whereas probing the raw velocity vi only yields a larger O(1 /(Dh 2)) variance upper bound. Second, let μi−1 = E[˜ ci | H i−1]; whenever μi−1 ∈ (cmin , c max ) with boundary margin ηi−1 = min( cmax − μi−1, μ i−1 − cmin ) > 0, we have |ˆci − ˜ci| ≤ (|˜ci − μi−1| − ηi−1)+.Applying (u − η)+ ≤ u2/(4 η) for u ≥ 0 and η > 0 yields 
+
+E[ˆ ci − ˜ci | H i−1] ≤ Var(˜ ci | H i−1)4ηi−1
+
+. (42) Combined with Eq. (41) and ˆci−1 ≥ cmin , whenever the per-coordinate squared residual ∥¯di∥2/D is of order h2
+
+> i−1
+
+, the conditional clipping-bias upper bound is of order (1 −ti)2  
+
+> D t 2
+> iηi−1(1 −αi−1)
+
+. When μi−1
+
+remains strictly inside (cmin , c max ) and L, ∥¯di∥2/(Dh 2
+
+> i−1
+
+), and η−1 
+
+> i−1
+
+do not deteriorate with D, this upper bound scales as O(1 /D ) at intermediate times ti ≥ tmin > 0, supporting the error-reduction condition |εi| ≤ ¯ci in high-dimensional latent spaces (e.g., D = 4096 for SiT). As ti → 0+, the 1/t 2
+
+> i
+
+factor reflects the boundary singularity of the canonical linear-FM bridge ( g(t)2 = 2(1 − t)/t ), so this O(1 /D ) scaling applies away from t = 0 (while Algorithm 1 uses the fixed scale ˆc0 at t0 = 0 ). Third, Eqs. (41)–(42) together with finite-step covariance terms motivate using damping αi < 1
+
+in practice rather than the idealized deterministic limit αi → 1. Under a learned field vθ with material acceleration aθ and Euler base proposal yi = xi + hivi, write the total acceleration error as etot  
+
+> i
+
+= ˆ ai − a(xi, t i) = (ˆ ai − aθ (xi, t i)) + ( aθ (xi, t i) − a(xi, t i)) , combining finite-step history lag and model approximation error. Because ξi is zero-mean and independent of Hi, expanding the covariance of Eq. (30) without dropping higher-order terms yields the exact finite-step identity 
+
+Cov( xi+1 ) = Cov( yi) + αih2 
+
+> i
+
+sym Cov( xi, a(xi, t i)) + αih2 
+
+> i
+
+sym Cov( xi, etot  
+
+> i
+
+)+ αih3 
+
+> i
+
+sym Cov( vi, ˆai) + α2 
+
+> i
+
+h4
+
+> i
+
+4 Cov(ˆ ai) + h2 
+
+> i
+
+(1 − αi)E[ˆ ci]I. (43) Whereas the (1 − αi) deficit in Theorem 3.2 vanishes as αi → 1 only under the exact population field in the asymptotic limit h → 0, Eq. (43) shows that increasing αi at finite step sizes amplifies both the total acceleration error etot  
+
+> i
+
+and the quadratic overshoot α2  
+
+> ih4
+> i
+> 4
+
+Cov(ˆ ai), while sending 
+
+(1 − αi)−1 → ∞ in the next step’s probe-variance bound Eq. (41). Maintaining αi ∈ (0 , 1) therefore helps limit finite-step extrapolation error and keep the probe-variance bound controlled, while the calibrated noise term restores the remaining (1 − αi) isotropic variance budget. 
+
+Learned-field terms. Let δ = vθ − v with Jacobian Jδ and δi = δ(xi, t i). To isolate the base-proposal error, compare corrected outputs y+ 
+
+> θ
+
+and y+ from a common input while holding the history correction, noise amplitude νi, and Gaussian draw ξi fixed; changing only the base-proposal velocity gives y+ 
+
+> θ
+
+− y+ = hiδi, so Lipschitz continuity of φ yields 
+
+E[φ(y+ 
+
+> θ
+
+)] − E[φ(y+)] ≤ hi∥∇ φ∥∞ E∥δi∥. (44) 19 By Proposition B.1, ˆai approximates the learned field’s material acceleration aθ , which differs from the population acceleration by 
+
+aθ − a = ∂tδ + Jvδ + Jδ v + Jδ δ.
+
+Because Gaussian integration by parts still holds for vθ, the unclipped probe along the sampling trajectory satisfies 
+
+E[˜ ci] − 1
+
+D E[tr C(xi, t i)] = 1 − ti
+
+Dt i
+
+E[tr Jδ (xi, t i)] ,
+
+with clipping adding E[ˆ ci − ˜ci] to the calibration bias. Overall, velocity error enters the base proposal, velocity and derivative errors enter the history drift, and divergence error shifts the expected noise scale. 
+
+# D Memory representation and implementation conventions 
+
+Non-equilibrium memory. Eliminating the moving average gives the exact representation 
+
+xi+1 = yi +
+
+> i−1
+
+X
+
+> j=0
+
+λh ibi
+
+2ℓi
+
+βi−1−j (vj+1 − vj ) + νiξi, 1 ≤ i < N − 1, (45) while the final step i = N − 1 omits the noise term νiξi. Here the drift aggregates past velocity increments with exponentially decaying weights, whereas the noise scale tracks the response to the previous perturbation. For 1 ≤ i < N , the augmented state (xi, mi, ℓ i, ξi−1, ν i−1) is Markovian on the given grid for a one-step base solver (and remains so for a multistep solver once its solver history is included), whereas the position process alone is generally non-Markovian. This coupling of exponentially weighted velocity memory, step-size-adaptive damping αi = λb i/h i,and variance-matched random noise provides a qualitative generalized Langevin analogy [21, 22]. As the sampler advances, the refinement center moves with the base proposal and the corrections adapt to the trajectory, forming a driven, non-equilibrium update that compensates for the covariance deficit of coarse numerical integration. 
+
+Continuous memory interpretation. For a smooth velocity trajectory g(t) and relaxation time 
+
+τm > 0, the auxiliary equation ˙m = ( g − m)/τ m has solution 
+
+m(t) = e −(t−t0)/τ m m(t0) + 1
+
+τm
+
+Z tt0
+
+e−(t−s)/τ m g(s) d s. 
+
+With m(t0) = g(t0), the residual g(t) − m(t) equals the exponentially weighted integral of g′(s) d s;a fixed continuous relaxation time corresponds to βi = e −hi/τ m , whereas Algorithm 1 uses a constant 
+
+β per step. 
+
+Time, initialization, and numerical evaluation. We use increasing generation time throughout, so models parameterized by decreasing noise time require the corresponding velocity sign conversion. At initialization, the history correction is zero and the covariance scale is the fixed input ˆc0; subsequent probes use ti > 0 and νi−1 > 0, with the residual computed from the prior memory before the EMA update in Algorithm 1. For small κh i, evaluating bi = − expm1( −κh i)/κ avoids numerical cancellation, and the integrated OU perturbation is sampled directly as νiξi for 0 ≤ i < N − 1 (and omitted at the final step i = N − 1). 
+
+Other base solvers. In Algorithm 1, the base solver constructs its proposal before OU refinement. Heun2 combines the starting velocity with a velocity evaluated at its predicted endpoint. Our SiT-adapted DPM-Solver++ (2M) maintains previous data predictions for its multistep update. This solver history is distinct from the velocity EMA used to construct the SADrift correction. The SADrift memory is updated once per integration interval using the starting velocity, without additional model evaluations. The velocity moment identity in Eq. (15) is a property of linear FM independent of the base solver, and noise-response calibration holds for any base proposal fixed prior to the Gaussian draw (since the perturbed state remains conditionally affine in that draw). By contrast, the leading finite-step 20 covariance analysis in Theorem 3.2 is specific to Euler proposals. Because second-order proposals, such as Heun2 and DPM-Solver++ (2M), already incorporate the leading material-acceleration term, adding αih2 
+
+> i
+> 2
+
+ˆai as h → 0 would over-correct this term and reduce the formal order of accuracy. Empirically, in the few-step regime (5–20 steps) with classifier-free guidance, SADrift lowers FID for both Heun2 and DPM-Solver++ (2M) (Tables 1, 5, and 6). As the number of steps increases and the step size shrinks, smaller weights become preferable on DPM-Solver++ (2M): the best weight shifts downward from λ = 0 .75 at 5 steps to λ = 0 .50 at 10 and 20 steps, where larger weights (λ ∈ { 0.70 , 0.75 }) degrade both FID and sFID. Since varying λ jointly adjusts the history drift and the noise scale, this pattern is consistent with over-correction rather than identifying it as the sole cause. For higher-order solvers, the history correction can instead be applied within the predictor stage or attenuated as the step size shrinks, though such variants lie outside the local covariance analysis of Theorem 3.2. 
+
+Deterministic limit. As κ → 0 and λ → 1 with bounded ˆci, we have αi → 1 and ν2 
+
+> i
+
+→ 0, so the update reduces to deterministic history extrapolation (with the covariance probe active only at positive noise levels). In particular, for Euler base proposals with β = 0 , this limit recovers the variable-step two-step Adams–Bashforth method after its Euler initialization. 
+
+Relation to other inference-time methods. Restart sampling alternates noise injection with back-ward ODE integration [15], whereas adaptive momentum samplers reuse past predictions to stabilize or accelerate diffusion sampling [16, 17]. EVODiff mitigates denoising uncertainty via entropy-aware variance optimization [55], SteinDiff introduces Stein-derived corrections to stabilize large-step diffusion ODE updates [56], and DiFA aligns historical clean predictions with deviation guidance to preserve fine details [57]. We construct a corrective drift from the difference between the current velocity prediction and an exponential moving average of past predictions. We then combine this drift with Gaussian fluctuations through a local OU transition, calibrating their scale from the model’s response to previous sampling perturbations. 
+
+Datasets and software resources. Table 4 lists project links and license information for all datasets, models, benchmarks, and codebases used. Table 4: Datasets, pretrained models, benchmarks, and codebases used.               
+
+> Name URL License
+> SiT https://github.com/willisma/SiT MIT License TurboDiffusion https://github.com/thu-ml/TurboDiffusion Apache License 2.0 Wan2.1-T2V-1.3B https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B Apache License 2.0 VBench https://github.com/Vchitect/VBench Apache License 2.0 ImageNet-256 ×256 https://www.image-net.org/ Custom (research only)
+
+# E Additional experimental results 
+
+Evaluation protocol and ablation setup. All ImageNet-256 × 256 evaluations use a fixed-seed set of 50,000 samples generated from the pretrained SiT-XL/2 checkpoint [5] ( CFG = 1 .5) and scored against standard ImageNet reference statistics. Within each study, paired runs share identical checkpoints, schedules, initial latents, and class draws. Video evaluations apply SADrift to the default 4-NFE TurboDiffusion pipeline on Wan2.1-1.3B under the standard VBench protocol with matched prompts and base settings. All experiments were conducted on a single NVIDIA H200 GPU. In the 10-step component ablations ( 1 + λ = 1 .70 , β = 0 .9, κ = 1 .0), without history drift sets 
+
+ri = 0 while keeping velocity memory and noise-response calibration; without stochastic noise 
+
+omits the Gaussian perturbation and calibration while keeping the deterministic history displacement 
+
+(αih2 
+
+> i
+
+/2)ˆ ai; and base solver disables both branches. Effective-lag normalization and noise-response calibration were not ablated individually in this study, and both the component ablations and the β
+
+21 sweep were conducted as controlled studies separate from Table 1, with comparisons drawn strictly within each study. 
+
+Feature modulation within the history drift. The empirical implementation applies feature-dependent modulation within the history-drift branch without additional model evaluations, while keeping the EMA update and noise-response probe unweighted. Algorithm 1 and Theorem 3.2 present the unweighted formulation, whereas Table 8 compares the variant with uniform feature weights against the full configuration; implementation details will be released at https://github. com/ShiguiLi/SADrift .
+
+Fixed-scale solver comparison and DPM-Solver++ sweep. Table 5 compares all three base solvers at the common scale 1 + λ = 1 .50 , confirming consistent FID reductions across 5, 10, and 20 steps, while Table 6 reports the full correction-scale sweep for SiT-adapted DPM-Solver++ (2M), showing that smaller weights become preferable as the step size decreases. Table 5: Few-step sampling on ImageNet 256 × 256 with pretrained SiT-XL/2 at the fixed scale 
+
+1 + λ = 1 .50 . DPM-Solver++ (2M) uses the SiT-specific adapter. Relative reductions are computed from full-precision FID values prior to rounding.                                           
+
+> Base solver Steps Base FID ↓+ SADrift FID ↓Reduction
+> Euler 552.64 25.66 51.3% Euler 10 8.35 4.23 49.3% Euler 20 3.33 2.46 26.1% Heun2 514.64 9.07 38.0% Heun2 10 3.15 2.41 23.5% Heun2 20 2.20 2.04 7.3% DPM-Solver++ (2M) 512.31 7.38 40.0% DPM-Solver++ (2M) 10 3.57 2.73 23.3% DPM-Solver++ (2M) 20 2.46 2.15 12.7%
+
+Table 6: Correction-scale sweep with SiT-adapted DPM-Solver++ (2M) on ImageNet 256 × 256 
+
+(CFG = 1 .5, 50K samples). Gray rows denote the base solver; the lowest FID per step budget is highlighted and bold. Each step requires one new model evaluation. Baseline and SADrift are compared at matched NFE within each base solver; NFE per step depends on the solver.                                                                                                                       
+
+> Steps 1 + λλIS ↑FID ↓sFID ↓Prec. ↑Rec. ↑
+> 51.00 0.00 152.44 12.31 9.70 0.6834 0.5073 51.25 0.25 167.93 9.08 6.74 0.7244 0.5034 51.50 0.50 178.67 7.38 5.93 0.7456 0.5083 51.70 0.70 181.99 6.74 6.32 0.7590 0.5107 51.75 0.75 182.31 6.65 6.52 0.7605 0.5074 10 1.00 0.00 223.34 3.57 6.77 0.7991 0.5657 10 1.25 0.25 231.79 2.96 5.90 0.8094 0.5676 10 1.50 0.50 238.16 2.73 6.29 0.8134 0.5695 10 1.70 0.70 240.94 2.79 7.14 0.8146 0.5671 10 1.75 0.75 240.91 2.84 7.41 0.8148 0.5670 20 1.00 0.00 243.59 2.46 5.50 0.8019 0.5904 20 1.25 0.25 250.17 2.22 5.01 0.8065 0.5895 20 1.50 0.50 255.11 2.15 5.05 0.8130 0.5892 20 1.70 0.70 258.37 2.17 5.40 0.8145 0.5899 20 1.75 0.75 258.96 2.19 5.52 0.8145 0.5894
+
+Memory decay and full component ablations. Table 7 reports sensitivity to the EMA decay β
+
+in a controlled 10-NFE Euler evaluation, where metrics vary little across β ∈ [0 .50 , 0.99] ; Table 8 presents all five metrics for the 10-step ablations, including the variant with uniform feature weights. 22 Table 7: Sensitivity to the memory coefficient β in a separate controlled 10-NFE Euler sweep (50K matched samples per row; default β = 0 .90 ). Absolute values are compared only across rows within this sweep. 
+
+β IS ↑ FID ↓ sFID ↓ Prec. ↑ Rec. ↑
+
+0.50 188.42 6.94 9.54 0.7418 0.5763 0.70 188.58 6.90 9.41 0.7429 0.5788 0.90 188.92 6.83 9.16 0.7435 0.5777 0.95 189.11 6.81 9.06 0.7442 0.5777 0.99 189.25 6.78 8.98 0.7444 0.5791 
+
+Table 8: Full component ablations at 10 steps ( 1 + λ = 1 .70 , 50K matched samples per solver). 
+
+Variant IS ↑ FID ↓ sFID ↓ Prec. ↑ Rec. ↑
+
+Heun2 
+
+Base solver 231.03 3.25 6.57 0.7909 0.5818 Without history drift 230.47 3.24 6.62 0.7898 0.5855 Without stochastic noise 252.24 2.23 4.75 0.8086 0.5977 Uniform feature weights 253.62 2.22 4.88 0.8077 0.6013 Full (SADrift) 249.61 2.20 4.79 0.8087 0.5940 
+
+Euler 
+
+Base solver 182.83 8.45 8.83 0.7318 0.5293 Without history drift 183.66 8.57 8.83 0.7289 0.5275 Without stochastic noise 213.65 4.72 5.69 0.7825 0.5398 Uniform feature weights 212.56 4.78 6.03 0.7804 0.5373 Full (SADrift) 215.66 4.71 5.70 0.7837 0.5382 
+
+23

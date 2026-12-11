@@ -1,0 +1,1561 @@
+Interpreting Learned Self-Organization in Neural
+Particle Automata: Analysis and Visualization of
+Internal Dynamics
+Hyunsoo Kim∗
+School of Computing
+KAIST
+Daejeon, Republic of Korea
+khskhs@kaist.ac.kr
+Woojoo Lee∗
+Department of Mathematical Sciences
+KAIST
+Daejeon, Republic of Korea
+woojoo.lee@kaist.ac.kr
+Rafsan Habibullayev
+School of Computing
+KAIST
+Daejeon, Republic of Korea
+rafsan2005@kaist.ac.kr
+Jinah Park†
+School of Computing
+KAIST
+Daejeon, Republic of Korea
+jinahpark@kaist.ac.kr
+Abstract
+Neural Cellular Automata (NCA), Neural Particle Automata (NPA), and other
+learnable cellular automata architectures offer a new paradigm for designing self-
+organizing systems by optimizing local update rules directly from task objectives.
+Although these models can learn local interactions that produce complex global
+patterns nearly impossible to design by hand, how local interactions give rise to
+global behavior remains poorly understood. In this work, we investigate the in-
+ternal state dynamics of NPA, whose continuous spatiotemporal updates operate
+directly on spatial points, to analyze and visualize how learned self-organization
+solves 2D and 3D point-cloud classification tasks.
+Alongside two real-world
+benchmarks (PointMNIST and SHREC11), we introduce LOOPS, a synthetic
+dataset of curves with varying topologies designed so that classification requires
+aggregating global structure rather than relying on local cues alone.
+Using a
+sliced Wasserstein distance framework (including a time-integrated metric), we
+quantitatively track internal state distributions over time and reveal interpretable
+dynamical behaviors, including progressive, class-dependent separation. Com-
+plementarily, we project latent trajectories using UMAP and build an interactive
+visualization tool linking latent state space to spatial coordinates, uncovering the
+unsupervised emergence of meso-scale geometric features. Across both synthetic
+and real-world datasets, our results demonstrate hierarchical feature development
+over continuous time and space—from local geometry to meso-scale structures
+and, ultimately, global class-specific representations—advancing mechanistic in-
+terpretability for NPA and other learnable self-organizing models.
+Keywords. Neural Particle Automata, self-organization, mechanistic interpretability, quantitative analysis,
+visualization
+∗Both authors contributed equally to this work.
+†Corresponding author.
+Preprint. Under review.
+arXiv:2612.09387v1  [cs.NE]  6 Dec 2026
+
+
+1
+Introduction
+Self-organization refers to a process in which interactions among a system’s components give rise
+to global patterns, functions, or behaviors without explicit centralized control [Gershenson, 2025].
+It occurs across a wide range of natural phenomena, including crystallization and molecular self-
+assembly [Whitesides and Grzybowski, 2002], as well as biological phenomena such as morpho-
+genesis and collective animal behavior [Camazine et al., 2001]. Even when local interactions are
+simple, predicting the global behaviors that emerge from them can be challenging. Designing self-
+organizing systems presents a related challenge, as it requires identifying local interaction rules that
+lead to a desired global outcome [Hamann et al., 2016].
+Recent advances in machine learning offer new ways to study self-organization. Instead of designing
+local interaction rules by hand, we can optimize them to produce desired global outcomes. Neural
+Cellular Automata (NCA) [Mordvintsev et al., 2020] use a small neural network to define each cell’s
+update rule and can be trained to generate complex patterns and behaviors. This approach provides
+a powerful means of constructing self-organizing systems, but the learned local interactions can be
+difficult to interpret, leaving open the question of how they lead to global patterns.
+Understanding how local interactions lead to global patterns is closely related to a broader ques-
+tion in neural network research: how can we uncover the internal processes underlying learned
+behaviors? Modern neural networks show remarkable performance but often remain opaque, mak-
+ing it difficult to understand their internal computations. Mechanistic interpretability addresses
+this challenge by reverse-engineering networks into human-understandable computational mech-
+anisms [Olah et al., 2020, Elhage et al., 2021, Cunningham et al., 2023]. One way to investigate
+such processes is to examine how internal representations evolve over the course of computation.
+For learned self-organizing systems, understanding this evolution further requires accounting for the
+spatial organization and interactions of their components.
+Neural Particle Automata (NPA) [Kim et al., 2026] provide a model for studying these spatiotem-
+poral dynamics. NPA formulates neural computation as a partial differential equation (PDE) over
+internal states, yielding a trajectory of states rather than isolated snapshots. Although NPA does not
+by itself resolve the interpretability problem, its explicit iterative dynamics provide a dense set of
+observable states through which the evolution of learned representations can be examined. More-
+over, because this PDE formulation models continuous evolution across both time and space while
+preserving the spatial organization of internal states, it allows us to directly analyze not only how
+representations change over time, but also how they self-organize in space.
+In this setting, we ask how local interactions progressively shape representations during classifica-
+tion. Specifically, how does the evolution of internal-state distributions differ across classes, and
+what spatial structures emerge at intermediate scales? To address these questions, we combine
+quantitative comparisons of state distributions with interactive visualizations of their evolution.
+Our core contributions are as follows.
+• We introduce a sliced Wasserstein-based measure for comparing internal-state distributions
+and use it to characterize how their evolution differs across classes.
+• We develop a visualization framework for internal-state trajectories based on dimensional-
+ity reduction and use it to examine intermediate-scale structures that emerge during classi-
+fication.
+We evaluate our approach on three classification datasets: a synthetic dataset of loops with different
+topologies, referred to as LOOPS, and two real-world datasets, PointMNIST and SHREC11. Across
+these datasets, our quantitative measure reveals class-dependent differences in the evolution of inter-
+nal states, and our visualizations further illustrate these differences over time. We also observe the
+emergence of geometric features at the mesoscale during the intermediate stages of classification.
+2
+
+
+2
+Related works
+2.1
+Learned self-organization
+Early work on learned self-organization relies on evolutionary algorithms to discover local rules
+for global tasks, such as evolving cellular automata for global computation [Mitchell et al., 1994].
+Evolutionary methods have also been applied to morphogenesis, where evolved cellular programs
+grow multicellular patterns capable of self-regulation and self-repair [Miller, 2004]. In contrast
+to these approaches based on evolutionary search, a more recent line of work uses gradient-based
+optimization to learn differentiable local update rules directly from task objectives.
+Neural Cellular Automata (NCA) exemplify this gradient-based approach, using neural networks
+to define differentiable local update rules.
+First proposed for the image domain [Mordvintsev
+et al., 2020], the NCA architecture has since been adapted to mesh [Pajouheshgar et al., 2024a],
+graph [Grattarola et al., 2021], and point [Kim and Park, 2025] domains. These architectures have
+been used in texture synthesis [Larsson et al., 2025], segmentation [Kalkhof et al., 2023], and shape
+generation [Zhang et al., 2021].
+Neural Particle Automata [Kim et al., 2026] further extend NCA from static points on Cartesian
+space to points that are dynamic or defined on manifolds. The architecture iteratively applies two
+stages: perception for each node to perceive its local neighborhood using smoothed particle hydro-
+dynamics (SPH) operators, and adaptation for each node to update its state using a neural function.
+Due to its local and iterative updates, similar to NCA [Pajouheshgar et al., 2024b], NPA can be
+interpreted as a discretization of a PDE for the internal state s of a point:
+∂s
+∂t = fθ(s, ˜s, ∇s, ∇ρ).
+(1)
+Here, ˜s is a smoothed average of neighboring point states, ∇s is a local gradient of the state, and ∇ρ
+is a local gradient of the point density. These local properties are evaluated using SPH operators,
+which have well-established convergence properties in numerical analysis and are robust to irregular
+point distributions [Fulk, 1994, Zhu et al., 2015].
+2.2
+Inner workings of neural networks
+Early work on neural network interpretability approaches the problem through post-hoc analysis of
+the input patterns or hidden representations that the network has learned to associate with the given
+outputs. DeConvNet [Zeiler and Fergus, 2014] and DeepDream [Mordvintsev et al., 2015] synthe-
+size the inputs that maximally activate individual convolutional filters. The resulting images reveal
+the low-level visual features each unit has learned to detect. Gradient-based saliency [Simonyan
+et al., 2013] and attention-based saliency [Dosovitskiy et al., 2020, Brocki et al., 2023] propagate
+prediction scores or attention weights back to the input to localize the regions that drive a given
+output. A more recent line of work, mechanistic interpretability, instead seeks an algorithmic ac-
+count of model behavior by reverse-engineering the computations performed by individual neurons
+and their connections, using techniques such as sparse autoencoders [Cunningham et al., 2023] and
+circuit analysis [Olah et al., 2020, Elhage et al., 2021]. For a comprehensive review, we refer readers
+to the recent survey by Somvanshi et al. [Somvanshi et al., 2026].
+2.3
+Analysis of internal dynamics
+A complementary perspective recasts neural network computation as a continuous dynamical pro-
+cess, in which the hidden state follows a smooth trajectory through latent space rather than being
+transformed at discrete layers. Neural ODEs [Chen et al., 2018] reinterpret the residual updates of
+a ResNet as the forward Euler discretization of an ordinary differential equation dz/dt = fθ(z, t),
+where the network fθ specifies the vector field and depth is replaced by integration time. Score-
+based diffusion models [Song et al., 2020] extend this continuous-time view to generation, where
+the denoising process becomes a reverse-time stochastic differential equation.
+Recent work by Biroli et al. [Biroli et al., 2024] analyzes the backward diffusion process as a dy-
+namical system. In their analysis, the generative trajectory exhibits three regimes: a noise-dominated
+phase, a symmetry-breaking speciation, and a collapse to the learned manifold. This example shows
+3
+
+
+𝒔𝒔𝑖𝑖
+෤𝒔𝒔𝑖𝑖
+∇𝒔𝒔𝑖𝑖
+∇𝜌𝜌𝑖𝑖
+𝐱𝐱𝑖𝑖
+𝒔𝒔𝑖𝑖
+′
+𝐱𝐱𝑖𝑖
+SPH Operators
+Scale normalize
+Stochastic update
+NPA architecture
+Point datasets
+Figure 1: (Left) Classification datasets used in this paper. (Right) The single update step of NPA for
+static point cloud classification.
+that a smooth latent trajectory exposes the model’s computation and decision-making more trans-
+parently than a sequence of discrete transformations.
+In this work, we analyze the internal state dynamics of NPA to understand the mechanisms underly-
+ing its behavior.
+3
+Experimental setup and methods
+In this section, we describe the experimental setup and the methods used to analyze and visualize
+the model’s internal dynamics. Section 3.1 presents the model architecture and training specifi-
+cations for self-classification via NPA. We introduce a time-integrated metric based on the sliced
+Wasserstein distance to quantify the internal dynamics in Section 3.2, and design a visualization
+application for exploring the model’s self-organizing dynamics in Section 3.3. These methods are
+applied to both synthetic (Section 4) and real-world datasets (Section 5).
+3.1
+Modeling self-classification via NPA
+Our methodology investigates how decisions emerge from the underlying PDE model (1) by ana-
+lyzing NPA’s spatiotemporal continuity. Rather than treating internal states as discrete layer-wise
+snapshots, we capture their continuous evolution across update steps. We employ two approaches:
+(a) quantitative analysis using the sliced Wasserstein distance to measure class separation over time,
+and (b) qualitative visualization via dimensionality reduction and interactive exploration to decode
+the semantics of evolving internal states. Together, these techniques enable us to trace interpretable
+decision-making trajectories and identify geometric features that arise from self-organizing dynam-
+ics through NPA’s local and iterative interactions.
+To train the classification using NPA, we follow the model setup for self-classifying point clouds
+using NPA [Kim et al., 2026]. The trained model operates on 2D or 3D points xi, each with a 16D
+or 32D internal state si, and obtains the classification output oi through a two-layer MLP gθ(si).
+Figure 1 schematically depicts the single update step of NPA, which is expressed as
+si ←si + δi∆tfθ(zi),
+(2)
+where si is the internal state of a single point and zi = [si, ˜si, ∇si, ∇ρi] is the SPH perception vector
+of the point, consisting of si, SPH smoothing ˜si, SPH gradient ∇si, and the density gradient ∇ρi at
+xi. δi ∼Bernoulli(pupdate) is a binary stochastic update mask that allows the model to be trained
+with asynchronous updates, and ∆t is a timestep, derived from a forward-Euler discretization of the
+PDE (1). By repeatedly applying this update step, the internal states si evolve over time and the
+classification outputs oi are obtained from si. During training, we use pupdate = 0.5 and ∆t = 1.
+4
+
+
+These parameters can be changed during inference; for example, pupdate = 1, ∆t = 1/8, so that the
+dynamics show more continuous changes in the internal states.
+3.2
+Measuring self-organizing dynamics
+We characterize how internal states of points evolve in feature space throughout the classification
+process, including their separation, convergence, and transitional behaviors. To quantitatively de-
+scribe these dynamics, we employ the sliced Wasserstein distance as a geometry-aware measure
+between the distributions of particle states. Furthermore, by aggregating the temporal distances us-
+ing a phase-dependent weighting function, we obtain a similarity measure for comparing classes
+based on their dynamics.
+We model the collection of internal states as an empirical distribution in the feature space. The
+Wasserstein distance then provides a quantitative measure for comparing internal state distributions,
+accounting for their geometric structure. For two measures µ and ν on Rd and p ≥1, the p-
+Wasserstein distance is defined by
+Wp(µ, ν) =
+
+inf
+γ∈Π(µ,ν)
+Z
+∥x −y∥pdγ(x, y)
+1/p
+,
+(3)
+where Π(µ, ν) is the set of couplings of µ and ν. Unlike pointwise measures such as the L2 dis-
+tance or Hellinger distance, Wasserstein distance incorporates the geometry of the underlying space
+through optimal transport [Peyr´e and Cuturi, 2019]. As a result, distributions that are spatially close
+can remain similar in the Wasserstein sense despite having disjoint supports.
+However, direct computation of the Wasserstein distance becomes increasingly expensive in high-
+dimensional spaces. We thus consider the sliced Wasserstein distance [Bonneel et al., 2015], defined
+by
+SWp(µ, ν) =
+Z
+Sd−1 (Wp(Pθ#µ, Pθ#ν))p dθ
+1/p
+,
+(4)
+where Sd−1 is the unit sphere in Rd, Pθ(x) = θTx denotes the projection onto a one-dimensional
+subspace, and Pθ#µ is the pushforward measure of µ under Pθ. Since each projection is one-
+dimensional, the Wasserstein distance appearing in (4) can be evaluated efficiently via sorting.
+We first evaluate the sliced Wasserstein distance between two distributions µt and νt at each time
+t to quantify their temporal evolution. The resulting temporal distance profile provides insight into
+the dynamics throughout the classification process, revealing when class separation emerges and
+how closely different classes evolve over time. To facilitate pairwise comparison across classes, we
+further aggregate the temporal distances over the entire time interval; specifically, we consider the
+time-integrated distance
+D(µ, ν) =
+Z T
+0
+w(t)SWp(µt, νt)dt.
+(5)
+This metric captures similarities between evolving state distributions while accounting for phase-
+dependent weighting. We employ a weighting function w(t) that emphasizes the intermediate stage
+of the dynamics, where class separation is most pronounced.
+For the weighting function w(t), we parametrize it as
+w(t) = t(T −t)a
+C
+,
+(6)
+where a is a shape parameter and C is the normalization constant. A larger value of a reflects
+earlier convergence of the classification dynamics. The weighting function may be interpreted as
+encoding a prior-like preference for the relative importance of different stages of the dynamics. See
+Appendix A for detailed analysis.
+In practice, the sliced Wasserstein distance SWp is approximated by averaging over a finite set of
+random projection directions. In particular, we sample N projection directions, using either uniform
+random sampling or the Sobol sequence. The time-integrated distance D is evaluated by a discrete
+summation over the sampled time steps. Further implementation details are provided in Appendix B.
+5
+
+
+Figure 2: User interface of the interactive visualization application for inspecting internal state dy-
+namics of the PointMNIST dataset.
+3.3
+Visualizing self-organizing dynamics
+To investigate the semantics of the local internal states, we develop a visualization application to
+show their evolution in a reduced-dimensional space.
+In our work, we reduce the set of internal states S ⊂R16 onto a 2D space using UMAP [McInnes
+et al., 2018], rather than t-SNE or PCA. While UMAP distorts the perceived distances between
+points, we find UMAP suitable for identifying clusters [Jeon et al., 2025] within the internal state
+distribution and analyzing them.
+To train a UMAP model, we uniformly sample N points {si}i=1,...,N from the training range
+ST ⊂S, which consists of all internal states from the timesteps in [tm, tM]. We restrict the training
+timestep range to remove the redundant timesteps after the distribution converges. We then add jitter
+ϵi ∼N(0, σ2I16) to each sampled point for more robust manifold construction. The resulting point
+set {si + ϵi} is used for UMAP training.
+Furthermore, we design an interactive visualization application to investigate the correspondence
+between projected internal states and image points. Figure 2 shows the user interface of the applica-
+tion. It consists of a state space map, a timestep slider, and image space maps.
+The state space map shows the 2D coordinates derived with UMAP projection of the internal states
+during a chosen timestep. The timestep slider is placed on top of this map to allow users to choose
+between 128 timesteps. For a more comprehensive analysis of the evolution of internal states during
+inference, the right side of the app shows the image space maps. Points on the state space map can
+be traced back to their corresponding locations on the image space maps for their respective classes.
+To do so, users can select an area using a lasso tool, which highlights the points within the chosen
+area in both maps.
+4
+Dynamics of self-organization on synthetic dataset
+To study internal state dynamics during self-organization through local interactions, we create a
+synthetic dataset in which classification depends on the global structure of a curve.
+4.1
+2D topological curves - LOOPS
+Our synthetic dataset, LOOPS, shown in Figure 3, consists of connected curves containing zero,
+one, or two closed loops. It is designed to make the class difficult to determine from local patches
+6
+
+
+Two loops
+& bridge
+Branch
+Warp
+Rotate
+Sample
+Loop size
+Loop opening size
+Bridge length
+Bridge curvature
+Branch count
+Branch length
+Branch curvature
+Branch direction
+Field scale
+Field strength
+Line width
+Point count
+Parameters
+Process
+Figure 3: (Top) Our LOOPS synthetic dataset consists of connected curves containing zero (blue),
+one (orange), or two (green) closed loops. (Bottom) The dataset synthesis process, with parameters
+controlling the shapes and their appearance.
+alone. To construct each curve, we begin with two loops, each of which may be open or closed,
+connected by a bridge. We then add branches so that endpoints can also arise in curves containing
+closed loops, making them less conclusive as local evidence. Finally, we warp and rotate the curve
+to diversify its appearance.
+The warping procedure is inspired by elastic deformation [Simard et al., 2003]. We construct a
+random vector field ϕ, which is generated using gradient noise [Perlin, 1985], and iteratively advect
+the curve vertices p through ϕ according to ˙p(t) = ϕ(p(t)), in a manner similar to diffeomorphic
+deformation [Ashburner, 2007]. This preserves the topology of the curve, up to numerical errors.
+To obtain the point representation, we sample N points near the curve. We use rejection sampling
+to draw 8N points uniformly from the region within distance d of the curve, then select N of these
+points using farthest point sampling.
+We generate 15,000 training instances and 3,000 test instances. The dataset parameters are listed in
+Table 1.
+Table 1: LOOPS dataset synthesis configuration. Here, U{a1, . . . , an} denotes a discrete uniform
+distribution on the set {a1, . . . , an}, and U[al, ar] denotes a continuous uniform distribution on the
+closed interval [al, ar].
+Parameter
+Value
+Parameter
+Value
+Loop size
+U{0.6, 0.9, 1.2}
+Warp field scale
+0.4
+Loop opening size
+U[0.25, 0.5]
+Warp field strength
+0.2
+Bridge length
+U[0.3, 0.6]
+Warp integration steps
+32
+Bridge height / length
+U[−0.3, 0.3]
+Branch count
+U{4, 5, . . . , 8}
+Points per instance, N
+512
+Branch length
+U[0.2, 0.5]
+Sampling distance, d
+0.05
+Minimum branch spacing
+0.25
+Inward branch probability
+0.2
+7
+
+
+t = 4
+t = 8
+t = 12
+t = 16
+t = 24
+t = 32
+t = 48
+t = 64
+t = 128
+0 Loops
+1 Loop
+2 Loops
+Local class prediction
+0 Loops
+1 Loop
+2 Loops
+Figure 4: LOOPS test data classification example.
+0
+20
+40
+60
+80
+100
+120
+Timestep
+0.0
+0.1
+0.2
+0.3
+0.4
+Sliced Wasserstein distance
+Class pair
+0 Loops - 1 Loop
+1 Loop - 2 Loops
+0 Loops - 2 Loops
+0.3719
+0.3443
+0.4078
+Figure 5: (Left) Sliced Wasserstein distance over time [0, 127] between each pair of classes of
+LOOPS. (Right) Time-integrated distance D between each pair of classes of LOOPS.
+When trained on the LOOPS training dataset, the NPA model achieved 96.50% global classification
+accuracy on 3,000 test samples after 128 steps. Figure 4 shows the evolution of local class prediction
+during the inference.
+We extract the internal states over time for the test dataset with stochastic update disabled and
+smaller timestep (pupdate = 1, ∆t = 1/8) than that used during training (see subsection 3.1), to
+obtain high-resolution temporal dynamics of the internal states. We randomly select 100 instances
+per class, 300 instances in total, for analysis.
+4.1.1
+Analysis of internal state dynamics
+We compute the sliced Wasserstein distances over time and time-integrated distances D between 3
+classes (see subsection 3.2). The distances over time (Figure 5, left) show the two rapid separations
+around t = 8 and t = 36. This two-stage separation indicates that the classification is not entirely
+determined by local features, i.e., non-local, meso-scale features arise during inference. In our
+LOOPS dataset, these features are likely the topological properties of open or closed curve. The
+time-integrated sliced Wasserstein distances D, computed with the weighting parameter a = 7
+(Figure 5, right), also match the intuitive similarity between classes; for example, 0 Loops is closer
+to 1 Loop than 2 Loops.
+4.1.2
+Visualization of internal state semantics
+To visualize the internal states during inference, we group them into eight clusters using K-means
+clustering. Figure 6 shows the inference steps, similar to Figure 4, but visualizes the clusters of
+internal states at each point instead of class outputs. The figure allows us to associate clusters of
+internal states with geometric features. For example, Clusters 6 and 7 emerge from the endpoints
+8
+
+
+t = 4
+t = 8
+t = 12
+t = 16
+t = 24
+t = 32
+t = 48
+t = 64
+t = 128
+0 Loops
+1 Loop
+2 Loops
+Cluster 0
+Cluster 1
+Cluster 2
+Cluster 3
+Cluster 4
+Cluster 5
+Cluster 6
+Cluster 7
+Figure 6: Internal state evolution of LOOPS classification, colored by eight K-means clusters of
+internal state distribution.
+and spread over the curve, suggesting that they correspond to evidence of an open curve. Similarly,
+Cluster 5 emerges from closed loops around t = 16 and spreads over the loop, suggesting that it
+corresponds to evidence of a closed loop. Around t = 32, Clusters 1, 2, 3, and 4 emerge from the
+central bridge and spread over the regions occupied by Clusters 5, 6, and 7. Furthermore, this indi-
+cates that Cluster 1 corresponds to the class label 0 Loops, Clusters 2 and 4 collectively correspond
+to 1 Loop, and Cluster 3 corresponds to 2 Loops.
+We visualize the internal state dynamics in the reduced space by UMAP in Figure 7. Here, we can
+see the internal states are initially categorized into two clusters (top row), where the clusters mostly
+separate 0 Loops and 2 Loops but cannot separate 1 Loop. The 1 Loop instances are separated at
+later timesteps (bottom row). The two clusters in t = 8–16 suggest that the NPA model aggregates
+local features (for example, line curvature, junctions, or endpoints) into meso-scale features (open
+or closed curve), which are later aggregated into a global output (the number of loops in the curve).
+9
+
+
+−5
+0
+5
+10
+15
+−5
+0
+5
+10
+t = 4
+−5
+0
+5
+10
+15
+−5
+0
+5
+10
+t = 8
+−5
+0
+5
+10
+15
+−5
+0
+5
+10
+t = 16
+−5
+0
+5
+10
+15
+−5
+0
+5
+10
+t = 32
+−5
+0
+5
+10
+15
+−5
+0
+5
+10
+t = 64
+−5
+0
+5
+10
+15
+−5
+0
+5
+10
+t = 128
+Figure 7: Internal state dynamics by class of LOOPS over time in the reduced space. Each point
+represents the internal state of a single particle through its position and the true class label through
+its color. 153,600 points are depicted: 3 classes × 100 curves/class × 512 points/curve. Video
+included in the supplemental materials.
+5
+Application to real-world datasets
+We evaluate the classification dynamics of NPA on the PointMNIST and SHREC11 benchmarks to
+determine how local particle interactions translate into global semantically meaningful representa-
+tions. Our evaluation is two-fold: first, we provide a quantitative analysis of class separation over
+time using the sliced Wasserstein distance; second, we explore the emergent meso-scale features
+through an interactive 2D dimensionality reduction. Table 2 shows the configurations used in our
+experiments.
+Table 2: Experimental configurations for real-world datasets
+Category
+Configuration
+Sliced Wasserstein distance
+Projected directions
+512
+Direction sampling
+Sobol sequence
+Norm (p)
+2
+UMAP
+Number of training points N
+65536
+Training timestep range [tm, tM]
+[0, 64]
+Jitter scale σ
+0.01
+metric
+Cosine
+n neighbors
+100
+min dist
+0.5
+10
+
+
+t = 0
+t = 4
+t = 8
+t = 12
+t = 16
+t = 24
+t = 32
+t = 48
+t = 128
+Figure 8: PointMNIST test data classification example. Video included in the supplemental materi-
+als.
+5.1
+2D digits - PointMNIST
+Here, we use PointMNIST, the point-sampled MNIST dataset for 2D point cloud classification. To
+sample point clouds from the MNIST dataset, we follow the sampling process of Kim et al. [2026].
+For the PointMNIST dataset, the NPA model achieved 98.12% global classification accuracy on
+10, 000 test samples after 128 steps under the same inference configuration as for the LOOPS dataset
+(pupdate = 1, ∆t = 1/8; see section 4), compared with 98.52% accuracy under the original training
+configuration (pupdate = 0.5, ∆t = 1; see subsection 3.1). Figure 8 shows the evolution of local
+class predictions during inference. We randomly sample 20 digits for each class, yielding 200 digits
+for further analysis. The data used in this paper are shown in Table 3.
+Table 3: Specifications and tensor shapes of the internal state data from the PointMNIST test dataset.
+Data
+Shape
+Point positions
+[200, 512, 2]
+Internal states
+[200, 512, 129, 16]
+Local class predictions
+[200, 512, 129, 10]
+True class
+[200]
+11
+
+
+0 1 2 3 4 5 6 7 8 9
+Digit class
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+g
+t = 1
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 4
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 8
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 16
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 32
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 64
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 127
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Sliced Wasserstein distance
+Pairwise Sliced Wasserstein Distance (Absolute)
+0 1 2 3 4 5 6 7 8 9
+Digit class
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+g
+t = 1
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 4
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 8
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 16
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 32
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 64
+0 1 2 3 4 5 6 7 8 9
+Digit class
+t = 127
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Normalized Sliced Wasserstein distance
+Pairwise Sliced Wasserstein Distance (Relative)
+Figure 9: Absolute (top) and relative (bottom) distribution distances between classes of PointMNIST
+over time. Video included in the supplemental materials.
+5.1.1
+Analysis of internal state dynamics
+We visualize the pairwise distances SWp by their absolute and relative magnitude in Figure 9. On
+the absolute scale, we observe the distributions of classes slowly diverge over time. We can see
+the variations among pairwise distances, implying that NPA distinguishes some pairs more strongly
+than others.
+On the relative scale, these variations within the same timestep are amplified. In this visualization,
+we can see how NPA differentiates between classes in the early stages when local features dominate
+the distribution.
+For example, NPA differentiates the digit pair 1–8 earlier than the 0–8. This can be explained by the
+fact that while digit 1 consists mostly straight lines, digits 0 and 8 consist of round curves, making
+the pair 0–8 more more difficult to distinguish than the pair 1–8 based on local features. We plot the
+pairwise distances and their relative rankings over all timesteps in Figure 10.
+To gain intuition for the sliced Wasserstein distances, we optimize the equivalent 2D Gaussian rep-
+resentation of each class to match the pairwise distances of the original 16D space, as depicted in
+Figure 11. In this figure, the 16D internal state distributions of the classes are approximated by 2D
+Gaussian distributions. It effectively visualizes how each class diverges from other classes during
+the early stages. The process of optimizing these Gaussians is described in Appendix C.
+We summarize the temporal dynamics between classes using the time-integrated distance D defined
+in (5) with the weighting parameter a = 3. Figure 12 shows the resulting pairwise distance matrix
+between digit classes, providing a compact overview of cumulative differences between class tra-
+jectories over the entire evolution. The results reveal similarities among digit classes throughout the
+evolution, while exhibiting a diverse range of dynamical relationships.
+From these results, we find that the sliced Wasserstein distance can quantify NPA’s decision-making
+process. Through this quantitative measure, we can observe that NPA differentiates certain pairs of
+digits (e.g., 1–8) earlier and other pairs (e.g., 0–8) later in its classification process. These patterns of
+easy separation and confusion appear to reflect geometric differences and similarities among digits,
+rather than merely the randomness in model parameter initialization. In the following section, we
+investigate which geometric features emerge during inference.
+5.1.2
+Interactive visualization of internal state semantics
+To visualize the internal states, we use UMAP to reduce 16D latent vectors onto a 2D plane. Fig-
+ure 13 shows the internal state dynamics on the reduced space obtained by UMAP. It depicts the
+distribution dominated by local features in the early stages (e.g., t = 4), the emergence of meso-
+12
+
+
+Class 0
+0
+127
+0
+127
+0
+127
+0
+127
+0
+127
+0
+127
+0
+127
+0
+127
+0
+127
+0.0
+0.5
+Class 1
+0.0
+0.5
+Class 2
+0.0
+0.5
+Class 3
+0.0
+0.5
+Class 4
+0.0
+0.5
+Class 5
+0.0
+0.5
+Class 6
+0.0
+0.5
+Class 7
+0.0
+0.5
+Class 8
+0.0
+0.5
+Class 9
+Closest
+Median
+Farthest
+Relative distance rank at same timestep
+Figure 10: Sliced Wasserstein distance over time [0, 127] between each pair of classes of PointM-
+NIST. The colors indicate the relative magnitude of the distance among class pairs at a specific time.
+Blue and red mean closer and farther than the median, respectively.
+2
+0
+2
+2
+1
+0
+1
+2
+t=1
+2
+0
+2
+2
+1
+0
+1
+2
+t=4
+2
+0
+2
+2
+1
+0
+1
+2
+t=8
+2
+0
+2
+2
+1
+0
+1
+2
+t=16
+2
+0
+2
+2
+1
+0
+1
+2
+t=32
+2
+0
+2
+2
+1
+0
+1
+2
+t=64
+2
+0
+2
+2
+1
+0
+1
+2
+t=127
+t=1
+t=4
+t=8
+t=16
+t=32
+t=64
+t=127
+Figure 11: 2D Gaussian representations matching the pairwise sliced Wasserstein distances for
+PointMNIST classification. Absolute scale view (top) and zoomed-in view (bottom). Video in-
+cluded in supplemental materials.
+13
+
+
+0 1 2 3 4 5 6 7 8 9
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+D
+Figure 12: Pairwise class distance matrix based on the time-integrated metric D for PointMNIST
+classification.
+5
+0
+5
+10
+t=4
+t=8
+t=16
+5
+0
+5
+10
+5
+0
+5
+10
+t=32
+5
+0
+5
+10
+t=64
+5
+0
+5
+10
+t=128
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+Figure 13: Internal state dynamics by digit over time on the reduced space for PointMNIST clas-
+sification. Each point represents the internal state of a single particle through its position and the
+true class label through its color. 102,400 points are depicted: 10 classes × 20 images/class × 512
+points/image. Video included in the supplemental materials.
+scale feature clusters in the middle stages (t = 8–16), and the convergence of clusters according to
+class labels in the late stages (t = 32–128).
+We apply the interactive visualization application to show the correspondence between the state
+space and the image space. By selecting a subregion in the state space, the application visualizes
+the corresponding points in the image space. By doing so, the semantic information of the selected
+region in the state space can be deciphered.
+Figure 14 shows the internal state distribution after a single update. Because all states are initialized
+to zero, points at t = 1 can only be distinguished through the density gradient ∇ρ from (1). Thus, the
+14
+
+
+Figure 14: Internal state clusters at t = 1 for PointMNIST classification. Points are differentiated
+by their local geometries.
+Figure 15: Internal state clusters at t = 12 for PointMNIST classification. Meso-scale features, such
+as lines, junctions, curves, and caps, emerge without supervision.
+Figure 16: Internal state clusters at t = 24 for PointMNIST classification. While classes converge,
+clusters that represent geometric features but are yet to be disambiguated are still found.
+Figure 17: Internal state clusters at t = 48 for PointMNIST classification. Among points that have
+mostly converged to their corresponding class, some clusters with mixed classes show which pair
+of digits has not been fully disambiguated and which regions in the image space correspond to this
+ambiguity.
+15
+
+
+semantic information encoded in this distribution is based on the density gradient, such as whether
+a particle is located at the boundary or in the interior. At t = 12, these local geometric features
+are aggregated into meso-scale features, such as lines, curves, junctions, and caps, as shown in
+Figure 15. During the later stages, shown in Figure 16–17, we can see how NPA confuses digit
+classes during inference by highlighting clusters containing multiple classes.
+These results highlight that the internal states indeed encode not only local geometric features, such
+as those captured by ∇ρ, but also meso-scale features through a self-organizing process driven
+by iterative local perception and adaptation. This visualization is possible because NPA directly
+operates on the spatial data itself without first encoding it into a latent space, in contrast to Neural
+ODEs and diffusion models, which typically first encode spatial data into a latent space. Since each
+internal state represents the state of a point in an image, rather than an entire image or an image
+patch, the spatial features can be localized with high precision.
+5.2
+3D shapes - SHREC11
+We apply our approach to a 3D point cloud classification task. We use the SHREC11 dataset [Lian
+et al., 2011], which consists of 600 deformed shapes represented as meshes, with 20 shapes in each
+of 30 classes. We split the original 16 training and 4 test shapes per class. Similar to LOOPS and
+PointMNIST, each shape first is sampled with 8N uniformly random points on its surface, which
+are then reduced to N points using farthest point sampling.
+Previous models that use SHREC11 for benchmarking use initial features that require global infor-
+mation at first, such as xyz coordinates [Wiersma et al., 2022] or heat kernel signatures [Sharp et al.,
+2022]. To simulate truly local interactions without globally defined initial features, we remove these
+globally defined initial features, and set the initial states to zero. To our knowledge, this is the first
+application of NCA to 3D point cloud classification.
+We train an NPA-based classification model on the SHREC11 dataset. We also compare it with a
+GNN-based model, but we downscale the latter to fit GNN model within a 24 GB VRAM budget.
+Therefore, we train another small NPA model for a fair comparison. Table 4 shows the configurations
+and performance of each model.
+The graph-based model requires more training time and memory due to its O(kN)-space connectiv-
+ity matrix, where k is the average number of neighbors. In contrast, NPA uses an O(N + M)-space
+hash grid, where M is the size of the hash grid and is often smaller than N, resulting in much more
+efficient memory usage. Furthermore, graph operations have limited robustness to sampling vari-
+ations. On the other hand, the SPH operations in NPA provide sampling robustness, allowing the
+model to learn geometric features more effectively.
+Figure 18 visualizes the classification process for one test sample from each class. In this figure, we
+can see how the class belief spreads spatially over time. For example, in both bird1 and bird2, the
+consensus spreads from the wings, one of their defining features. However, the locations where the
+consensus emerges do not necessarily correspond to those of the distinguishing features; they may
+simply be where meso-scale features emerge from aggregated local features.
+For the internal state data for SHREC11 classification, we keep the inference configuration the same
+as the training configuration (pupdate = 0.5, ∆t = 1; see subsection 3.1), unlike in the LOOPS and
+PointMNIST experiments. This is because the performance of 3D classification degrades sharply
+Table 4: Training configurations and performance for the SHREC11 dataset.
+NPA
+Small NPA
+Graph NCA
+#Parameters
+132,608
+132,608
+131,694
+#Points (N)
+2048
+1024
+1024
+Kernel radius (ϵ)
+0.1
+0.2
+n/a (kNN graph with k = 16)
+Batch size
+32
+8
+8
+GPU memory usage (GB)
+11.3
+2.2
+22.9
+Training time (hr)
+15.3
+3.0
+18.8
+Classification accuracy (%)
+95.0
+86.1
+72.5
+16
+
+
+t = 4
+t = 8
+t = 16
+t = 32
+t = 128
+alien
+ant
+armadillo
+bird1
+bird2
+camel
+cat
+centaur
+dino_skel
+dinosaur
+dog1
+dog2
+flamingo
+glasses
+gorilla
+t = 4
+t = 8
+t = 16
+t = 32
+t = 128
+hand
+horse
+lamp
+paper
+man
+scissor
+octopus
+pliers
+rabbit
+santa
+shark
+snake
+spider
+twoballs
+woman
+alien
+ant
+armadillo
+bird1
+bird2
+camel
+cat
+centaur
+dino_skel
+dinosaur
+dog1
+dog2
+flamingo
+glasses
+gorilla
+hand
+horse
+lamp
+paper
+man
+scissor
+octopus
+pliers
+rabbit
+santa
+shark
+snake
+spider
+twoballs
+woman
+Correct prediction
+Figure 18: SHREC11 classification example.
+17
+
+
+snake
+dino_skel
+woman
+man
+gorila
+ant
+spider
+twoballs
+alien
+camel
+flamingo
+bird2
+snake
+dino_skel
+woman
+man
+gorila
+ant
+spider
+twoballs
+alien
+camel
+flamingo
+bird2
+0.0
+0.2
+0.4
+0.6
+D
+Figure 19: Pairwise class distance matrix based on the time-integrated metric D for selected classes
+in SHREC11 classification.
+as the inference configuration deviates from the training configuration. For effective visualization,
+we choose 12 classes, which include the 3 closest and 3 farthest class pairs by sliced Wasserstein
+distance among all distinct pairs of 30 classes.
+5.2.1
+Analysis of internal state dynamics
+We present a summary of the internal dynamics between classes using the distance D (see (5)) with
+the weighting parameter a = 5 in Figure 19. The classes in the figure are ordered using optimal leaf
+ordering [Bar-Joseph et al., 2001] to better reveal the clusters. The relatively small distances among
+dino skel–woman–man–gorilla suggest similarities in their internal state trajectories. One pos-
+sible explanation is that shared geometric structures, such as quadrupedal or humanoid prototype,
+emerge during inference. Similarly, the proximity of ant–spider can be explained by their shared
+body structure with eight appendages.
+5.2.2
+Visualization of internal state semantics
+We visualize the semantics of the internal states of selected classes in the UMAP-reduced space, as
+shown in Figure 20. In the early stages t = 1–4, the internal state distributions of different classes
+largely overlap. This is because as all points initially have identical zero si, the only differentiating
+feature is the local point density gradient ∇ρi, which corresponds to the local geometry. At t =
+4–16, we can see that the class groups identified in Figure 19, dino skel–woman–man–gorilla
+and ant–spider, have overlapping distributions. This is consistent with the small time-integrated
+distances between these classes, whose internal states share similar representations during inference.
+As classification progresses, the distributions become more separated, and by t = 128 the internal
+states form class-specific clusters.
+Together, these results demonstrate that our quantitative and visualization methods can be applied to
+NPA dynamics on 3D point clouds.
+6
+Conclusion
+In this paper, we investigate the inner workings of learned self-organization in NPA by analyzing and
+visualizing its internal state dynamics across synthetic (LOOPS) and real-world (PointMNIST and
+SHREC11) datasets. Our techniques provide insights into the internal dynamics of NPA as follows:
+• Sliced Wasserstein distances explain the overall decision-making behavior of NPA by quan-
+titatively measuring progressive class separation and dynamical similarities across classes.
+• Dimensionality-reduction-based visualization allows us to discover emergent meso-scale
+features during inference and interactively interpret their semantics in the spatial domain.
+18
+
+
+−5
+0
+5
+10
+−10
+−5
+0
+5
+10
+t = 1
+−5
+0
+5
+10
+−10
+−5
+0
+5
+10
+t = 2
+−5
+0
+5
+10
+−10
+−5
+0
+5
+10
+t = 4
+−5
+0
+5
+10
+−10
+−5
+0
+5
+10
+t = 8
+−5
+0
+5
+10
+−10
+−5
+0
+5
+10
+t = 16
+−5
+0
+5
+10
+−10
+−5
+0
+5
+10
+t = 24
+−5
+0
+5
+10
+−10
+−5
+0
+5
+10
+t = 32
+−5
+0
+5
+10
+−10
+−5
+0
+5
+10
+t = 128
+alien
+ant
+bird2
+camel
+dino_skel
+flamingo
+gorilla
+man
+snake
+spider
+twoballs
+woman
+Figure 20: Internal state dynamics of selected instances from the SHREC11 test dataset over time
+on 2D UMAP-reduced space. 24,576 points are depicted: 12 classes × 1 shape/class × 2048
+points/shape. Video included in the supplemental materials.
+Across all three datasets, we observe a hierarchical self-organization process in which internal states
+evolve from local geometric features, initially driven by the density gradient ∇ρi, to emergent
+meso-scale structures and, ultimately, class-specific representations. We find that NPA’s explicit
+spatiotemporal continuity makes its internal decision-making patterns more interpretable and trans-
+parent. Rather than interpreting discrete layers or individual neurons, our framework bridges mech-
+anistic interpretability and graphics by enabling quantitative analysis and interactive visualization
+of continuous spatiotemporal state dynamics. More broadly, we believe this framework can benefit
+researchers in Artificial Life, mechanistic interpretability, and decentralized computing (e.g., swarm
+robotics and programmable matter) by providing a foundation to debug, understand, and ultimately
+engineer transparent self-organizing systems whose local rules reliably produce desired global be-
+haviors.
+While our method provides valuable insights into the trajectories of NPA’s internal states and the
+semantic features along such paths, it has yet to answer what steers these trajectories. We leave this
+causal analysis, involving a deeper investigation into the neural network fθ in (2), as future work.
+19
+
+
+References
+John Ashburner. A fast diffeomorphic image registration algorithm. Neuroimage, 38(1):95–113,
+2007.
+Ziv Bar-Joseph, David K Gifford, and Tommi S Jaakkola. Fast optimal leaf ordering for hierarchical
+clustering. Bioinformatics, 17(suppl 1):S22–S29, 2001.
+Giulio Biroli, Tony Bonnaire, Valentin De Bortoli, and Marc M´ezard. Dynamical regimes of diffu-
+sion models. Nature Communications, 15(1):9957, 2024.
+Nicolas Bonneel, Julien Rabin, Gabriel Peyr´e, and Hanspeter Pfister. Sliced and Radon Wasserstein
+barycenters of measures. J. Math. Imaging Vision, 51(1):22–45, 2015. ISSN 0924-9907,1573-
+7683.
+Lennart Brocki, Jakub Binda, and Neo Christopher Chung. Class-discriminative attention maps for
+vision transformers. arXiv preprint arXiv:2312.02364, 2023.
+Scott Camazine, Jean-Louis Deneubourg, Nigel R. Franks, James Sneyd, Guy Theraulaz, and Eric
+Bonabeau. Self-Organization in Biological Systems. Princeton University Press, Princeton, 2001.
+ISBN 9780691212920. doi: doi:10.1515/9780691212920.
+Ricky TQ Chen, Yulia Rubanova, Jesse Bettencourt, and David K Duvenaud.
+Neural ordinary
+differential equations. Advances in neural information processing systems, 31, 2018.
+Hoagy Cunningham, Aidan Ewart, Logan Riggs, Robert Huben, and Lee Sharkey. Sparse autoen-
+coders find highly interpretable features in language models. arXiv preprint arXiv:2309.08600,
+2023.
+Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov, Dirk Weissenborn, Xiaohua Zhai, Thomas
+Unterthiner, Mostafa Dehghani, Matthias Minderer, Georg Heigold, Sylvain Gelly, et al. An
+image is worth 16x16 words: Transformers for image recognition at scale.
+arXiv preprint
+arXiv:2010.11929, 2020.
+Nelson Elhage, Neel Nanda, Catherine Olsson, Tom Henighan, Nicholas Joseph, Ben Mann,
+Amanda Askell, Yuntao Bai, Anna Chen, Tom Conerly, et al. A mathematical framework for
+transformer circuits. Transformer Circuits Thread, 1(1):12, 2021.
+David A. Fulk. A Numerical Analysis of Smoothed Particle Hydrodynamics. Phd dissertation, Air
+Force Institute of Technology, 1994.
+Carlos Gershenson. Self-organizing systems: what, how, and why? npj Complexity, 2(1):10, 2025.
+Daniele Grattarola, Lorenzo Livi, and Cesare Alippi. Learning graph cellular automata. Advances
+in Neural Information Processing Systems, 34:20983–20994, 2021.
+Heiko Hamann, Yara Khaluf, Jean Botev, Mohammad Divband Soorati, Eliseo Ferrante, Oliver
+Kosak, Jean-Marc Montanier, Sanaz Mostaghim, Richard Redpath, Jon Timmis, et al. Hybrid
+societies: challenges and perspectives in the design of collective behavior in self-organizing sys-
+tems. Frontiers in Robotics and AI, 3:14, 2016.
+Hyeon Jeon, Jeongin Park, Sungbok Shin, and Jinwook Seo. Stop misusing t-sne and umap for
+visual analytics. arXiv preprint arXiv:2506.08725, 2025.
+John Kalkhof, Camila Gonz´alez, and Anirban Mukhopadhyay. Med-nca: Robust and lightweight
+segmentation with neural cellular automata. In International Conference on Information Process-
+ing in Medical Imaging, pages 705–716. Springer, 2023.
+Hyunsoo Kim and Jinah Park. Train once, generate anywhere: Discretization agnostic neural cellular
+automata using sph method. In Proceedings of the Special Interest Group on Computer Graphics
+and Interactive Techniques Conference Posters, pages 1–2, 2025.
+20
+
+
+Hyunsoo Kim, Ehsan Pajouheshgar, Sabine S¨usstrunk, Wenzel Jakob, and Jinah Park. Neural par-
+ticle automata: Learning self-organizing particle dynamics. arXiv preprint arXiv:2601.16096,
+2026.
+Maria Larsson, Hodaka Yamaguchi, Ehsan Pajouheshgar, I-Chao Shen, Kenji Tojo, Chia-Ming
+Chang, Lars Hansson, Olof Broman, Takashi Ijiri, Ariel Shamir, et al. The mokume dataset
+and inverse modeling of solid wood textures. ACM Transactions on Graphics (TOG), 44(4):
+1–18, 2025.
+Zhouhui Lian, Afzal Godil, Benjamin Bustos, Mohamed Daoudi, Jeroen Hermans, Shun Kawamura,
+Yukinori Kurita, Guillaume Lavou´e, Hien Van Nguyen, Ryutarou Ohbuchi, et al. Shrec’11 track:
+Shape retrieval on non-rigid 3d watertight meshes. 3DOR@ eurographics, 5, 2011.
+Leland McInnes, John Healy, and James Melville. Umap: Uniform manifold approximation and
+projection for dimension reduction. arXiv preprint arXiv:1802.03426, 2018.
+Julian Francis Miller. Evolving a self-repairing, self-regulating, french flag organism. In Genetic
+and Evolutionary Computation Conference, pages 129–139. Springer, 2004.
+Melanie Mitchell, James P Crutchfield, and Peter T Hraber. Evolving cellular automata to perform
+computations: Mechanisms and impediments. Physica D: Nonlinear Phenomena, 75(1-3):361–
+391, 1994.
+Alexander Mordvintsev, Christopher Olah, and Mike Tyka. Inceptionism: Going deeper into neural
+networks. Google research blog, 20(14):5, 2015.
+Alexander Mordvintsev, Ettore Randazzo, Eyvind Niklasson, and Michael Levin. Growing neural
+cellular automata. Distill, 5(2):e23, 2020.
+Chris Olah, Nick Cammarata, Ludwig Schubert, Gabriel Goh, Michael Petrov, and Shan Carter.
+Zoom in: An introduction to circuits. Distill, 5(3):e00024–001, 2020.
+Ehsan Pajouheshgar, Yitao Xu, Alexander Mordvintsev, Eyvind Niklasson, Tong Zhang, and Sabine
+S¨usstrunk. Mesh neural cellular automata. ACM Transactions on Graphics (TOG), 43(4):1–16,
+2024a.
+Ehsan Pajouheshgar, Yitao Xu, and Sabine S¨usstrunk.
+Noisenca: Noisy seed improves spatio-
+temporal continuity of neural cellular automata. In Artificial Life Conference Proceedings 36, vol-
+ume 2024, page 57. MIT Press One Rogers Street, Cambridge, MA 02142-1209, USA journals-
+info ..., 2024b.
+Ken Perlin. An image synthesizer. ACM Siggraph Computer Graphics, 19(3):287–296, 1985.
+Gabriel Peyr´e and Marco Cuturi. Computational optimal transport: With applications to data sci-
+ence. Foundations and Trends in Machine Learning, 11(5–6):355–607, 2019.
+Nicholas Sharp, Souhaib Attaiki, Keenan Crane, and Maks Ovsjanikov. Diffusionnet: Discretization
+agnostic learning on surfaces. ACM Transactions on Graphics (ToG), 41(3):1–16, 2022.
+Patrice Y. Simard, David Steinkraus, and John C. Platt. Best practices for convolutional neural
+networks applied to visual document analysis. In Seventh International Conference on Document
+Analysis and Recognition, 2003. Proceedings, volume 1, pages 958–963. IEEE, 2003. doi: 10.
+1109/ICDAR.2003.1227801.
+Karen Simonyan, Andrea Vedaldi, and Andrew Zisserman. Deep inside convolutional networks:
+Visualising image classification models and saliency maps.
+arXiv preprint arXiv:1312.6034,
+2013.
+Ilya M Sobol. Distribution of points in a cube and approximate evaluation of integrals. USSR
+Computational mathematics and mathematical physics, 7:86–112, 1967.
+21
+
+
+Shriyank Somvanshi, Md Monzurul Islam, Amir Rafe, Anannya Ghosh Tusti, Arka Chakraborty,
+Anika Baitullah, Tausif Islam Chowdhury, Nawaf Alnawmasi, Anandi Dutta, and Subasish Das.
+Bridging the black box: a survey on mechanistic interpretability in ai. ACM Computing Surveys,
+58(8):1–35, 2026.
+Yang Song, Jascha Sohl-Dickstein, Diederik P Kingma, Abhishek Kumar, Stefano Ermon, and Ben
+Poole. Score-based generative modeling through stochastic differential equations. arXiv preprint
+arXiv:2011.13456, 2020.
+George M Whitesides and Bartosz Grzybowski. Self-assembly at all scales. Science, 295(5564):
+2418–2421, 2002.
+Ruben Wiersma, Ahmad Nasikun, Elmar Eisemann, and Klaus Hildebrandt. Deltaconv: anisotropic
+operators for geometric deep learning on point clouds. ACM Transactions on Graphics (TOG),
+41(4):1–10, 2022.
+Matthew D Zeiler and Rob Fergus.
+Visualizing and understanding convolutional networks.
+In
+European conference on computer vision, pages 818–833. Springer, 2014.
+Dongsu Zhang, Changwoon Choi, Jeonghwan Kim, and Young Min Kim. Learning to generate 3d
+shapes with generative cellular automata. arXiv preprint arXiv:2103.04130, 2021.
+Qirong Zhu, Lars Hernquist, and Yuexing Li. Numerical convergence in smoothed particle hydro-
+dynamics. The Astrophysical Journal, 800(1):6, 2 2015.
+A
+Temporal weighting function
+In this section, we consider the temporal weighting function w given by (6) in subsection 3.2. For
+simplicity, we let T = 1. Since the normalization constant C in (6) is
+C =
+Z 1
+0
+t(1 −t)adt =
+1
+(a + 1)(a + 2),
+(7)
+we rewrite w as
+w(t) = (a + 1)(a + 2)t(1 −t)a.
+(8)
+The function w satisfies w(0) = w(1) = 0, is nonnegative on [0,1], and attains its maximum at
+t = 1/(a + 1). Hence, as a increases, the peak of w moves toward t = 0, emphasizing earlier stages
+of the dynamics in the computation of D (see (5)).
+To quantify this temporal emphasis, we define the cumulative mass function of w by
+I(x) =
+Z x
+0
+w(t)dt
+(9)
+= 1 −(1 + (a + 1)x)(1 −x)a+1.
+(10)
+For example, when a = 3, I(2/3) ≈0.9543; thus, more than 95% of the total weight is assigned
+to the first two-thirds of the time interval. The choice of a = 3 for PointMNIST dataset therefore
+reflects the observation in Figure 9 that the final stage of the classification process contributes little to
+the overall dynamics. For the LOOPS and SHREC11 dataset, we use a = 7 and a = 5, respectively.
+From a Bayesian perspective, the weighting function w in (5) may be viewed as a prior-like com-
+ponent in the construction of the metric D. In this view, the choice of the shape parameter a can be
+informed by empirical observations of the convergence behavior of class trajectories.
+B
+Numerical approach to computing sliced Wasserstein distance
+Monte Carlo approximation of (4) is
+SWp(µ, ν) ≈
+ 
+1
+N
+N
+X
+i=1
+Wp (Pθi#µ, Pθi#ν)p
+!1/p
+,
+(11)
+22
+
+
+100
+101
+102
+103
+Number of Directions (log scale)
+100
+6 × 10
+1
+2 × 100
+Average Sliced Wasserstein Distance
+Sobol
+Uniform
+100
+101
+102
+103
+Number of Directions (log scale)
+10
+2
+10
+1
+100
+Standard Deviation
+Sobol
+Uniform
+100
+101
+102
+103
+Number of Directions (log scale)
+10
+2
+10
+1
+100
+Average Time (seconds)
+Sobol
+Uniform
+Figure 21: Variations and performance of sliced Wasserstein distance by the number of directions
+and direction sampling strategies. We compute the sliced Wasserstein distance between 65,536
+samples from each of two 16D Gaussians with different means and covariance matrices.
+where {θi}N
+i=1 ⊂Sd−1 are sampled projection directions over Sd−1. The sampling of {θi}N
+i=1
+involves two design choices: (a) which sampling technique to use, and (b) how many sampling
+directions N are needed.
+We tested the uniform random sampler and Sobol sequence-based low-discrepancy sampler over a
+wide range of numbers of projection directions. Figure 21 shows how SWp fluctuates depending on
+the number of directions used. We find 512 or more directions can provide sufficiently small variance
+for 16D distributions. We adopt Sobol sequence sampling [Sobol, 1967], although its performance
+is only marginally better than that of uniform random sampling when using 64 or more directions.
+Using this finite-direction approximation of SWp with Sobol sequence sampling, we keep the com-
+putation tractable in both feature spaces of 16D (LOOPS and PointMNIST) and 32D (SHREC11).
+C
+2D Gaussian representation optimization from pairwise sliced
+Wasserstein distances
+For PointMNIST dataset, given a set of 16D internal state distributions per class {Si} and their pair-
+wise sliced Wasserstein distances dij, we optimize a corresponding set of 2D Gaussian distributions
+{S∗
+i = N(µi, Σi)} whose pairwise distance d∗
+ij approximates dij. The result is shown in Figure 11,
+and this section explains the process of optimizing these Gaussians.
+We first initialize 10 Gaussians N(µ0
+i , Σ0
+i ) with µi = (0, 0), Σi = [0.1, 0; 0, 0.03]. At each time
+step t > 0, we define the Gaussians { Ni = (µt
+i, Σt
+i) } as follows:
+µt
+i = µt−1
+i
++ ϵ
+(12)
+Σt
+i = R(ϵ)Σt−1
+i
+R(ϵ)T,
+(13)
+where ϵ ∼N(0, 10−6) is a symmetry-breaking noise, and R(θ) is a 2D rotation matrix by an angle
+θ. We then compute pairwise 2D sliced Wasserstein distance SWp(Ni, Nj) using 512 uniformly
+sampled directions in 2D, resulting in the pairwise distance matrix Dt at time t.
+Given the original pairwise distance matrix ¯Dt in 16D, we solve the following optimization
+arg min
+µt
+i,Σt
+i
+|Dt −α ¯Dt|1
+(14)
+using AdamW optimizer. We scaled the original distance matrix by α =
+√
+8 according to the
+dimensionality difference.
+After convergence, we project each Σt
+i onto the set of matrices of the form R(θ)Σ0
+i R(θ)T, thereby
+keeping the eigenvalues constant. Optimizing Σ with full degrees of freedom can lead to undesirable
+stretching, so we restrict its degrees of freedom to rotation alone. We sequentially optimize the 2D
+Gaussian representations until the final frame.
+23

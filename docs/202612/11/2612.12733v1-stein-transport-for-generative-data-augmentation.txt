@@ -1,0 +1,5300 @@
+Title: Stein Transport for Generative Data Augmentation
+
+URL Source: https://arxiv.org/pdf/2612.12733v1
+
+Published Time: Wed, 09 Dec 2026 02:38:17 GMT
+
+Number of Pages: 36
+
+Markdown Content:
+# Stein Transport for Generative Data Augmentation 
+
+Clémentine Chazal ∗
+
+CREST, ENSAE, IP Paris Palaiseau, France 
+
+clementine.chazal@ensae.fr 
+
+Linfeng Wang ∗
+
+Department of Mathematics King’s College London London, United Kingdom 
+
+linfeng.2.wang@kcl.ac.uk 
+
+Nikolas Nüsken 
+
+Department of Mathematics King’s College London London, United Kingdom 
+
+nikolas.nusken@kcl.ac.uk 
+
+Anna Korba 
+
+CREST, ENSAE, IP Paris Palaiseau, France 
+
+anna.korba@ensae.fr 
+
+## Abstract 
+
+Generating additional samples from limited observations is important when data acquisition or Monte Carlo simulation is costly. We propose a nonparametric approach to generative modeling based on Stein operators and probability transport that learns from target samples alone. Using an Ornstein–Uhlenbeck probability path, we derive a tractable conditional regression objective for learning the trans-port field, without evaluating the target density or its gradient. Restricting the field to a reproducing kernel Hilbert space yields closed-form kernel ridge regression solutions at each time step, with deterministic, stochastic, and coordinatewise vari-ants. We establish convergence rates for the excess conditional Stein risk and show that the regression targets are noise-free given the augmented inputs, identifying a structural distinction from denoising score matching. Experiments on Gaussian mixtures and Bayesian posterior emulation show effective generation in small-data regimes and greater robustness to hyperparameter choices than kernel score matching. On tabular benchmarks, we obtain competitive downstream predictive performance and explore the use of generated samples for data augmentation. 
+
+## 1 Introduction 
+
+Generative modeling aims to produce new samples from a target probability distribution given a finite set of observations. Recent progress in this area has been dominated by neural approaches such as diffusion models (Ho et al., 2020; Song et al., 2021) or flow matching (Lipman et al., 2023; Liu et al., 2023; Albergo et al., 2025). However, generative modeling is often designed and studied in large-data regimes, where highly expressive neural architectures can be trained effectively. While very successful in large-scale settings such as image generation, these methods often require substantial training effort, careful architectural choices, and large datasets, which can limit their applicability in alternative scientific and statistical settings (Kotelnikov et al., 2023). In this work, we focus on a different regime: generative modeling where the available number of samples from the target distribution is small or moderate. This situation arises naturally in scientific applications where data acquisition is expensive. For instance, one may wish to augment a limited dataset of observations in order to improve the stability or generalisation of predictive models (Wang et al., 2025). This has recently led to the development of generative data augmentation, 
+
+> ∗Equal contribution. 40th Conference on Neural Information Processing Systems (NeurIPS 2026). arXiv:2612.12733v1 [stat.ML] 8 Dec 2026
+
+which scales datasets by obtaining synthetic labeled examples from a trained conditional generative model (Yamaguchi et al., 2020; Zheng et al., 2023; Trabucco et al., 2024). In Bayesian inference, generating posterior samples with Markov Chain Monte Carlo (MCMC) (Roberts and Rosenthal, 2004) can be costly, motivating the use of generative models to produce additional samples. We propose a kernel-based approach to generative modeling using Stein transport and probability paths. Our aim is to learn a reusable sampler from a limited dataset, enabling the generation of additional synthetic observations for downstream tasks. The kernel formulation provides explicit regularisation and reduces estimation of the transport field to solving linear systems at each time step. Our method is inspired by recent developments in Stein transport for Bayesian inference (Nüsken, 2024), where interacting particle systems are used to transform a reference distribution into a target distribution by solving a continuity equation driven by a Stein operator. Previously developed Stein transport methods (Nüsken, 2024; Liu and Wang, 2016) typically assume access to the target density or its gradient, which is standard in a Bayesian inference setting, but which makes them unsuitable for purely sample-based settings. Conceptually, our method learns a transport field along an Ornstein–Uhlenbeck probability path, whose forward dynamics progressively transform the target distribution towards a Gaussian reference. We fit the action of the conditional Stein operator on this field to an explicit target derived from the path’s Gaussian conditional densities. This yields a tractable regression objective using only target samples and added Gaussian noise. Whereas score matching estimates the marginal space score (Song et al., 2021), our formulation learns the transport field through a regression involving its divergence and the conditional space score. 
+
+Contributions. Our main contributions are as follows: • We introduce a Stein transport framework for generative modeling from target samples alone. Using an Ornstein–Uhlenbeck probability path, we derive a tractable conditional regression objective for learning the transport field. • We derive closed-form estimators of the transport field in a reproducing kernel Hilbert space and develop deterministic and stochastic sampling algorithms. We also introduce vectorised variants that fit each component of the field through a separate scalar regression. • We establish convergence rates for the excess conditional Stein risk at each fixed time. We also show that the regression targets are noise-free given the augmented inputs comprising the original and noised samples, and discuss this property in relation to denoising score matching. • We evaluate the methods on Gaussian mixtures, Bayesian posterior emulation, and tabular data augmentation. The Gaussian mixture and posterior experiments show greater robustness to hyperparameter choices than kernel score matching. On tabular benchmarks, we obtain competitive downstream predictive performance and investigate the benefits of augmenting real data with generated samples. The remainder of the paper presents the diffusion background and Stein transport formulation (Sections 2 and 3), followed by the kernel algorithms (Section 4), theoretical analysis (Section 5), and numerical experiments (Section 6). 
+
+Notation. Let P(Rd) denote the set of probability measures on Rd. We denote by γd the standard Gaussian on Rd. For any π ∈ P (Rd), L2(π) is the Hilbert space of (equivalence classes of) functions 
+
+f : Rd → R such that R |f |2 dπ < ∞. We denote by ∥ · ∥ L2(π) and ⟨· , ·⟩ L2(π) the norm and the inner product of L2(π). For vector-valued functions g : Rd → Rp, we abuse the notation of L2(π)
+
+and claim g ∈ L2(π) if gi ∈ L2(π) for all i = 1 , . . . , p along with ∥g∥2 
+
+> L2(π)
+
+:= Ppi=1 ∥gi∥2
+
+> L2(π)
+
+.If f : Rd → R is differentiable, we denote by ∇f the gradient of f . For a vector-valued function 
+
+g : Rd → Rd, if gi is differentiable for all i = 1 , · · · , d , ∇ · g denotes the divergence of g. We also denote by ∆f the Laplacian of f , where ∆f = ∇ · ∇ f .22 Background: Ornstein–Uhlenbeck paths and reverse dynamics 
+
+Given samples from a probability distribution of interest, the goal of generative modeling is to generate additional samples from the same distribution. A popular approach (Song et al., 2021) is to learn to transform samples from a standard Gaussian distribution into samples from the data distribution, using the time-reversal of an Ornstein-Uhlenbeck process. 
+
+Ornstein–Uhlenbeck path. Let π⋆ denote the target distribution from which the observed data are assumed to be drawn. For a fixed time horizon T > 0, we construct a forward probability path 
+
+(⃗π t)t∈[0 ,T ] by evolving samples from π⋆ according to the Ornstein–Uhlenbeck process 
+
+d⃗Xt = −⃗Xt dt + √2 d Bt,⃗ X0 ∼ π⋆, (1) where Bt is a standard Brownian motion in Rd, and we set ⃗π t := Law( ⃗ Xt). By construction, this gives ⃗π 0 = π⋆. Moreover, for each fixed t ∈ [0 , T ], conditional on the initial data point X⋆ =⃗ X0,the distribution at time t satisfies ⃗Xt |⃗ X0 = X⋆d
+
+= e−tX⋆ + σtε, ε ∼ γd, σ2 
+
+> t
+
+= 1 − e−2t. (2) Here, ε is independent of X⋆.Thus the path gradually reduces the contribution of the initial sample while adding Gaussian noise. For sufficiently large T ,⃗π T is close to γd, since the Ornstein–Uhlenbeck process converges exponentially fast to its invariant distribution γd (Pavliotis, 2014, Section 4.4). 
+
+Reverse dynamics. The time reversal of the Ornstein–Uhlenbeck process in (1) over the interval 
+
+[0 , T ] satisfies, for 0 ≤ t < T ,
+
+d⃗ Xt =
+
+⃗Xt + 2 ∇ log ⃗ πt(⃗Xt)
+
+
+
+dt + √2 d Bt,⃗ X0 ∼⃗π T , (3) where ⃗ πt := Law( ⃗ Xt) = ⃗π T −t (Haussmann and Pardoux, 1986). As the time reversal of the continuous forward OU process, the exact reverse process has continuous trajectories on [0 , T ]
+
+and terminal law π⋆. In practice, one instead initialises from Gaussian noise, ⃗ X0 ∼ γd, using the approximation γd ≈⃗π T for large T . The terminal variable ⃗ XT is then approximately distributed according to π⋆, so the reverse dynamics define a generative model from Gaussian noise to data. Implementing this model requires discretising (3) in time, for example by Euler–Maruyama, and estimating the scores ∇ log ⃗ πt. These scores can be learned by score matching (Hyvärinen and Dayan, 2005; Vincent, 2011), typically using neural networks (Song et al., 2021). As an alternative to (3), one may use the deterministic probability flow (Chen et al., 2023), which, when initialised from ⃗π T ,has the same time marginals (⃗πt)t∈[0 ,T ] as the reverse SDE and evolves, for 0 ≤ t < T , according to the ODE 
+
+d⃗Xt =⃗ vt(⃗Xt) d t,⃗ vt(x) = x + ∇ log ⃗ πt(x). (4) After time discretisation, (4) yields another generative process: starting from Gaussian noise at time 
+
+0, it produces an approximate sample from π⋆ at time T .These constructions reduce generative modeling to learning a vector field whose dynamics reproduce, in reverse order, the marginals of the forward Ornstein–Uhlenbeck process. In the next section, we formulate this learning problem using Stein equations. 
+
+## 3 Learning to transport with Stein equations 
+
+The reverse dynamics in Section 2 realise a prescribed probability path. We now formulate the problem of learning such vector fields using Stein equations (Nüsken, 2024). To present the method in a general context, we consider dynamics of the form 
+
+dXt = vt(Xt) d t + √2α dWt, X0 ∼ π0, (5) Here, α ≥ 0 controls diffusion: α = 0 gives deterministic dynamics, while α = 1 recovers the diffusion coefficient in (3). Writing ρt := Law( Xt), we seek vt such that ρt = πt for a prescribed path (πt)t∈[0 ,T ]. Its densities must therefore satisfy the Fokker–Planck equation 
+
+∂tπt + ∇ · (πtvt) = α∆πt. (6) 3Dividing (6) by πt yields the Stein equation 
+
+Sπt vt = −∂t log πt + α ∆πt
+
+πt
+
+, (7) where the Stein operator (Anastasiou et al., 2023) is defined by 
+
+Sπt v := 1
+
+πt
+
+∇ · (πtv) = ∇ log πt · v + ∇ · v, (8) for strictly positive differentiable densities πt, mapping vector fields to scalar fields. We call ∂t log πt
+
+the time score and ∇ log πt the space score . We learn a driving field vt by minimising the Stein transport objective 
+
+Lt(vt) := EX∼πt
+
+"
+
+Sπt vt(X) + ∂t log πt(X) − α ∆πt
+
+πt
+
+(X)
+
+2#
+
+. (9) The following extends Nüsken (2024, Proposition 1) from deterministic dynamics to α ≥ 0:
+
+Proposition 3.1 (Path matching) . Fix α ≥ 0 and a sufficiently regular path (πt)t∈[0 ,T ] of strictly positive densities. Assume (5) is well defined and its Fokker–Planck equation has a unique solution with initial law π0. If Lt(vt) = 0 for all t ∈ [0 , T ], then Law( Xt) = πt throughout [0 , T ].
+
+The marginal densities and their derivatives are unknown in generative modeling; Section 4 therefore constructs a tractable conditional surrogate along the OU path. 
+
+## 4 Stein transport in the context of generative modeling 
+
+In this section, we adapt the Stein transport objective (9) to generative modeling and propose tractable schemes based on kernel methods and ridge regression. We allow α ≥ 0, covering deterministic (α = 0 ) and stochastic ( α > 0) dynamics. Following Section 2, we would like to minimise the Stein transport objective (9) along the reverse OU path (⃗πt)t∈[0 ,T ], connecting an approximate auxiliary Gaussian at t = 0 to the data distribution at t = T . Recall that this path is induced by the forward dynamics (1) via ⃗π t = Law( ⃗Xt) and time reversal: ⃗ πt := ⃗π T −t.
+
+Learning the backward drift from the forward process. In the deterministic case when trying to solve the Stein equation from the forward process with α = 0 , the velocity field of the backward process is simply given by ⃗ vt = −⃗v T −t. However, in the stochastic case, given a drift (⃗v t)t of the forward process, a backward drift is given by ⃗ vt = −⃗v T −t + 2 α∇ log ⃗π T −t. To avoid having to use the expression ∇ log ⃗π T −t we instead consider the loss 
+
+Rt(vt) := E⃗ Xt∼⃗π t
+
+"
+
+S⃗π t vt(⃗Xt) + ∂t log ⃗π t(⃗ Xt) + α ∆⃗π t⃗π t
+
+(⃗Xt)
+
+2#
+
+, (10) where the sign before the stochastic term has been changed. This ensures that a drift for the backward process is given by ⃗ vt = −⃗v T −t where ⃗v t is a minimizer of Equation (10) (this is not a drift for the forward process). The positive sign of the diffusion term follows from the substitutions ⃗ vs = −vT −s
+
+and ⃗ πs =⃗π T −s in (9): the Stein and time-derivative terms change sign, and the overall minus sign disappears upon squaring. 
+
+The conditioning trick. Evaluating Rt requires the space score ∇ log ⃗π t, time score ∂t log ⃗π t, and density Laplacian ratio ∆⃗π t/⃗ π t of the forward marginal, all of which are unknown. However, condi-tional on X⋆ =⃗ X0, the forward OU distribution is Gaussian by (2). For t > 0, the corresponding conditional quantities are explicit: 
+
+∇x log ⃗π t|⋆(x|X⋆) = − x − e−tX⋆
+
+σ2
+
+> t
+
+, (11) 
+
+∂t log ⃗π t|⋆(x|X⋆) = −d e−2t
+
+σ2
+
+> t
+
+− e−t
+
+σ2
+
+> t
+
+(x − e−tX⋆) · X⋆ + e−2t
+
+σ4
+
+> t
+
+x − e−tX⋆ 
+
+> 2
+
+, (12) 
+
+∆⃗π t|⋆(x|X⋆)⃗π t|⋆(x|X⋆) = ∥x − e−tX⋆∥2
+
+σ4
+
+> t
+
+− dσ2
+
+> t
+
+.
+
+4Here, ∂t is taken at fixed x, and σ2 
+
+> t
+
+= 1 − e−2t. Define the shorthand 
+
+Ψt(xt, x ⋆) = −∂t log ⃗π t|⋆(xt|x⋆) − α ∆⃗π t|⋆(xt|x⋆)⃗π t|⋆(xt|x⋆) .
+
+Conditioning the forward marginal quantities on X⋆ leads to the following surrogate objective. 
+
+Proposition 4.1 (Conditional Stein surrogate) . Fix t ∈ (0 , T ] and let (⃗ Xs)s≥0 be the OU process in 
+
+(1) , with ⃗π t = Law( ⃗Xt). Then, for any sufficiently regular vector field v,
+
+Rt(v) ≤ Rct (v), (13) 
+
+where 
+
+Rct (v) := EX⋆∼π⋆, ε t∼γd
+
+
+
+(S⃗π t|⋆ v)( ⃗Xt|X⋆) − Ψt(⃗ Xt, X ⋆)
+
+2
+
+, (14) 
+
+with ⃗ Xt = e−tX⋆ + σtεt and with the conditional Stein operator defined as a natural modification of (8) :
+
+(S⃗π t|⋆ v)( xt|x⋆) := ∇ log ⃗π t|⋆(xt|x⋆) · v(xt) + ( ∇ · v)( xt). (15) The proof is deferred to Section A and follows from Jensen’s inequality; similar ideas are common in the literature on denoising diffusion models (Vincent, 2011; Song and Ermon, 2019). The conditional objective upper-bounds the marginal Stein risk but need not share its minimisers. For α = 0 , it corresponds to the fixed-time form of the squared conditional divergence-matching loss of Huang et al. (2025, Appendix D), expressed here using conditional Stein operators. The additional diffusion correction accommodates α > 0. The surrogate objective (14) is tractable from samples X⋆ ∼ π⋆
+
+and Gaussian noise ε ∼ γd, and minimising it encourages the vector field v to push the dynamics along the prescribed path (⃗πt)t∈[0 ,T ], according to (13) and Proposition 3.1. 
+
+Solution in an RKHS. We now minimise a regularised empirical version of (14) in a vector-valued reproducing kernel Hilbert space (RKHS). Let k : Rd × Rd → R be a positive definite kernel with continuous first derivatives and continuous mixed derivatives ∂xi ∂yj k for all i, j , and let H be its reproducing kernel Hilbert space, with inner product ⟨· , ·⟩ H and norm ∥ · ∥ H; see Steinwart and Christmann (2008, Chapter 4) for background. We write Hd for the product RKHS of vector fields 
+
+v = ( v1, . . . , v d) with vi ∈ H , equipped with inner product ⟨v, w ⟩Hd = Pdℓ=1 ⟨vℓ, w ℓ⟩H. For any fixed t ∈ (0 , T ], we construct the regularised empirical counterpart of (14): 
+
+bRct,λ (v) := 1
+
+n
+
+> n
+
+X
+
+> j=1
+
+
+
+(S⃗π t|⋆ v)( ⃗X(j) 
+
+> t
+
+|X(j) 
+
+> ⋆
+
+) − Ψt(⃗X(j) 
+
+> t
+
+, X (j) 
+
+> ⋆
+
+)
+
+2
+
++ λ∥v∥2 
+
+> Hd
+
+, (16) where λ > 0 is a regularisation parameter. The least-squares objective (16) is based on iid samples 
+
+(X(j) 
+
+> ⋆
+
+, ε (j))nj=1 from π⋆ ⊗ γd and the OU noising relation ⃗ X(j) 
+
+> t
+
+= e−tX(j) 
+
+> ⋆
+
++ σtε(j) 
+
+> t
+
+from (2). Our approach crucially rests on the fact that the minimiser of (16) can be obtained in closed form: 
+
+Proposition 4.2 (Kernel ridge regression for conditional Stein operators) . The (unique) minimiser of 
+
+(16) over Hd is given by 
+
+ˆvt,λ = 1
+
+n
+
+> n
+
+X
+
+> j=1
+
+ϕj
+
+
+
+−k(·,⃗ X (j) 
+
+> t
+
+) ε(j)
+
+σt
+
++ ∇2k(·,⃗ X (j) 
+
+> t
+
+)
+
+
+
+, (17) 
+
+where the weights ϕ = ( ϕ1, . . . , ϕ n)⊺ ∈ Rn are determined by the linear system 
+
+ 1
+
+n Ξt + λI n
+
+
+
+ϕ = Ψt. (18) 
+
+Here, In is the n × n identity matrix, (Ψt)j := Ψ t(⃗X(j) 
+
+> t
+
+, X (j) 
+
+> ⋆
+
+) for j = 1 , . . . , n , and Ξt ∈ Rn×n
+
+has entries 
+
+(Ξ t)ij = k(⃗ X(i) 
+
+> t
+
+,⃗ X (j) 
+
+> t
+
+) ε(i) · ε(j)
+
+σ2
+
+> t
+
++ ∇1 · ∇ 2k(⃗ X(i) 
+
+> t
+
+,⃗ X (j) 
+
+> t
+
+) − ε(i)
+
+σt
+
+· ∇ 2k(⃗ X(i) 
+
+> t
+
+,⃗ X (j) 
+
+> t
+
+) − ε(j)
+
+σt
+
+· ∇ 1k(⃗X(i) 
+
+> t
+
+,⃗ X (j) 
+
+> t
+
+).
+
+5The proof uses the representer theorem (Wahba, 1990; Schölkopf et al., 2001); see Section B.1. We are now ready to combine the OU paths from Section 2 with the path matching result from Proposition 3.1 and the exact solution to the regularised objective from Proposition 4.2, finally arriving at Algorithm 1. We use an Euler–Maruyama discretisation of backward dynamics of the form (5), using the velocity field (17), estimated at backward time ti from noised data samples ⃗ X(j)  
+
+> T−ti
+
+at the corresponding forward noising time T − ti.
+
+Algorithm 1 Stein Transport (ST) 
+
+Require: time grid {0 = t0 < t 1 < · · · < t m = T }, training samples (X(j) 
+
+> ⋆
+
+)nj=1 , number of generated samples p, regularisation parameter λ > 0, stochastic parameter α ≥ 0.
+
+Ensure: synthetic samples (⃗X(r) 
+
+> T
+
+)pr=1 . 
+
+> 1:
+
+Initialize ⃗ X(r)0 ∼ γd for r = 1 , . . . , p . 
+
+> 2:
+
+for i = 0 to m − 1 do  
+
+> 3:
+
+Simulate noised training samples ⃗ X(j)  
+
+> T−ti
+
+= X(j) 
+
+> ⋆
+
+e−(T −ti) + σT −ti ε(j)  
+
+> T−ti
+
+, ε(j)  
+
+> T−ti
+
+∼ γd, for 
+
+j = 1 , . . . , n . 
+
+> 4:
+
+Assemble and solve the linear system (18) at forward time T − ti, return ˆvT −ti,λ using (17).  
+
+> 5:
+
+Evolve synthetic samples: ⃗ X(r) 
+
+> ti+1
+
+=⃗ X(r) 
+
+> ti
+
+− (ti+1 − ti)ˆ vT −ti,λ (⃗X(r) 
+
+> ti
+
+) + p2α(ti+1 − ti)η(r) 
+
+> ti
+
+,
+
+η(r) 
+
+> ti
+
+∼ γd. 
+
+> 6:
+
+end for Vectorised form. We further adopt a vectorisation strategy similar to that of Yu et al. (2025, Section 3.2), who propose a vectorised formulation of their learning objective. In particular, the original surrogate objective derived in Proposition 4.1 can be rewritten as 
+
+Rct (v) = EX⋆,ε t
+
+
+
+> d
+
+X
+
+> ℓ=1
+
+
+
+(Sℓ⃗ π t|⋆ vℓ)( ⃗Xt, X ⋆) − Ψ ℓt (⃗Xt, X ⋆)
+
+!2 ,
+
+where vℓ denotes the ℓ-th coordinate of v, and we have the coordinate-wise contributions 
+
+Sℓ⃗ π t|⋆ vℓ(⃗Xt, X ⋆) = ( ∂ℓvℓ)( ⃗ Xt) − εℓt
+
+σt
+
+vℓ(⃗Xt),
+
+Ψ ℓt (⃗Xt, X ⋆) = e−t
+
+σt
+
+Xℓ⋆εℓt + e−2t + ασ2
+
+> t
+
+ 1 − (εℓt )2, ℓ = 1 , . . . , d. 
+
+Here, Xℓ⋆ and εℓt denote the ℓ-th components of the vectors X⋆ and εt, respectively, and ∂ℓvℓ := ∂v ℓ
+
+> ∂x ℓ
+
+denotes the ℓ-th partial derivative of the ℓ-th component of v; for details, see Section B.2. The key idea is that the learning problem can be vectorised by constructing an objective over the d
+
+coordinate directions. Specifically, we define the vectorised surrogate risk as 
+
+Rvec  
+
+> t
+
+(v) := 
+
+> d
+
+X
+
+> ℓ=1
+
+EX⋆,ε 
+
+
+
+Sℓ⃗ π t|⋆ vℓ(⃗ Xt, X ⋆) − Ψ ℓt (⃗Xt, X ⋆)
+
+2
+
+. (19) Note that the square and sum have been swapped with respect to Rct . Thus, while Rct penalises the sum of the coordinate residuals, the vectorised objective penalises each coordinate residual sepa-rately. Identifying Rvec  
+
+> t
+
+(v) := Pdℓ=1 Rvec , ℓ t (vℓ), minimising Rvec  
+
+> t
+
+(v) is equivalent to minimising, independently for each coordinate ℓ = 1 , . . . , d , the scalar regression objective Rvec , ℓ t (vℓ). By Cauchy–Schwarz and (13), Rt(v) ≤ Rct (v) ≤ d R vec  
+
+> t
+
+(v), so the vectorised objective also controls the marginal Stein risk. In practice, for each coordinate ℓ = 1 , . . . , d , we consider the regularised empirical risk minimisation problem in the RKHS H:
+
+1
+
+n
+
+> n
+
+X
+
+> j=1
+
+
+
+Sℓ⃗ π t|⋆ vℓ(⃗ X(j) 
+
+> t
+
+, X (j) 
+
+> ⋆
+
+) − Ψ ℓt (⃗X(j) 
+
+> t
+
+, X (j) 
+
+> ⋆
+
+)
+
+2
+
++ λ∥vℓ∥2
+
+> H
+
+, (20) 6which again admits a closed-form solution by the representer theorem; the explicit expression is deferred to Proposition B.1 in Section B.2. This vectorised trick yields alternative Stein transport algorithms. For instance, we present the vectorised counterpart of Stein transport (Algorithm 1) in Section C.1. 
+
+## 5 Theoretical guarantees for Stein transport 
+
+In this section, we provide theoretical insights about Stein transport and discuss its connection with (kernelised) score matching. 
+
+Score matching. It is instructive to compare the Stein transport objective in Proposition 4.1 with denoising score matching, the central loss used in score-based generative modelling (Song et al., 2021). We state the comparison along the forward OU path (⃗π t)t∈[0 ,T ], where the conditional noising distributions are explicit. By the denoising score matching identity (Vincent, 2011), minimising 
+
+∥s − ∇ log ⃗π t∥2  
+
+> L2(⃗πt)
+
+is equivalent, up to an additive constant independent of s, to minimising 
+
+LSM c (s) := EX⋆,ε t
+
+"
+
+s(⃗Xt) + εt
+
+σt
+
+> 2
+
+#
+
+, (21) where ⃗ Xt = e−tX⋆ + σtεt. The score-matching objective and its conditional counterpart have the same minimisers, since they differ only by a constant independent of s; see Appendix D.5. This equivalence does not generally hold for the Stein transport objective and its conditional counterpart. In an RKHS, the regularised empirical problem decouples over coordinates: 
+
+1
+
+n
+
+> n
+
+X
+
+> j=1
+
+sℓ(⃗ X(j) 
+
+> t
+
+) + εℓ, (j)
+
+> t
+
+σt
+
+!2
+
++ λ∥sℓ∥2
+
+> H
+
+, ℓ = 1 , . . . , d, (22) which is standard kernel ridge regression (Kanagawa et al., 2018, Section 3.2). Its minimiser is 
+
+sℓ, ∗ 
+
+> t
+
+= 1
+
+n
+
+> n
+
+X
+
+> j=1
+
+ϕℓ,j k(·,⃗ X (j) 
+
+> t
+
+),
+
+ 1
+
+n K + λI n
+
+
+
+ϕℓ = − εℓt
+
+σt
+
+, (23) where Kij = k(⃗X(i) 
+
+> t
+
+,⃗ X (j) 
+
+> t
+
+). The resulting score estimate can be used in reverse-time stochastic or deterministic dynamics; we refer to these baselines as kernel score matching and kernel probability flow, respectively, and give details in Section C.2. 
+
+Bias-variance tradeoff. Both Stein transport and score matching lead to regularised least-squares problems, but with different regression targets. Kernelised denoising score matching regresses against the conditional space score − εt 
+
+> σt
+
+, using ⃗ Xt as input. By contrast, Stein transport regresses the conditional Stein operator against the target Ψt defined above, with the regression design depending on the noised sample ⃗ Xt and the conditioning variable X⋆. This difference affects the noise level of the corresponding least-squares problems. In particular, the score matching target remains random even after conditioning on ⃗ Xt, whereas the Stein target is deterministic once the variables entering the conditional Stein regression are fixed: 
+
+Proposition 5.1. (a) The score matching target is generally noisy: Cov 
+
+
+
+− εt
+
+> σt
+
+⃗ Xt
+
+̸
+
+= 0 , except when π⋆ is a point mass. Moreover, if X⋆ ∼ N (0 , I ), then this conditional covariance is O(t−1) as 
+
+t → 0.
+
+(b) The Stein target Ψt is a deterministic function of (X⋆, ε t), and therefore Var(Ψ t | X⋆, ε t) = 0 .
+
+The proof is given in Section D.1.6. Proposition 5.1 suggests a possible bias–variance tradeoff: the conditional Stein surrogate may introduce bias, but its target is deterministic given the augmented input. We now analyse the excess conditional Stein risk at a fixed time t > 0. To this end, we consider S⃗π t|⋆
+
+on the Sobolev space W 1,2(⃗π t) defined in (24)–(25). 7Assumption 5.2. E[∥X⋆∥2] < ∞.
+
+Assumption 5.3 (Kernel regularity) . The kernel k is twice continuously differentiable, and there exists M > 0 such that k and all its first- and second-order partial derivatives are bounded by M .Assumption 5.3 is satisfied by many commonly used kernels, including the Gaussian (RBF) kernel. 
+
+Assumption 5.4. Hd is dense in W 1,2(⃗π t).For every fixed t > 0, Assumption 5.4 is satisfied by the Gaussian kernel with any positive bandwidth. Indeed, the Gaussian RKHS is dense in C10 (Rd), with uniform convergence of functions and their first derivatives, by Simon-Gabriel and Schölkopf (2018, Theorem 17). Since ⃗π t has a smooth, strictly positive density, C∞ 
+
+> c
+
+(Rd) is dense in W 1,2(⃗π t). These two approximation properties imply the required density of Hd in W 1,2(⃗π t).Let eHt = S⃗π t|⋆ Hd ⊂ L2(π⃗Xt,X ⋆ ) be the Stein-transformed RKHS, and let ekt denote its reproducing kernel (see Proposition D.1). By the orthogonal decomposition L2(π⃗Xt,X ⋆ ) = eHt
+
+> ⊥
+
+⊕ eH⊥ 
+
+> t
+
+, the Stein target admits a unique decomposition Ψt = ht + h⊥ 
+
+> t
+
+where ht ∈ eHt and h⊥ 
+
+> t
+
+∈ eH⊥ 
+
+> t
+
+. Here, ht is the component of the target that can be approximated by conditional Stein features, while h⊥ 
+
+> t
+
+is the residual orthogonal to their closed span. For both kernel score matching and Stein transport, we bound the excess risk by separating two contributions, following the bias-variance analysis of Bach (2024, Section 7.6). The bias term measures how well the regression function can be approximated and is treated much as in Bach. The second term plays the role of a variance term, but its analysis depends on the regression problem. For both Stein transport (Appendix D.3) and kernel score matching (Section D.5), the assumptions used by Bach to control the variance term do not all hold. In particular, neither setting guarantees a uniform bound on the conditional noise variance of the kind used by Bach. We therefore bound the term that plays the role of the variance differently in each proof. Stein transport presents an additional difficulty. Even when k is bounded, the Stein kernel ekt is unbounded because its features contain the Gaussian conditional score. To control both terms, we introduce a threshold B and split the analysis according to whether ekt(zt, z t) ≤ B2. Below the threshold, we use bounded-kernel estimates as in kernel score matching. Above the threshold, Gaussian tail bounds make the event rare. We use these bounds together with a moment bound on 
+
+ekt(zt, z t) to control the kernel’s contribution. 
+
+Assumption 5.5. There exists q > 1 such that h⊥ 
+
+> t
+
+∈ L2q (π⃗Xt,X ⋆ ).
+
+Theorem 5.6. Fix t > 0 and 0 < λ ≤ e−1. Suppose that Assumptions 5.2 to 5.5 are true. Then, 
+
+E
+
+
+
+Rct (ˆ vt,λ ) − inf    
+
+> v∈W1,2(⃗πt)
+
+Rct (v)
+
+
+
+≲
+
+
+
+1 + log(1 /λ )
+
+λn 
+
+2
+
++ λ1/(q−1) 
+
+!
+
+inf  
+
+> g∈eHt
+
+n
+
+∥ht − g∥2   
+
+> L2(π⃗Xt,X⋆ )
+
++ λ∥g∥2
+
+> eHt
+
+o
+
++ log(1 /λ )
+
+λn 
+
+
+
+2 + log(1 /λ )
+
+λn 
+
+
+
++
+
+
+
+λ1/(q−1) + λ2
+
+.
+
+The expectation is over the training sample; constants may depend on t and fixed problem parameters, but not on n or λ. Bounds on cumulative excess risk over [0 , T ] remain open. Under the corresponding coordinatewise assumptions, the vectorised objective has the same rate in n, with a factor d if the constants are uniform across coordinates. Let T : L2(π⃗Xt,X ⋆ ) → L2(π⃗ Xt,X ⋆ ), u → R u(z)ekt(., z )d π⃗ Xt,X ⋆ (z) denote the integral operator in 
+
+L2(π⃗Xt,X ⋆ ) associated with ekt. For r > 0, we write [ eHt]r = Range (T r ). We refer to Steinwart and Scovel (2012) for the theory on powers of kernels and integral operators. 
+
+Corollary 5.7. Suppose the assumptions of Theorem 5.6 hold. In addition suppose that ht ∈ [ eHt]r
+
+for 0 < r < 12 . Taking λ = n−1/2,
+
+E
+
+
+
+Rct (ˆ vt,λ ) − inf    
+
+> v∈W1,2(⃗πt)
+
+Rct (v)
+
+
+
+= O(n−r ).
+
+8A proof of Corollary 5.7 is given in Section D.4. For comparison, Section D.5 applies the bounded-kernel analysis to kernel score matching and obtains the same exponent in n, under a source condition on the space score rather than on ht.
+
+## 6 Experiments 
+
+In this section, we evaluate the proposed methods against several competing approaches on both toy and real-data experiments. We compare six generative methods: deterministic Stein transport (DST, Algorithm 1 with α = 0 ), vectorised deterministic Stein transport (VDST, Algorithm 2 with α = 0 ), stochastic Stein transport (SST, Algorithm 1 with α = 1 ), vectorised stochastic Stein transport (VSST, Algorithm 2 with α = 1 ), kernel score matching (SM, Algorithm 3), and kernel probability flow (PF, Algorithm 4). Computational cost and inference latency are discussed in Section E.3. 
+
+Synthetic Gaussian mixture. We first consider a four-component Gaussian mixture model (GMM) in dimension d = 10 . We also include a kernel density estimation (KDE) baseline, which generates samples directly from its fitted Gaussian mixture. We use training set sizes ranging from 40 to 970 .For each training size, all methods use the same training dataset, and the performance is evaluated using 2,000 generated samples against a reference dataset of size 2,000 . A grid search over (s, λ )
+
+is performed for each training size; see Section E.4 for details. Figure 1 shows marginal density 
+
+Figure 1: 10D Gaussian mixture. Left: kernel density estimates of the first five marginals. Right: mean MMD (top) and minimum MMD (bottom) versus Ntrain . Statistics are computed over the hyperparameter grid. estimates at Ntrain = 970 and maximum mean discrepancy (MMD) versus training size. Vectorised variants generally achieve lower grid-averaged MMD than their non-vectorised counterparts, while stochastic variants achieve lower MMD than their deterministic counterparts in this experiment. Although SM achieves the lowest MMD at the best configuration in the tested grid, we found that Stein transport methods were much more robust across the parameter grid, see Section E.4. Additionally, for smaller training sizes (approximately 40 to 230 ), all Stein transport methods achieve lower parameter-averaged MMD compared to SM and PF. 
+
+Posterior emulation. We next learn from a limited set of approximate posterior samples generated by HMC (Betancourt, 2017), aiming to generate additional approximate draws without further MCMC simulation. We consider Bayesian Logistic Regression (BLR) on the UCI breast_cancer dataset ( d = 30 ) with Gaussian prior; see Section E.5 for details. Using 2,000 HMC samples as reference, we evaluate VDST, DST, VSST, SST, SM, PF, and KDE across training set sizes ranging from 40 to 970 . Methods are assessed using predictive accuracy of the Bayesian model average and MMD relative to the HMC reference samples. Results in Figure 2 are consistent with those of the GMM example, with Stein transport methods exhibiting greater robustness in this more challenging setting and good performance especially in the small data regime. 
+
+Generative data augmentation. We finally consider a generative data augmentation (GDA) ex-periment for real-valued datasets. GDA (Yamaguchi et al., 2020; Zheng et al., 2023) enlarges a 9Figure 2: BLR on the breast cancer dataset. From left to right: mean accuracy, maximum accuracy, mean MMD, and minimum MMD versus Ntrain . Statistics are computed over the hyperparameter grid. training dataset by adding synthetic input–response pairs. Following recent evaluation protocols for synthetic data generation (Kotelnikov et al., 2023; Manousakas and Aydöre, 2023), we evaluate both the fidelity of the generated samples and their utility for downstream learning tasks, referred to as ML (machine learning) efficiency. For conciseness, we focus on VDST and SM as representatives of the two approaches. We also include additional neural-network-based generative modeling baselines (Xu et al., 2019) for tabular data: a generative adversarial network (CTGAN) and a variational autoencoder (TVAE). We work on four tabular regression datasets: Yacht Hydrodynamics (YAC), Diabetes (DIA), California Housing (CAL) and Song Popularity (SON). See Section E.6 for details.                                                                
+
+> YAC DIA CAL SON Real 1.05 ±0.32 58.69 ±3.92 0.41 ±0.02 15.23 ±0.76
+> VDST 3.69 ±1.02 58.09 ±4.54 0.45 ±0.02 16.16 ±0.79
+> SM 5.29 ±1.91 59.09 ±3.10 0.47 ±0.04 16.06 ±0.62
+> CTGAN 17.98 ±2.78 77.90 ±9.44 0.84 ±0.06 16.85 ±1.09
+> TVAE 8.88 ±2.09 65.43 ±6.22 0.49 ±0.04 17.04 ±0.82
+
+Table 1: RMSE obtained by training Random Forest on real versus synthetic data. Figure 3: Diabetes RMSE versus syn-thetic proportion p = Nsynthetic /(Nreal +
+
+Nsynthetic ) (%). We evaluate downstream utility by training models on synthetic data only and testing on held-out real data, using real training sets of the same size as a baseline. For each of five random 80 /20 train/test splits, we generate five synthetic datasets per method, train a model on each, and report mean RMSE and standard deviation across splits. Results for a Random Forest model are shown in Table 1, while additional models are deferred to Section E.6. Among the synthetic-data methods, VDST achieves the lowest mean RMSE on three of the four datasets. We next augment a fixed real training set with increasing numbers of synthetic samples. Figure 3 shows RMSE versus the synthetic proportion, with a dashed line for training on real data alone. Shaded regions denote 20-80% quantiles. Additional datasets and models are deferred to Section E.6. We observe that augmenting real data with synthetic samples does not systematically improve predictive performance, and may even degrade it. Note that these findings are consistent with previous studies on ML efficiency for tabular synthetic data (Manousakas and Aydöre, 2023; Kotelnikov et al., 2023). On Diabetes, VDST augmentation yields lower mean RMSE than the real-data baseline at several augmentation levels for both Random Forest and Gradient Boosting, although the uncertainty bands overlap. 
+
+Limitations and outlook. While our focus is on small-sample regimes, extending the proposed methods to larger datasets would benefit from scalable kernel approximations such as Nyström or random-feature methods. Another promising direction is to develop principled hybrid objectives interpolating between score matching and Stein transport, combining the strengths of both approaches. Finally, a complete theoretical analysis should couple the statistical properties of the regression problems with the dynamical error induced by the learned transport, for instance through a mean-field analysis of the generated particle system. 10 Statement of AI Usage. Version 5.5 of ChatGPT was used to help correct the proof of Theorem 5.6, following the discovery of errors in it after the initial submission. It assisted in generating ideas and carrying out calculations to establish intermediate results in the proof of Theorem 5.6, including the lemmas in Section D.2. However, the idea of distinguishing between the cases of bounded and unbounded kernels in the expectation analysis originated with the authors. The same version of ChatGPT was also used to perform probability and integral calculations in Sections D.1.2 and D.1.3. The same version of Codex available through ChatGPT was used to implement the algorithms and conduct the numerical experiments in Section 6. We confirm that the overall structure of the proof, the steps required to develop it, and the design and interpretation of the numerical experiments are entirely the work of the authors. The authors take full responsibility for all results presented in this paper. 
+
+## 7 Acknowledgments 
+
+A. Korba and C. Chazal acknowledge the support of ANR PEPR PDE-AI. L. Wang acknowledges the King’s Computational Research, Engineering and Technology Environ-ment (CREATE) for the support of computational resources. 
+
+## References 
+
+Albergo, M., Boffi, N. M., and Vanden-Eijnden, E. (2025). Stochastic interpolants: A unifying framework for flows and diffusions. Journal of Machine Learning Research , 26(209):1–80. Anastasiou, A., Barp, A., Briol, F.-X., Ebner, B., Gaunt, R. E., Ghaderinezhad, F., Gorham, J., Gretton, A., Ley, C., Liu, Q., et al. (2023). Stein’s method meets computational statistics: A review of some recent developments. Statistical Science , 38(1):120–139. Bach, F. (2024). Learning theory from first principles . MIT press. Betancourt, M. (2017). A conceptual introduction to hamiltonian monte carlo. arXiv preprint arXiv:1701.02434 .Chen, S., Chewi, S., Lee, H., Li, Y., Lu, J., and Salim, A. (2023). The probability flow ode is provably fast. Advances in Neural Information Processing Systems , 36:68552–68575. Haussmann, U. G. and Pardoux, E. (1986). Time reversal of diffusions. The Annals of Probability ,pages 1188–1205. Ho, J., Jain, A., and Abbeel, P. (2020). Denoising diffusion probabilistic models. In Advances in Neural Information Processing Systems , volume 33, pages 6840–6851. Huang, Y., Transue, T., Wang, S.-H., Feldman, W. M., Zhang, H., and Wang, B. (2025). Improving flow matching by aligning flow divergence. In Forty-second International Conference on Machine Learning .Hyvärinen, A. and Dayan, P. (2005). Estimation of non-normalized statistical models by score matching. Journal of Machine Learning Research , 6(4). Kanagawa, M., Hennig, P., Sejdinovic, D., and Sriperumbudur, B. K. (2018). Gaussian processes and kernel methods: A review on connections and equivalences. arXiv preprint arXiv:1807.02582 .Kotelnikov, A., Baranchuk, D., Rubachev, I., and Babenko, A. (2023). Tabddpm: Modelling tabular data with diffusion models. In International conference on machine learning , pages 17564–17579. PMLR. Laurent, B. and Massart, P. (2000). Adaptive estimation of a quadratic functional by model selection. 
+
+Annals of statistics , pages 1302–1338. Lipman, Y., Chen, R. T., Ben-Hamu, H., Nickel, M., and Le, M. (2023). Flow matching for generative modeling. International Conference on Learning Representations .11 Liu, Q. and Wang, D. (2016). Stein variational gradient descent: A general purpose Bayesian inference algorithm. Advances in Neural Information Processing Systems , 29. Liu, X., Gong, C., and Liu, Q. (2023). Flow straight and fast: Learning to generate and transfer data with rectified flow. In The Eleventh International Conference on Learning Representations, ICLR .Manousakas, D. and Aydöre, S. (2023). On the usefulness of synthetic tabular data generation. 
+
+Data-centric Machine Learning Research (DMLR) Workshop at the 40th International Conference on Machine Learning .Mourtada, J. and Rosasco, L. (2022). An elementary analysis of ridge regression with random design. 
+
+Comptes Rendus. Mathématique , 360(G9):1055–1063. Nüsken, N. (2024). Stein transport for bayesian inference. arXiv preprint arXiv:2409.01464 .Oates, C. J., Girolami, M., and Chopin, N. (2017). Control functionals for monte carlo integration. 
+
+Journal of the Royal Statistical Society Series B: Statistical Methodology , 79(3):695–718. Pavliotis, G. A. (2014). Stochastic processes and applications. Texts in applied mathematics , 60. Roberts, G. O. and Rosenthal, J. S. (2004). General state space Markov chains and MCMC algorithms. 
+
+Probability Surveys , 1:20–71. Schölkopf, B., Herbrich, R., and Smola, A. J. (2001). A generalized representer theorem. In 
+
+International conference on computational learning theory , pages 416–426. Springer. Simon-Gabriel, C.-J. and Schölkopf, B. (2018). Kernel distribution embeddings: Universal kernels, characteristic kernels and kernel metrics on distributions. Journal of Machine Learning Research ,19(44):1–29. Song, Y. and Ermon, S. (2019). Generative modeling by estimating gradients of the data distribution. 
+
+Advances in Neural Information Processing Systems , 32. Song, Y., Sohl-Dickstein, J., Kingma, D. P., Kumar, A., Ermon, S., and Poole, B. (2021). Score-based generative modeling through stochastic differential equations. In International Conference on Learning Representations .Steinwart, I. and Christmann, A. (2008). Support Vector Machines . Springer Science & Business Media. Steinwart, I. and Scovel, C. (2012). Mercer’s theorem on general domains: On the interaction between measures, kernels, and RKHSs. Constructive Approximation , 35:363–417. Trabucco, B., Doherty, K., Gurinas, M., and Salakhutdinov, R. (2024). Effective data augmentation with diffusion models. International Conference on Learning Representations .Vincent, P. (2011). A connection between score matching and denoising autoencoders. Neural computation , 23(7):1661–1674. Wahba, G. (1990). Spline models for observational data . SIAM. Wang, Z., Wang, P., Liu, K., Wang, P., Fu, Y., Lu, C.-T., Aggarwal, C. C., Pei, J., and Zhou, Y. (2025). A comprehensive survey on data augmentation. IEEE Transactions on Knowledge and Data Engineering .Xu, L., Skoularidou, M., Cuesta-Infante, A., and Veeramachaneni, K. (2019). Modeling tabular data using conditional gan. Advances in neural information processing systems , 32. Yamaguchi, S., Kanai, S., and Eda, T. (2020). Effective data augmentation with multi-domain learning gans. In Proceedings of the AAAI Conference on Artificial Intelligence , volume 34, pages 6566–6574. Yu, H., Klami, A., Hyvärinen, A., Korba, A., and Chehab, O. (2025). Density ratio estimation with conditional probability paths. International Conference on Machine Learning .Zheng, C., Wu, G., and Li, C. (2023). Toward understanding generative data augmentation. Advances in neural information processing systems , 36:54046–54060. 12 A Proof of Proposition 4.1 
+
+We use the fact that the conditional distribution of ⃗ Xt given X⋆ is ⃗π t|⋆ = N (e−tX⋆, σ 2 
+
+> t
+
+Id) (see (2)). With this, we see that 
+
+∂t log ⃗π t(xt) = 1⃗π t(xt)
+
+Z
+
+∂t⃗π t|⋆(xt | x⋆) π⋆(d x⋆)=
+
+Z
+
+∂t log ⃗π t|⋆(xt | x⋆)⃗π t|⋆(xt | x⋆)⃗π t(xt) π⋆(d x⋆) = EX⋆|xt
+
+∂t log ⃗π t|⋆(xt | X⋆) ,
+
+and with similar calculations ∆⃗π t(xt)⃗π t(xt) = EX⋆|xt
+
+h ∆⃗π t|⋆(xt|X⋆)⃗π t|⋆(xt|X⋆)
+
+i
+
+so −∂t log ⃗π t(xt) −
+
+α ∆⃗π t⃗π t = EX⋆|xt [Ψ t(xt, X ⋆)] . We also have (as standardly used in SM), ∇ log ⃗π t(xt) =
+
+EX⋆|xt
+
+∇ log ⃗π t|⋆(xt|X⋆). Hence, 
+
+S⃗π t v (xt) = ∇ log ⃗π t(xt) · v(xt) + ∇ · v(xt)= EX⋆|xt
+
+∇ log ⃗π t|⋆(xt|X⋆) · v(xt) + ∇ · v(xt)= EX⋆|xt
+
+∇ log ⃗π t|⋆(xt|X⋆) · v(xt) + ∇ · v(xt)
+
+= EX⋆|xt
+
+h
+
+(S⃗π t|⋆ v)( xt|X⋆)
+
+i
+
+.
+
+Therefore, by Jensen’s inequality, the objective can be written and upper-bounded as 
+
+E⃗ Xt∼⃗π t
+
+ S⃗π t v (⃗Xt) + ∂t log ⃗π t(⃗ Xt) + α ∆⃗π t(⃗Xt)⃗π t(⃗Xt)
+
+!2
+
+= E⃗Xt∼⃗π t
+
+
+
+EX⋆|⃗Xt
+
+h
+
+S⃗π t|⋆ v (⃗Xt|X⋆) − Ψt(⃗ Xt, X ⋆)
+
+i 2
+
+≤ E⃗Xt∼⃗π t
+
+h
+
+EX⋆|⃗Xt
+
+h
+
+(S⃗π t|⋆ v(⃗Xt|X⋆) − Ψt(⃗Xt, X ⋆)) 2ii 
+
+= EX⋆,ε t
+
+
+
+S⃗π t|⋆ v (X⋆e−t + σtεt|X⋆) − Ψt(X⋆e−t + σtεt, X ⋆)
+
+2
+
+.
+
+The identities (11) and (12) follow by direct computation from the Gaussian kernel in (2). 
+
+## B Additional details for Section 4 
+
+B.1 Solution in an RKHS for Stein transport 
+
+We provide here the proof for Proposition 4.2. Applying the representer theorem (Theorem 3 in Nüsken (2024)) to u′ 
+
+> j
+
+(v) = S⃗π t|⋆ v(X(j) 
+
+> ⋆
+
+e−t + σtε(j) 
+
+> t
+
+|X(j) 
+
+> ⋆
+
+) and yj = Ψ t(X(j) 
+
+> ⋆
+
+e−t + σtε(j) 
+
+> t
+
+, X (j) 
+
+> ⋆
+
+)
+
+we obtain a solution to (16) which is, following the proof of Appendix A.1.1 in Nüsken (2024): 
+
+ˆvt,λ = 1
+
+n
+
+> n
+
+X
+
+> j=1
+
+ϕj
+
+
+
+k(.,⃗ X (j) 
+
+> t
+
+)∇ log ⃗π t|⋆(⃗X(j) 
+
+> t
+
+|X(j) 
+
+> ⋆
+
+) + ∇2k(.,⃗ X (j) 
+
+> t
+
+)
+
+
+
+s.t ( 1
+
+n Ξt + λI n)ϕ = Ψt.
+
+The previous expression can be simplified using that 
+
+∇ log ⃗π t|⋆(⃗X(j) 
+
+> t
+
+|X(j) 
+
+> ⋆
+
+) = −⃗ X(j) 
+
+> t
+
+− e−tX(j)
+
+> ⋆
+
+σ2
+
+> t
+
+= −ε(j)
+
+> t
+
+σt
+
+.
+
+B.2 Solution for vectorised Stein transport 
+
+Let X⋆ be a sample from the data distribution. We now detail the different objects appearing in the surrogate objective. A noised sample can be written as: ⃗Xt := X⋆e−t + σtεt
+
+13 The conditional Stein operator (evaluated at a noised sample) can be written as: 
+
+S⃗π t|⋆ v(⃗Xt, X ⋆) = ( ∇ · v)( ⃗Xt) − εt
+
+σt
+
+· v(⃗ Xt).
+
+The directional conditional Stein operator (evaluated at a noised sample) is: 
+
+Sℓ⃗ π t|⋆ vℓ(⃗Xt|X⋆) = ( ∂ℓvℓ)( ⃗Xt) − εℓt
+
+σt
+
+vℓ(⃗Xt), ℓ = 1 , . . . , d. 
+
+We have dX
+
+> ℓ=1
+
+Sℓ⃗ π t|⋆ vℓ(⃗Xt|X⋆) = S⃗π t|⋆ v(⃗Xt|X⋆).
+
+The Stein target, evaluated at the noised sample, is 
+
+Ψt(⃗Xt, X ⋆) = −∂t log ⃗π t|⋆(⃗Xt|X⋆) − α ∆⃗π t|⋆(⃗ Xt|X⋆)⃗π t|⋆(⃗ Xt|X⋆)= e−t
+
+σt
+
+⟨X⋆, ε t⟩ + e−2t + ασ2
+
+> t
+
+ d − ∥ εt∥2.
+
+We also introduce the directional term: 
+
+Ψ ℓt (⃗Xt, X ⋆) = e−t
+
+σt
+
+Xℓ⋆εℓt + e−2t + ασ2
+
+> t
+
+ 1 − (εℓt )2, ℓ = 1 , . . . , d. 
+
+so that dX
+
+> ℓ=1
+
+Ψ ℓt (⃗ Xt, X ⋆) = Ψ t(⃗Xt, X ⋆)
+
+Hence the surrogate Stein objective can be written as: 
+
+EX⋆,ε t
+
+
+
+S⃗π t|⋆ v(⃗Xt|X⋆) − Ψt(⃗ Xt, X ⋆)
+
+2
+
+= EX⋆,ε t
+
+
+
+> d
+
+X
+
+> ℓ=1
+
+
+
+Sℓ⃗ π t|⋆ vℓ(⃗ Xt|X⋆) − Ψ ℓt (⃗Xt, X ⋆)
+
+!2
+
+and the vectorised Stein objective can be written as: 
+
+> d
+
+X
+
+> ℓ=1
+
+EX⋆,ε t
+
+
+
+Sℓ⃗ π t|⋆ vℓ(⃗ Xt|X⋆) − Ψℓt (⃗Xt, X ⋆)
+
+2
+
+.
+
+Below, we provide the closed-form minimiser for the empirical regularised version of the vectorised Stein objective. 
+
+Proposition B.1. The unique minimiser of (20) in the RKHS H is given by 
+
+ˆvℓt,λ = 1
+
+n
+
+> n
+
+X
+
+> j=1
+
+ϕℓ,j −k(·,⃗ X (j) 
+
+> t
+
+) εℓ, (j)
+
+> t
+
+σt
+
++ ∂k ∂2xℓ (·,⃗ X (j) 
+
+> t
+
+)
+
+!
+
+,
+
+s.t 
+
+ 1
+
+n Ξℓt + λI n
+
+
+
+ϕℓ = Ψℓt ,
+
+where Ψℓt =  Ψℓt (⃗X(j) 
+
+> t
+
+, X (j) 
+
+> ⋆
+
+)nj=1 . Writing xi =⃗ X(i) 
+
+> t
+
+and εi = ε(i) 
+
+> t
+
+, the directional Gram matrix has entries 
+
+(Ξ ℓt )ij = εℓi εℓj
+
+σ2
+
+> t
+
+k(xi, x j ) + ∂1ℓ∂2ℓk(xi, x j )
+
+− εℓi
+
+σt
+
+∂2ℓk(xi, x j ) − εℓj
+
+σt
+
+∂1ℓk(xi, x j ).
+
+Here, ∂1ℓ and ∂2ℓ differentiate the ℓ-th coordinate of the first and second kernel arguments, respec-tively. The full Gram matrix in Proposition 4.2 satisfies Ξt = Pdℓ=1 Ξℓt ; each coordinate problem uses its own Ξℓt .
+
+14 C Additional details on the algorithms 
+
+C.1 Vectorised Stein Transport (VST) 
+
+The VST algorithm is as follows. 
+
+Algorithm 2 Vectorised Stein Transport (VST) 
+
+Require: time grid {0 = t0 < t 1 < · · · < t m = T }, training samples (X(j) 
+
+> ⋆
+
+)nj=1 , number of generated samples p, regularisation parameter λ > 0, stochastic parameter α ≥ 0.
+
+Ensure: synthetic samples (⃗X(r) 
+
+> T
+
+)pr=1 . 
+
+> 1:
+
+Initialize ⃗ X(r)0 ∼ γd for r = 1 , . . . , p . 
+
+> 2:
+
+for i = 0 to m − 1 do  
+
+> 3:
+
+Simulate noised training samples ⃗ X(j)  
+
+> T−ti
+
+= X(j) 
+
+> ⋆
+
+e−(T −ti) + σT −ti ε(j)  
+
+> T−ti
+
+, ε(j)  
+
+> T−ti
+
+∼ γd, for 
+
+j = 1 , . . . , n . 
+
+> 4:
+
+For each coordinate ℓ = 1 , . . . , d , solve the system with ΞℓT −ti and ΨℓT −ti in Proposition B.1; combine the scalar fields into ˆvT −ti,λ . 
+
+> 5:
+
+Evolve synthetic samples: ⃗ X(r) 
+
+> ti+1
+
+=⃗ X(r) 
+
+> ti
+
+− (ti+1 − ti)ˆ vT −ti,λ (⃗X(r) 
+
+> ti
+
+) + p2α(ti+1 − ti)η(r) 
+
+> ti
+
+,
+
+η(r) 
+
+> ti
+
+∼ γd. 
+
+> 6:
+
+end for C.2 Algorithms: SM and PF 
+
+We provide the algorithms for SM and PF as follows. 
+
+Algorithm 3 Kernel Score Matching (SM) 
+
+Require: time grid {0 = t0 < t 1 < · · · < t m = T }, training samples (X(j) 
+
+> ⋆
+
+)nj=1 , number of generated samples p, regularisation parameter λ > 0.
+
+Ensure: synthetic samples (⃗X(r) 
+
+> T
+
+)pr=1 . 
+
+> 1:
+
+Initialize ⃗ X(r)0 ∼ γd for r = 1 , . . . , p . 
+
+> 2:
+
+for i = 0 to m − 1 do  
+
+> 3:
+
+Simulate ⃗ X(j)  
+
+> T−ti
+
+= X(j) 
+
+> ⋆
+
+e−(T −ti) + σT −ti ε(j)  
+
+> T−ti
+
+, ε(j)  
+
+> T−ti
+
+∼ γd, for j = 1 , . . . , n . 
+
+> 4:
+
+Solve the linear system in (23) at forward time T − ti, return the score estimate ˆsT −ti,λ . 
+
+> 5:
+
+Evolve synthetic samples: ⃗ X(r) 
+
+> ti+1
+
+=⃗ X(r) 
+
+> ti
+
++ ( ti+1 − ti)( ⃗X(r) 
+
+> ti
+
++ 2ˆ sT −ti,λ (⃗ X(r) 
+
+> ti
+
+)) + 
+
+p2( ti+1 − ti)η(r) 
+
+> ti
+
+, η(r) 
+
+> ti
+
+∼ γd. 
+
+> 6:
+
+end for Algorithm 4 Kernel Probability Flow (PF) 
+
+Require: time grid {0 = t0 < t 1 < · · · < t m = T }, training samples (X(j) 
+
+> ⋆
+
+)nj=1 , number of generated samples p, regularisation parameter λ > 0.
+
+Ensure: synthetic samples (⃗X(r) 
+
+> T
+
+)pr=1 . 
+
+> 1:
+
+Initialize ⃗ X(r)0 ∼ γd for r = 1 , . . . , p . 
+
+> 2:
+
+for i = 0 to m − 1 do  
+
+> 3:
+
+Simulate ⃗ X(j)  
+
+> T−ti
+
+= X(j) 
+
+> ⋆
+
+e−(T −ti) + σT −ti ε(j)  
+
+> T−ti
+
+, ε(j)  
+
+> T−ti
+
+∼ γd, for j = 1 , . . . , n . 
+
+> 4:
+
+Solve the linear system in (23) at forward time T − ti, return the score estimate ˆsT −ti,λ . 
+
+> 5:
+
+Evolve synthetic samples: ⃗ X(r) 
+
+> ti+1
+
+=⃗ X(r) 
+
+> ti
+
++ ( ti+1 − ti)( ⃗X(r) 
+
+> ti
+
++ ˆ sT −ti,λ (⃗ X(r) 
+
+> ti
+
+)) . 
+
+> 6:
+
+end for 
+
+15 D Proof of Theorem 5.6 
+
+This section is devoted to the proofs of Theorem 5.6 and Corollary 5.7. It consists of five subsections. The first is a collection of small results useful for proving Theorem 5.6. The second contains two lemmas that provide bounds for classical ridge regression but are adapted to the case where the kernel is unbounded. The third is the proof of Theorem 5.6. The fourth section proves Corollary 5.7. The fifth section provides a comparison with the case of score matching. Throughout this section, we will use the pairs of random variables (⃗Xt, X ⋆), (⃗ Xt, ε t), and (X⋆, ε t)
+
+interchangeably, choosing the one that best suits the situation, given that all three pairs provide the same information. 
+
+D.1 Auxiliary results 
+
+To simplify notation, define the random variable zt = ( ⃗ Xt, X ⋆) with law πzt = π⃗ Xt,X ⋆ and recall that Ψt(zt) = −∂t log ⃗π t|⋆(⃗ Xt|X⋆) − α ∆⃗π t|⋆(⃗ Xt|X⋆)⃗π t|⋆(⃗Xt|X⋆) .Recall that the domain of S⃗π t|⋆ is 
+
+W 1,2(⃗π t) = {v ∈ L2(⃗π t) : ∇v ∈ L2(⃗π t)}, (24) equipped with the norm 
+
+∥v∥W 1,2(⃗π t) = ∥v∥2  
+
+> L2(⃗πt)
+
++
+
+> d
+
+X
+
+> i=1
+
+∥∇ vi∥2 
+
+> L2(⃗πt)
+
+! 12
+
+. (25) The following lemmas are necessary intermediate results in the proof for Theorem 5.6. 
+
+D.1.1 Conditional Stein RKHS and kernel 
+
+The following proposition states that the space induced by the action of S⃗π t|⋆ on Hd is an RKHS not only over the variable ⃗ Xt but also over the pair zt = ( ⃗Xt, X ⋆). The corresponding kernel is very similar to the Stein kernel in ⃗ Xt, but it also takes into account the variable X⋆ in which it is affine. 
+
+Proposition D.1. Suppose Assumption 5.3 holds. The space eHt = S⃗π t|⋆ Hd = {S⃗π t|⋆ v, v ∈ H d} is an RKHS on Rd × Rd with kernel 
+
+ekt(zt, z ′
+
+> t
+
+) = ⟨rzt , r z′ 
+
+> t
+
+⟩Hd , rzt = ∇ log ⃗π t|⋆(⃗Xt|X⋆)k(.,⃗ X t) + ∇2k(.,⃗ X t).
+
+Moreover, ∀v ∈ H d and zt = ( ⃗Xt, X ⋆) ∈ Rd × Rd,
+
+S⃗π t|⋆ v(⃗Xt, X ⋆) = ⟨v, r zt ⟩Hd .
+
+Proof. This result can be shown by following the same outline of the proof of Theorem 1 in Oates et al. (2017) for the RKHS with Stein kernel. By Steinwart and Christmann (2008, Lemma 4.34 and Corollary 4.36), Assumption 5.3 implies that every f ∈ H is continuously differentiable and, for every x ∈ Rd and coordinate ℓ,
+
+∂2ℓk(·, x ) ∈ H , ∂ℓf (x) = ⟨f, ∂ 2ℓk(·, x )⟩H.
+
+Consequently, ∇2k(·, x ) ∈ H d. The conditional Gaussian density ⃗π t|⋆ is smooth and strictly positive for t > 0, so ∇ log ⃗π t|⋆(⃗ Xt|X⋆) is well defined. Thus eHt is well defined and rzt ∈ H d.For v ∈ H d, zt = ( ⃗Xt, X ⋆) ∈ Rd × Rd
+
+S⃗π t|⋆ v(⃗Xt, X ⋆) = ⟨v(⃗ Xt), ∇log ⃗π t|⋆(⃗ Xt|X⋆)⟩ + ∇ · v(⃗Xt)= ⟨v, ∇log ⃗π t|⋆(⃗Xt|X⋆)k(.,⃗ X t)⟩Hd + ⟨v, ∇2k(.,⃗ X t)⟩Hd
+
+= ⟨v, r zt ⟩Hd .
+
+16 In this three-line calculation, the second equality uses the ordinary and derivative reproducing properties coordinatewise, and the final equality follows from the definition of rzt . In particular, 
+
+∇ · v(⃗ Xt) = 
+
+> d
+
+X
+
+> i=1
+
+⟨vi, ∂ 2ik(·,⃗ X t)⟩H = ⟨v, ∇2k(·,⃗ X t)⟩Hd .
+
+Hence, eHt = S⃗π t|⋆ Hd = g : R2d → R such that g(zt) = ⟨v, r zt ⟩Hd , v ∈ H d .
+
+Now let us endow eHt with a Hilbert space structure. For g ∈ eHt, let 
+
+∥g∥ eHt = inf 
+
+> v∈H d
+
+{∥ v∥Hd , such that S⃗π t|⋆ v = g}.
+
+We conclude using Theorem 4.21 in Steinwart and Christmann (2008), which ensures that with this structure, eHt is an RKHS with kernel 
+
+ekt(zt, z ′
+
+> t
+
+) = ⟨rzt , r z′ 
+
+> t
+
+⟩Hd .
+
+D.1.2 The conditional Stein kernel ekt is bounded in expectation and with high probability Lemma D.2. Let U be a χ2 random variable with d degrees of freedom. For l ≥ 2d,
+
+P(U > l ) ≤ e− (l−2d)3 .
+
+Proof. From Laurent and Massart (2000), Lemma 1, 
+
+P
+
+
+
+U ≥ d + 2 √dx + 2 x
+
+
+
+≤ e−x.
+
+If we choose x = (l−2d)3 , then d + 2 √dx + 2 x ≤ l so 
+
+P(U > l ) ≤ P(U > d + 2 √dx + 2 x) ≤ e− (l−2d)3 .
+
+Lemma D.3. Fix t > 0 and suppose Assumption 5.3 holds. Then 
+
+E[ekt(zt, z t)] ≤ 2dM 
+
+
+
+1 + dσ2
+
+> t
+
+
+
+,
+
+E[ekt(zt, z t)2] ≤ 8d2M 2
+
+
+
+1 + d(d + 2) 
+
+σ4
+
+> t
+
+
+
+.
+
+Moreover, for every B > 0,
+
+P
+
+ekt(zt, z t) > B 2
+
+≤ exp( d) exp 
+
+
+
+− σ2
+
+> t
+
+3
+
+ B2
+
+2dM − 1
+
+ 
+
+.
+
+Proof. Write x =⃗ Xt and 
+
+b(zt) = ∇ log ⃗π t|⋆(⃗Xt | X⋆) = e−tX⋆ −⃗ Xt
+
+σ2
+
+> t
+
+= − εt
+
+σt
+
+, εt ∼ N (0 , I d).
+
+By Proposition D.1, rzt = b(zt)k(·, x ) + ∇2k(·, x ) and ekt(zt, z t) = ∥rzt ∥2 
+
+> Hd
+
+. The ordinary and derivative reproducing identities give 
+
+∥k(·, x )∥2 
+
+> H
+
+= k(x, x ) ≤ M, ∥∇ 2k(·, x )∥2 
+
+> Hd
+
+=
+
+> d
+
+X
+
+> j=1
+
+∂1j ∂2j k(x, x ) ≤ dM. 
+
+Thus, using ∥u + v∥2 ≤ 2∥u∥2 + 2 ∥v∥2 in Hd,
+
+ekt(zt, z t) ≤ 2∥b(zt)k(·, x )∥2 
+
+> Hd
+
++ 2 ∥∇ 2k(·, x )∥2
+
+> Hd
+
+≤ 2M  ∥b(zt)∥2 + d
+
+≤ 2dM 
+
+
+
+1 + ∥εt∥2
+
+σ2
+
+> t
+
+
+
+.
+
+17 This bound does not assume that ∇2k(x, x ) vanishes. Set U = ∥εt∥2 ∼ χ2
+
+> d
+
+. Since EU = d and 
+
+EU 2 = d(d+2) , the first moment bound follows immediately. For the second, use (1+ a)2 ≤ 2(1+ a2)
+
+for a ≥ 0 to obtain 
+
+E[ekt(zt, z t)2] ≤ 8d2M 2
+
+
+
+1 + EU 2
+
+σ4
+
+> t
+
+
+
+.
+
+For the tail, put ℓB = σ2
+
+> t
+
+ B2/(2 dM ) − 1. The pointwise bound implies P(ekt(zt, z t) > B 2) ≤
+
+P(U > ℓ B ). If ℓB ≥ 2d, Lemma D.2 gives 
+
+P(U > ℓ B ) ≤ exp 
+
+
+
+− ℓB − 2d
+
+3
+
+
+
+≤ exp( d) exp( −ℓB /3) .
+
+If ℓB < 2d, the last expression exceeds 1, so it still bounds P(U > ℓ B ). This proves the stated bound for every B > 0.
+
+D.1.3 The conditional Stein operator is continuous Lemma D.4. If ν is a standard Gaussian measure on Rd and f ∈ W 1,2(ν), there exists C > 0
+
+independent of f such that ∥x · f ∥2 
+
+> L2(ν)
+
+≤ C
+
+
+
+∥f ∥2 
+
+> L2(ν)
+
++ R ∥Jf (x)∥2 
+
+> F
+
+dν(x)
+
+
+
+where (x · f ) : x →
+
+xT f (x) and Jf is the Jacobian matrix of f .Proof. First, take f ∈ C∞ 
+
+> c
+
+(Rd; Rd). By Cauchy-Schwarz and integration by parts, 
+
+∥x · f ∥2 
+
+> L2(ν)
+
+=
+
+Z  xT f (x)2 dν(x)
+
+≤
+
+Z
+
+∥x∥2∥f (x)∥2dν(x)= 1(2 π)d/ 2
+
+Z 
+
+xe −∥ x∥2/2T  x∥f (x)∥2 dx
+
+=
+
+Z
+
+∇ ·  x∥f (x)∥2 dν(x).
+
+The divergence term is 
+
+∇ ·  x∥f (x)∥2 = d∥f (x)∥2 + 2 xT Jf (x)⊺f (x),
+
+where Jf is the Jacobian matrix of f . Integrating the first term gives 
+
+Z
+
+d∥f (x)∥2dν(x) = d∥f ∥2
+
+> L2(ν)
+
+,
+
+The second term satisfies xT Jf (x)⊺f (x) ≤ ∥ x∥∥ Jf (x)∥op ∥f (x)∥ ≤ ∥ Jf (x)∥F ∥x∥∥ f (x)∥ where 
+
+∥.∥op denotes the operator norm and ∥.∥F denotes the Frobenius norm. Using Young’s inequality, 
+
+ab ≤ a2 
+
+> 2
+
++ b2 
+
+> 2
+
+applied to a = 2 ∥Jf (x)∥F and b = ∥x∥∥ f (x)∥,
+
+2
+
+Z
+
+xT Jf (x)⊺f (x)d ν(x) ≤
+
+Z
+
+2∥Jf (x)∥F ∥x∥∥ f (x)∥dν(x)
+
+≤ 2
+
+Z
+
+∥Jf (x)∥2 
+
+> F
+
+dν(x) + 12
+
+Z
+
+∥x∥2∥f (x)∥2dν(x).
+
+Gathering everything gives 
+
+Z
+
+∥x∥2∥f (x)∥2dν(x) ≤ d∥f ∥2 
+
+> L2(ν)
+
++ 2 
+
+Z
+
+∥Jf (x)∥2 
+
+> F
+
+dν(x) + 12
+
+Z
+
+∥x∥2∥f (x)∥2dν(x)
+
+⇔
+
+Z
+
+∥x∥2∥f (x)∥2dν(x) ≤ 2
+
+
+
+d∥f ∥2 
+
+> L2(ν)
+
++ 2 
+
+Z
+
+∥Jf (x)∥2 
+
+> F
+
+dν(x)
+
+
+
+.
+
+So, 
+
+∥x · f ∥2 
+
+> L2(ν)
+
+≤ C
+
+
+
+∥f ∥2 
+
+> L2(ν)
+
++
+
+Z
+
+∥Jf (x)∥2 
+
+> F
+
+dν(x)
+
+
+
+,
+
+where C = max {2d, 4}. For general f ∈ W 1,2(ν), approximate by a sequence fk ⊂ C∞ 
+
+> c
+
+(Rd; Rd)
+
+and apply Fatou’s lemma to x 7 → | x · fk(x)|2.18 Proposition D.5. For every fixed t > 0, the conditional Stein operator S⃗π t|⋆ : W 1,2(⃗π t) → L2(πzt )
+
+is continuous. Proof. As S⃗π t|⋆ is linear, it is enough to prove that sup v∈W 1,2(⃗π t),∥v∥W 1,2(⃗π t)=1 ∥S⃗π t|⋆ v∥L2(πzt ) <
+
++∞. Indeed, let v ∈ W 1,2(⃗π t).
+
+∥S⃗π t|⋆ v∥2  
+
+> L2(πzt)
+
+=
+
+Z
+
+(S⃗π t|⋆ v(xt, x ⋆)) 2 dπ⃗ Xt,X ⋆ (xt, x ⋆)=
+
+Z  ⟨∇ log ⃗π t|⋆(xt|x⋆), v (xt)⟩ + ∇ · v(xt)2 dπ⃗ Xt,X ⋆ (xt, x ⋆)
+
+≤ 2
+
+Z
+
+⟨∇ log ⃗π t|⋆(xt|x⋆), v (xt)⟩2 dπ⃗ Xt,X ⋆ (xt, x ⋆) + 2 
+
+Z
+
+(∇ · v(xt)) 2 d⃗π t(xt).
+
+Recalling that ⃗ Xt = e−tX⋆ + σtεt, with εt ∼ πε = N (0 , I d), and that X⋆ and εt are independent, we have ∇ log ⃗π t|⋆(xt|x⋆) = −εt 
+
+> σt
+
+. A change of variables from (xt, x ⋆) ∼ π⃗ Xt,X ⋆ to (x⋆, ε t) ∼
+
+π⋆,ε = π⋆ ⊗ πε gives 
+
+Z
+
+⟨∇ log ⃗π t|⋆(xt|x⋆), v (xt)⟩2 dπ⃗ Xt,X ⋆ (xt, x ⋆) = 
+
+Z Z  εt
+
+σt
+
+, v (e−tx⋆ + σtεt)
+
+2
+
+dπε(εt)d π⋆(x⋆).
+
+For π⋆-almost every x⋆, set fx⋆ (εt) = v(e−tx⋆ + σtεt) ∈ W 1,2(πε). By the chain rule, Jf x⋆ (εt) = 
+
+σtJv (e−tx⋆ + σtεt). Applying Lemma D.4, with Cd = max {2d, 4}, gives 
+
+Z  εt
+
+σt
+
+, f x⋆ (εt)
+
+2
+
+dπε(εt)
+
+≤ Cd
+
+σ2
+
+> t
+
+
+
+∥fx⋆ ∥2 
+
+> L2(πε)
+
++
+
+Z
+
+∥Jf x⋆ (εt)∥2 
+
+> F
+
+dπε(εt)
+
+
+
+.
+
+Here Cd is independent of x⋆ and t. Integrating over π⋆ and using ∥Jf x⋆ (εt)∥2 
+
+> F
+
+= σ2 
+
+> t
+
+∥Jv (e−tx⋆ +
+
+σtεt)∥2 
+
+> F
+
+, we obtain 
+
+Z
+
+⟨∇ log ⃗π t|⋆(xt|x⋆), v (xt)⟩2dπ⃗Xt,X ⋆ (xt, x ⋆)
+
+≤ Cd
+
+σ2
+
+> t
+
+∥v∥2  
+
+> L2(⃗πt)
+
++ Cd
+
+Z
+
+∥Jv (xt)∥2 
+
+> F
+
+d⃗π t(xt).
+
+Combining this with (∇ · v)2 ≤ d∥Jv ∥2 
+
+> F
+
+yields 
+
+∥S⃗π t|⋆ v∥2  
+
+> L2(πzt)
+
+≤ 2Cd
+
+σ2
+
+> t
+
+∥v∥2  
+
+> L2(⃗πt)
+
++ 2( Cd + d)
+
+Z
+
+∥Jv (xt)∥2 
+
+> F
+
+d⃗π t(xt)
+
+≤ C′
+
+> t
+
+∥v∥2  
+
+> W1,2(⃗πt)
+
+,
+
+where C′ 
+
+> t
+
+= max {2Cd/σ 2 
+
+> t
+
+, 2( Cd + d)} < ∞ for every fixed t > 0.
+
+D.1.4 The conditional Stein RKHS eHt is dense in the image of S⃗π t|⋆
+
+Proposition D.6. Suppose Assumption 5.3 and Assumption 5.4 hold. Then eHt is dense in 
+
+S⃗π t|⋆ W 1,2(⃗π t).Proof. Let g ∈ S⃗π t|⋆ W 1,2(⃗π t). By definition, there exists v ∈ W 1,2(⃗π t) such that g = S⃗π t|⋆ v. As 
+
+Hd is dense in W 1,2(⃗π t), there is a sequence (vn)n≥1 ⊆ H d which converges to v. For n ≥ 1,denote gn = S⃗π t|⋆ vn ∈ eHt. By continuity of S⃗π t|⋆ established in Proposition D.5, the sequence 
+
+(gn)n≥1 converges to g. Thus, eHt is dense in S⃗π t|⋆ W 1,2(⃗π t).19 D.1.5 Orthogonal decomposition of the Stein target ( Ψt) and resulting properties 
+
+In this section we introduce the orthogonal decomposition of Ψt in L2(πzt ) = eHt
+
+> ⊥
+
+⊕ eH⊥ 
+
+> t
+
+: Ψt =
+
+ht + h⊥ 
+
+> t
+
+with ht ∈ eHt and h⊥ 
+
+> t
+
+∈ eH⊥ 
+
+> t
+
+.
+
+Proposition D.7. Suppose Assumption 5.2, Assumption 5.3 and Assumption 5.4 hold. Then 
+
+inf v∈W 1,2(⃗π t) Rct (v) = ∥h⊥ 
+
+> t
+
+∥2 
+
+> L2(πzt)
+
+.Proof. We can write 
+
+inf    
+
+> v∈W1,2(⃗πt)
+
+Rct (v) = inf    
+
+> v∈W1,2(⃗πt)
+
+∥S⃗π t|⋆ v − Ψt∥2 
+
+> L2(πzt)
+
+= inf      
+
+> g∈S⃗πt|⋆W1,2(⃗πt)
+
+∥g − Ψt∥2 
+
+> L2(πzt)
+
+= inf      
+
+> g∈S⃗πt|⋆W1,2(⃗πt)
+
+∥g − (ht + h⊥ 
+
+> t
+
+)∥2 
+
+> L2(πzt)
+
+.
+
+By Proposition D.6, eHt is dense in S⃗π t|⋆ W 1,2(⃗π t). As eHt is included in S⃗π t|⋆ W 1,2(⃗π t), we have in fact eHt = S⃗π t|⋆ W 1,2(⃗π t) and finally 
+
+inf    
+
+> v∈W1,2(⃗πt)
+
+Rct (v) = inf  
+
+> g∈eHt
+
+∥g − (ht + h⊥ 
+
+> t
+
+)∥2  
+
+> L2(πzt)
+
+= ∥h⊥ 
+
+> t
+
+∥2 
+
+> L2(πzt)
+
+.
+
+Lemma D.8 (Control of the orthogonal component) . Fix t > 0 and suppose Assumption 5.3 and Assumption 5.2 hold. Then 
+
+E[h⊥ 
+
+> t
+
+(zt)2] ≤ 2d (e−2t + α)2
+
+σ4
+
+> t
+
++ e−2t
+
+σ2
+
+> t
+
+E[∥X⋆∥2].
+
+Proof. We first verify that the Stein target is square-integrable. Write 
+
+at = e−2t + ασ2
+
+> t
+
+, βt = e−t
+
+σt
+
+, U = ∥εt∥2,
+
+where εt ∼ N (0 , I d) is independent of X⋆. The explicit conditional target is 
+
+Ψt(zt) = −at(U − d) + βt⟨εt, X ⋆⟩.
+
+Since U ∼ χ2
+
+> d
+
+, independence and Gaussian symmetry give 
+
+E[( U − d)2] = 2 d, 
+
+E[⟨εt, X ⋆⟩2 | X⋆] = ∥X⋆∥2,
+
+E[( U − d)⟨εt, X ⋆⟩ | X⋆] = 0 .
+
+The last equality follows because, for each fixed value of X⋆, the integrand is odd in εt. Expanding the square and conditioning on X⋆ therefore yields 
+
+E[Ψ t(zt)2] = 2 da 2 
+
+> t
+
++ β2 
+
+> t
+
+E[∥X⋆∥2]= 2 d (e−2t + α)2
+
+σ4
+
+> t
+
++ e−2t
+
+σ2
+
+> t
+
+E[∥X⋆∥2] < ∞.
+
+Thus Ψt ∈ L2(πzt ) by Assumption 5.2. Now use the orthogonal decomposition Ψt = ht + h⊥ 
+
+> t
+
+in L2(πzt ). Here the closure of eHt is taken in L2(πzt ). Since ht ∈ eHt and h⊥ 
+
+> t
+
+∈ eH⊥ 
+
+> t
+
+= ( eHt)⊥, continuity of the inner product gives 
+
+⟨ht, h ⊥ 
+
+> t
+
+⟩L2(πzt ) = 0 . Pythagoras’ identity implies 
+
+E[h⊥ 
+
+> t
+
+(zt)2] = E[Ψ t(zt)2] − E[ht(zt)2] ≤ E[Ψ t(zt)2]. (26) Combining this with the computed second moment proves the claim. This argument does not require 
+
+ht ∈ eHt or an exact representation ht = S⃗π t|⋆ v.20 D.1.6 Solving Stein transport in eHt
+
+We prove the result in the non-vectorised case, as the notation is simpler and the derivations are similar for the vectorised case. 
+
+Proposition D.9 (Stein transport in noise-augmented coordinates) . Suppose Assumption 5.3 holds. Problem (16) is equivalent to 
+
+1
+
+n
+
+> n
+
+X
+
+> j=1
+
+
+
+g(z(j) 
+
+> t
+
+) − Ψt(z(j) 
+
+> t
+
+)
+
+2
+
++ λ∥g∥2
+
+> eHt
+
+, (27) 
+
+in the sense that the unique minimisers of (16) and (27) are related via ˆgλ(( ⃗ Xt, X ⋆)) =
+
+S⃗π t|⋆ ˆvt,λ (⃗ Xt | X⋆).
+
+Proof. By Proposition D.1, S⃗π t|⋆ v(⃗Xt | X⋆) = ⟨v, r zt ⟩Hd . The objective (16) can now be written in the form 
+
+1
+
+n
+
+> n
+
+X
+
+> j=1
+
+ ⟨v, r z(j)
+
+> t
+
+⟩Hd − Ψt(z(j) 
+
+> t
+
+)2 + λ∥v∥2 
+
+> Hd
+
+,
+
+with unique minimiser 
+
+ˆvt,λ =
+
+> n
+
+X
+
+> j=1
+
+cj rz(j)
+
+> t
+
+(·),
+
+for some coefficients c ∈ Rn. The claim now follows from 
+
+S⃗π t|⋆ (ˆ vt,λ )( ⃗ Xt | X⋆) = 
+
+> n
+
+X
+
+> j=1
+
+cj ⟨rz(j)
+
+> t
+
+, r zt ⟩Hd =
+
+> n
+
+X
+
+> j=1
+
+cj ekt(z(j) 
+
+> t
+
+, z t),
+
+noting that the coefficients c solve 
+
+( eK + nλI )c = Ψt, eKjℓ = ekt(z(j) 
+
+> t
+
+, z (ℓ) 
+
+> t
+
+), Ψt,j = Ψ t(z(j) 
+
+> t
+
+).
+
+This proposition immediately implies part (b) of Proposition 5.1. For the vectorised objective, each vℓ : Rd → R is scalar-valued but depends on the full input. We use the same augmented variable zt = ( ⃗ Xt, X ⋆), equivalently (X⋆, ε t) with the full noise vector. For 
+
+z = ( x, x ⋆), write εt(z) = ( x − e−tx⋆)/σ t and define the directional feature and kernel 
+
+rℓt,z (·) = ∂2ℓk(·, x ) − εℓt (z)
+
+σt
+
+k(·, x ),
+
+ekℓt (z, z ′) = ⟨rℓt,z , r ℓt,z ′ ⟩H.
+
+Let eHℓt be the RKHS associated with ekℓt . In particular, (Ξ ℓt )ij = ekℓt (z(i) 
+
+> t
+
+, z (j) 
+
+> t
+
+) for the matrix in Proposition B.1. 
+
+Proposition D.10 (Vectorised Stein transport in noise-augmented coordinates) . Suppose Assump-tion 5.3 holds. For each ℓ = 1 , . . . , d , problem (20) is equivalent to 
+
+1
+
+n
+
+> n
+
+X
+
+> j=1
+
+
+
+gℓ(z(j) 
+
+> t
+
+) − Ψℓt (z(j) 
+
+> t
+
+)
+
+2
+
++ λ∥gℓ∥2
+
+> eHℓt
+
+, (28) 
+
+in the sense that the unique minimisers of (20) and (28) satisfy 
+
+(gℓ)∗(zt) = Sℓ⃗ π t|⋆ (vℓ)∗(⃗Xt|X⋆).
+
+Proof. The derivative reproducing property gives Sℓ⃗ π t|⋆ f (x|x⋆) = ⟨f, r ℓt,z ⟩H. The feature-map construction equips eHℓt with the norm 
+
+∥g∥ eHℓt
+
+= inf {∥ f ∥H : g(z) = ⟨f, r ℓt,z ⟩H for all z}.
+
+Thus the objectives agree when f is the minimum-norm preimage of g, yielding the claimed corre-spondence. 21 From Propositions D.9 and D.10, part (b) of Proposition 5.1 follows: the target Ψt is a deterministic function of the augmented input zt, equivalently of (X⋆, ε t), so its conditional variance is zero. For part (a), using ⃗ Xt = e−tX⋆ + σtεt, we obtain 
+
+Cov 
+
+
+
+− εt
+
+σt⃗ Xt
+
+
+
+= e−2t
+
+σ4
+
+> t
+
+Cov( X⋆ |⃗ Xt).
+
+Thus the target generally retains conditional randomness. Since the Gaussian likelihood is strictly positive, the conditional law of X⋆ given ⃗ Xt = x has the same support as π⋆, so the covariance above vanishes exactly when that support consists of a single point. If X⋆ ∼ N (0 , I d), the joint Gaussian conditioning formula gives Cov( X⋆ |⃗ Xt) = σ2 
+
+> t
+
+Id, hence 
+
+Cov 
+
+
+
+− εt
+
+σt⃗ Xt
+
+
+
+= e−2t
+
+1 − e−2t Id ∼ 12t Id as t → 0.
+
+This proves the stated O(t−1) growth (in operator norm). 
+
+D.2 Kernel ridge regression estimates 
+
+This section collects the kernel ridge regression estimates that constitute the main technical ingredients in the proof of Theorem 5.6. Write Pn = π⊗nzt for the law of the training sample (z(1)  
+
+> t
+
+, . . . , z (n) 
+
+> t
+
+). For each fixed f ∈ L2(πzt ),we choose a measurable representative, 2 still denoted f , and evaluate it at the training inputs. Then 
+
+Sn,λ f is a random element of eHt. Any other representative gives the same fitted function Pn-almost surely, since the training inputs almost surely avoid the set where the two representatives differ. Consequently, the expectations considered below do not depend on this choice. Throughout this section we consider the kernel ridge regression operator 
+
+Sn,λ : L2(πzt ) → L2(Pn; eHt),
+
+defined by 
+
+Sn,λ f = ( bΣekt + λI )−1 1
+
+n
+
+> n
+
+X
+
+> i=1
+
+f (z(i))ekt(·, z (i))
+
+!
+
+.
+
+where bΣekt = 1
+
+> n
+
+Pni=1 ekt(., z (i)) ⊗ ekt(., z (i)) is the empirical covariance operator. 
+
+Notation. For g ∈ eHt, let Jg = [ g]πzt denote its equivalence class in L2(πzt ). Whenever an RKHS function appears in an L2(πzt ) norm or inner product, we implicitly apply J; its RKHS norm always refers to the original function. We write Jg explicitly when the distinction matters. Since the conditional Stein transport problem can be rewritten as a kernel ridge regression problem over the RKHS eHt, our analysis follows the standard operator-theoretic approach for KRR. A key additional difficulty is that ekt is generally unbounded, so the bounded-kernel estimates used below require an extension. To extend these bounded-kernel estimates to the conditional Stein kernel, we introduce a truncation argument. For a threshold B > 0, define the localized event 
+
+EB = {zt ∈ R2d : ekt(zt, z t) ≤ B2},
+
+and split the covariance operator as 
+
+Σekt = Σ ≤B + Σ >B ,
+
+where 
+
+Σ≤B = E
+
+hekt(·, z t) ⊗ ekt(·, z t) 1EB (zt)
+
+i
+
+, Σ>B = E
+
+hekt(·, z t) ⊗ ekt(·, z t) 1EcB (zt)
+
+i
+
+.     
+
+> 2Recall that an element of L2(πzt)is an equivalence class of measurable functions that agree πzt-almost everywhere; a representative is any function in this class.
+
+22 We also introduce the tail quantity 
+
+ρB = E
+
+hekt(zt, z t)1EcB (zt)
+
+i
+
+,
+
+which measures the contribution of the unbounded part of the kernel, together with 
+
+aB = 1 + B2
+
+nλ .
+
+Finally, for any r ∈ L2(πzt ), define 
+
+τB (r) = Er(zt)21EcB (zt) ,
+
+which satisfies τB (r) → 0 as B → ∞ by dominated convergence. The next two lemmas provide error bounds respectively for RKHS targets and arbitrary L2(πzt )
+
+targets. The proofs adapt the expectation-based kernel ridge regression analysis in Bach (2024, Sections 7.6.2–7.6.5). In particular, the independent-sample and rank-one inverse argument follows Lemma 7.1 therein, attributed to Mourtada and Rosasco (2022); we add truncation and tail estimates to handle the unbounded Stein kernel. 
+
+Lemma D.11. For every g ∈ eHt,
+
+E∥S n,λ g − g∥2  
+
+> L2(πzt)
+
+≤ λa 2 
+
+> B
+
+⟨g, (Σ ekt + λI )−1Σekt g⟩ eHt + ρB ∥g∥2 
+
+> eHt
+
+. (29) 
+
+In particular, 
+
+E∥S n,λ g − g∥2  
+
+> L2(πzt)
+
+≤ (λa 2 
+
+> B
+
++ ρB )∥g∥2 
+
+> eHt
+
+. (30) 
+
+Proof. For g ∈ eHt, 1
+
+> n
+
+Pni=1 g(z(i) 
+
+> t
+
+)ekt(., z (i) 
+
+> t
+
+) = bΣekt g. Hence 
+
+Sn,λ g = ( bΣekt + λI )−1 bΣekt g = ( bΣekt + λI )−1(( bΣekt + λI ) − λI )g = g − λ(bΣekt + λI )−1g. 
+
+Thus 
+
+Sn,λ g − g = −λ(bΣekt + λI )−1g. 
+
+Therefore, 
+
+E∥S n,λ g − g∥2  
+
+> L2(πzt)
+
+= λ2E⟨g, (bΣekt + λI )−1Σekt (bΣekt + λI )−1g⟩ eHt
+
+= λ2E⟨g, (bΣekt + λI )−1Σ≤B (bΣekt + λI )−1g⟩ eHt + λ2E⟨g, (bΣekt + λI )−1Σ>B (bΣekt + λI )−1g⟩ eHt .
+
+For the bounded part, introduce an independent sample z(n+1)  
+
+> t
+
+and set 
+
+ϕi = ekt(·, z (i) 
+
+> t
+
+), A = bΣekt + λI, Cn+1 = 1
+
+n
+
+> n+1
+
+X
+
+> i=1
+
+ϕi ⊗ ϕi.
+
+The normalization remains 1/n : adding the extra sample does not change the regularization term nλI 
+
+in the unnormalised system. Thus Cn+1 + λI = A + n−1ϕn+1 ⊗ ϕn+1 . Write R = ( Cn+1 + λI )−1
+
+and c = n−1⟨ϕn+1 , A −1ϕn+1 ⟩ eHt . The rank-one inverse identity gives 
+
+A−1ϕn+1 = (1 + c)Rϕ n+1 .
+
+On EB (z(n+1)  
+
+> t
+
+), we have 0 ≤ c ≤ B2/(nλ ), so 1 + c ≤ aB . Denoting the bounded contribution by 
+
+QB , independence of the extra sample yields 
+
+QB := λ2E⟨g, A −1Σ≤B A−1g⟩ eHt
+
+= λ2E
+
+h
+
+⟨g, A −1ϕn+1 ⟩2
+
+> eHt
+
+1EB (z(n+1)  
+
+> t
+
+)
+
+i
+
+≤ λ2a2 
+
+> B
+
+E
+
+h
+
+⟨g, Rϕ n+1 ⟩2
+
+> eHt
+
+1EB (z(n+1)  
+
+> t
+
+)
+
+i
+
+≤ λ2a2 
+
+> B
+
+E⟨g, Rϕ n+1 ⟩2
+
+> eHt
+
+.
+
+23 Since R is symmetric in all n + 1 samples, exchangeability gives 
+
+E⟨g, Rϕ n+1 ⟩2
+
+> eHt
+
+= 1
+
+n + 1 E
+
+> n+1
+
+X
+
+> i=1
+
+⟨g, Rϕ i⟩2
+
+> eHt
+
+= nn + 1 E⟨g, RC n+1 Rg ⟩ eHt .
+
+By spectral calculus, RC n+1 R ⪯ λ−1(Cn+1 + λI )−1Cn+1 . Writing κ = ( n + 1) /n and Σ = Σ ekt ,we therefore obtain 
+
+QB ≤ λa 2
+
+> B
+
+κ g,  I − λE(Cn+1 + λI )−1 g eHt .
+
+Since ECn+1 = κΣ, Jensen’s inequality for inversion gives 
+
+E(Cn+1 + λI )−1 ⪰ (κΣ + λI )−1.
+
+For completeness, this follows by applying the variational identity ⟨u, M −1u⟩ = sup v {2⟨u, v ⟩ − ⟨v, M v ⟩} to M = Cn+1 +λI and interchanging expectation and supremum in the inequality direction, for each fixed u ∈ eHt. Consequently, 
+
+QB ≤ λa 2
+
+> B
+
+κ g,  I − λ(κΣ + λI )−1 g eHt
+
+= λa 2 
+
+> B
+
+⟨g, (κΣ + λI )−1Σg⟩ eHt
+
+≤ λa 2 
+
+> B
+
+⟨g, (Σ + λI )−1Σg⟩ eHt .
+
+The last inequality follows by spectral calculus from s/ (κs + λ) ≤ s/ (s + λ) for s ≥ 0 and κ ≥ 1.For the tail part, use Σ>B ⪯ ρB I and (bΣekt + λI )−1 ⪯ λ−1I:
+
+λ2E⟨g, (bΣekt + λI )−1Σ>B (bΣekt + λI )−1g⟩ eHt ≤ λ2ρB E (bΣekt + λI )−1g 2
+
+> eHt
+
+≤ ρB ∥g∥2 
+
+> eHt
+
+.
+
+This proves (29). Since 0 ⪯ (Σ ekt + λI )−1Σekt ⪯ I, (30) follows. 
+
+Lemma D.12. For every r ∈ L2(πzt ),
+
+E∥S n,λ r − r∥2  
+
+> L2(πzt)
+
+≤ a2 
+
+> B
+
+∥r∥2  
+
+> L2(πzt)
+
++ 2 τB (r) + 2ρB
+
+λ ∥r∥2 
+
+> L2(πzt)
+
+. (31) 
+
+Consequently, 
+
+E∥S n,λ r − r∥2  
+
+> L2(πzt)
+
+≤ 3
+
+
+
+a2 
+
+> B
+
++ ρB
+
+λ
+
+
+
+∥r∥2 
+
+> L2(πzt)
+
+. (32) 
+
+Proof. Let ri := r(z(i) 
+
+> t
+
+) and define 
+
+Gn := 
+
+> n
+
+X
+
+> i=1
+
+ekt(., z (i) 
+
+> t
+
+) ⊗ ekt(., z (i) 
+
+> t
+
+) + nλI, bn := 
+
+> n
+
+X
+
+> i=1
+
+riekt(., z (i) 
+
+> t
+
+).
+
+With this notation, we have Sn,λ r = G−1 
+
+> n
+
+bn. Let z(n+1)  
+
+> t
+
+be an independent ghost point, and define also eG := Gn + ekt(., z (n+1)  
+
+> t
+
+) ⊗ ekt(., z (n+1)  
+
+> t
+
+), eb := bn + rn+1 ekt(., z (n+1)  
+
+> t
+
+),
+
+and er := eG−1eb ∈ eHt. Equivalently, er is the KRR solution on the n + 1 samples with regularisation parameter nλ in the unnormalised objective: 
+
+er = arg min  
+
+> g∈eHt
+
+(n+1 X
+
+> i=1
+
+(g(z(i) 
+
+> t
+
+) − ri)2 + nλ ∥g∥2
+
+> eHt
+
+)
+
+. (33) Let 
+
+s := Sn,λ r(z(n+1)  
+
+> t
+
+) = ⟨G−1 
+
+> n
+
+bn, ekt(., z (n+1)  
+
+> t
+
+)⟩ eHt , c := ⟨ekt(., z (n+1)  
+
+> t
+
+), G −1 
+
+> n
+
+ekt(., z (n+1)  
+
+> t
+
+)⟩ eHt .
+
+24 We can show that 
+
+er(z(n+1)  
+
+> t
+
+) = s + c
+
+1 + c (rn+1 − s) = s + cr n+1 
+
+1 + c .
+
+Therefore, s − rn+1 = (1 + c)( er(z(n+1)  
+
+> t
+
+) − rn+1 ). On the localised event EB (z(n+1)  
+
+> t
+
+), since 
+
+Gn ⪰ nλI ,
+
+c ≤ ekt(z(n+1)  
+
+> t
+
+, z (n+1)  
+
+> t
+
+)
+
+nλ ≤ B2
+
+nλ ,
+
+so 1 + c ≤ aB . We split the population test error according to the ghost event. First, 
+
+E
+
+h
+
+(Sn,λ r(z(n+1)  
+
+> t
+
+) − rn+1 )21EB (z(n+1)  
+
+> t
+
+)
+
+i
+
+≤ a2 
+
+> B
+
+E
+
+h
+
+(er(z(n+1)  
+
+> t
+
+) − rn+1 )2i
+
+.
+
+By exchangeability of z(1)  
+
+> t
+
+, . . . , z (n+1)  
+
+> t
+
+,
+
+E
+
+h
+
+(er(z(n+1)  
+
+> t
+
+) − rn+1 )2i
+
+= E
+
+"
+
+1
+
+n + 1 
+
+> n+1
+
+X
+
+> i=1
+
+(er(z(i) 
+
+> t
+
+) − ri)2
+
+#
+
+.
+
+Testing the objective (33) at g = 0 gives 
+
+> n+1
+
+X
+
+> i=1
+
+(er(z(i) 
+
+> t
+
+) − ri)2 + nλ ∥er∥2 
+
+> eHt
+
+≤
+
+> n+1
+
+X
+
+> i=1
+
+r2 
+
+> i
+
+.
+
+Then we have E
+
+h
+
+(er(z(n+1)  
+
+> t
+
+) − rn+1 )2
+
+i
+
+≤ ∥ r∥2 
+
+> L2(πzt)
+
+, and thus 
+
+E
+
+h
+
+(Sn,λ r(z(n+1)  
+
+> t
+
+) − rn+1 )21EB (z(n+1)  
+
+> t
+
+)
+
+i
+
+≤ a2 
+
+> B
+
+∥r∥2 
+
+> L2(πzt)
+
+. (34) On the tail event EcB (z(n+1)  
+
+> t
+
+), use (u − v)2 ≤ 2u2 + 2 v2:
+
+E
+
+h
+
+(Sn,λ r(z(n+1)  
+
+> t
+
+) − rn+1 )21EcB (z(n+1)  
+
+> t
+
+)
+
+i
+
+≤ 2τB (r) + 2 E
+
+h
+
+Sn,λ r(z(n+1)  
+
+> t
+
+)21EcB (z(n+1)  
+
+> t
+
+)
+
+i
+
+.
+
+Conditioning on z(1)  
+
+> t
+
+, . . . , z (n) 
+
+> t
+
+and using the tail operator bound, 
+
+Ez(n+1) 
+
+> t
+
+h
+
+Sn,λ r(z(n+1)  
+
+> t
+
+)21EcB (z(n+1)  
+
+> t
+
+) | z(1)  
+
+> t
+
+, . . . , z (n)
+
+> t
+
+i
+
+= ⟨S n,λ r, Σ>B Sn,λ r⟩ eHt ≤ ρB ∥S n,λ r∥2 
+
+> eHt
+
+.
+
+It remains to bound the RKHS norm of Sn,λ r. Since Sn,λ r minimises 
+
+g 7 →
+
+> n
+
+X
+
+> i=1
+
+(g(z(i) 
+
+> t
+
+) − ri)2 + nλ ∥g∥2 
+
+> eHt
+
+,
+
+testing against g = 0 gives nλ ∥S n,λ r∥2 
+
+> eHt
+
+≤ Pni=1 r2 
+
+> i
+
+. Thus E∥S n,λ r∥2 
+
+> eHt
+
+≤ ∥r∥2  
+
+> L2(πz t)
+> λ
+
+. Conse-quently, 
+
+E
+
+h
+
+(Sn,λ r(z(n+1)  
+
+> t
+
+) − rn+1 )21EcB (z(n+1)  
+
+> t
+
+)
+
+i
+
+≤ 2τB (r) + 2ρB
+
+λ ∥r∥2 
+
+> L2(πzt)
+
+. (35) Adding (34) and (35) proves Equation (31). Since aB ≥ 1 and τB (r) ≤ ∥ r∥2 
+
+> L2(πzt)
+
+, (32) follows. 
+
+D.3 Proof of Theorem 5.6 
+
+Recall that eHt = S⃗π t|⋆ Hd = {S⃗π t|⋆ v, v ∈ H d} is an RKHS of kernel ekt given in Proposition D.1. In this section we use the notation zt = ( ⃗Xt, X ⋆) ∈ R2d and πzt for the joint distribution. Here, Ψt
+
+denotes the Stein target defined above. Let Ψt = ht + h⊥ 
+
+> t
+
+be the orthogonal decomposition of Ψt in 
+
+L2(πzt ) = eHt
+
+> ⊥
+
+⊕ eH⊥ 
+
+> t
+
+.The proof is composed of four steps. We first reformulate the problem as a kernel ridge regression problem. We then decompose the excess risk into an RKHS approximation term and an orthogonal component. These two terms are bounded separately before choosing the truncation level. 25 Step 1. By Proposition D.9, 
+
+Rct (ˆ vλ) = ∥ˆgλ − Ψt∥2 
+
+> L2(πzt)
+
+,
+
+where ˆgλ = Sn,λ Ψt, and Sn,λ denotes the kernel ridge regression operator introduced in Section D.2. 
+
+Step 2. Using the orthogonal decomposition Ψt = ht + h⊥ 
+
+> t
+
+, we obtain 
+
+E Rct (ˆ vt,λ ) = E ∥ˆgλ − Ψt∥2 
+
+> L2(πzt)
+
+= E ∥S n,λ Ψt − Ψt∥2 
+
+> L2(πzt)
+
+= E Sn,λ ht − ht + Sn,λ h⊥ 
+
+> t
+
+− h⊥  
+
+> t
+> 2
+> L2(πzt)
+
+(36) 
+
+= E
+
+h
+
+Sn,λ ht − ht + Sn,λ h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+i
+
++ h⊥  
+
+> t
+> 2
+> L2(πzt)
+
+. (37) The passage from (36) to (37) uses orthogonality to the L2(πzt )-closure of eHt. Indeed, almost surely both Sn,λ ht and Sn,λ h⊥ 
+
+> t
+
+belong to eHt, while ht ∈ eHt. Hence Sn,λ ht − ht + Sn,λ h⊥ 
+
+> t
+
+lies in eHt and is orthogonal to h⊥ 
+
+> t
+
+∈ ( eHt)⊥.By Proposition D.7 we directly have that inf v∈W 1,2(⃗π t) Rct (v) = ∥h⊥ 
+
+> t
+
+∥2 
+
+> L2(πzt)
+
+, so the term 
+
+∥h⊥ 
+
+> t
+
+∥2  
+
+> L2(πzt)
+
+is cancelled by inf v∈W 1,2(⃗π t) Rct (v).
+
+Step 3. We can split the remaining term in two parts 
+
+E
+
+h
+
+Sn,λ ht − ht + Sn,λ h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+i
+
+≤ 2E
+
+h
+
+∥S n,λ ht − ht∥2 
+
+> L2(πzt)
+
+i
+
++ 2 E
+
+h
+
+Sn,λ h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+i
+
+,
+
+using Young’s inequality: (a + b)2 ≤ 2a2 + 2 b2. It remains to bound separately the two terms. Let B > 0 be a truncation level and recall the notation introduced in Section D.2: EB = {zt ∈
+
+R2d : ekt(zt, z t) ≤ B2}, ρB = E
+
+hekt(zt, z t)1EcB (zt)
+
+i
+
+, aB = 1 + B2 
+
+> nλ
+
+and for r ∈ L2(πzt ), define 
+
+τB (r) = Er(zt)21EcB (zt).
+
+Step 3.1. We first control E
+
+h
+
+∥S n,λ ht − ht∥2 
+
+> L2(πzt)
+
+i
+
+. The idea is to use that since ht is in the 
+
+L2(πzt )-closure of eHt, for every εt > 0 we can find g ∈ eHt such that ∥g − ht∥L2(πzt ) ≤ εt. For any such g ∈ eHt define r := ht − g. We can decompose 
+
+Sn,λ ht − ht = ( Sn,λ g − g) + ( Sn,λ r − r) .
+
+Applying ∥u + v∥2 ≤ 2∥u∥2 + 2 ∥v∥2, followed by Lemma D.11 and Lemma D.12 to the two terms, gives 
+
+E∥S n,λ ht − ht∥2  
+
+> L2(πzt)
+
+≤ 2( λa 2 
+
+> B
+
++ ρB )∥g∥2 
+
+> eHt
+
++ 6 
+
+
+
+a2 
+
+> B
+
++ ρB
+
+λ
+
+
+
+∥r∥2 
+
+> L2(πzt)
+
+≤ 6
+
+
+
+a2 
+
+> B
+
++ ρB
+
+λ
+
+  
+
+∥ht − g∥2  
+
+> L2(πzt)
+
++ λ∥g∥2
+
+> eHt
+
+
+
+.
+
+As this inequality is true for every g ∈ eHt we finally get 
+
+E∥S n,λ ht − ht∥2  
+
+> L2(πzt)
+
+≤ 6
+
+
+
+a2 
+
+> B
+
++ ρB
+
+λ
+
+
+
+inf  
+
+> g∈eHt
+
+n
+
+∥ht − g∥2  
+
+> L2(πzt)
+
++ λ∥g∥2
+
+> eHt
+
+o
+
+.
+
+Step 3.2. It remains to bound E
+
+h
+
+Sn,λ h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+i
+
+. The term Sn,λ h⊥ 
+
+> t
+
+belongs to eHt while 
+
+h⊥ 
+
+> t
+
+∈ eH⊥ 
+
+> t
+
+, by orthogonality we have 
+
+E Sn,λ h⊥ 
+
+> t
+
+− h⊥  
+
+> t
+> 2
+> L2(πzt)
+
+= E
+
+h
+
+Sn,λ h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+i
+
++ h⊥  
+
+> t
+> 2
+> L2(πzt)
+
+,
+
+26 Applying Equation (31) in Lemma D.12 to E Sn,λ h⊥ 
+
+> t
+
+− h⊥  
+
+> t
+> 2
+> L2(πzt)
+
+we get 
+
+E
+
+h
+
+Sn,λ h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+i
+
+= E Sn,λ h⊥ 
+
+> t
+
+− h⊥  
+
+> t
+> 2
+> L2(πzt)
+
+− h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+≤ a2 
+
+> B
+
+h⊥  
+
+> t
+> 2
+> L2(πzt)
+
++ 2 τB (h⊥ 
+
+> t
+
+) + 2ρB
+
+λ h⊥  
+
+> t
+> 2
+> L2(πzt)
+
+− h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+=
+
+
+
+a2 
+
+> B
+
+− 1 + 2ρB
+
+λ
+
+
+
+h⊥  
+
+> t
+> 2
+> L2(πzt)
+
++ 2 τB (h⊥ 
+
+> t
+
+),
+
+and 
+
+E
+
+h
+
+Sn,λ h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+i
+
+≤ 3
+
+ a2 
+
+> B
+
+− 1 + ρB
+
+λ
+
+
+
+h⊥  
+
+> t
+> 2
+> L2(πzt)
+
++ 2 τB (h⊥ 
+
+> t
+
+).
+
+By Lemma D.8, h⊥  
+
+> t
+> 2
+> L2(πzt)
+
+≤ ct = 2 d (e−2t+α)2
+
+> σ4
+> t
+
++ e−2t
+
+> σ2
+> t
+
+E[∥X⋆∥2] so finally 
+
+E
+
+h
+
+Sn,λ h⊥ 
+
+> t
+> 2
+> L2(πzt)
+
+i
+
+≤ 3
+
+ a2 
+
+> B
+
+− 1 + ρB
+
+λ
+
+
+
+ct + 2 τB (h⊥ 
+
+> t
+
+).
+
+Combining all the steps we get for every B > 0
+
+E
+
+
+
+Rct (ˆ vt,λ ) − inf    
+
+> v∈W1,2(⃗πt)
+
+Rct (v)
+
+
+
+≤ 12 
+
+
+
+a2 
+
+> B
+
++ ρB
+
+λ
+
+
+
+inf  
+
+> g∈eHt
+
+n
+
+∥ht − g∥2  
+
+> L2(πzt)
+
++ λ∥g∥2
+
+> eHt
+
+o
+
++ 6 
+
+ a2 
+
+> B
+
+− 1 + ρB
+
+λ
+
+
+
+ct + 4 τB (h⊥ 
+
+> t
+
+).
+
+(38) 
+
+Step 4. It remains to choose the truncation level B. By Cauchy–Schwarz, 
+
+ρB ≤ E[ekt(zt, z t)2]1/2P(EcB )1/2.
+
+By Hölder’s inequality, with q > 1 from Assumption 5.5, 
+
+τB (h⊥ 
+
+> t
+
+) ≤ E|h⊥ 
+
+> t
+
+(zt)|2q 1/q P(EcB )(q−1) /q = ∥h⊥ 
+
+> t
+
+∥2  
+
+> L2q(πzt)
+
+P(EcB )(q−1) /q .
+
+For 0 < λ ≤ e−1, choose 
+
+B2 
+
+> λ
+
+= 12 dqM σ2 
+
+> t
+
+(q − 1) log(1 /λ ).
+
+Then Lemma D.3 yields 
+
+P(EcBλ ) ≤ exp( d) exp 
+
+
+
+− σ2
+
+> t
+
+3
+
+ B2
+
+> λ
+
+2dM − 1
+
+ 
+
+= exp  d + σ2 
+
+> t
+
+/3λ2q/ (q−1) .
+
+Moreover, the second moment estimate in Lemma D.3 gives 
+
+E[ekt(zt, z t)2]1/2 ≤ √8 dM 
+
+
+
+1 + d(d + 2) 
+
+σ4
+
+> t
+
+1/2
+
+< ∞.
+
+Consequently, for fixed t > 0 and fixed problem parameters, 
+
+ρBλ
+
+λ ≲ λ1/(q−1) , τBλ (h⊥ 
+
+> t
+
+) ≲ λ2,
+
+where the implicit constants do not depend on n or λ. Finally, 
+
+aBλ = 1 + 12 dqM σ2 
+
+> t
+
+(q − 1) log(1 /λ )
+
+λn .
+
+Writing ct,q = 12 dqM/ (σ2 
+
+> t
+
+(q − 1)) , we obtain 
+
+a2 
+
+> Bλ
+
+− 1 = ct,q 
+
+log(1 /λ )
+
+λn 
+
+
+
+2 + ct,q 
+
+log(1 /λ )
+
+λn 
+
+
+
+≲ log(1 /λ )
+
+λn 
+
+
+
+1 + log(1 /λ )
+
+λn 
+
+
+
+.
+
+27 Thus the larger constants in Lemma D.3 leave the powers of n and λ in the resulting bound unchanged. Finally, by applying the above to (38), 
+
+E
+
+
+
+Rct (ˆ vt,λ ) − inf    
+
+> v∈W1,2(⃗πt)
+
+Rct (v)
+
+
+
+≲
+
+
+
+1 + log(1 /λ )
+
+λn 
+
+2
+
++ λ1/(q−1) 
+
+!
+
+inf  
+
+> g∈eHt
+
+n
+
+∥ht − g∥2  
+
+> L2(πzt)
+
++ λ∥g∥2
+
+> eHt
+
+o
+
++ log(1 /λ )
+
+λn 
+
+
+
+2 + log(1 /λ )
+
+λn 
+
+
+
++
+
+
+
+λ1/(q−1) + λ2
+
+.
+
+D.4 Convergence rate: Proof of Corollary 5.7 
+
+Recall that T : L2(πzt ) → L2(πzt ), u → R u(z)ekt(·, z ) d πzt (z) is the integral operator in L2(πzt )
+
+associated with ekt. For r > 0, [ eHt]r = Range (T r ) so if g ∈ [ eHt]r, there exists u ∈ L2(πzt ) such that g = T r u.To prove Corollary 5.7, it remains to control the term 
+
+A(ht, λ ) = inf  
+
+> g∈eHt
+
+n
+
+∥ht − Jg ∥2  
+
+> L2(πzt)
+
++ λ∥g∥2
+
+> eHt
+
+o
+
+.
+
+To this end, we assume that ht belongs to an interpolation space between eHt and L2(πzt ).
+
+Lemma D.13. Suppose that for 0 < r ≤ 12 , ht ∈ [ eHt]r . Then 
+
+A(ht, λ ) = O(λ2r ).
+
+Proof. The aim is to express the approximation error and the RKHS penalty in the same spectral coordinates, so that we can minimise one coefficient at a time. We must first account for RKHS functions that vanish πzt -almost everywhere: they do not affect the approximation error, but they can increase the RKHS penalty. Removing these components leaves the infimum unchanged and makes the spectral formula for the RKHS norm valid. Recall the canonical map J : eHt → L2(πzt ), g 7 → [g]πzt . Its kernel consists of the RKHS functions that are zero πzt -almost everywhere. Decompose g = g1 + g0, where g1 ∈ (ker J)⊥ and g0 ∈ ker J,with orthogonality in eHt. Then 
+
+Jg = Jg 1, ∥g∥2
+
+> eHt
+
+= ∥g1∥2
+
+> eHt
+
++ ∥g0∥2
+
+> eHt
+
+.
+
+Thus we may restrict the infimum defining A(ht, λ ) to g ∈ (ker J)⊥.If supp( π⋆) = Rd, then, for t > 0, πzt has full support on R2d. Under Assumption 5.3, the kernel ekt
+
+is continuous, and hence so are all functions in eHt. Consequently, ker J = {0}, and no restriction is needed in this case. The argument above also covers target distributions without full support. We now express both the approximation error and the RKHS penalty in spectral coordinates, which will allow us to minimise the objective coefficient by coefficient. The integral operator satisfies T = JJ ∗. It is self-adjoint, positive and trace-class, hence compact, since tr( T ) = E[ekt(zt, z t)] < ∞. Let (μj , e j )j be its positive eigenpairs, with (ej )j an orthonormal basis of (ker T )⊥. All sums below terminate if T has finite rank. To relate these L2 coordinates to the RKHS norm, define 
+
+fj := J∗ej
+
+√μj
+
+.
+
+These vectors form an orthonormal basis of (ker J)⊥ in eHt, and satisfy 
+
+Jf j = JJ ∗ej
+
+√μj
+
+= √μj ej .
+
+28 For g ∈ (ker J)⊥, write g = P 
+
+> j
+
+aj fj in this RKHS basis. Applying J gives 
+
+Jg = X
+
+> j
+
+aj
+
+√μj ej .
+
+Thus, if gj := ⟨Jg, e j ⟩L2(πzt ) denotes the coefficient in the L2 basis, then gj = aj
+
+√μj . Conse-quently, 
+
+g = X
+
+> j
+
+gj
+
+√μj
+
+fj , ∥g∥2
+
+> eHt
+
+= X
+
+> j
+
+a2 
+
+> j
+
+= X
+
+> j
+
+g2
+
+> j
+
+μj
+
+.
+
+By the source assumption, there exists u ∈ L2(πzt ) such that ht = T r u. Hence ht ∈ (ker T )⊥, so we may write ht = P 
+
+> j
+
+hj ej and obtain 
+
+∥ht − Jg ∥2  
+
+> L2(πzt)
+
+= X
+
+> j
+
+(hj − gj )2.
+
+Therefore, 
+
+A(ht, λ ) = inf  
+
+> (gj)
+
+X
+
+> j≥1
+
+(hj − gj )2 + λ g2
+
+> j
+
+μj
+
+!
+
+.
+
+The minimiser can be computed for each j and is gj = μj  
+
+> μj+λ
+
+hj . By replacing gj in the previous equation we get 
+
+A(ht, λ ) = X
+
+> j≥1
+
+λμj + λ h2 
+
+> j
+
+.
+
+Since ht = T r u, we have hj = μrj uj with uj = ⟨u, e j ⟩L2(πzt ). Hence 
+
+A(ht, λ ) = X
+
+> j≥1
+
+λμ 2rj
+
+μj + λ u2 
+
+> j
+
+.
+
+With 0 < r ≤ 1/2, λμ 2rj  
+
+> μj+λ
+
+= λ2r (μj /λ )2r  
+
+> 1+ μj/λ
+
+≤ Cr λ2r , where Cr = sup t≥0 t2r 
+
+> 1+ t
+
+< ∞. Therefore, 
+
+A(ht, λ ) ≤ Cr λ2r ∥u∥2 
+
+> L2(πzt)
+
+.
+
+This proves the result. Recalling that the bound of Theorem 5.6 is 
+
+E
+
+
+
+Rct (ˆ vt,λ ) − inf    
+
+> v∈W1,2(⃗πt)
+
+Rct (v)
+
+
+
+≲
+
+
+
+1 + log(1 /λ )
+
+λn 
+
+2
+
++ λ1/(q−1) 
+
+!
+
+inf  
+
+> g∈eHt
+
+n
+
+∥ht − g∥2  
+
+> L2(πzt)
+
++ λ∥g∥2
+
+> eHt
+
+o| {z }
+
+> =A
+
++ log(1 /λ )
+
+λn 
+
+
+
+2 + log(1 /λ )
+
+λn 
+
+| {z }
+
+> =B
+
++
+
+
+
+λ1/(q−1) + λ2| {z }
+
+> =C
+
+,
+
+set λ = n−1/2 and let n → ∞ . Then un = log(1 /λ )/(nλ ) = (log n)/(2 √n) → 0. The factor multiplying A(ht, λ ) is bounded, so Lemma D.13 gives A = O(n−r ). Also B = un(2 + un) = 
+
+O((log n)/√n). We can easily suppose that q ≤ 2. Indeed if Assumption 5.5 is satisfied for q > 2
+
+then it is also satisfied for any 1 < q ′ < q by the inclusion of L2q (πzt ) in L2q′
+
+(πzt ). Under this hypothesis, λ1/(q−1) = O(λ) and so C = O(λ) = O(n−1/2).Since (log n)/√n = o(n−r ) for 0 < r < 1/2, the final rate is 
+
+E
+
+
+
+Rct (ˆ vt,λ ) − inf    
+
+> v∈W1,2(⃗πt)
+
+Rct (v)
+
+
+
+= O
+
+ 1
+
+nr
+
+
+
+.
+
+29 D.5 Comparing rates of convergence with kernel score matching 
+
+In this section, we establish a result similar to Corollary 5.7 for the score estimator. The two bounds give the same exponent r for their respective excess risks under their respective source conditions. Let ˆst,λ = ( s1,∗ 
+
+> t
+
+, . . . , s d, ∗ 
+
+> t
+
+) collect the coordinate minimisers of (22). 
+
+Theorem D.14. Suppose there exists R > 0 such that ∥k(., x )∥H ≤ R for all x ∈ Rd. Then, 
+
+E
+
+
+
+LSM c (ˆ st,λ ) − inf   
+
+> s∈L2(⃗πt)
+
+LSM c (s)
+
+
+
+≤ dσ2
+
+> t
+
+R2
+
+λn 
+
+
+
+2 + R2
+
+λn 
+
+
+
++ 3 
+
+
+
+1 + R2
+
+λn 
+
+2
+
+inf 
+
+> s∈H d
+
+n
+
+∥s − s∗∥2  
+
+> L2(⃗πt)
+
++ λ∥s∥2
+
+> Hd
+
+o
+
+.
+
+(39) 
+
+Proof. This proof follows a similar structure and do the same decomposition as in the proof of Theorem 5.6, but is simpler, given that the regression kernel is assumed to be bounded. The proof otherwise follows a similar outline to that of Stein Transport. We will therefore skip over certain details and focus only on the points that differ between the two proofs. For clarity, the step numbers correspond to those in Stein Transport. Since the kernel is bounded in Score Matching, there is no Step 4 in this proof. Unlike in Theorem 5.6, where we integrated over the pair zt = ( ⃗ Xt, X ⋆), here we will use the pair (⃗Xt, ε t), which is more convenient here, and we write π⃗ Xt,ε t for the coupling distribution and ⃗π t|εt for the conditional distribution of ⃗ Xt|εt.
+
+Step 1. Write Yt = −εt/σ t = ∇ log ⃗π t|⋆(⃗ Xt|X⋆). The denoising identity gives s∗(⃗Xt) = E[Yt |⃗Xt] = ∇ log ⃗π t(⃗Xt) Vincent (2011). Thus Yt − s∗(⃗Xt) is orthogonal to every square-integrable function of ⃗ Xt, and 
+
+E
+
+
+
+LSM c (ˆ st,λ ) − inf   
+
+> s∈L2(⃗πt)
+
+LSM c (s)
+
+
+
+= E
+
+h
+
+∥ˆst,λ − Yt∥2   
+
+> L2(π⃗Xt,ε t)
+
+− ∥ s∗ − Yt∥2  
+
+> L2(π⃗Xt,ε t)
+
+i
+
+= E∥ˆst,λ − s∗∥2 
+
+> L2(⃗πt)
+
+.
+
+Step 2. Let ˆΣ = 1
+
+> n
+
+Pni=1 k(·,⃗ X (i) 
+
+> t
+
+) ⊗ k(·,⃗ X (i) 
+
+> t
+
+). Define Tn,λ : L2(π⃗ Xt,ε t ) → L2(Pn; L2(⃗π t)) 
+
+such that for s ∈ L2(π⃗Xt,ε t ), Tn,λ s = ( ˆΣ + λI )−1 1 
+
+> n
+
+Pni=1 s(⃗X(i) 
+
+> t
+
+, ε (i) 
+
+> t
+
+)k(.,⃗ X (i) 
+
+> t
+
+). The minimiser of Equation (22) is written 
+
+ˆst,λ = ( ˆΣ + λI )−1 1
+
+n
+
+> n
+
+X
+
+> i=1
+
+− ε(i)
+
+> t
+
+σt
+
+!
+
+k(.,⃗ X (i) 
+
+> t
+
+)= ( ˆΣ + λI )−1 1
+
+n
+
+> n
+
+X
+
+> i=1
+
+s∗(⃗X(i) 
+
+> t
+
+)k(.,⃗ X (i) 
+
+> t
+
+) + ( ˆΣ + λI )−1 1
+
+n
+
+> n
+
+X
+
+> i=1
+
+δ(⃗X(i) 
+
+> t
+
+, ε (i) 
+
+> t
+
+)k(.,⃗ X (i) 
+
+> t
+
+)= Tn,λ s∗ + Tn,λ δ, 
+
+where δ(⃗Xt, ε t) = −εt/σ t − s∗(⃗Xt), E[δ(⃗Xt, ε t)|⃗Xt] = 0 and s∗ is seen as a function in L2(π⃗ Xt,ε t )
+
+that is constant in the variable εt. Then 
+
+E
+
+h
+
+∥ˆst,λ − s∗∥2 
+
+> L2(⃗πt)
+
+i
+
+= E
+
+h
+
+∥T n,λ s∗ − s∗ + Tn,λ δ∥2 
+
+> L2(⃗πt)
+
+i
+
+.
+
+Step 3. Conditionally on the training inputs X = ( ⃗ X(i) 
+
+> t
+
+)ni=1 , the term Tn,λ s∗ − s∗ is deterministic and 
+
+E[Tn,λ δ | X ] = ( ˆΣ + λI )−1 1
+
+n
+
+> n
+
+X
+
+> i=1
+
+E[δ(⃗X(i) 
+
+> t
+
+, ε (i) 
+
+> t
+
+) | X ]k(.,⃗ X (i) 
+
+> t
+
+) = 0 .
+
+Consequently, the expected cross-term vanishes and 
+
+E∥ˆst,λ − s∗∥2  
+
+> L2(⃗πt)
+
+= E∥T n,λ s∗ − s∗∥2  
+
+> L2(⃗πt)
+
++ E∥T n,λ δ∥2 
+
+> L2(⃗πt)
+
+.
+
+30 Step 3.1. Bound on E
+
+h
+
+∥T n,λ s∗ − s∗∥2 
+
+> L2(⃗πt)
+
+i
+
+. Set a = 1 + R2/(nλ ). Since k(x, x ) ≤ R2, taking 
+
+B = R removes both tail terms. For any s ∈ H d, apply Equation (31) to s∗ − s and Lemma D.11 to 
+
+s, coordinate by coordinate. Using ∥u + v∥2 ≤ 2∥u∥2 + 2 ∥v∥2 gives 
+
+E∥T n,λ s∗ − s∗∥2  
+
+> L2(⃗πt)
+
+≤ 2a2 ∥s − s∗∥2  
+
+> L2(⃗πt)
+
++ λ∥s∥2
+
+> Hd
+
+.
+
+Taking the infimum and enlarging the numerical constant to 3 yields 
+
+E
+
+h
+
+∥T n,λ s∗ − s∗∥2 
+
+> L2(⃗πt)
+
+i
+
+≤ 3
+
+
+
+1 + R2
+
+λn 
+
+2
+
+inf 
+
+> s∈H d
+
+n
+
+∥s − s∗∥2  
+
+> L2(⃗πt)
+
++ λ∥s∥2
+
+> Hd
+
+o
+
+.
+
+Remark D.15 . Here we apply Lemma D.12 and Lemma D.11 to k, Hd and Tn,λ instead of ekt, eHt
+
+and Sn,λ but we can see that the proof fits this change well. 
+
+Step 3.2 Bound on E
+
+h
+
+∥T n,λ δ∥2 
+
+> L2(⃗πt)
+
+i
+
+. We can equivalently bound E
+
+h
+
+∥T n,λ δ∥2  
+
+> L2(π⃗Xt,ε t)
+
+i
+
+as 
+
+∥T n,λ δ∥2  
+
+> L2(⃗πt)
+
+= ∥T n,λ δ∥2  
+
+> L2(π⃗Xt,ε t)
+
+. We can then prove that Tn,λ δ and δ are orthogonal in 
+
+L2(π⃗Xt,ε t ):
+
+⟨T n,λ δ, δ ⟩L2(π⃗ Xt,ε t ) = E⃗Xt
+
+D
+
+(Tn,λ δ) ( ⃗Xt), E
+
+h
+
+δ(⃗Xt, ε t)|⃗Xt
+
+iE 
+
+= 0 .
+
+So as in the proof of Theorem 5.6, ∥T n,λ δ∥2   
+
+> L2(π⃗Xt,ε t)
+
+= ∥T n,λ δ − δ∥2   
+
+> L2(π⃗Xt,ε t)
+
+− ∥ δ∥2  
+
+> L2(π⃗Xt,ε t)
+
+.Applying Equation (31) of Lemma D.12, 
+
+E
+
+h
+
+∥T n,λ δ∥2 
+
+> L2(⃗πt)
+
+i
+
+= E
+
+h
+
+∥T n,λ δ − δ∥2   
+
+> L2(π⃗Xt,ε t)
+
+− ∥ δ∥2  
+
+> L2(π⃗Xt,ε t)
+
+i
+
+≤
+
+
+
+1 + R2
+
+λn 
+
+2
+
+− 1
+
+!
+
+∥δ∥2   
+
+> L2(π⃗Xt,ε t)
+
+= R2
+
+λn 
+
+
+
+2 + R2
+
+λn 
+
+
+
+∥δ∥2  
+
+> L2(π⃗Xt,ε t)
+
+,
+
+and ∥δ∥2   
+
+> L2(π⃗Xt,ε t)
+
+= Tr E⃗ Xt
+
+h
+
+Var[ εt 
+
+> σt
+
+|⃗Xt]
+
+i
+
+≤ Tr Var 
+
+h εt
+
+> σt
+
+i
+
+= dσ2
+
+> t
+
+. This concludes the proof. 
+
+Corollary D.16. Suppose the assumptions of Theorem D.14 hold. In addition suppose that ∇ log ⃗π t ∈
+
+[Hd]r for 0 < r < 12 . Then, if we choose λ = 1 
+
+> n1/2
+
+,
+
+E
+
+
+
+LSM c (ˆ st,λ ) − inf   
+
+> s∈L2(⃗πt)
+
+LSM c (s)
+
+
+
+= O
+
+ 1
+
+nr
+
+
+
+.
+
+## E Experimental details 
+
+E.1 Licenses 
+
+The following assets were used in this work. • NumPyro 
+
+Apache-2.0 License 
+
+https://github.com/pyro-ppl/numpyro.git 
+
+• ucimlrepo 
+
+MIT license 
+
+https://github.com/uci-ml-repo/ucimlrepo.git 
+
+E.2 Experimental compute resources 
+
+The experiments were conducted on the King’s College London HPC system using A100/H100 GPUs with 80 GB of allocated memory. 
+
+E.3 Computational cost 
+
+We discuss the computational cost of the proposed Stein transport methods, distinguishing the cost of fitting the velocity fields from the cost of generating new samples. Throughout, n denotes the number of training samples, d the data dimension, m the number of time-discretisation steps, and p
+
+the number of generated samples, following the notation of Algorithms 1 and 2. 31 Fitting cost. For standard Stein transport (DST and SST), this amounts to computing the n × n
+
+matrix Ξt and solving the linear system in (18). Assuming direct dense linear algebra, assembling 
+
+Ξt requires O(n2d) operations for kernels whose values and derivatives can be evaluated in O(d)
+
+time, while solving the system costs O(n3). Over m time steps, the total fitting cost is therefore 
+
+O m(n2d+n3). For the vectorised variants (VDST and VSST), the regression problem decomposes into d independent scalar problems, as described in Proposition B.1. Each coordinate requires solving an n × n linear system. Using separate dense factorisations, the total fitting cost is O m(n2d + dn 3),where the matrix assembly cost assumes that pairwise kernel quantities are shared across coordinates. 
+
+Inference latency. Sample generation proceeds by discretising the learned reverse dynamics over the same m time steps. By the representer representation in (17), evaluating the velocity field at a new point requires computing kernel values and derivatives against the n noised training samples. For kernels with O(d) evaluation cost, this requires O(nd ) operations per generated sample and time step, for both standard and vectorised Stein transport. Consequently, generating p samples has an overall cost of O(mpnd ). As a smoke test of inference latency, we conducted a small-scale timing experiment on an Apple M5 MacBook Pro. We measured the time required to generate 32 samples for Bayesian logistic regression on the Breast Cancer dataset ( d = 30 ) and the Gaussian mixture experiment ( d = 10 ), both using n = 50 training samples and m = 200 time-discretisation steps. The corresponding runtimes were approximately 25 ms and 21 ms, respectively. 
+
+E.4 Details of experiments for Gaussian Mixtures and additional results Gaussian mixture target. The target distribution is π⋆ := 14
+
+P4 
+
+> i=1
+
+N  μi, 0.52I10 
+
+ where the component means {μi}4 
+
+> i=1
+
+are drawn independently and uniformly from [−5, 5] 10 .
+
+OU path setup. In this experiment, we set t799 = 8 .0, and use a uniformly spaced time grid 
+
+{t0, . . . , t 799 }.
+
+Choice of kernel function. For SM, PF, DST, VDST, SST, and VSST, we employ a multi-scale inverse multiquadric (IMQ) kernel 
+
+kM-IMQ (x, y ) = 15
+
+> 5
+
+X
+
+> ℓ=1
+
+
+
+1 + ∥x − y∥2
+
+σ2
+
+> ℓ
+
+−1/2
+
+. (40) For the KDE baseline, we use a multi-scale Gaussian kernel and sample directly from the resulting Gaussian mixture, 
+
+kM-Gaussian (x, y ) = 15
+
+> 5
+
+X
+
+> ℓ=1
+
+exp 
+
+
+
+− ∥x − y∥2
+
+2σ2
+
+> ℓ
+
+
+
+. (41) The bandwidths are selected adaptively for each t ∈ [0 , T ] as 
+
+σℓ = s q αℓ , αℓ ∈ { 0.1, 0.25 , 0.5, 0.75 , 0.9}, ℓ = 1 , . . . , 5,
+
+where qαℓ denotes the αℓ-quantile of the pairwise distances ∥Xit − Xjt ∥ (excluding self-distances), and s is a user-specified scaling factor. 
+
+Computation of maximum mean discrepancy (MMD). We evaluate the discrepancy between synthetic samples and reference samples using the maximum mean discrepancy (MMD). Given samples X1, . . . , X n and Y1, . . . , Y m, and a positive definite kernel k, the squared MMD is defined as 
+
+MMD 2(X, Y ) = 1
+
+n2
+
+> n
+
+X
+
+> a=1
+> n
+
+X
+
+> b=1
+
+k(Xa, X b) − 2
+
+nm 
+
+> n
+
+X
+
+> a=1
+> m
+
+X
+
+> b=1
+
+k(Xa, Y b) + 1
+
+m2
+
+> m
+
+X
+
+> a=1
+> m
+
+X
+
+> b=1
+
+k(Ya, Y b). (42) We report MMD = √MMD 2.For all methods, MMD is computed using the multi-scale IMQ kernel in (40). The scaling factor is fixed to s = 1 , and the bandwidth quantiles are determined from the pairwise distances between reference samples. 32 Grid search of hyperparameters. For each kernel-based method, we perform a grid search over the scaling factor and regularisation parameter, 
+
+s ∈ { 0.5, 1.0, 1.5, 2.0, 2.5}, λ ∈ { 10 −1, 10 −2, 10 −3, 10 −4, 10 −5},
+
+for each Ntrain .In Figure 1, we compute the MMD between synthetic and reference samples for all hyperparameter configurations and report: (i) the minimum MMD over the grid for each training size; and (ii) the mean MMD over the grid with standard deviation error bars. For Ntrain = 970 , we additionally show kernel density estimates of the first five marginals using the configuration achieving the lowest MMD. To illustrate hyperparameter sensitivity, Figure 4 shows MMD heatmaps over the parameter grid for 
+
+Ntrain = 40 and Ntrain = 970 .     
+
+> (a) Ntrain = 40 (b) Ntrain = 970
+
+Figure 4: 10-dimensional Gaussian Mixture. MMD values over the hyperparameter grid. 
+
+E.5 Details of experiments for posterior emulation and additional results Bayesian logistic regression setup. The dataset consists of input–label pairs D := {(ui, w i)}ni=1 ,where ui ∈ Rd denotes the covariates and wi ∈ { 0, 1} the binary labels. The likelihood is 
+
+p(D | x) = 
+
+> n
+
+Y
+
+> i=1
+
+σ(u⊺ 
+
+> i
+
+x) wi  1 − σ(u⊺ 
+
+> i
+
+x) 1−wi
+
+,
+
+where σ(z) = (1 + e−z )−1 is the logistic sigmoid function. Prior to inference, the covariates are standardised componentwise to have zero mean and unit variance, 
+
+ui ← ui − mean( u)std( u) , i = 1 , . . . , n. 
+
+Posterior samples are generated using the No-U-Turn sampler (NUTS) implemented in NumPyro .The first 1,000 iterations are discarded as burn-in, and the subsequent 2,000 samples are retained as the reference dataset. 
+
+OU path setup. We set t499 = 8 .0 and use a uniformly spaced time grid {t0, . . . , t 499 } over 
+
+[0 , 8.0] .
+
+Prediction accuracy. Let 1(A) denote the indicator function defined by 
+
+1(A) = 
+
+1, if A is true ,
+
+0, otherwise .
+
+Given posterior samples X1, . . . , X M , the predicted label is computed as 
+
+ˆwi = 1 1
+
+M
+
+> M
+
+X
+
+> a=1
+
+σ(u⊺ 
+
+> i
+
+Xa) > 0.5
+
+!
+
+.
+
+The prediction accuracy is then defined as 
+
+1
+
+n
+
+> n
+
+X
+
+> i=1
+
+1(wi = ˆ wi).
+
+33 Generation of test samples. The choice of kernel, MMD computation, and hyperparameter grid search follow the setup of the 10 -dimensional Gaussian mixture experiment (see Section E.4). In Figure 2, we evaluate each method over the full hyperparameter grid and report: (i) the highest prediction accuracy and lowest MMD achieved for each training size; and (ii) the mean prediction accuracy and mean MMD over the grid, together with standard deviation error bars. Figure 5 shows MMD heatmaps over the parameter grid for Ntrain = 40 and Ntrain = 970 .     
+
+> (a) Ntrain = 40 (b) Ntrain = 970
+
+Figure 5: BLR on breast cancer data. MMD values over the hyperparameter grid. 
+
+E.6 Details of experiments for Generative Data Augmentation and additional results Dataset details. The details of the four datasets are given in Table 2. Since the objective of this section is to perform data augmentation starting with small datasets, we used smaller samples from the California Housing (CAL) and Song Popularity (SON) datasets. The sample sizes used are listed in Table 2. For the Song Popularity dataset we removed a categorical feature, audio mode, as Stein transport only works on continuous features. 
+
+Dataset Size Features Task Source YAC 308 6 Regression UCI 
+
+DIA 442 10 Regression Scikit-learn 
+
+CAL 1500 8 Regression Scikit-learn 
+
+SON 1000 11 Regression Kaggle Table 2: Description of datasets 
+
+Choice and tuning of sampling methods and machine learning models. As in Kotelnikov et al. (2023), we selected CTGAN and TVAE (Xu et al., 2019) as baselines because they are well-suited for small UCI tabular datasets with purely continuous features, offering greater training stability and lower overfitting risk than other architectures, and because their code is open-source. All sam-pling methods have been tuned for each dataset by doing a grid search on the parameters. For VDST and SM the bandwidth scaling factor is chosen among s ∈ { 0.5, 1.0, 1.5, 2.0, 2.5, 3.0}.The regularisation for VDST is fixed to λ = 10 −5 and for SM, λ = 10 −3. For CTGAN, embedding_dim ∈ { 64 , 128 }, generator_dim ∈ { (256 , 256) , (128 , 128) }, discriminator_dim ∈{(256 , 256) , (128 , 128) }, generator_lr ∈ { 10 −4, 2 × 10 −4}, discriminator_lr ∈ { 10 −4, 2 × 10 −4},batch_size = 100 , epochs = 250 , and pac ∈ { 5, 10 }. For TVAE, the hyperparameters are cho-sen among: embedding_dim ∈ { 32 }, compress_dims ∈ { (64 , 32) , (128 , 64) }, decompress_dims ∈{(32 , 64) , (64 , 128) }, batch_size = 32 , epochs ∈ { 120 , 180 }, l2scale ∈ { 5 × 10 −6, 10 −5}, and loss_factor ∈ { 1.5, 2.5}.The model to be trained to calculate the RMSE in the grid search is Random Forest. For all the models we use the scikit-learn default hyperparameters as done in Manousakas and Aydöre (2023). 
+
+Additional details and results on generative data augmentation (first experiment). Follow-ing Manousakas and Aydöre (2023), the models we use are imported from the sklearn library with their default hyperparameters. For VDST and SM, the iterations are done for t1 = 0 .01 , ..., t 800 = 8 .0
+
+with a uniform stepsize grid. Here we add the tables from the three other models, which confirm VDST performance in producing a synthetic dataset. As another measure of sampling method 34 performance, we look at the Wasserstein distance between each synthetic training dataset and the true training dataset. We observe that in three of the four datasets, VDST has the minimum distance, while in the other dataset, SM minimizes the distance. Table 3: RMSE Gradient Boosting YAC DIA CAL SON 
+
+Real 0.81 ± 0.16 60.27 ± 3.58 0.42 ± 0.02 15.68 ± 0.92 
+
+VDST 3.89 ± 1.09 59.07 ± 5.54 0.44 ± 0.01 16.68 ± 0.91 
+
+SM 4.75 ± 1.55 60.11 ± 3.93 0.48 ± 0.03 16.26 ± 0.83 
+
+CTGAN 17.90 ± 2.65 82.57 ± 8.57 0.83 ± 0.07 16.81 ± 0.81 
+
+TVAE 10.27 ± 2.27 66.53 ± 6.89 0.50 ± 0.04 17.15 ± 0.64 
+
+Table 4: RMSE Linear Regression YAC DIA CAL SON 
+
+Real 8.97 ± 1.18 55.83 ± 2.16 0.52 ± 0.03 15.50 ± 0.66 
+
+VDST 9.14 ± 0.97 57.34 ± 3.23 0.58 ± 0.04 16.17 ± 1.18 
+
+SM 27.70 ± 23.53 58.60 ± 2.76 0.54 ± 0.01 16.25 ± 0.34 
+
+CTGAN 17.30 ± 2.32 77.84 ± 8.14 0.82 ± 0.07 16.50 ± 1.00 
+
+TVAE 10.26 ± 2.33 59.83 ± 3.30 0.57 ± 0.04 18.01 ± 1.87 
+
+Table 5: RMSE Ridge Regression YAC DIA CAL SON 
+
+Real 8.97 ± 1.19 55.88 ± 2.15 0.52 ± 0.03 15.50 ± 0.66 
+
+VDST 9.03 ± 1.01 57.32 ± 3.02 0.58 ± 0.04 16.16 ± 1.18 
+
+SM 27.70 ± 23.53 58.59 ± 2.76 0.54 ± 0.01 16.25 ± 0.34 
+
+CTGAN 17.29 ± 2.32 77.83 ± 8.13 0.82 ± 0.07 16.50 ± 1.00 
+
+TVAE 10.26 ± 2.33 59.78 ± 3.27 0.57 ± 0.04 17.09 ± 1.05 
+
+Table 6: Wasserstein distances YAC DIA CAL SON VDST 11.66 ± 0.14 12.41 ± 0.20 46.75 ± 0.00 3.14 ± 0.02 
+
+SM 43.86 ± 18.61 17.62 ± 0.36 46.74 ± 0.01 4.48 ± 0.13 
+
+CTGAN 13.79 ± 1.02 20.95 ± 0.43 46.79 ± 0.08 4.32 ± 0.15 
+
+TVAE 12.57 ± 0.32 15.25 ± 0.26 46.77 ± 0.01 4.06 ± 0.09 
+
+Additional details and results on generative data augmentation (second experiment). In this second experiment, for each dataset we took a subset of N = 200 samples. In contrast to the previous experiment, the train/test split is 50% so the real training dataset Dtrain is of size Ntrain = 100 .Then we generated from the real training dataset, synthetic datasets of size Nsynth = 800 . Here iterations for VDST and SM are done from t1 = 0 .01 to t800 = 15 .0 with constant step size between iterations. We also observe here that VDST is one of the best performing models but faces stiff competition from TVAE. However, it does not always outperform models trained on the real training dataset alone. For example, for the Yacht Hydrodynamics dataset, none of the synthetic datasets outperform any of the models on Dtrain .
+
+Figure 6: RMSE on (CAL) dataset. 
+
+Figure 7: RMSE on (YAC) dataset. 35 Figure 8: RMSE on (SON) dataset. 36

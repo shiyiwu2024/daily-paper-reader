@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-10</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-11</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 19 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 10 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>4</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>6</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-10 05:08:56 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-11 07:09:18 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精读19篇论文，深入解析因果效应迁移与动态建模前沿。</p>
-<p>重点关注因果效应跨域传递的马尔可夫等价性理论及前向后向平滑动态建模方法。</p>
-<p>建议普通读者关注因果推断与动态系统建模的基础知识，为理解复杂数据分析打下基础。</p>
+<p>今日深入研读了神经最优传输与多状态计数数据联合学习的最新进展。重点关注了神经最优传输模型的创新方法及多状态网络结构的可扩展学习。建议关注这些领域的新算法应用，提升对复杂数据建模的理解。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -80,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">7 篇</strong>
+    <strong class="dpr-home-dashboard-count">4 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Transporting Causal Effects across Domains under Markov Equivalence">Transporting Causal Effects across Domains under Markov Equivalence</span></li><li><span class="dpr-home-dashboard-paper-title" title="Preferential dynamic modeling with forward-backward smoothing">Preferential dynamic modeling with forward-backward smoothing</span></li><li><span class="dpr-home-dashboard-paper-title" title="Disentangling the causal roles of cell state and abundance in spatial omics">Disentangling the causal roles of cell state and abundance in spatial omics</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Advances in Neural Optimal Transport">Advances in Neural Optimal Transport</span></li><li><span class="dpr-home-dashboard-paper-title" title="Scalable joint learning of shared and state-specific directed networks from multi-state count data">Scalable joint learning of shared and state-specific directed networks from multi-state count data</span></li><li><span class="dpr-home-dashboard-paper-title" title="Proving Nonidentifiability in Causal Inference and Missing Data Problems by Extending Elementary Constructions">Proving Nonidentifiability in Causal Inference and Missing Data Problems by Extending Elementary Constructions</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>6</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>2</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -93,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">12 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Learning Dynamics to Observe Noise: Goal-Oriented Reconstruction of Stochastic PDEs">Learning Dynamics to Observe Noise: Goal-Oriented Reconstruction of Stochastic PDEs</span></li><li><span class="dpr-home-dashboard-paper-title" title="BasisFlow: Accelerating Flow Matching Model via Global Temporal-Basis Distillation">BasisFlow: Accelerating Flow Matching Model via Global Temporal-Basis Distillation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Noise Schedule Tuning for Flow Matching">Noise Schedule Tuning for Flow Matching</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Optimality Diagnostics for Corrected Diffusion and Flow Models">Optimality Diagnostics for Corrected Diffusion and Flow Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Self-Cleaning Diffusion Models">Self-Cleaning Diffusion Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Inference-Time Self-Aligned Drift for Few-Step Flow Matching">Inference-Time Self-Aligned Drift for Few-Step Flow Matching</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>8</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>3</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>2</strong></span></div>
 </section>
 </div>
 
