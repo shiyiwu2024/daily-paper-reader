@@ -1,0 +1,1136 @@
+CellDev-LLM: A Multimodal Large Language
+Model Framework for Predicting Cellular Dynamics
+during Caenorhabditis elegans Embryogenesis
+Jingfeng Pan1,2, Manuel Sch¨urch2,3,4*, Guoye Guan2,5*
+1Department of Computer Science, University of Chicago, Chicago, IL,
+USA.
+2Department of Data Science, Dana-Farber Cancer Institute, Boston,
+MA, USA.
+3Department of Biostatistics, Harvard T.H. Chan School of Public
+Health, Boston, MA, USA.
+4Department of Stem Cell and Regenerative Biology, Harvard
+University, Cambridge, MA, USA.
+5Department of Systems Biology, Harvard Medical School, Boston, MA,
+USA.
+*Corresponding author(s). E-mail(s): manuel@ds.dfci.harvard.edu;
+guoye guan@dfci.harvard.edu;
+Contributing authors: jfpan01@uchicago.edu;
+Abstract
+Here we ask whether representations from a pretrained multimodal large lan-
+guage model can predict the behavior of individual cells during Caenorhabditis
+elegans embryogenesis. Our framework, CellDev-LLM, serializes a short window
+of a cell’s history (cell size, age and reporter-based gene expression assigned
+by cell identity) as text, optionally adds an image of the cell, extracts frozen
+embeddings from Gemma 3 4B and trains lightweight predictors on them. Using
+cell-resolved time-lapse data from one wild-type embryo and five cell-level train–
+test splits, we evaluated prediction of terminal fate, time to division and future
+measurements. Given the same measurements, CellDev-LLM performed com-
+parably to the best conventional baselines: averaged over the five splits, its
+seven-class fate accuracy was 73.9% (baseline, 73.0%) and its mean absolute
+error for time to division was 5.50 time points (baseline, 5.55). Adding a seg-
+mented image raised fate accuracy to 79.3%. For both tasks, adding cell size and
+1
+arXiv:2612.15808v1  [q-bio.QM]  9 Dec 2026
+
+
+age to gene expression and lengthening the input window improved performance.
+Together, these tasks and matched baselines provide a benchmark for cell-level
+developmental prediction with multimodal large language models, in which text
+and images enter through a single input interface.
+Introduction
+During embryogenesis, cells grow, divide, differentiate and adopt their fates in a tightly
+coordinated sequence. How much can a short history of a cell’s size, shape and gene
+expression tell us about its future, such as its terminal fate or the timing of its next
+division? This is a basic question for developmental biology, and modeling how cellular
+states change over time is equally important in systems biology and disease research.
+Traditional approaches have often relied on handcrafted features and task-specific
+models, which must be designed separately for each data type and prediction target.
+In single-cell biology, pretrained transformer models such as Geneformer, scGPT
+and scFoundation support diverse downstream tasks [1–3]. General-purpose large
+language models (LLMs) have also been applied to cellular data directly, by rewrit-
+ing expression profiles as ranked gene names [4, 5], by aligning expression profiles
+with natural-language descriptions [6] or by using LLM-derived embeddings as input
+features for simple predictors [7]. Building on such rank-ordered representations, Cell-
+Gemma extends a Gemma 4 backbone with 19,881 dedicated human gene tokens
+and predicts transcriptional responses to small-molecule, genetic, cytokine and clini-
+cal perturbations [8]. In parallel, pretrained LLMs have been repurposed for numerical
+time-series forecasting [9–11], although careful ablations indicate that their benefit
+over simpler forecasting models is often limited [12]. These developments motivate
+models of cells that simulate how cellular states change over time [13]. Our long-term
+goal is such a model: one that forecasts a cell’s future developmental properties from
+a sliding window of observations.
+As a first step toward this goal, we investigate whether representations from a pre-
+trained multimodal large language model, which accepts both text and images, capture
+predictive information about cellular development. We use the Gemma 3 4B model [14]
+and apply it to data derived from Caenorhabditis elegans embryogenesis. C. elegans
+is well suited to this question. Its embryonic cell lineage is essentially invariant and
+has been fully described [15], and it can be traced automatically from 4D microscopy
+[16]. Along this lineage, gene expression has been measured at cellular resolution with
+promoter reporters, protein reporters and single-cell RNA sequencing [17–20], and
+whole-embryo, time-lapse atlases now provide cell-resolved three-dimensional mor-
+phology for most cells generated during embryogenesis [21, 22]. Moreover, embryonic
+cell-cycle timing in C. elegans is highly reproducible and closely tied to lineage and
+fate [23, 24]. The embryo therefore offers well-defined ground truth for both terminal
+fate and division timing.
+Predicting cell fate from early observations is a long-standing problem. Live-cell
+imaging has shown that cellular appearance and behavior carry information about
+future fate: image patches and cell movement predicted hematopoietic lineage choice
+2
+
+
+up to three generations before molecular markers became detectable [25], time-resolved
+morphodynamic features predicted final fate in the differentiating Xenopus mucocil-
+iary epithelium [26], and generative, contrastive and temporal-attention models have
+predicted fate or outcome from time-lapse microscopy of individual cells [27, 28]. In
+C. elegans, three-dimensional shape descriptors computed for about 400,000 segmented
+cell regions from 17 embryos characterized cytokinesis and cell migration, as well as
+lineage- and fate-associated differences in cell shape [29].
+Single-cell omics provides a complementary view. Clonal lineage tracing combined
+with single-cell transcriptomics revealed primed fate potential in progenitors, but also
+fate biases not detectable in their transcriptomes [30]; multimodal lineage tracing
+links clonal history to transcriptomic and chromatin-accessibility states [31]; and Deep
+Lineage predicts early fate biases from time-series single-cell RNA sequencing with
+matched lineage tracing [32]. Even low-degree polynomial models on selected genes
+can predict fate with reasonable accuracy [33]. Trajectory-inference methods such as
+RNA velocity, optimal transport and CellRank, together with their extensions to time-
+course, multiview and spatial data, infer future states or fate probabilities [34–38],
+and LineageOT adds lineage information, including for C. elegans embryogenesis [39].
+Most of these studies, however, focus on selected lineages or stages and a few fate
+classes rather than following every cell of an embryo continuously.
+Development also involves continuous changes in cellular state and discrete events
+such as division. In single-cell omics, scNODE, PRESCIENT and Dynamo model
+continuous expression dynamics and predict future or unobserved states [40–42]. In
+imaging, deep learning has timed cleavage stages and predicted future morphology
+in videos of human embryos [43, 44], whereas DetecDiv and a cell-cycle variational
+autoencoder detect divisions or classify the current cell-cycle phase rather than pre-
+dicting when a cell will next divide [45, 46]. Cell-resolved morphological data from
+C. elegans embryos have so far been used mainly to characterize division, migration
+and fate-associated states from cell shape [29]; here, we ask whether a short history of
+such measurements can classify a cell’s annotated fate and estimate the time remaining
+until its next division.
+Our setting combines cell-resolved, time-lapse morphology for cells sampled across
+a living embryo with expression profiles assigned to each cell, and uses these data for
+three supervised targets: terminal fate, time to division and future cellular state. Cells
+are drawn from the whole embryo from the 2-cell stage onwards, and fate labels span
+seven terminal categories. These targets are shaped by lineage, because cells with a
+shared history often have related fates and division schedules [15, 23, 24]; as a first
+step, however, we predict each cell’s outcomes from its measurement history, optionally
+paired with an image of the cell and its surroundings. Single-cell LLM studies use static
+expression profiles or gene descriptions [4–8], LLM-based forecasters target generic
+numerical time series [9–11], and a vision–language model has been used to describe
+whole-embryo images in natural language [47]. By contrast, we use a multimodal large
+language model to represent the measurement histories of individual cells and train
+predictors of developmental outcomes on these representations.
+In this study, we define three tasks that capture complementary aspects of
+development:
+3
+
+
+1. Cell fate prediction: given Lin consecutive observations of a cell, predict its terminal
+fate.
+2. Cell division prediction: given Lin consecutive observations of a cell that will later
+divide, predict the number of time points remaining until its division.
+3. Time-series prediction: given Lin consecutive observations of a cell, predict its
+measurements at the next Lout time points.
+Unless otherwise stated, we used Lin = Lout = 5.
+We compared frozen Gemma 3 embeddings with conventional predictors given
+the same input windows and train–test splits, and tested how image input, gene-
+panel size and temporal context affected performance. The three tasks and matched
+baselines thus form a benchmark for evaluating multimodal large language model
+representations of developing cells.
+Results
+Overview of the CellDev-LLM framework and benchmark
+tasks
+Figure 1 summarizes the study design. All experiments used one wild-type embryo
+from the CMOS database (sample WT Sample1) [21, 22, 48], imaged at 255 time
+points at approximately 1.5-min intervals from the 2-cell stage to more than 500 cells,
+together with gene-expression profiles measured in separate reporter embryos and
+assigned to each cell by its lineage identity (Methods). For each cell and time point,
+we serialized volume, surface area, age and gene expression as text and extracted a 2D
+slice through the cell from the raw-membrane and segmentation volumes (Fig. 1b).
+In image-based experiments, the model received the serialized text of the whole input
+window together with the slice from the last input time point. These inputs were used
+for the three tasks (Fig. 1c). The lineage tree (Fig. 1d) shows that some lineages are
+dominated by a single fate (intestine in E and muscle in D), whereas AB gives rise
+to neurons, skin, pharynx and other fates [15]. Lineage therefore narrows the possible
+fates of many cells, although cells in the AB lineage can still give rise to several tissues.
+Model comparison and selection
+We first compared frozen Gemma 3 embeddings with conventional machine learning
+baselines across input feature combinations (Fig. 2). In the language-model branch,
+each serialized input sample, with its image where applicable, was tokenized and
+processed by the frozen Gemma 3 backbone, and the token-level hidden states were
+aggregated by masked mean pooling into a single embedding vector (Fig. 2a). This
+pooled representation was passed to an external predictor implemented as either a
+linear model or a multilayer perceptron (MLP). In parallel, we trained conventional
+machine learning models with the same two predictor types directly on the structured
+features of the same 5-time-point input windows (Methods). This setup allowed us
+to separate the contributions of the representation, the feature combination and the
+downstream predictor.
+4
+
+
+Fig. 1 CellDev-LLM
+framework and the C. elegans
+embryogenesis benchmark. a,
+Schematic of cellular dynamics during development, in which cells grow, divide and differentiate. b,
+Data processing. Whole-embryo 3D cell segmentations (shown as cell meshes) over 255 time points
+(approximately 1.5-min intervals), from the 2-cell stage to embryos containing at least 500 cells; 2D
+slices through each cell were extracted from the raw-membrane and segmentation volumes, yielding
+raw-membrane and segmented images. In parallel, raw CSV tables were converted into processed
+JSON files containing cell size (volume and surface area), cell age and gene expression. c, Whole-
+embryo, cell-resolved time-lapse data are provided to CellDev-LLM, which is evaluated on three tasks:
+cell fate prediction, cell division prediction and time-series prediction. d, Gene expression (left) and
+cell fate (right) mapped onto the embryo at early, middle and late stages, together with the lineage
+tree from the CMOS database [48] showing annotated terminal fates (pharynx, muscle, skin, intes-
+tine, neuron, germ cell, death, other and unspecified) across the AB, MS, E, C, D and P4 lineages.
+The germ-cell annotation corresponds to the germline class in Fig. 3. The vertical axis indicates
+developmental time.
+5
+
+
+Fig. 2 Model comparison and selection. a, Overview of the prediction pipeline. Serialized text
+inputs were tokenized and passed through the Gemma 3 backbone to produce token-level hidden
+states; in image-based settings, the image slice from the last input time point was additionally encoded
+by the model’s vision encoder, and its tokens were placed before the text tokens (not drawn). The
+hidden states were aggregated by masked mean pooling into a single embedding vector per sam-
+ple, which was used by an external predictor implemented as either a linear model or a multilayer
+perceptron (MLP). The Gemma 3 backbone was kept frozen. b, Performance across model classes
+and input feature combinations for cell fate prediction (accuracy, weighted one-vs-rest AUROC and
+weighted F1 score; top) and cell division prediction (mean absolute error (MAE) and root mean
+squared error (RMSE); bottom). Rows compare conventional machine learning models and embed-
+ding models based on the multimodal large language model (labeled “Multimodal LLM”), each paired
+with either a linear or an MLP predictor. All models receive the same 5-time-point input windows;
+conventional models use the concatenated measurements (Methods). Columns denote input feature
+combinations, from gene-only inputs to combinations that additionally include size, age and image
+information. N/A (gray) marks image-based settings, which are reported only for the embedding
+models because the conventional baselines here were given structured measurements only. Red circles
+mark the numerically best value for each metric. Values are means across 5 train–test splits.
+For cell fate prediction, we used accuracy, the fraction of test windows assigned
+to the correct fate, as the primary metric and report weighted AUROC and F1
+score as complementary metrics (Fig. 2b, top). The contribution of the representa-
+tion depended on the input features. With gene-only and with size and gene inputs,
+the conventional baselines were more accurate than the embedding models (accuracy
+58.16% versus 55.90% and 69.70% versus 65.90% for the MLP predictors). When
+age was also included, the embedding + MLP model achieved slightly higher accu-
+racy than the best conventional baseline (73.89% versus 72.98%), as well as a higher
+weighted F1 score (73.03% versus 70.78%), with similar weighted AUROC (90.62%
+versus 90.84%); these differences are on the order of the variation across seeds (s.d.
+of about 0.8–1.3 percentage points). Macro-averaged scores, which weight the rare
+6
+
+
+death and germline classes equally with the abundant classes, favored the embedding
+model more clearly, for both F1 (65.89% versus 59.35%) and AUROC (91.78% versus
+88.18%). With structured inputs alone, the language-model representation therefore
+offered at most a modest advantage over conventional models. Adding an image to
+the input of the embedding model gave substantial further gains. The highest mean
+scores in Fig. 2b were obtained by the embedding + MLP model with age, size, gene
+and segmented-image inputs (accuracy 79.26%, weighted AUROC 94.37%, weighted
+F1 79.16% and macro F1 67.18%), closely followed by raw-membrane inputs (accuracy
+78.36%, weighted AUROC 94.20% and weighted F1 78.19%). Because the conventional
+baselines received no images, this gain is measured within the embedding pipeline only
+(see Limitations). Across all feature combinations, the MLP predictor outperformed
+the linear predictor on language-model embeddings.
+For cell division prediction, conventional and embedding-based models performed
+comparably (Fig. 2b, bottom). With age, size and gene inputs, the embedding +
+MLP model (MAE 5.50 time points, about 8 min; RMSE 8.12) was on par with the
+conventional MLP baseline (MAE 5.55, RMSE 8.26) and better than the conventional
+linear baseline (MAE 6.09, RMSE 8.69); the difference between the two MLP models
+was far smaller than the variation across seeds (s.d. of RMSE 1.9–2.3).
+On the basis of this comparison, we used the embedding + MLP architecture as
+the default downstream design for subsequent experiments. It was the best of the
+embedding-based configurations for both tasks, and it accepts image inputs through
+the same interface as text, which improved cell fate prediction.
+Cell fate prediction
+Can a short window of a cell’s history reveal its terminal fate? We posed this as
+a seven-class classification task, in which the model receives five consecutive obser-
+vations of a cell and predicts the cell’s terminal fate class (Fig. 3a). Because input
+windows were drawn from throughout each cell’s observed lifetime, this task measures
+fate classification from short cellular histories rather than prediction strictly before
+fate specification. Metrics were computed over windows, so long-lived cells, which con-
+tribute more windows, carry more weight than short-lived ones; for seed 42, the 7,468
+test windows came from 150 test cells.
+Using the best-performing configuration (embedding + MLP with age, size, gene
+and segmented-image inputs; seed 42), performance was strong for the major fate
+classes but varied by class (Fig. 3b). Intestine (recall 91.11%), neuron (81.60%) and
+muscle (80.50%) windows were classified most accurately, followed by skin (73.33%)
+and pharynx (72.38%). The two rarest classes were the most difficult: the model
+assigned the death label to 34 of 94 death windows from 9 cells (36.17%) and
+the germline label to 10 of the 46 windows from the single germline test cell, P4
+(21.74%). AUROC nevertheless remained high across classes, from 87.28% for death to
+99.81% for intestine, and reached 98.96% for germline. This indicates that the model
+ranked windows of the rare classes well, even though they were often not assigned to
+the correct class. Consistent with this interpretation, predicted class counts closely
+matched the ground truth for the abundant classes, whereas germline was strongly
+7
+
+
+Fig. 3 Cell fate prediction during C. elegans embryogenesis. a, Cell fate prediction task:
+from a window of 5 consecutive time points, the model predicts one of seven terminal fates (germline,
+skin, muscle, intestine, pharynx, death and neuron); cells A and B illustrate skin and muscle fates. b–
+d, Embedding + MLP model with age, size, gene and segmented-image inputs on one train–test split
+(seed 42). b, Number of test windows, per-class accuracy (recall, the fraction of a class’s test windows
+assigned to that class) and one-vs-rest AUROC per class; values of recall above 70% and AUROC
+above 90% are shown in red. c, Predicted and ground-truth window counts per class. d, Confusion
+matrix (rows, ground truth; columns, prediction). e, Feature ablation: accuracy and AUROC for
+gene-only inputs and for combinations adding size, age, and raw or segmented images. Error bars, s.d.
+across 5 random seeds. f, Accuracy and AUROC versus the number of input genes. For each panel
+size below 412 genes, five random gene subsets were evaluated on one train–test split (seed 42), and
+the shaded area shows the s.d. across subsets; the 412-gene point is the main result, with s.d. across
+5 train–test splits (Methods). g, Accuracy and AUROC versus the number of input time points, on
+the matched input-length dataset (Methods); shaded area, s.d. across 5 random seeds.
+8
+
+
+underpredicted (12 predicted versus 46 true windows) and muscle was overpredicted
+(Fig. 3c,d).
+The confusion matrix shows that errors were structured rather than uniformly
+distributed (Fig. 3d) and that several of the largest error types involve fates with close
+lineage relationships. All 46 germline test windows came from the germline precursor
+P4, and 33 of them were classified as muscle. In the C. elegans lineage, P4 and the
+D blastomere are sisters, born from the division of P3, and D gives rise exclusively
+to body wall muscle [15] (Fig. 1d). Similarly, more than half of the death windows
+(52 of 94) were predicted as neuron, consistent with the lineage tree, in which most
+programmed cell deaths occur within AB sublineages that predominantly generate
+neurons (Fig. 1d) [15]. These patterns are consistent with the hypothesis that the
+learned representation partly reflects lineage-related similarity between cells; testing
+this directly will require analyzing the lineage origins of individual misclassified cells.
+Fate accuracy increased as size, age and image information were added to the
+gene-expression input (Fig. 3e). Gene-only inputs gave the weakest performance (accu-
+racy 55.9%, AUROC 75.0%). Adding cell size improved performance (65.9%, 87.2%),
+and further adding cell age gave additional gains (73.9%, 90.6%). Adding an image
+improved performance further, with raw-image inputs reaching 78.4% and 94.2%, and
+segmented-image inputs giving the strongest results (79.3%, 94.4%). When the test
+windows of one split were grouped by developmental stage, the gain from images was
+concentrated in late windows: accuracy there rose from 68.6% without an image to
+76.2% with raw and 75.7% with segmented images, whereas accuracy on early and
+middle windows changed by at most 2 percentage points (Supplementary Table 2). Ter-
+minal fate was thus inferred most accurately when molecular, morphological, temporal
+and image-derived information were combined.
+Performance also depended on the size of the gene panel and the length of the
+temporal context. With cell size and age retained, panels of 2–10 genes gave an accu-
+racy of about 66% and an AUROC of about 87%. Performance increased once 20 or
+more genes were included and reached an accuracy of 73.9% and an AUROC of 90.6%
+with all 412 genes (Fig. 3f). Increasing the number of input time points from 1 to 10
+also improved performance, raising accuracy from 69.6% to 74.4% and AUROC from
+88.8% to 91.3% (Fig. 3g). This analysis used a matched dataset in which all input
+lengths share the same cells and window endpoints (prediction targets; Methods), so
+its values differ slightly from those of the main analysis (accuracy 72.4% versus 73.9%
+with 5 input time points). Richer molecular inputs and a longer history both helped.
+Cell division prediction
+To test whether the same representations also capture cell-cycle progression, we posed
+cell division prediction as a regression task, in which the model receives five consecutive
+observations of a cell and predicts the number of time points from the last input time
+point to the cell’s next division (Fig. 4a). Only cells with an observed subsequent
+division contribute to this task; for seed 42, the test set comprised 3,947 windows from
+124 cells.
+The predicted division times broadly followed the ground-truth distribution,
+although predictions were more concentrated between approximately 15 and 25 time
+9
+
+
+Fig. 4 Cell division prediction during C. elegans embryogenesis. a, Overview of the cell
+division prediction task. Given a window of 5 consecutive time points, the model predicts the number
+of time points from the last input time point to the next division of the cell. b, Test-set comparison
+between predicted and ground-truth division times for the embedding + MLP model with age, size
+and gene inputs on one train–test split (seed 42). Left, distributions of predicted and ground-truth
+times to division. Right, predicted versus ground-truth times to division; the dashed red line indicates
+the identity line. c, Feature ablation. MAE (left) and mean correlation coefficient between predicted
+and ground-truth division times (right) for gene-only inputs and for combinations that add size and
+age. d, Dependence of the time to division on cell age, volume and surface area in the ground truth
+(top) and in model predictions (bottom), for the same model and split as in b; volume is in µm3,
+surface area in µm2, and age and time to division in time points. Dashed red lines show linear fits; r
+denotes the Pearson correlation coefficient across test windows. Overlapping windows from the same
+cell are not independent, so no p-values are reported. e, Effect of the number of input time points
+on MAE, evaluated on the matched input-length dataset, in which all input lengths share the same
+cells and window endpoints (Methods). The shaded area indicates s.d. across 5 random seeds.
+points than the observed values (Fig. 4b, left). Predicted and observed division times
+were strongly positively related (Fig. 4b, right). Dispersion increased for larger division
+times, and cases with very long ground-truth times to division (above approximately
+60 time points) were mostly underestimated, so long-horizon predictions remained the
+most difficult.
+In the feature ablation, cell age contributed most (Fig. 4c). Gene-only inputs again
+gave the weakest performance (MAE 7.03; mean correlation coefficient 0.725). Adding
+cell size led to a modest improvement (MAE 6.88; correlation 0.737). Adding cell age
+as well produced the largest gain (MAE 5.50; correlation 0.841). Division timing is
+therefore not captured well by molecular information alone and depends strongly on
+the cell’s temporal state.
+10
+
+
+We next compared the dependence of division time on key cellular features in the
+ground truth and in the predictions (Fig. 4d). In the ground truth of the split shown
+in Fig. 4b, time to division was negatively correlated with age (r = −0.382), volume
+(r = −0.182) and surface area (r = −0.257). Because age and the remaining time to
+division of a cell sum to its cell-cycle length, the age panel shows parallel diagonal
+stripes, each corresponding to one cell-cycle length.
+The predictions reproduced these feature dependencies closely, with correlations of
+r = −0.370 for age, r = −0.168 for volume and r = −0.258 for surface area, and fitted
+slopes similar to those of the ground truth. However, the discrete stripe structure of
+the age relationship was replaced by a continuous cloud of points, indicating that the
+model captures a smoothed approximation of the underlying cell-cycle-length structure
+rather than recovering it exactly.
+A longer input window also helped: MAE decreased from 5.51 time points for a
+single input time point to 4.76 for ten input time points (Fig. 4e). On the matched
+input-length dataset, the MAE with 5 input time points was 5.15, compared with 5.50
+in the main analysis.
+Time-series prediction
+Finally, we tested whether the embeddings can forecast a cell’s measurements over
+several future time points. We formulated time-series prediction as a multioutput
+regression task, in which the model receives 5 input time points and predicts the
+subsequent 5 time points, including cell age, cell size and the expression of 412 genes
+(Fig. 5a). As for the other tasks, adding cell size and age to gene-only inputs reduced
+the pooled MAE from 0.2004 to 0.1466 and then to 0.1207 (Fig. 5b). However, the
+pooled MAE is dominated by volume and surface area (about 80% of the error of the
+model with all input features; Methods), and in every ablation setting the removed
+features still had to be predicted. These reductions therefore most likely reflect better
+forecasts of the newly observed features, whose next values follow closely from their
+current values, rather than better gene-expression forecasts.
+At the level of individual features, age forecasts lay close to the identity line at
+all horizons, whereas volume and surface area were predicted well for typical cells
+but strongly underestimated for the few cells with very large values (Fig. 5c). Gene-
+level forecasts were more variable. Some genes showed a clear positive relationship
+between predicted and observed expression, but predictions were compressed toward
+intermediate values, and sparsely expressed genes such as end-1 were captured poorly.
+For the best-matching test-set cell (Eplpa) followed over its lifetime, the stitched
+forecasts tracked the age trajectory closely (NRMSE 0.073) and captured the early
+decline of lin-15b, pha-4 and ceh-23 expression to near zero (NRMSE 0.047–0.080),
+although these low values partly reflect the long periods of zero expression. Volume
+and surface area were predicted less accurately (NRMSE 0.516 and 0.289), with the
+largest deviations early in the cell’s lifetime (Fig. 5d). We compare these forecasts
+with a conventional baseline in the Discussion.
+11
+
+
+Fig. 5 Time-series prediction during C. elegans embryogenesis. a, Overview of the time-
+series prediction task. Given 5 input time points, the model predicts the subsequent 5 time points,
+including cell size (volume and surface area), cell age and gene expression. b, Feature ablation. Pooled
+MAE averaged across all 415 predicted features, 5 forecast time points and 5 random seeds, for gene-
+only inputs and for combinations that add size and age. c, Predicted versus ground-truth values of
+the embedding + MLP model with all input features on one train–test split (seed 42), for volume,
+surface area, age and four representative genes (dpy-30, arid-1, pha-4 and end-1). Rows correspond
+to forecast horizons t+1 to t+5; dashed red lines indicate the identity line. Volume is in µm3, surface
+area in µm2, age in time points and gene expression on the normalized 0–1 scale. d, Observed (blue)
+and predicted (orange) trajectories over the lifetime of a single cell (cell Eplpa) for volume, surface
+area, age and three genes (lin-15b, pha-4 and ceh-23). Overlapping five-step forecasts for this cell
+were stitched together by averaging all predictions made for the same time point. NRMSE, root
+mean squared error divided by the range of the observed values (lower is better); periods with zero
+expression are included. The cell belongs to the test set of the split shown in c. The cell and its three
+genes were selected as the best-matching test-set examples by an absolute similarity score between
+predicted and observed trajectories (Methods), so panel d illustrates a favorable case; this selection
+did not affect quantitative evaluation.
+Discussion
+Principal findings
+In this work, we introduced CellDev-LLM and asked whether representations from a
+multimodal large language model support the prediction of cellular dynamics during
+C. elegans embryogenesis. Without any adaptation of the backbone, frozen Gemma 3
+embeddings with a shallow MLP performed comparably to conventional baselines
+given the same measurements and input window: for fate prediction they gave slightly
+higher accuracy and weighted F1 score with similar weighted AUROC, and for division
+prediction they gave similar errors while reproducing the main feature dependencies
+of division timing. Adding a segmented image gave the highest fate accuracy, raising
+it from 73.9% to 79.3%, although adding cell size and then age to gene expression pro-
+duced larger increments (10.0 and 8.0 percentage points, versus 5.4 for the image). A
+general-purpose multimodal model therefore captures biologically informative struc-
+ture from serialized cellular histories and images. For multistep forecasting, however,
+a conventional baseline performed better, so the framework is currently best suited to
+12
+
+
+discrete or scalar developmental outcomes rather than to high-dimensional numerical
+trajectories.
+Predictive performance depended strongly on the type and richness of the input
+representation. For both cell fate and division prediction, gene-only inputs were con-
+sistently weaker than combinations that included cell size and age, and longer input
+windows improved performance. The specific contributions differed between tasks.
+Cell age was the most informative addition for division timing, whereas image-derived
+inputs improved fate prediction but degraded division-time prediction. The impor-
+tance of age is intuitive, because age and time to division within a cell cycle sum to
+that cycle’s length. It is also biologically plausible, because embryonic cell-cycle length
+in C. elegans is largely determined by lineage and fate [23, 24] and scales with cell
+size [49]. When the test windows of one split were grouped by developmental stage,
+the image gain for fate prediction came mainly from late windows, where segmented
+images raised accuracy from 68.6% to 75.7%, while early and middle windows changed
+little. Whether this gain reflects cell shape, spatial context or differences in the fates
+represented at later stages remains open, and because it was observed on a single split,
+it should be confirmed across splits and embryos.
+Several frequent fate errors involved closely related lineages. The model classified
+33 of the 46 windows of the single germline test cell, P4, as muscle, the fate of its
+sister lineage D, and assigned more than half of the death windows to neuron, the
+main fate of the AB sublineages in which most programmed cell deaths occur [15].
+One hypothesis, which remains to be tested at the level of individual samples, is that
+the learned representation organizes cells partly according to developmental history.
+At the same time, such representations may struggle to separate closely related fates
+when the input window ends before the relevant fate-specifying events.
+More broadly, our study extends a growing line of work showing that foundation
+models, including general-purpose LLMs, can provide transferable representations for
+biological prediction [1–4, 7]. Like GenePT, which derives cell representations from
+language-model embeddings of textual gene descriptions [7], our approach combines
+frozen language-model embeddings with lightweight predictors, but what is embedded
+is each cell’s time-resolved history of molecular and morphological measurements,
+optionally with an image, within a developing embryo. Domain-specific cell language
+models take a complementary route: CellGemma, for example, represents each cell
+as a rank-ordered sequence of dedicated gene tokens and predicts its transcriptional
+response to perturbations [8]. CellGemma was developed for human gene-expression
+data, so applying it to our dataset would require adapting its gene vocabulary to
+C. elegans and incorporating morphology; combining such molecular representations
+with time-resolved morphology is a natural extension. Our results also add to evidence
+that simple predictors given matched inputs remain strong baselines for foundation-
+model representations [12, 50, 51].
+Limitations
+Several limitations are important for interpreting these results. First, all experiments
+used a single C. elegans embryo, with train–test splits at the level of individual cells,
+and the gene-expression values are population-averaged reporter profiles assigned by
+13
+
+
+cell identity [22] rather than measurements from the imaged embryo. The invariant
+lineage and precise annotation of C. elegans [15, 21, 22] make it an ideal benchmark,
+but performance may be optimistic for unseen embryos, lineages or organisms with
+more variable development. In addition, model configurations were compared on the
+test splits (Methods), so their numerical ranking, including the best observed scores,
+should be regarded as exploratory; the five splits describe variation across held-out
+cells of one embryo, and we did not test for statistical equivalence between models.
+Per-class estimates for rare fates rest on few test cells, with a single germline cell per
+split.
+The image comparison, moreover, is confined to the embedding pipeline. The con-
+ventional baselines reported here received structured measurements only, so our results
+do not separate the contribution of the multimodal representation from that of the
+information contained in the image itself. Each slice shows the target cell together
+with neighboring cells and, for small cells, the embryo boundary (Methods), so the
+image may convey the cell’s position within the embryo as well as its own morphology.
+Fixed colors in the segmentation masks could also provide identity cues, because a
+test cell’s slice can show neighboring cells that also appeared in training images. Raw-
+membrane slices, which contain no such colors, nonetheless raised mean fate accuracy
+from 73.9% to 78.4%, close to the 79.3% obtained with segmented slices, and gave a
+similar late-stage gain on the split examined by stage (76.2% versus 75.7%). Image-
+aware conventional baselines given the same slices, and single-cell masked crops that
+remove the surrounding context, are needed to resolve these contributions.
+With structured inputs alone, conventional baselines given the same input window
+matched the language-model-based approach for cell fate and division prediction and
+outperformed it for multistep forecasting. For time-series prediction, ridge regression
+on the concatenated input features reached a pooled MAE of 0.0354, compared with
+0.1207 for the embedding + MLP model. Because age increases by one at each time
+point, the baseline predicted future age almost exactly (MAE below 0.01 versus 4.0
+time points); integer rounding of its age predictions, which was not applied to the
+embedding model, widened this gap (Methods). The baseline also had lower errors for
+volume (MAE 3.7 versus 21.4) and surface area (MAE 5.6 versus 18.6), and its MAE
+averaged over the 412 genes alone was also lower (0.013 versus 0.015). This result
+is consistent with recent benchmarks showing that pretrained language models often
+provide limited benefit over simpler models for numerical time-series forecasting [12],
+and we therefore regard multistep forecasting as an open challenge for this framework.
+One possible explanation, which we did not test directly, is that serializing numeri-
+cal measurements as decimal text is an inefficient representation for precise numerical
+regression [12]; future work could test whether a time-series-specific encoding, such
+as the scaled and quantized representation used by Chronos [52], improves numerical
+forecasts. Finally, the internal basis of the predictions remains only partially under-
+stood, and analyzing the embedding geometry will help establish which developmental
+features the representation encodes.
+14
+
+
+Outlook
+The framework accepts several modalities through one input interface, and the same
+frozen backbone served both classification and regression. The input is also serialized
+text rather than a fixed feature vector, so missing measurements can be omitted and
+gene panels, window lengths or annotations such as lineage names can vary without
+redesigning the model, although we did not test this here. Because current multimodal
+models accept multiple images and long contexts [14, 53], sequences of slices could
+replace the single slice used here and show how a cell’s shape changes, which is a
+natural test of the late-stage image gain. We used a frozen 4-billion-parameter model
+because larger variants and full fine-tuning exceeded our GPU memory and parameter-
+efficient fine-tuning [54] could not be optimized systematically; our results are therefore
+a starting point rather than an upper limit, and newer models [53] can be evaluated
+by re-extracting the embeddings.
+The most direct next experiment is to hold out whole embryos. CMOS provides
+morphology for eight wild-type embryos [22, 48], so training on some embryos and
+testing on others would show whether the representations generalize beyond the cells
+of a single specimen. The structured inputs describe only the target cell, although the
+image slices also show its neighbors; adding the measured cell–cell contacts recorded
+in the data [21, 22] would test whether explicit information about neighbors helps
+with rare fates and long-horizon division timing. Multimodal lineage tracing [31] and
+foundation models spanning spatial, single-cell and visual–omics data [55, 56] suggest
+that serialized inputs could also combine such measurements with images of the same
+cells, although whether this improves prediction remains to be tested. Longer term,
+we aim to move from short-horizon prediction toward developmental simulation [13]:
+predicting further ahead, conditioning on perturbations and modeling interacting cells
+rather than each cell in isolation.
+References
+[1] Theodoris, C. V. et al. Transfer learning enables predictions in network biology.
+Nature 618, 616–624 (2023).
+[2] Cui, H. et al. scGPT: toward building a foundation model for single-cell multi-
+omics using generative AI. Nature Methods 21, 1470–1480 (2024).
+[3] Hao, M. et al. Large-scale foundation model on single-cell transcriptomics. Nature
+Methods 21, 1481–1491 (2024).
+[4] Levine, D. et al. Cell2Sentence: Teaching large language models the language of
+biology. Proceedings of the 41st International Conference on Machine Learning,
+PMLR 235, 27299–27325 (2024).
+[5] Rizvi, S. A. et al.
+Scaling large language models for next-generation single-
+cell analysis. bioRxiv (2025). URL https://doi.org/10.1101/2025.04.14.648850.
+Preprint.
+15
+
+
+[6] Schaefer, M. et al. Multimodal learning enables chat-based exploration of single-
+cell data. Nature Biotechnology 44, 1722–1732 (2026).
+[7] Chen, Y. & Zou, J. Simple and effective embedding model for single-cell biology
+built from ChatGPT. Nature Biomedical Engineering 9, 483–493 (2025).
+[8] Wang, E. et al. Predicting transcriptional responses to diverse perturbations with
+CellGemma. Technical report, Google DeepMind (2026). URL https://storage.
+googleapis.com/deepmind-media/gemma/cellgemma-report.pdf.
+[9] Gruver, N., Finzi, M., Qiu, S. & Wilson, A. G. Large language models are zero-
+shot time series forecasters. Advances in Neural Information Processing Systems
+36, 19622–19635 (2023).
+[10] Zhou, T., Niu, P., Wang, X., Sun, L. & Jin, R. One fits all: Power general time
+series analysis by pretrained LM. Advances in Neural Information Processing
+Systems 36, 43322–43355 (2023).
+[11] Jin, M. et al.
+Time-LLM: Time series forecasting by reprogramming large
+language models. International Conference on Learning Representations (2024).
+[12] Tan, M., Merrill, M. A., Gupta, V., Althoff, T. & Hartvigsen, T. Are language
+models actually useful for time series forecasting? Advances in Neural Information
+Processing Systems 37, 60162–60191 (2024).
+[13] Bunne, C. et al. How to build the virtual cell with artificial intelligence: Priorities
+and opportunities. Cell 187, 7045–7063 (2024).
+[14] Gemma Team. Gemma 3 technical report (2025). URL https://arxiv.org/abs/
+2503.19786. arXiv:2503.19786.
+[15] Sulston, J. E., Schierenberg, E., White, J. G. & Thomson, J. N. The embryonic
+cell lineage of the nematode Caenorhabditis elegans. Developmental Biology 100,
+64–119 (1983).
+[16] Bao, Z. et al. Automated cell lineage tracing in Caenorhabditis elegans. Pro-
+ceedings of the National Academy of Sciences of the USA 103, 2707–2712
+(2006).
+[17] Murray, J. I. et al. Automated analysis of embryonic gene expression with cellular
+resolution in C. elegans. Nature Methods 5, 703–709 (2008).
+[18] Murray, J. I. et al.
+Multidimensional regulation of gene expression in the
+C. elegans embryo. Genome Research 22, 1282–1294 (2012).
+[19] Ma, X. et al. A 4D single-cell protein atlas of transcription factors delineates
+spatiotemporal patterning during embryogenesis. Nature Methods 18, 893–902
+(2021).
+16
+
+
+[20] Packer, J. S. et al. A lineage-resolved molecular atlas of C. elegans embryogenesis
+at single-cell resolution. Science 365, eaax1971 (2019).
+[21] Cao, J. et al. Establishment of a morphological atlas of the Caenorhabditis elegans
+embryo using deep-learning-based 4D segmentation. Nature Communications 11,
+6254 (2020).
+[22] Guan, G. et al. Cell lineage-resolved embryonic morphological map reveals sig-
+naling associated with cell fate and size asymmetry. Nature Communications 16,
+3700 (2025).
+[23] Bao, Z., Zhao, Z., Boyle, T. J., Murray, J. I. & Waterston, R. H. Control of cell
+cycle timing during C. elegans embryogenesis. Developmental Biology 318, 65–72
+(2008).
+[24] Ho, V. W. S. et al. Systems-level quantification of division timing reveals a com-
+mon genetic architecture controlling asynchrony and fate asymmetry. Molecular
+Systems Biology 11, 814 (2015).
+[25] Buggenthin, F. et al. Prospective identification of hematopoietic lineage choice
+by deep learning. Nature Methods 14, 403–406 (2017).
+[26] Tolonen, M. et al. Single-cell morphodynamics predict cell fate decisions during
+mucociliary epithelial differentiation. Molecular Systems Biology 22, 1040–1069
+(2026).
+[27] Cunha, I. et al. AI4CellFate: Interpretable early cell fate prediction with gen-
+erative AI.
+bioRxiv (2025).
+URL https://doi.org/10.1101/2025.05.12.653464.
+Preprint.
+[28] B¨urger, F., Dias Gomes, M., Granada, A. E., Moreau, N. & Bozek, K. Under-
+standing cell fate decisions with temporal attention.
+PLOS Computational
+Biology 22, e1014813 (2026).
+[29] Guan, G., Chen, Y., Wang, H., Ouyang, Q. & Tang, C. Characterizing cellular
+physiological states with three-dimensional shape descriptors for cell membranes.
+Membranes 14, 137 (2024).
+[30] Weinreb, C., Rodriguez-Fraticelli, A., Camargo, F. D. & Klein, A. M. Lineage
+tracing on transcriptional landscapes links state to fate during differentiation.
+Science 367, eaaw3381 (2020).
+[31] Jindal, K. et al.
+Single-cell lineage capture across genomic modalities with
+CellTag-multi reveals fate-specific gene regulatory changes. Nature Biotechnology
+42, 946–959 (2024).
+17
+
+
+[32] Sadria, M., Zhang, A., Lai, H. G. & Bader, G. D. Deep Lineage: Single-cell lineage
+tracing and fate inference using deep learning. Cell Systems 17, 101759 (2026).
+[33] Ma, L. & Zheng, J. A polynomial based model for cell fate prediction in human
+diseases. BMC Systems Biology 11, 126 (2017).
+[34] La Manno, G. et al. RNA velocity of single cells. Nature 560, 494–498 (2018).
+[35] Schiebinger, G. et al. Optimal-transport analysis of single-cell gene expression
+identifies developmental trajectories in reprogramming. Cell 176, 928–943.e22
+(2019).
+[36] Lange, M. et al. CellRank for directed single-cell fate mapping. Nature Methods
+19, 159–170 (2022).
+[37] Weiler, P., Lange, M., Klein, M., Pe’er, D. & Theis, F. CellRank 2: unified fate
+mapping in multiview single-cell data. Nature Methods 21, 1196–1205 (2024).
+[38] Klein, D. et al. Mapping cells through time and space with moscot. Nature 638,
+1065–1075 (2025).
+[39] Forrow, A. & Schiebinger, G. LineageOT is a unified framework for lineage tracing
+and trajectory inference. Nature Communications 12, 4940 (2021).
+[40] Zhang, J., Larschan, E., Bigness, J. & Singh, R. scNODE: generative model for
+temporal single cell transcriptomic data prediction. Bioinformatics 40, ii146–
+ii154 (2024).
+[41] Yeo, G. H. T., Saksena, S. D. & Gifford, D. K. Generative modeling of single-
+cell time series with PRESCIENT enables prediction of cell trajectories with
+interventions. Nature Communications 12, 3222 (2021).
+[42] Qiu, X. et al. Mapping transcriptomic vector fields of single cells. Cell 185,
+690–711.e45 (2022).
+[43] Sharma, A. et al. Predicting cell cleavage timings from time-lapse videos of human
+embryos. Big Data and Cognitive Computing 7, 91 (2023).
+[44] Sharma, A. et al.
+Deep learning methods to forecasting human embryo
+development in time-lapse videos. PLOS ONE 20, e0330924 (2025).
+[45] Aspert, T., Hentsch, D. & Charvin, G.
+DetecDiv, a generalist deep-learning
+platform for automated cell division tracking and survival analysis. eLife 11,
+e79519 (2022).
+[46] Bonte, T. et al. A deep learning approach for time-consistent cell cycle phase
+prediction from microscopy data. PLOS Computational Biology 21, e1013800
+(2025).
+18
+
+
+[47] Neu, N. et al. InVitroVision: a multi-modal AI model for automated description
+of embryo development using natural language (2026). URL https://arxiv.org/
+abs/2604.21061. arXiv:2604.21061.
+[48] City University of Hong Kong. CMOS: Cellular morphology of Caenorhabditis
+elegans embryo database (2025). URL https://bcc.ee.cityu.edu.hk/cmos/index.
+html. Accessed January 5, 2026.
+[49] Arata, Y., Takagi, H., Sako, Y. & Sawa, H.
+Power law relationship between
+cell cycle duration and cell volume in the early embryonic development of
+Caenorhabditis elegans. Frontiers in Physiology 5, 529 (2015).
+[50] Kedzierska, K. Z., Crawford, L., Amini, A. P. & Lu, A. X. Zero-shot evaluation
+reveals limitations of single-cell foundation models.
+Genome Biology 26, 101
+(2025).
+[51] Ahlmann-Eltze, C., Huber, W. & Anders, S. Deep-learning-based gene pertur-
+bation effect prediction does not yet outperform simple linear baselines. Nature
+Methods 22, 1657–1661 (2025).
+[52] Ansari, A. F. et al. Chronos: Learning the language of time series. Transactions
+on Machine Learning Research (2024). URL https://arxiv.org/abs/2403.07815.
+[53] Gemma Team. Gemma 4 technical report (2026). URL https://arxiv.org/abs/
+2607.02770. arXiv:2607.02770.
+[54] Hu, E. J. et al. LoRA: Low-rank adaptation of large language models. Interna-
+tional Conference on Learning Representations (2022). URL https://openreview.
+net/forum?id=nZeVKeeFYf9.
+[55] Tejada-Lapuerta, A. et al. Nicheformer: a foundation model for single-cell and
+spatial omics. Nature Methods 22, 2525–2538 (2025).
+[56] Chen, W. et al. A visual–omics foundation model to bridge histopathology with
+spatial transcriptomics. Nature Methods 22, 1568–1582 (2025).
+Methods
+Data source
+We used cellular morphology and gene-expression data from the CMOS (Cellular Mor-
+phology of Caenorhabditis elegans Embryo) database hosted by the City University
+of Hong Kong [48], which is based on whole-embryo, cell-resolved morphological maps
+of C. elegans embryogenesis [21, 22]. CMOS provides three-dimensional cell shapes,
+derived geometric features such as volume, surface area and cell–cell contact area,
+19
+
+
+lineage-resolved cell identities and fate annotations, and cell-resolved expression pro-
+files for 412 genes. Morphology was obtained from eight wild-type embryos imaged at
+intervals of approximately 1.5 minutes from no later than the 4-cell stage to at least
+the 550-cell stage [22, 48]. The gene-expression profiles were not measured in these
+eight embryos. Instead, reporter-based lineal expression profiles from 1,044 separate
+embryos were averaged where several profiles existed for the same gene, construct type
+and literature source, linearly normalized to the range 0–1 and superimposed on the
+lineage and morphology of each of the eight embryos by proportionally fitting their
+developmental paces [22]. All experiments in this study used a single embryo (CMOS
+sample WT Sample1), with 255 time points from the 2-cell stage onwards. The gene-
+expression values in our data are therefore population-averaged profiles assigned by
+cell identity rather than measurements from the imaged embryo.
+Dataset construction
+We constructed each task dataset from per-cell JSON records collected while the cell
+was alive. At each time point, we extracted cell volume (in µm3), surface area (in µm2),
+age (time points since the cell’s birth) and gene-expression values. CMOS provides
+expression from promoter and protein reporters [18, 19]; for the 83 genes available
+in both forms, the promoter value was used, and for the remaining genes the single
+available value was used. A time point was considered valid only when both volume
+and surface area were present and nonzero. For all text-based datasets, each valid time
+point was serialized as a structured string of the form
+Time t: volume=..., surface area=..., age=..., gene g=..., ...
+with age represented as an integer, geometric features formatted to four decimal places,
+and zero-valued genes omitted from the serialized text.
+We used sliding windows of length Lin for the input sequence and, where applicable,
+Lout future time points for supervision. Unless otherwise stated, we used Lin = 5 and
+Lout = 5.
+Task-specific datasets were defined as follows.
+• Cell fate prediction. For each valid input window of length Lin, the target label was
+the terminal fate assigned to the cell at the last input time point. Windows labeled
+as Unspecified, Other or Unknown, as well as windows without a fate label, were
+discarded to reduce ambiguity and label noise. The remaining seven classes were
+germline, skin, muscle, intestine, pharynx, death and neuron. The input consisted
+of the Lin serialized time points, and the output was a discrete fate label.
+• Cell division prediction. Using a lineage table, we identified each parent cell’s two
+children and recorded the first observed time point for each child. The division
+time of the parent cell was defined as the minimum of these two times. We then
+constructed windows of Lin valid input time points whose final time point tnow
+satisfied tnow < tdivision, and assigned the scalar target
+y = tdivision −tnow.
+20
+
+
+The input consisted of the Lin serialized time points, and the output was the number
+of time points to the next division event. Cells without an observed division (for
+example, cells that undergo programmed cell death or do not divide before the end
+of the recording) were therefore not included in this task.
+• Time-series prediction. We retained only windows for which all Lin input time points
+and all Lout future time points were valid. The input consisted of the concatenation
+of the Lin serialized time points. The next Lout time points of the same cell were
+stored in the same serialized format and parsed into a numerical target of 415
+features per time point, in the order [volume, surface area, age, genes], with zeros
+restored for omitted genes.
+For image-based datasets, we used the same underlying textual serialization but
+additionally stored image paths for each input time point. For each cell and time point,
+the central 2D slice chosen during slice extraction (Additional information) was looked
+up, and raw-membrane and segmentation image paths were recorded when available.
+Only the slice from the last input time point was given to the model (see Embedding
+extraction and downstream predictors).
+Train–test splits
+We generated 5 independent train–test splits using random seeds {42, 43, 44, 45, 46}.
+All splits were performed at the cell level, where each cell was identified by a unique
+(sample, cell) pair, thereby preventing the same cell from appearing in both the
+training and test sets within a given seed.
+Because the three prediction tasks impose different structural constraints, we used
+two splitting strategies.
+• Stratified split for cell fate prediction. For cell fate prediction, cells were grouped by
+terminal fate category and split independently within each class to preserve class
+representation in both the training and test sets. When a class contained only one
+cell, that cell was assigned to the training set. When a class contained two cells, a
+1/1 split was used. Otherwise, an 80/20 split was applied within that class. Because
+only three cells in the fate dataset carried the germline label (P4, Z2 and Z3), each
+test split contained a single germline cell. Each test split contained 150 distinct cells,
+with many overlapping windows per cell (7,468 test windows for seed 42); for seed
+42, the test cells comprised 9 death, 1 germline, 8 intestine, 29 muscle, 58 neuron,
+21 pharynx and 24 skin cells.
+• Unified split for cell division and time-series prediction. We first identified all cells
+with at least one valid input window of Lin time points. An 80/20 train–test split
+was then performed at the cell level, and the resulting split was reused for both
+cell division prediction and time-series prediction within the same seed. Cells used
+by both tasks were therefore always on the same side of the split; each task then
+retained only its own eligible windows, so the two tasks’ test sets were not identical.
+For seed 42, the cell division test set comprised 3,947 windows from 124 cells.
+21
+
+
+Input-length analysis
+To assess the effect of temporal context (Figs. 3g and 4e), we constructed separate
+datasets for input lengths Lin = 1, . . . , 10 from the age + size + gene text inputs. Only
+cells with at least one window of 10 consecutive valid time points were included. For
+each of the 5 seeds, these cells were split 80/20 at the cell level (without fate stratifi-
+cation), so that every input length used the same training and test cells. Windows for
+all input lengths ended at the same time points and were retained only if the full 10-
+time-point span ending there was valid; for cell division prediction, windows also had
+to end before the division time. Every input length therefore had exactly the same
+prediction samples and targets and differed only in the amount of preceding history.
+Embeddings were extracted as described below, and linear and MLP predictors were
+trained with a fixed random state. For cell division prediction in this analysis, we fit-
+ted the regressors to unstandardized targets and left their predictions unrounded and
+unclipped. Because these datasets differ from the main datasets, absolute values in
+Figs. 3g and 4e differ slightly from those obtained with Lin = 5 elsewhere.
+Embedding extraction and downstream predictors
+To evaluate the pretrained representation itself, we extracted fixed-length repre-
+sentations from a pretrained multimodal foundation model and trained lightweight
+downstream predictors on top of these frozen embeddings. This design isolated
+representation quality from end-to-end fine-tuning and allowed us to compare
+embedding-based predictors with conventional machine learning baselines.
+We
+used
+the
+instruction-tuned
+vision–language
+variant
+of
+Gemma
+3
+4B
+(gemma-3-4b-it) [14], loaded through AutoModelForCausalLM together with its asso-
+ciated AutoProcessor in the Hugging Face transformers library (version 4.54).
+Image inputs had to pass through the processor (the code stops with an error oth-
+erwise), and raw-membrane and segmented inputs, which share identical text, gave
+different results, confirming that image content was encoded. The model was executed
+in bfloat16 precision with SDPA attention. The serialized input window was provided
+as raw text, without an instruction prompt or chat template and without truncation,
+and samples were processed one at a time. For image-based datasets, only the 2D slice
+at the last input time point was used. It was converted to RGB and inserted as a sin-
+gle image before the serialized text, without center cropping or pan-and-scan, so that
+mean pooling covered both image and text tokens. If no explicit padding token was
+defined, the end-of-sequence token was used for padding.
+Given an input sequence, we extracted the final-layer hidden states
+H = (h1, . . . , hN),
+hi ∈Rd,
+where N is the number of tokens and d the hidden dimension, together with the
+attention mask m ∈{0, 1}N. Token-level states were aggregated by masked mean
+22
+
+
+pooling to obtain a single embedding vector
+e =
+∑︁N
+i=1 mihi
+∑︁N
+i=1 mi
+.
+Embedding extraction was performed without gradient updates, and embeddings were
+cached separately for each task, split and seed.
+On top of the frozen embeddings, we trained simple task-specific predictors
+using the training split of each seed. Input embeddings were standardized with
+StandardScaler. For regression tasks, targets were also standardized feature-wise and
+inverse-transformed after prediction.
+For the downstream predictor, we used either:
+• a linear model: logistic regression for cell fate prediction and ridge regression for cell
+division prediction and time-series prediction; or
+• a shallow MLP: a multilayer perceptron with a single hidden layer of 64 units, early
+stopping on 10% of the training samples and max iter=500.
+Logistic regression used max iter=1000 and ridge regression used α = 1; no class
+weighting was applied.
+For time-series prediction, the reported implementation used a single multioutput
+regressor to jointly predict all future output dimensions. Because the target combines
+variables on different scales, target standardization was especially important for this
+task.
+After inverse transformation, we applied simple validity constraints to regression
+outputs. For cell division prediction, outputs were rounded to nonnegative integers
+and clipped to the range [0, 100]. For time-series prediction, predicted volume and
+surface area were lower-bounded by 10, and predicted age and gene-expression values
+were clipped to be nonnegative.
+Conventional machine learning baselines
+Conventional baselines were trained directly on the structured features of the same
+input windows and train–test splits used for the embedding models. For each of the
+Lin = 5 input time points, we extracted volume, surface area, age and the expression
+of all 412 genes, with a value of zero for genes omitted from the serialized text. These
+values were concatenated across time points, giving 2,075 features per sample. For the
+feature ablations, age (size + gene) or age, volume and surface area (gene only) were
+removed from every time point. Features were standardized with StandardScaler
+fitted on the training split. We used the same predictor types and hyperparameters
+as for the embedding models: logistic or ridge regression as linear models, and a
+single-hidden-layer MLP with 64 hidden units. For both regression tasks, targets were
+standardized and inverse-transformed after prediction, as for the embedding mod-
+els; for time-series prediction, a single multioutput model predicted all future values.
+Regression outputs were subject to the same validity constraints as for the embedding
+models, except that predicted age in time-series prediction was additionally rounded
+to an integer. The conventional baselines were not given image inputs.
+23
+
+
+Feature ablations
+For the gene-only and size + gene settings (Figs. 2b, 3e, 4c and 5b), the removed
+features (age, or age, volume and surface area) were omitted from every input time
+point, while the prediction targets were unchanged; for time-series prediction, the tar-
+gets always comprised all 415 features. The ablation datasets used the same windows
+and the same train–test splits as the main datasets, and embeddings and downstream
+predictors were obtained exactly as in the main analysis, including target standard-
+ization and output constraints for regression tasks. To assess the effect of the number
+of genes on cell fate prediction (Fig. 3f), five random gene subsets of each size were
+evaluated on a single train–test split (seed 42); the 412-gene point is the main all-gene
+result (mean and s.d. across the 5 train–test splits).
+Evaluation metrics and reporting
+Unless otherwise stated, all reported results are averaged over 5 random seeds.
+Model configurations were compared on the test splits; apart from the internal early-
+stopping split of the MLP heads, no validation set was used, so comparisons between
+configurations are exploratory.
+For cell fate prediction, we treated the problem as multiclass classification and com-
+puted accuracy, macro-averaged and weighted F1, and macro-averaged and weighted
+one-vs-rest AUROC. We additionally computed per-class recall (the fraction of test
+windows of a class that were assigned to that class), F1 and one-vs-rest AUROC.
+Figures report overall accuracy, weighted F1 and weighted AUROC; macro-averaged
+scores for the main models are given in the text. All metrics were computed over test
+windows.
+For cell division prediction, we treated the problem as regression and reported mean
+absolute error (MAE) and root mean squared error (RMSE), both in units of time
+points (one time point corresponds to approximately 1.5 min). In selected analyses, we
+also quantified the Pearson correlation between predicted and ground-truth division
+times and compared the dependence of predicted and observed division times on age,
+volume and surface area.
+For time-series prediction, we treated the problem as multioutput regression over
+5 future time points. Unless otherwise noted, the reported MAE is a pooled summary
+statistic computed across all predicted output dimensions, all 5 forecast horizons and
+all 5 random seeds. In the reported all-gene setting, this pooled metric covers 415
+output features per time point, namely age, volume, surface area and 412 genes. The
+pooled MAE is computed on the original feature scales after inverse transformation
+and is averaged uniformly over features. Volume and surface area take values in the
+hundreds to thousands, whereas normalized gene expression lies between 0 and 1, so
+the pooled MAE is dominated by errors in volume and surface area; for the embed-
+ding + MLP model with all input features, these two features account for about 80%
+of the pooled error. This quantity should therefore be interpreted as a global measure
+of forecasting quality rather than as a feature-specific biological statistic. For visual-
+ization, we also examined representative feature-level scatter plots and whole-lifetime
+trajectories of single cells. These trajectories were obtained by stitching together all
+24
+
+
+overlapping five-step forecasts for a cell and averaging the predictions made for each
+time point. Agreement with the observed trajectory was summarized by the normalized
+root mean squared error (NRMSE), defined as the RMSE divided by the range of the
+observed values, with periods of zero expression included. The example in Fig. 5d was
+selected among test-set cells using an absolute similarity score, S = exp(−3 RMSE/s),
+where s = max(Q75(|y|), 2 range(y)) scales the error to the observed trajectory y, so
+that S = 1 for identical trajectories. For each cell, genes whose observed expression
+was zero or constant throughout were excluded, the three genes with the highest S
+were retained, and cells were ranked by the average of the mean S for volume, surface
+area and age and the mean S for the three selected genes; periods of zero expression
+were included in all scores.
+For all tasks, train–test performance was computed separately within each seed
+and then summarized across seeds as mean ± s.d. The one exception is the feature-
+level time-series MAEs of the embedding models (volume, surface area, age and the
+gene average quoted in the Discussion, and the share of the pooled error contributed
+by volume and surface area): for these, the absolute errors of each feature were pooled
+across all test windows, forecast horizons and seeds before averaging, so seeds with
+more test windows carry more weight. The pooled MAE of every model, and the
+feature-level MAEs of the conventional baselines, weight the five seeds equally.
+Data availability
+The data used in this study are available from the corresponding authors upon rea-
+sonable request. The underlying morphology and gene-expression data are available
+through the CMOS database [48].
+Code availability
+Code used for data preprocessing, model training and evaluation is available at https:
+//github.com/JingfengPan/CellDev-LLM.
+Acknowledgements
+We thank Franziska Michor (Dana-Farber Cancer Institute) for supporting this
+project; the work was funded through her laboratory.
+Author contributions
+J.P., M.S. and G.G. designed and implemented the framework and performed the
+experiments and analyses. J.P. wrote the manuscript. M.S. and G.G. revised the
+manuscript. All authors read and approved the final manuscript.
+Competing interests
+The authors declare no competing interests.
+25
+
+
+Additional information
+Intermediate data representation
+We reorganized the raw CMOS records into an intermediate JSON representation in
+which each entry corresponds to one cell at one time point and holds its morpholog-
+ical measurements, gene-expression values, lineage annotations and cell–cell contacts
+(Supplementary Table 1). Cells are indexed over a common timeline, and a lifecycle
+field records whether a cell is not yet born, alive, divided or dead, which kept lin-
+eage relationships continuous during preprocessing. This representation was not given
+to the models; the task datasets were built from its alive records and serialized as
+described in Methods.
+Supplementary Table 1 Summary of fields in the intermediate JSON-based cell time-series
+representation. Each record corresponds to a single cell at a single developmental time point.
+Field
+Description
+lifecycle
+Lifecycle state of the cell at the given time point. Possible values include
+unborn, alive, divided, and dead.
+age
+Cell age measured relative to the birth time point.
+parent
+Identifier of the parent cell from which the current cell originated.
+children
+List of daughter cells produced after division.
+cell lineage
+Lineage class of the cell, such as AB, MS, E, C, or D.
+cell fate
+Annotated terminal or developmental fate label, including categories
+such as Pharynx, Muscle, Skin, Intestine, Neuron, Germline, Death,
+Other, or Unspecified.
+proteins
+Dictionary mapping genes to quantitative protein-expression values at
+the given time point.
+promoters
+Dictionary mapping genes to promoter-activity values at the given time
+point.
+surface area
+Measured cell surface area (µm2).
+volume
+Measured cell volume (µm3).
+neighbours
+List of neighboring cells in physical contact with the current cell.
+contacting area
+Dictionary mapping neighboring cells to the corresponding contact sur-
+face areas (µm2).
+Generation of image-based cell slices
+To construct image-based inputs, we extracted 2D slices from 3D raw-membrane and
+segmentation volumes for each cell and developmental time point. These volumes have
+an isotropic voxel size of approximately 0.18 µm, obtained in CMOS by resampling
+the original images (0.09 µm per pixel in x and y, 0.42 µm between focal planes) [22].
+Slice extraction was performed along the z-axis. For each target cell, the central slice
+within its 3D extent was selected on the basis of the segmentation mask. The extracted
+slice was then cropped and resized so that the target cell was centered in a square 896
+× 896 image.
+26
+
+
+To maintain a consistent visual scale across cells and time points, we used a single
+scale factor, chosen so that the first detected cell at the first time point (2-cell stage)
+occupied approximately 80% of the image extent. Because later cells are much smaller,
+each image shows the target cell together with many neighboring cells and, depending
+on the cell’s location, the dark exterior of the embryo, so the image carries information
+about the cell’s position within the embryo as well as its own shape. Raw-membrane
+slices were resized with bilinear interpolation, whereas segmentation slices were resized
+with nearest-neighbor interpolation. In both image types, a small yellow “x” marker
+was drawn at the centroid of the target cell to identify it among its neighbors. In
+segmented images, each cell’s integer label was rendered with a fixed pseudorandom
+RGB color (black background), so a given cell has the same color in every image
+in which it appears, including images of test cells that show neighboring training
+cells. For each valid cell–time-point pair, both raw-membrane and segmentation image
+paths were stored and linked to the corresponding text-based record during dataset
+construction.
+The extraction code can also produce labeled images in which cell names are
+overlaid; these were used only for visual inspection and were never given to the models.
+Cell fate accuracy by developmental stage
+Because fate labels are assigned to every window of a cell’s lifetime, windows from
+different stages of embryogenesis contribute to the reported accuracy in proportion
+to their number. To examine how accuracy depended on stage, we grouped the test
+windows of one train–test split (seed 42, the split shown in Fig. 3b–d) by the time point
+of their last input observation into three equal intervals spanning the time range of
+the test windows (early, middle and late). Supplementary Table 2 reports the accuracy
+within each interval. The early interval contains few windows, so its estimates are less
+precise than those of the other two intervals. Middle-stage windows were classified
+most accurately by all models. Without image input, late-stage windows were the
+hardest, and accuracy on them was 12–21 percentage points lower than on middle-stage
+windows; with image input, this gap narrowed to 5–12 percentage points.
+27
+
+
+Supplementary Table 2 Cell fate accuracy (%) by developmental stage on one train–test split
+(seed 42). Test windows were grouped by the time point of their last input observation into three
+equal intervals of the time range covered by the test windows; numbers of windows are given in
+parentheses. All models received age, size and gene inputs; image-based embedding models
+additionally received the 2D slice at the last input time point.
+Model
+Predictor
+Early (207)
+Middle (2,717)
+Late (4,544)
+Conventional
+Linear
+67.6
+84.0
+64.7
+MLP
+69.6
+85.6
+64.3
+Embedding
+Linear
+71.0
+76.7
+62.7
+MLP
+70.5
+80.9
+68.6
+Embedding + raw image
+Linear
+69.6
+80.9
+71.0
+MLP
+71.5
+81.0
+76.2
+Embedding + segmented image
+Linear
+71.0
+80.8
+68.7
+MLP
+71.5
+82.8
+75.7
+28

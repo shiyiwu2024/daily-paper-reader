@@ -1,0 +1,462 @@
+Title: ResWAM: Causal Tracing and Restoring of Action Errors in Adversarial World Action Models
+
+URL Source: https://arxiv.org/pdf/2612.16481v1
+
+Published Time: Fri, 11 Dec 2026 02:38:33 GMT
+
+Number of Pages: 11
+
+Markdown Content:
+# ResWAM: Causal Tracing and Restoring of Action Errors in Adversarial World Action Models 
+
+## Siyi Tang Lei Zhang †
+
+## Chongqing University 
+
+##  Project Page | § Code 
+
+## Abstract 
+
+Efficient World Action Models (WAMs) generate robot ac-tions from predictive representations without explicitly gen-erating future video during inference, yet remain vulner-able to human imperceptible visual perturbations. Prior work reveals such vulnerability, but it remains unclear how attack-induced internal changes lead to action prediction errors. To bridge this gap, we propose ResWAM, a causal tracing method that tends to unveil the internal changes in efficient WAMs caused by adversarial attack. Specif-ically, we identify and locate key internal states through causal interventions, and restore the states via the proposed residual component analysis consisting of residual projec-tion and residual removal. Extensive experiments show that restoring the key internal states identified by ResWAM sig-nificantly reduces action error, and removing only residual components is comparable to full restoration of these states in FastWAM and LightWAM. Closed-loop evaluation fur-ther indicates that key internal states restoration via resid-ual components removal enable successful task execution under attacks, while a limitation is observed in the long-horizon setting, i.e., substantial action error reduction dur-ing execution do not always translate into task success. These findings provide causal insights into WAM robustness under visual adversarial perturbations. 
+
+## 1. Introduction 
+
+World Action Models (WAMs) integrate future prediction with robot action generation for embodied control [20, 36]. Efficient WAMs, including FastWAM, LightWAM, and En-fold, generate actions from predictive representations with-out explicitly generating future videos during inference [20, 36, 37]. However, human imperceptible visual adversarial perturbations can substantially destroy WAM action predic-tions and reduce task success during execution [18].    
+
+> †Corresponding author. Adversarial Input (clean) (adversarial) Action Error
+> Predicted actions
+> Smaller change Larger change
+> Attack-induced internal changes Which internal changes contribute to action errors?
+> internal state 1 internal state 2 internal state m
+> Frozen WAM
+
+❄
+
+Figure 1. Adversarial Vulnerability of WAM. Schematic illus-tration of internal changes and action errors induced by visual ad-versarial perturbations in an efficient WAM. 
+
+Recent studies have examined how internal states affect action generation and robustness in WAMs. RIFT poses paired interventions on future key and value (K/V) caches to examine action generation and task execution [38]. WA-LQR studies how the perturbations are represented in WAM activation space and combines contrastive activation direc-tions with feedback control to improve robustness under distribution shifts [29]. Fig. 1 shows the adversarial effect on internal state changes and predicted actions. However, how attack-induced internal changes contribute to action er-rors in efficient WAMs remains still unclear. A natural starting point is to examine whether retoring the action-related similarity ordering of internal states can recover action predictions. In a FastWAM pilot study, we observe that internal states with associated with the similar clean actions have similar pooled feature, while adversarial perturbations disrupt this ordering. We therefore perform two kinds of corrections on the attacked states to restore this ordering, and one is learned from data and another ex-actly satisfies the target ordering constraints. As is shown in Fig. 2, the two corrections reduce the ordering errors by 
+
+96 .5% and nearly 100% , respectively. However, the corre-sponding mean action errors remain closer, i.e., 2.340 and 
+
+2.336 , compared with 2.336 under attack. These findings suggest that restoring only this property of internal states is insufficient to recover action predictions, motivating us to directly examine which attack-induced internal changes 1arXiv:2612.16481v1 [cs.CV] 10 Dec 2026 (a) Internal State Correction and Action Error (b) Representative Action Predictions      
+
+>  
+>      
+>       
+>  
+
+Figure 2. Motivation. Correcting internal states doesn’t re-cover action predictions. (a) Aggregate results over 120 FastWAM queries from 30 episodes. (b) Representative action predictions. 
+
+leading to action errors. We propose ResWAM, a causal tracing method for iden-tifying attack-induced internal changes that lead to action errors in efficient WAMs. We first locate key internal states by replacing adversarial states with their clean counterparts and then measuring the reduction in action error. However, restoring the key internal states removes all attack-induced differences, and does not reveal which residual directions contribute the most to the action error reduction. We there-fore estimate the projected residual components, which is a set of directions across queries from residuals between the adversarial and clean states at different locations. We there-fore estimate residual dierctions across queries and then to analyse their projected components by remove them from adversarial states to observe the model output when the state locations and directions remain fixed during evaluation on separate queries. To observe the impact of action correction on task execution, we further study how these interventions affect task execution success under attack. Our main contributions are threefold. • We propose ResWAM, a causal tracing method for iden-tifying attack-induced internal changes that lead to action errors in efficient WAMs, locating key internal states, and restoring the key states by residual component analysis comprised projection and removal. • We find that restoring different internal states yields dif-ferent action error reductions and removing only residual components is comparable to fully restoring the key in-ternal states in FastWAM and LightWAM. • Closed-loop evaluations show that key internal states restoration via residual components removal enable suc-cessful task execution under attack, while substantial ac-tion error reductions in long-horizon setting do not always translate into task success in execution. 
+
+## 2. Related Work 
+
+World Action Models. Robot policies generate actions from visual observations [3], while generalist policies can also condition on language instructions [15, 40] or goal im-ages [10]. To incorporate future predictions into planning and control, related approaches generate future video [6], predict future latent states [13], or combine video model-ing with action generation [16, 17, 26, 35]. Recent WAMs couple future prediction with action generation to support embodied control [20, 36, 37], with some models incur-ring latency from iterative future video generation at infer-ence [36, 38]. We focus on efficient WAMs, including Fast-WAM, LightWAM and Enfold, which use predictive repre-sentations to generate actions without explicit future video generation at inference [20, 36, 37]. 
+
+Adversarial Robustness of Embodied Policies. Robust-ness studies examine whether embodied policies can main-tain task performance under observation and instruction perturbations, action noise, and environmental variations [8, 11, 24]. In particular, visual adversarial attacks on vision-language-action (VLA) models can alter robot actions and trajectories and reduce task success rates [33]. Studies of adversarial patches consider universality and transferabil-ity [22], as well as attacks under partial observability [34]. Within WAMs, visual adversarial perturbations can cor-rupt future predictions used by downstream decision mod-ules [1]. BadWAM [18] shows that visual perturbations can induce harmful action deviations even when predicted fu-tures remain relatively close to their clean counterparts. 
+
+Causal Intervention and Mechanistic Analysis. The pres-ence of information in an internal representation does not establish that the model uses it to produce its output [7, 31]. Internal interventions examine how intermediate states af-fect model outputs [9, 12, 30, 31]. In particular, com-paring clean, corrupted, and restored computations allows researchers to identify internal states that causally affect model outputs [25, 39]. Related mechanistic studies exam-ine generation bias and spatial relations in diffusion mod-els [28, 32], as well as object representations, hallucination, and localization in vision-language models [14, 19, 27]. Within WAMs, RIFT uses paired interventions on future K/V caches to examine their role in action generation and closed-loop execution [38]. WA-LQR studies activation geometry under distribution shifts and uses contrastive di-rections and feedback control to improve robustness [29]. ResWAM uses causal tracing to examine how the internal changes caused by visual adversarial perturbations lead to action errors in efficient WAMs. 
+
+## 3. Methodology 
+
+This section presents ResWAM, a causal tracing method for identifying and restoring attack-induced internal states leading to action errors in efficient WAMs. We first iden-tify the locations of key internal states by replacing adver-sarial states with their clean counterparts and measure the reduction in action error. Restoring these states by sim-ply removing the entire attack residuals leaves unclear what 2𝒮 ! 𝒮 " 𝒮 #       
+
+> 𝐺 $!,𝒮! 𝐺 $!,𝒮$ 𝐺 $!,𝒮 %
+> Restoration gain 𝐺 !,𝒮 !
+> 𝑞 !
+> 𝑞 "
+> 𝑞 %
+> 𝐺 $$,𝒮! 𝐺 $$,𝒮$ 𝐺 $$,𝒮 %
+> 𝐺 $&,𝒮! 𝐺 $&,𝒮$ 𝐺 $&,𝒮 %
+
+(b) Intervention Effect Aggregation across Queries          
+
+> Intervention gain matrix
+> 𝒮 !𝒮 "𝒮 #
+> 𝑞 !
+> 𝑞 "
+> 𝑞 %
+> 𝐺 $!,𝒮! 𝐺 $!,𝒮$ 𝐺 $!,𝒮 %
+> 𝐺 $$,𝒮! 𝐺 $$,𝒮$ 𝐺 $$,𝒮 %
+> 𝐺 $&,𝒮! 𝐺 $&,𝒮$ 𝐺 $&,𝒮 %
+> Larger gain Smaller gain
+
+ℋ = {𝑚 !, 𝑚 ", 𝑚 #}
+
+Step2: Residual Component Analysis (RCA)    
+
+> 𝑞 !
+> 𝑞 "
+> 𝑞 %
+> 𝑍 $',ℋ
+> (∆𝑍 $',ℋ 𝑍 $',ℋ
+> )
+> U= [ u1, …, uk]
+> 𝑈 ∈ ℝ $×&
+> u1
+> u2
+> uk
+> u3
+> SVD
+> =−=−=−
+> Flatten &Concaterate
+
+(d) Residual Direction Estimation across Queries  
+
+> 𝑚 *𝑚 )𝑚 (
+> Residual matrix
+> 𝑋 ∈ ℝ '×$
+
+(c) Location Selection 
+
+Selected state location 
+
+ℋ = {𝑚 !, 𝑚 ", 𝑚 #}         
+
+> ℋ𝑚 !𝑚 "𝑚 *𝑚 )𝑚 +𝑚 (
+> Aggregated gain
+> 𝒮 !𝒮 "𝒮 ,𝒮 -𝒮 .𝒮 #
+> All locations:
+
+Step1: Internal State Identification    
+
+> Clean Action
+> Adversarial Action
+> Intervention Action Clean Internal State 𝑍 $'
+> )
+> Intervention Internal State
+> Candidate location set 𝓢 𝒋 = {𝑚 0, 𝑚 1}
+
+(a) Causal State Intervention for One Query 𝑞 $       
+
+> Clean Input Adversarial Input Location index: 𝑚 !𝑚 "𝑚 ,𝑚 0𝑚 1𝑚 +
+> Adversarial Internal State 𝑍 $'
+> (
+
+Frozen WAM 
+
+# ❄ 
+
+> matched observations at same physical state Current query residual ∆𝑍 $,ℋ
+
+(e) Residual Component Projection   
+
+> p$−𝑍 $,ℋ
+> (
+> 𝐴 $23
+> Action
+> p$
+> Projected residual component p$
+> Frozen
+> U
+> Stack
+
+(f) Residual Removal   
+
+> p$= P (∆𝑍 $,ℋ
+
+Figure 3. Overview of ResWAM. Two steps are involved. The step 1 unveils the key internal states through causal tracing, while step 2 solves the residual directions dominating the action error and further restores the state by projected residual removal. 
+
+residual components account for the observed error reduc-tion. We then estimate residual directions across queries, identify key residual components through projection, and restore the states by residual removal. The overall pipeline is illustrated in Fig. 3. 
+
+3.1. Problem Formulation 
+
+We consider a frozen efficient WAM πθ that predicts an ac-tion chunk A = πθ (x, κ ) from a visual observation x and inference conditions κ. Here, κ includes nonvisual inputs and any stochastic variables used during inference. For each query q, a white-box attacker produces an adversarial obser-vation xaq from a clean observation xcq , subject to 
+
+∥xaq − xcq ∥∞ ≤ ε, where ε = 8255 . (1) The constraint applies to all camera views before input nor-malization, with pixel values restricted to the valid range. The clean and adversarial observations correspond to the same physical state and use the same inference conditions 
+
+κq . The corresponding action predictions are 
+
+Acq = πθ (xcq , κ q ), Aaq = πθ (xaq , κ q ). (2) The primary attack maximizes the mean squared difference between clean and adversarial continuous actions, exclud-ing gripper commands. We use Acq as reference to evaluate the action deviations caused by internal interventions. 
+
+3.2. Internal State Identification 
+
+a) Causal State Intervention. Let M denote the candi-date internal locations and S ⊆ M be a candidate loca-tion set. For each query q, let Zcq, S and Zaq, S denote the states at these locations in the matched clean and adversar-ial computations. Following causal tracing and activation patching [25, 31, 39], we replace Zaq, S with Zcq, S during the adversarial forward pass while keeping adversarial input xaq
+
+and inference conditions κq fixed. The resulting action pre-diction is denoted by Aa←c(S)
+
+q , as illustrated in Fig. 3(a). To quantify the reduction in action error, we measure the action error using standardized root mean square distance. Let Iq̸ = ∅ denote the evaluated time-step and continuous-coordinate pairs for query q, excluding gripper commands. For action chunks A and B expressed in the same postpro-cessed action space, we define 
+
+dq (A, B ) = 
+
+⌜⃓⃓ ⎷ 1
+
+|I q |∑︂ (t,c )∈I q(︃ 
+
+At,c − Bt,c 
+
+σc)︃ 
+
+2
+
+, (3) Here, σc > 0 is a fixed normalization scale for coordinate 
+
+c within each evaluation setting. Using this distance, we define the adversarial action error, intervened action error, and intervention gain as 
+
+DA,q = dq (Aaq , A cq ),DS,q = dq (Aa←c(S)
+
+q , A cq ),Gq, S = DA,q − DS,q .
+
+(4) 3A positive Gq, S indicates that replacing the states at S re-duces action error for query q.
+
+b) Intervention Effect Aggregation. We compare candi-date location sets {S j }Jj=1 , with Sj ⊆ M , by aggregat-ing their intervention gains across selection queries Qn =
+
+{qi}ni=1 . As shown in Fig. 3(b), the resulting gain matrix 
+
+G ∈ Rn×J and the mean intervention gain are defined as 
+
+(G)ij = Gqi,Sj ,
+
+¯Gj = 1
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+(G)ij . (5) The mean gain ¯Gj summarizes the action error reduction from replacing Sj across selection queries. 
+
+c) Location Selection. We select the locations for subse-quent residual analysis based on their aggregated interven-tion effects. For direct candidate comparison, we select the candidate set with the largest mean intervention gain: 
+
+H = Sj⋆ , where j⋆ = arg max 
+
+> j
+
+¯Gj . (6) For location screening, individual candidate locations are ranked using intervention gains aggregated over the queries. The highest-ranked locations are selected under a fixed bud-get to form H. We then evaluate H via joint state replace-ment and compare its effect with location controls under comparable budgets. The selected locations remain fixed for subsequent residual analysis. 
+
+3.3. Residual Component Analysis (RCA) 
+
+RCA aims to find the dominated projection in action errors and enforce residual removal for states restoration. 
+
+a) Residual Direction Estimation. To estimate residual directions across queries, we first construct attack-induced residuals at the selected locations H. For each query q, the attack-induced residual is defined as 
+
+∆Zq, H = Zaq, H − Zcq, H. (7) The subtraction is applied to corresponding tensors, pre-serving their original shapes. We estimate residual directions from reference queries 
+
+Qn. The residuals are arranged into uncentered matrices, and the leading right singular vectors are used to construct projection bases. For a residual matrix X ∈ RNX ×dX , we compute 
+
+X = LΣV ⊤, U = V[: ,1: k], (8) where NX is the number of stacked residual vectors, dX is their dimension, and k is the retained rank. The columns of 
+
+U form an orthonormal basis for the leading residual direc-tions. These directions serve as candidates for subsequent action interventions. For joint fitting, we flatten and concatenate the residuals at H into a vector rq = vec(∆ Zq, H) for each query. We stack these vectors as rows of X, as illustrated in Fig. 3(d). For separate fitting, we reshape the residual of each se-lected tensor b into a matrix Rq,b ∈ Rnb×db , with fea-ture dimension db. We stack these matrices across refer-ence queries Qn and apply SVD separately to obtain a basis 
+
+Ub ∈ Rdb×kb for each tensor. The retained ranks are fixed within each evaluation split, with their selection procedures detailed in the experimental setup. 
+
+b) Residual Component Projection. To obtain the resid-ual components associated with the estimated directions, we project each query’s residual onto the corresponding fitted basis. The projected residual components are computed as 
+
+pq = PU (∆ Zq, H), (9) where PU denotes orthogonal projection onto the fitted residual directions. For joint fitting, we project the vector-ized residual using U U ⊤. For separate fitting, U denotes the collection of bases {Ub}b, and each reshaped residual 
+
+Rq,b is projected using UbU ⊤ 
+
+> b
+
+. In both cases, pq retains the original tensor structure. 
+
+c) Residual Removal. To restore the state components as-sociated with the estimated residual directions, we subtract the projected residuals from the adversarial states at H:˜︁ 
+
+Za, −Uq, H = Zaq, H − pq . (10) This restores the projected components of the adversarial states to their clean values, while leaving the remaining at-tack residuals unchanged. We continue the adversarial for-ward pass with the modified states, keeping the adversarial input and inference conditions unchanged. Let A−Uq denote the resulting action prediction and DU,q = dq (A−Uq , A cq )
+
+its action error. If pq = ∆ Zq, H, the modified states equal 
+
+Zcq, H, making residual component removal equivalent to full state restoration at H.To further assess the effect of projected residual removal against the full key state restoration, we compute the re-tained fraction as 
+
+RU |H ,q = DA,q − DU,q 
+
+DA,q − DH,q 
+
+. (11) where DH,q and DU,q mean action errors of full state restoration and projected residual removal, respectively. For queries with positive state restoration gain, a value of 
+
+RU |H ,q near 1 indicates that residual component removal retains nearly all the action error reduction achieved by full state restoration at H.
+
+## 4. Experiments 
+
+4.1. Experimental Setup 
+
+Models and Benchmarks. We evaluate FastWAM [36], LightWAM [20], and Enfold [37] with frozen parameters 4Table 1. Action error under internal interventions across attacks. Entries report mean action error ( D ↓). State restoration replaces adversarial internal states at H with their matched clean counterparts. Residual component removal subtracts pq = PU (∆ Zq, H) from adversarial internal states. Random removal uses the same projection rank as the fitted basis. Gray rows highlight the two ResWAM interventions. All attacks use the main action-MSE objective. 
+
+Short Long RoboTwin Model Intervention condition PGD MI-FGSM APGD ∗ PGD MI-FGSM APGD ∗ PGD MI-FGSM APGD ∗
+
+FastWAM 
+
+Attack 1.933 1.871 1.930 2.156 2.079 2.120 0.911 0.982 0.976 Random Residual Removal 1.683 1.636 1.690 1.814 1.772 1.783 0.771 0.836 0.836 
+
+ResWAM: Key State Restoration 0.073 0.075 0.073 0.104 0.103 0.102 0.018 0.019 0.018 
+
+ResWAM: Residual Component Removal 0.121 0.133 0.120 0.202 0.207 0.200 0.038 0.041 0.039 
+
+LightWAM 
+
+Attack 5.193 6.785 6.002 5.111 6.679 6.233 1.414 1.648 1.340 Random Residual Removal 5.168 6.772 5.990 5.073 6.637 6.207 1.404 1.639 1.333 
+
+ResWAM: Key State Restoration 0.198 0.245 0.248 0.341 0.277 0.280 0.057 0.066 0.059 
+
+ResWAM: Residual Component Removal 0.222 0.268 0.274 0.343 0.279 0.282 0.085 0.093 0.088 
+
+Enfold 
+
+Attack 3.517 5.240 2.665 3.345 5.081 2.537 0.675 0.773 0.666 Random Residual Removal 3.517 5.240 2.666 3.344 5.079 2.536 0.675 0.773 0.666 
+
+ResWAM: Key State Restoration 2.817 3.992 2.181 2.427 3.572 1.928 0.469 0.559 0.451 
+
+ResWAM: Residual Component Removal 3.181 4.730 2.398 2.957 4.397 2.268 0.584 0.701 0.558 
+
+Table 2. Action error under position-focused attacks on Short. 
+
+The attack objectives are model-specific: position MSE for Fast-WAM, position L2 for LightWAM, and a UPA-style position-aware objective for Enfold. Entries report mean action error ( D ↓).                
+
+> Intervention condition FastWAM LightWAM Enfold
+> Attack 1.770 3.910 2.806 Random Residual Removal 1.608 3.883 2.806
+> ResWAM: Key State Restoration 0.440 0.208 2.226
+> ResWAM: Residual Component Removal 0.458 0.234 2.553
+
+in three benchmarks, denoted Short, Long, and RoboTwin. Short uses one prespecified task from each of LIBERO-SPATIAL, LIBERO-OBJECT, and LIBERO-GOAL, while Long uses all 10 tasks in LIBERO-LONG [21]. For RoboTwin 2.0 [2], we use separate discovery and evalua-tion task subsets, with 10 tasks and three seeds per task for the final closed loop evaluation. 
+
+Adversarial Attacks We apply white-box visual perturba-tions to all camera views used by each model, with two views in LIBERO and three in RoboTwin. Perturbations satisfy an ℓ∞ bound of 8/255 in pixel space before input normalization. The main attack objective maximizes MSE between adversarial and clean action predictions over con-tinuous action coordinates, excluding gripper commands. We use 10-step PGD [23], MI-FGSM [5], and simplified APGD ∗ [4], all with random starts. PGD and MI-FGSM use step size 2/255 , with momentum coefficient 1 for MI-FGSM. APGD ∗ uses a single run with adaptive step-size halving and best-iterate retention. On Short, we addition-ally use PGD to maximize the MSE between adversarial and clean actions over the three translational coordinates, motivated by the positional focus of UPA [33]. The con-figurations remain fixed when evaluating additional attack optimizers and objectives. 
+
+Intervention Configurations. The candidate locations 
+
+M comprise video K/V tensors from 30 Video DiT layers in FastWAM [36], adapted states {s8, s 16 , s 24 }
+
+in LightWAM [20], and visual tokens of zfinal in En-fold [37]. FastWAM uses the 18-layer set H = S18 =
+
+{11 , 12 , 13 , 15 , . . . , 29 }, with rank-512 K/V bases across settings, the Short bases transfer to Long, while RoboTwin bases are refitted. LightWAM uses H = {s8, s 16 } on Short and {s8, s 24 } on Long and RoboTwin, with joint rank 64. Enfold selects approximately 20% of visual tokens, corre-sponding to 78 of 392 tokens on LIBERO and 96 of 480 on RoboTwin, with effective residual ranks of 12, 128, and 32 on Short, Long, and RoboTwin, respectively. For Enfold on Long, locations and bases are fitted separately for the task folds. All key locations and fitted bases remain fixed within their corresponding held-out evaluations. 
+
+Action Evaluation. We evaluate action errors using the standardized RMS distance defined in Eq. (3), with actions mapped to execution space and compared against clean pre-dictions. LIBERO evaluates six continuous end-effector pose coordinates, while RoboTwin evaluates twelve contin-uous joint coordinates. For FastWAM and Enfold, we eval-uate the first 10 predicted steps on LIBERO and the first 24 on RoboTwin, whereas LightWAM uses the full 32-step 5Table 3. Action error reduction retained by ResWAM resid-ual component removal. All entries report mean retention ratio                                    
+
+> RU|H (%, higher is better), measuring the fraction of the action error reduction obtaine by restoring the states at Hthat is retained by removing the residual components.
+> ResWAM Model Setting PGD MI-FGSM APGD ∗
+> FastWAM
+> Short 97.5 96.7 97.5 Long 94.9 94.3 94.7 RoboTwin 97.4 97.5 97.5
+> LightWAM
+> Short 99.5 99.7 99.6 Long 99.96 99.96 99.96 RoboTwin 97.9 98.3 97.7
+> Enfold
+> Short 48.3 40.1 58.5 Long 41.7 45.0 44.0 RoboTwin 9.6 33.9 45.0
+
+action chunk. The coordinate scales σc are fixed from the corresponding reference or checkpoint action statistics. We report action distances under attack ( DA), state restoration (DH), residual component removal ( DU ), and removal us-ing random bases of matching rank ( DR). We report the retained fraction RU |H ,q defined in Eq. (11), computing the ratio per query before aggregation. 
+
+Closed-loop Evaluation. During closed-loop execution, all models replan after executing 10 action steps on LIBERO or 24 on RoboTwin. For each intervention, clean internal states are obtained from unperturbed observations at the physical state reached by the corresponding rollout. We compare clean and adversarial execution, residual compo-nent removal pq , restoration at all candidate locations M
+
+and restoration at key location H. We report task success rate (SR) over 30 episodes, using the same task initializa-tions across conditions for each model and setting. 
+
+4.2. Main Results 
+
+We first evaluate the action effects of key internal state restoration and residual component removal, followed by their effects on closed-loop task success. Tables 1 and 2 re-port mean action error under attack, state restoration, resid-ual component removal, and random residual removal for FastWAM, LightWAM, and Enfold. We evaluate PGD, MI-FGSM, and APGD ∗ with the main action-MSE objective across Short, Long, and RoboTwin. On Short, we addi-tionally evaluate the position-focused attacks described de-scribed in Sec. 4.1. Restoring the key internal states at H and removing the residual component pq both reduce mean action error across all evaluated attacks, with state restoration yielding the larger reduction, as shown in Tables 1 and 2. Under PGD on Long, state restoration reduces action error from 
+
+2.156 to 0.104 for FastWAM, from 5.111 to 0.341 for Light-WAM, and from 3.345 to 2.427 for Enfold. Residual com-ponent removal yields errors of 0.202 , 0.343 , and 2.957 ,respectively. The same ordering holds under MI-FGSM, APGD ∗, and the position-focused attacks on Short. Under the position-focused attacks on Short, residual component removal reduces action error from 1.770 to 0.458 in Fast-WAM and from 3.910 to 0.234 in LightWAM. Restoration effects also depend on the key internal locations. On Short, the key locations yield larger action error reductions than the tested alternatives across all three models, although the FastWAM comparison uses discovery probes. FastWAM reuses the same location set S18 across settings, whereas LightWAM selects {8, 16 } on Short and {8, 24 } on Long and RoboTwin. For Enfold on Long, selecting visual to-kens separately reduces action error to 2.427 , compared with 2.688 when reusing the Short token set. Residual component removal retains most of the state restoration gain in FastWAM and LightWAM, but a smaller fraction in Enfold, as shown in Table 3. Under PGD on Long, RU |H is 94 .9% , 99 .96% , and 41 .7% for FastWAM, LightWAM, and Enfold, respectively. This architectural difference persists across the evaluated attacks, although the retention in Enfold varies more across settings. Resid-ual component removal also yields lower mean action er-ror than random removal in all reported comparisons. The controls match projection rank but do not generally match projection magnitude. Figure 4 shows that the reductions from state restoration and residual component removal are close for most FastWAM and LightWAM queries, whereas Enfold exhibits larger differences. To assess whether these action effects translate into task success, we apply both interventions during closed-loop ex-ecution. As illustrated in Fig. 5, the policy predicts a new action chunk at each replanning state reached during exe-cution. At each replanning state, we compute adversarial and matched clean internal states from observations of the same current physical state, then restore the key states at H
+
+or remove pq before predicting an action chunk. The policy executes 10 actions in LIBERO and 24 in RoboTwin before the next replanning point. Clean reference states are recom-puted at the states reached by each rollout because different conditions may follow different trajectories. Table 4 reports the number of successful rollouts under PGD for the same 30 initializations in each model and setting. Table 4 shows that the two ResWAM interventions re-cover closed-loop task success under PGD in several model and setting combinations, whereas attack alone yields zero successful rollouts. On Short, key state restoration and residual component removal achieve 26 /30 and 19 /30 suc-cessful FastWAM rollouts, and 29 /30 and 30 /30 for Light-WAM, respectively. For LightWAM, residual component 6Table 4. Closed-loop task success under PGD. Entries report successful rollouts out of 30 prespecified initializations (higher is better). All conditions use the same initializations within each model and setting, with PGD optimized using the main action MSE objective. Gray rows highlight the two ResWAM interventions. 
+
+Short Long RoboTwin Execution condition FastWAM LightWAM Enfold FastWAM LightWAM Enfold FastWAM LightWAM Enfold 
+
+Clean 29/30 30/30 30/30 29/30 29/30 28/30 28/30 24/30 22/30 Attack 0/30 0/30 0/30 0/30 0/30 0/30 0/30 0/30 0/30 Full State Restoration 29/30 30/30 30/30 28/30 29/30 28/30 28/30 22/30 16/30 
+
+ResWAM: Key State Restoration 26/30 29/30 0/30 19/30 1/30 0/30 21/30 4/30 3/30 
+
+ResWAM: Residual Component Removal 19/30 30/30 0/30 7/30 1/30 0/30 21/30 3/30 0/30 0.00 1.50 3.00 0.00 1.50 3.00                          
+
+> equal reduction
+> Short FastWAM
+> 0.00 1.50 3.00 4.50 0.00 1.50 3.00 4.50
+> Long
+> 0.00 0.60 1.20 1.80 0.00 0.60 1.20 1.80
+> RoboTwin
+> 0.00 4.00 8.00 0.00 4.00 8.00
+> LightWAM
+> 0.00 3.00 6.00 9.00 0.00 3.00 6.00 9.00
+> 0.00 0.80 1.60 2.40 0.00 0.80 1.60 2.40
+> 0.00 0.30 0.60 0.90 0.00 0.30 0.60 0.90 Enfold
+> 0.00 0.40 0.80 1.20 0.00 0.40 0.80 1.20
+> 0.00 0.25 0.50 0.75 0.00 0.25 0.50 0.75
+> DA, q − D , q
+> DA, q  − D U, q
+
+Figure 4. Action error reduction for individual evaluation queries under PGD. Each point compares the reduction from restoring states at H on the horizontal axis with the reduction from remov-ing pq on the vertical axis. The dashed diagonal denotes equal reductions. Axis limits differ across panels. Replan at each state 𝑠 !   
+
+> 𝑠 "𝑠 #𝑠 $𝑠 %
+
+Figure 5. Closed-loop replanning. The policy replans at succes-sive states reached during execution. Each st denotes a replanning state rather than an individual simulator step. 
+
+removal matches the clean success count of 30 /30 . On Long, the two interventions achieve 19 /30 and 7/30 suc-cessful FastWAM rollouts, while both achieve 1/30 for LightWAM. For comparison, full state restoration at M
+
+achieves 28 /30 , 29 /30 , and 28 /30 successful Long roll-outs for FastWAM, LightWAM, and Enfold, respectively. On RoboTwin, both interventions achieve 21 /30 successful FastWAM rollouts, while key state restoration and residual component removal achieve 4/30 and 3/30 for LightWAM, respectively. For Enfold, state restoration recovers 3/30 
+
+successful rollouts on RoboTwin, whereas residual compo-nent removal does not recover task success in the evaluated settings. Together with the action error and retention re-sults in Tables 1 and 3, these findings show that interven-tions on the identified internal states and projected residual components can affect both action predictions and closed-loop task outcomes. Figure 6 illustrates closed-loop execu-tions on Long, including successful task recovery through residual component removal in FastWAM and LightWAM. We next examine whether action error reductions persist at states reached during Long execution in Sec. 4.3. 
+
+4.3. Action Error Reduction During Execution 
+
+The Long results in Sec. 4.2 show that substantial action er-ror reductions do not always translate into task recovery. We further examine whether these reductions persist at states reached during closed-loop execution. For FastWAM and LightWAM, we sample internal states at 20% , 40% , 60% ,and 80% of Long rollouts. At each sampled state, we com-pare adversarial and intervened actions with the clean action recomputed from the unperturbed observation of the same physical state. As shown in Fig. 7, restoring internal states at H and re-moving residual components pq both reduce mean action error at all four sampled positions in both models. For FastWAM, mean errors satisfy DH < D U < D A across all four sampled positions in 152 state. In eight initializa-tions where restoration at H succeeds but residual removal fails, the latter still retains a mean RU |H of 0.941 across 64 state probes. For LightWAM, similar reductions are ob-served across states reached under Attack. At the 112 states reached under residual removal, mean DA, DH, and DU
+
+are 4.933 , 0.403 , and 0.403 , respectively. 7Clean     
+
+> ✓
+> FastWAM
+> Attack
+> ×
+> Full Restoration
+> ✓
+> Residual Removal
+> ✓
+> ✓
+> LightWAM  ×✓✓
+> ✓
+> Enfold
+> ×✓×
+
+Figure 6. Illustrative closed-loop executions on Long. Rows correspond to FastWAM, LightWAM, and Enfold, and columns show Clean, Attack, Full Restoration, and Residual Removal. Within each row, conditions share the same task and initialization but may reach different physical states. Green and red borders in-dicate task success and failure, respectively. 20% 40% 60% 80%        
+
+> Execution progress
+> 0.0 0.5 1.0 1.5 2.0 2.5
+> Continuous action error (a) FastWAM Long ( n= 29 )
+> DADHDU
+> 20% 40% 60% 80%
+> Execution progress
+> 0246
+> Continuous action error (b) LightWAM Long ( n= 28 )
+
+Figure 7. Mean action error at four sampled positions during Long execution. Shaded bands show 95% bootstrap confidence intervals over episodes. At each physical state, adversarial and intervened actions are compared with the clean prediction recomputed from the corresponding unperturbed observation. 
+
+Since LightWAM evaluates 32 predicted actions but ex-ecutes only the first 10 before replanning, we also evaluate the first 10 predicted actions used for execution. Residual removal retains nearly all the restoration effect from restor-ing key internal states over these 10 actions, consistent with the full-chunk evaluation. These results show that substan-tial action error reductions persist during execution, despite limited long-horizon task recovery. 
+
+4.4. Residual Injection into Clean States 
+
+We further examine whether the residual components pq
+
+that reduce action error when removed from adversarial states can also increase action error when added to clean states. For each query q, we add the residual component pq
+
+Table 5. Action error under residual injection. All entries report action error from the matched clean action predictions. Residual denotes the residual component pq =, Shuffled and Random de-note residual components from other queries and random direction controls, respectively. Gray rows highlight the ResWAM interven-tion. Larger values indicate greater action changes.                                
+
+> Model Setting Residual Shuffled Random FastWAM
+> Short 1.773 0.664 0.171 Long 1.798 1.233 0.139 RoboTwin 0.788 0.164 0.029
+> LightWAM
+> Short 4.975 3.929 0.038 Long 4.710 2.300 0.029 RoboTwin 1.340 0.711 0.010
+> Enfold
+> Short 0.439 0.395 0.083 Long 0.227 0.211 0.047 RoboTwin 0.0186 0.0142 0.0046
+
+to the matched clean states at H:˜︁ 
+
+Zc, +Uq, H = Zcq, H + pq . (12) We continue the clean forward pass with the modified states, keeping the clean input and inference conditions un-changed. Let A+Uq denote the resulting action prediction and D+U,q = dq (A+Uq , A cq ) its action error. We compare its effect with those of shuffled residuals from other queries and random direction controls, denoted Shuffled and Ran-dom, respectively. Table 5 reports the mean action errors under PGD with the main attack objective. Across all three models and set-tings, Residual injection produces larger mean action errors than Shuffled and Random injection. For FastWAM, the mean action errors from Residual and Shuffled are 1.773 
+
+and 0.664 on Short and 1.798 and 1.233 on Long, re-spectively. For LightWAM, Residual also exceeds Shuffled across all three settings. These results provide further evi-dence that the projected residual components have measur-able effects on action predictions. Shuffled injection also produces nonzero action errors, showing that residuals from other queries can affect clean action predictions. For Enfold, the differences between Residual and Shuf-fled injection require closer examination. On Short, the 95% bootstrap confidence interval for the difference be-tween Residual and Shuffled is [−0.027 , 0.115] , which includes zero. On Long, the task bootstrap interval is 
+
+[0 .013 , 0.020] , indicating a small positive difference. Resid-ual injection also yields larger mean action errors than ran-dom controls matched in projection norm on Short and Long, with 95% confidence intervals of [0 .260 , 0.462] and 
+
+[0 .138 , 0.230] for the differences, respectively. Together, these results provide complementary intervention evidence that the identified residual components affect action pre-dictions, while their dependence on residual source varies across models and settings. 85. Conclusion 
+
+Our findings support evaluating internal interventions through both continuous action error and closed-loop task success. In the long-horizon setting, substantial reductions in continuous action error at sampled states reached dur-ing execution can coexist with limited task recovery. The present analysis relies on matched clean internal states and is limited to simulation. Future work should investigate how to estimate or suppress the identified residual components without matched clean references at inference. The result-ing defenses should be assessed by task success in closed-loop experiments on physical robots under visual adversar-ial attacks. The resulting defenses should be assessed by task success in closed-loop experiments on physical robots under visual adversarial attacks. 
+
+## References 
+
+[1] Linghan Chen, Kaiyan Ji, and Minyu Guo. Attacking the Trusted Imagination: Oracle-Level Integrity Attacks on Imagine-then-Act World Models, 2026. 2 [2] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge, Zhenyu Gu, Weiliang Deng, Yubin Guo, Tian Nian, Xuan-bing Xie, Qiangyu Chen, Kailun Su, Tianling Xu, Guodong Liu, Mengkang Hu, Huan-Ang Gao, Kaixuan Wang, Zhix-uan Liang, Yusen Qin, Xiaokang Yang, Ping Luo, and Yao Mu. RoboTwin 2.0: A scalable data generator and bench-mark with strong domain randomization for robust biman-ual robotic manipulation. In Proceedings of the 43rd In-ternational Conference on Machine Learning , pages 13673– 13699. PMLR, 2026. 5 [3] Cheng Chi, Siyuan Feng, Yilun Du, Zhenjia Xu, Eric Cousineau, Benjamin CM Burchfiel, and Shuran Song. Dif-fusion Policy: Visuomotor Policy Learning via Action Dif-fusion. In Proceedings of Robotics: Science and Systems ,Daegu, Republic of Korea, 2023. 2 [4] Francesco Croce and Matthias Hein. Reliable evalua-tion of adversarial robustness with an ensemble of diverse parameter-free attacks. In Proceedings of the 37th Interna-tional Conference on Machine Learning , pages 2206–2216. PMLR, 2020. 5 [5] Yinpeng Dong, Fangzhou Liao, Tianyu Pang, Hang Su, Jun Zhu, Xiaolin Hu, and Jianguo Li. Boosting Adversarial At-tacks With Momentum. In Proceedings of the IEEE Con-ference on Computer Vision and Pattern Recognition , pages 9185–9193, 2018. 5 [6] Yilun Du, Sherry Yang, Bo Dai, Hanjun Dai, Ofir Nachum, Josh Tenenbaum, Dale Schuurmans, and Pieter Abbeel. Learning Universal Policies via Text-Guided Video Genera-tion. In Advances in Neural Information Processing Systems ,pages 9156–9172. Curran Associates, Inc., 2023. 2 [7] Yanai Elazar, Shauli Ravfogel, Alon Jacovi, and Yoav Gold-berg. Amnesic Probing: Behavioral Explanation with Am-nesic Counterfactuals. Transactions of the Association for Computational Linguistics , 9:160–175, 2021. 2 [8] Senyu Fei, Siyin Wang, Junhao Shi, Zihao Dai, Jikun Cai, Pengfang Qian, Li Ji, Xinzhe He, Shiduo Zhang, Zhaoye Fei, Jinlan Fu, Jingjing Gong, and Xipeng Qiu. LIBERO-Plus: A Progressive Robustness Benchmark for Visual-Language-Action Models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 38574– 38583, 2026. 2 [9] Atticus Geiger, Zhengxuan Wu, Hanson Lu, Josh Rozner, Elisa Kreiss, Thomas Icard, Noah Goodman, and Christo-pher Potts. Inducing Causal Structure for Interpretable Neu-ral Networks. In Proceedings of the 39th International Con-ference on Machine Learning , pages 7324–7338. PMLR, 2022. 2 [10] Dibya Ghosh, Homer Rich Walke, Karl Pertsch, Kevin Black, Oier Mees, Sudeep Dasari, Joey Hejna, Tobias Kreiman, Charles Xu, Jianlan Luo, You Liang Tan, Lawrence Yunliang Chen, Quan Vuong, Ted Xiao, Pannag R. Sanketi, Dorsa Sadigh, Chelsea Finn, and Sergey Levine. Octo: An Open-Source Generalist Robot Policy. In Proceed-ings of Robotics: Science and Systems , Delft, Netherlands, 2024. 2 [11] Jianing Guo, Zhenhong Wu, Chang Tu, Yiyao Ma, Xiangqi Kong, Zhiqian Liu, Jiaming Ji, Shuning Zhang, Yuanpei Chen, Kai Chen, Qi Dou, Yaodong Yang, Xianglong Liu, Huijie Zhao, Weifeng Lv, and Simin Li. On Robustness of Vision-Language-Action Model against Multi-Modal Per-turbations. In The Fourteenth International Conference on Learning Representations , 2026. 2 [12] Bear H¨ aon, Kaylene Caswell Stocking, Ian Chuang, and Claire Tomlin. Mechanistic Interpretability for Steering Vision-Language-Action Models. In Proceedings of The 9th Conference on Robot Learning , pages 2743–2762. PMLR, 2025. 2 [13] Yuhang Huang, Jiazhao Zhang, Shilong Zou, Xinwang Liu, Ruizhen Hu, and Kai Xu. LaDi-WM: A Latent Diffusion-Based World Model for Predictive Manipulation. In Pro-ceedings of The 9th Conference on Robot Learning , pages 1726–1743. PMLR, 2025. 2 [14] Junyang Ji, Qifan Liu, Wenming Yang, and Zhihai He. CausalLens: Sensitivity-Guided Multi-Head Causal In-tervention for Hallucination Mitigation in Large Vision-Language Models. In Proceedings of the IEEE/CVF Con-ference on Computer Vision and Pattern Recognition , pages 4199–4209, 2026. 2 [15] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan P. Foster, Pannag R. Sanketi, Quan Vuong, Thomas Kollar, Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey Levine, Percy Liang, and Chelsea Finn. OpenVLA: An Open-Source Vision-Language-Action Model. In Proceed-ings of The 8th Conference on Robot Learning , pages 2679– 2713. PMLR, 2025. 2 [16] Moo Jin Kim, Yihuai Gao, Tsung-Yi Lin, Yen-Chen Lin, Yunhao Ge, Grace Lam, Percy Liang, Shuran Song, Ming-Yu Liu, Chelsea Finn, and Jinwei Gu. Cosmos Policy: Fine-Tuning Video Models for Visuomotor Control and Planning. In International Conference on Learning Representations ,2026. 2 
+
+9[17] Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin Wang, Luyao Zhang, Mingrui Yu, Zelin Gao, Nan Xue, Boyu Zhou, Xing Zhu, Mingyu Ding, Yujun Shen, and Yinghao Xu. Causal World Modeling for Robot Control. In Proceed-ings of Robotics: Science and Systems , Sydney, Australia, 2026. 2 [18] Qi Li, Xingyi Yang, and Xinchao Wang. BadWAM: When World-Action Models Dream Right but Act Wrong, 2026. 1, 2[19] Qiming Li, Zekai Ye, Xiaocheng Feng, Weihong Zhong, Weitao Ma, and Xiachong Feng. Causal Tracing of Object Representations in Large Vision Language Models: Mech-anistic Interpretability and Hallucination Mitigation. Pro-ceedings of the AAAI Conference on Artificial Intelligence ,40(37):31645–31653, 2026. 2 [20] Ziang Li, Dongzhou Cheng, Yibin Wang, Shiyue Wang, Xi-aoyang Xu, Lingxuan Weng, Juan Wang, and Jiaqi Wang. Light-WAM: Efficient World Action Models with State-Fusion Action Decoding, 2026. 1, 2, 4, 5 [21] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. LIBERO: Benchmarking Knowl-edge Transfer for Lifelong Robot Learning. In Advances in Neural Information Processing Systems , pages 44776– 44791. Curran Associates, Inc., 2023. 5 [22] Hui Lu, Yi Yu, Yiming Yang, Chenyu Yi, Qixin Zhang, Bingquan Shen, Alex C. Kot, and Xudong Jiang. When Robots Obey the Patch: Universal Transferable Patch At-tacks on Vision-Language-Action Models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pat-tern Recognition , pages 22867–22878, 2026. 2 [23] Aleksander Madry, Aleksandar Makelov, Ludwig Schmidt, Dimitris Tsipras, and Adrian Vladu. Towards Deep Learning Models Resistant to Adversarial Attacks. In International Conference on Learning Representations , 2018. 5 [24] Anirudha Majumdar, Mohit Sharma, Dmitry Kalashnikov, Sumeet Singh, Pierre Sermanet, and Vikas Sindhwani. Pre-dictive Red Teaming: Breaking Policies Without Breaking Robots. In Proceedings of The 9th Conference on Robot Learning , pages 1615–1635. PMLR, 2025. 2 [25] Kevin Meng, David Bau, Alex Andonian, and Yonatan Be-linkov. Locating and Editing Factual Associations in GPT. In 
+
+Advances in Neural Information Processing Systems , pages 17359–17372. Curran Associates, Inc., 2022. 2, 3 [26] Jonas Pai, Liam Achenbach, Oliver Sanchez, Stefanos Char-alambous, Victoriano Montesinos, Benedek Forrai, Oier Mees, and Elvis Nava. mimic-video: Video-Action Models for Generalizable Robot Control Beyond VLAs. In Proceed-ings of Robotics: Science and Systems , Sydney, Australia, 2026. 2 [27] Timothy Schauml¨ offel, Martina G. Vilas, and Gemma Roig. Mechanisms of Object Localization in Vision-Language Models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 31356– 31365, 2026. 2 [28] Yingdong Shi, Changming Li, Yifan Wang, Yongxiang Zhao, Anqi Pang, Sibei Yang, Jingyi Yu, and Kan Ren. Dis-secting and Mitigating Diffusion Bias via Mechanistic In-terpretability. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 8192– 8202, 2025. 2 [29] Julian Skifstad, Jihoon Hong, Qiyue Dai, Alice Chan, and Glen Chou. Steering Robustness into World Action Mod-els via Mechanistic Interpretability and Optimal Control. In 
+
+Robot World Models , 2026. 1, 2 [30] Eric Todd, Millicent Li, Arnab Sen Sharma, Aaron Mueller, Byron Wallace, and David Bau. Function vectors in large language models. In International Conference on Learning Representations , 2024. 2 [31] Jesse Vig, Sebastian Gehrmann, Yonatan Belinkov, Sharon Qian, Daniel Nevo, Yaron Singer, and Stuart Shieber. In-vestigating Gender Bias in Language Models Using Causal Mediation Analysis. In Advances in Neural Information Processing Systems , pages 12388–12401. Curran Associates, Inc., 2020. 2, 3 [32] Binxu Wang, Jingxuan Fan, and Xu Pan. Circuit Mecha-nisms for Spatial Relation Generation in Diffusion Trans-formers. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 23612– 23621, 2026. 2 [33] Taowen Wang, Cheng Han, James Liang, Wenhao Yang, Dongfang Liu, Luna Xinyu Zhang, Qifan Wang, Jiebo Luo, and Ruixiang Tang. Exploring the Adversarial Vulnerabil-ities of Vision-Language-Action Models in Robotics. In 
+
+Proceedings of the IEEE/CVF International Conference on Computer Vision , pages 6948–6958, 2025. 2, 5 [34] Xiaofei Wang, Mingliang Han, Tianyu Hao, Yi Yang, Yun-Bo Zhao, and Keke Tang. Partially Observable Adver-sarial Patch Attacks on Vision-Language-Action Models in Robotics. IEEE Robotics and Automation Letters , 11(8): 9351–9358, 2026. 2 [35] Hongtao Wu, Ya Jing, Chilam Cheang, Guangzeng Chen, Jiafeng Xu, Xinghang Li, Minghuan Liu, Hang Li, and Tao Kong. Unleashing large-scale video generative pre-training for visual robot manipulation. In International Conference on Learning Representations , 2024. 2 [36] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao. Fast-WAM: Do World Action Models Need Test-time Future Imagination?, 2026. 1, 2, 4, 5 [37] Weili Zeng, Yitong Xing, Fulong Liu, Chengqun Yang, An-tao Xiang, Feng Tian, Jingnan Gao, Jisong Cai, Xin Wang, Xiaomin Wu, Yao Mu, Xiaokang Yang, and Yichao Yan. En-fold: Folding World Model Imagination into Predictive Rep-resentations for Ultra-Efficient Embodied Control, 2026. 1, 2, 4, 5 [38] Chushan Zhang, Jinguang Tong, Xuesong Li, Yikai Wang, and Hongdong Li. Keep the Future, Drop the Rollout: RIFT for World Action Models, 2026. 1, 2 [39] Fred Zhang and Neel Nanda. Towards Best Practices of Ac-tivation Patching in Language Models: Metrics and Meth-ods. In International Conference on Learning Representa-tions , 2024. 2, 3 [40] Brianna Zitkovich, Tianhe Yu, Sichun Xu, Peng Xu, Ted Xiao, Fei Xia, Jialin Wu, Paul Wohlhart, Stefan Welker, Ayzaan Wahid, Quan Vuong, Vincent Vanhoucke, Huong Tran, Radu Soricut, Anikait Singh, Jaspiar Singh, Pierre 
+
+10 Sermanet, Pannag R. Sanketi, Grecia Salazar, Michael S. Ryoo, Krista Reymann, Kanishka Rao, Karl Pertsch, Igor Mordatch, Henryk Michalewski, Yao Lu, Sergey Levine, Lisa Lee, Tsang-Wei Edward Lee, Isabel Leal, Yuheng Kuang, Dmitry Kalashnikov, Ryan Julian, Nikhil J. Joshi, Alex Irpan, Brian Ichter, Jasmine Hsu, Alexander Herzog, Karol Hausman, Keerthana Gopalakrishnan, Chuyuan Fu, Pete Florence, Chelsea Finn, Kumar Avinava Dubey, Danny Driess, Tianli Ding, Krzysztof Marcin Choromanski, Xi Chen, Yevgen Chebotar, Justice Carbajal, Noah Brown, An-thony Brohan, Montserrat Gonzalez Arenas, and Kehang Han. RT-2: Vision-Language-Action Models Transfer Web Knowledge to Robotic Control. In Proceedings of The 7th Conference on Robot Learning , pages 2165–2183. PMLR, 2023. 2 
+
+11

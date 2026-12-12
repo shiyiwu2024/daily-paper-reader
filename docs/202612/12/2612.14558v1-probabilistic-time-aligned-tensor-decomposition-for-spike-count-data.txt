@@ -1,0 +1,2617 @@
+Title: Probabilistic Time-aligned Tensor Decomposition for Spike Count Data
+
+URL Source: https://arxiv.org/pdf/2612.14558v1
+
+Published Time: Fri, 11 Dec 2026 17:34:17 GMT
+
+Number of Pages: 38
+
+Markdown Content:
+# Probabilistic Time-aligned Tensor Decomposition for Spike Count Data 
+
+## Yididiya Y. Nadew 1, Xuhui Fan 2, Christopher John Quinn 1
+
+> 1
+
+Iowa State University 
+
+> 2
+
+Macquarie University 
+
+Abstract 
+
+In neuroscience, experiments are often conducted in repeated trials under controlled conditions, yielding high-dimensional spike count data sets. A central challenge is to disentangle and interpret the multiple sources of variability across trials, time, and neurons. Tensor decomposition is a widely used frame-work for uncovering such variability via a low-dimensional representation. However, multi-trial neural data often exhibit temporal distortions, such as shifts, stretches, and compres-sions, that violate the assumptions of standard tensor mod-els. Recent approaches incorporate parametric time-warping to align the trials into a common temporal profile. Yet these methods require the selection of warping functions and a com-plex fitting procedure, limiting their broader applicability. In this work, we present an efficient, probabilistic Time-aligned Tensor Decomposition ( TTeD ) model based on smooth Gaus-sian processes and a rich class of warping functions. Our in-ference jointly learns latent factors and trial alignments in a principled manner. We present experiments on both synthetic and real-world data sets that show the effectiveness of our method. 
+
+## Introduction 
+
+Advancements in recording techniques, such as high-density neural probes (Jun et al. 2017), have made large-scale record-ings of neural populations ubiquitous. Leveraging these techniques, researchers conduct large-scale experiments that record the activity of neural populations under varying exper-imental conditions across repeated trials, resulting in high-dimensional data sets. A central aim in computational neu-roscience is to disentangle and interpret the sources of vari-ability present in large neural data sets. To this end, a range of unsupervised learning methods, commonly called latent variable models (LVMs) (Yu et al. 2008; Pandarinath et al. 2018; Williams et al. 2018; Soulat et al. 2021), have been applied to extract interpretable latent factors that explain the variability in the recordings. A common assumption in these models is that the underlying neural activity varies within a low-dimensional subspace and that its variability can be decomposed along the trial, time, and neuron dimensions. Among these sources of variability, trial-to-trial variability is a common phenomenon across neural data sets. See Fig-ure 1(A) for a visualization of recordings exhibiting trial-to-trial variability. Even under tightly controlled conditions, neural responses exhibit trial-to-trial variability due to uncontrolled factors such as fluctuations in subjects’ attentiveness (Cohen and Maunsell 2011) and variability in reaction and movement onset latency in behavioral experiments (Pei et al. 2021; Gilja et al. 2012; Dhawale et al. 2017). To address trial-to-trial variability, two main modeling approaches have been proposed. The first approach analyzes “single-trial” dynam-ics independently for each repeated trial (Yu et al. 2008; Kao et al. 2015; Keshtkaran et al. 2022). The second directly accounts for the variability along trials, while also learning 
+
+shared dynamics across repeated trials. The main advantage of the second approach is that it pools statistical power across trials to learn reliable latent factors that are robust to noise. Notable examples of the second approach apply tensor de-composition where the factors associated with trials, also known as trial factors , capture the variability along the trial axis and scale the amplitude of each latent component on each trial (Onken et al. 2016; Williams et al. 2018; Soulat et al. 2021). However, these methods implicitly assume that every trial follows the same time course: trial factors capture only variability in the amplitude of each component. In prac-tice, trials also differ in their timing , with responses shifted, stretched, or compressed relative to one another (Figure 1A). Williams et al. (2020a)’s affinewarp aligns the spike ob-servations directly to a shared template. Williams (2020b) extended affinewarp ’s shift-based warps to tensor decom-position (TimeShifted-TD). Both rely on non-differentiable warping objectives that require a random search over warp parameters. The piecewise-linear warps of affinewarp cap-ture non-linear distortions, but selecting the number and loca-tion of knots is combinatorially hard and prone to overfitting. Combined with the number of components and smoothness penalties in TimeShifted-TD, this hinders efficient model selection. In addition, TimeShifted-TD learns the template dynamics via a square loss objective, a poor fit for discrete spike count data. Conversely, VBGCP (Soulat et al. 2021) employs a discrete likelihood suited to the over-dispersed, non-negative nature of spike counts, but offers no mecha-nism to correct for temporal distortions across trials. In this work, we introduce a Bayesian Time-aligned Tensor Decomposition ( TTeD ) model for spike count data sets that is robust to trial-to-trial timing noise. TTeD first extends arXiv:2612.14558v1 [cs.LG] 9 Dec 2026 standard TD by inducing smoothness on temporal factors across time via a smooth Gaussian process prior. TTeD then accounts for trial-to-trial variability by modeling individual temporal factors per trial, while also encoding their similari-ties. In addition, through a rich family of non-linear warping functions and model selection priors, TTeD learns a concise, time-aligned latent representation of spike count data sets. Our key contributions are summarized as follows. 
+
+• We propose a Bayesian tensor decomposition model with a novel factorization that encodes variability in trial dy-namics in spike count data sets. 
+
+• We propose a flexible class of non-linear warping func-tions to align time dynamics across trials. 
+
+• We develop a fast variational algorithm that jointly opti-mizes the warping functions and the latent factors with respect to an approximate marginal log-likelihood, in con-trast to the disjoint, non-differentiable random search used by prior alignment methods. We propose an efficient in-ference of temporal factors via state-space models. 
+
+• We present both synthetic and real-world experiments that show our method is robust to trial-to-trial timing noise and outperforms SOTA methods both quantitatively, with more accurate held-out reconstructions, and qualitatively, by revealing stronger shared patterns across trials once they are aligned. 
+
+## Related Work 
+
+We briefly highlight the closest related works. Tensor decomposition (TD) is a class of unsupervised learning methods that disentangle latent factors contribut-ing to variability within multi-dimensional data sets (Kolda and Bader 2009). TD has been used in neuroscience to ana-lyze spike count data. Williams et al. (2018) proposed Tensor Component Analysis (TCA), a non-probabilistic tensor de-composition method for neural spike data. Subsequent works have extended TCA along different dimensions, the two clos-est of which to ours are Williams (2020b) and Soulat et al. (2021). Soulat et al. (2021) proposed a fast Bayesian tensor decom-position with a likelihood suited to count data, but treats the temporal factors no differently than the trial or neuron factors: it neither imposes smoothness across time nor accounts for trial-to-trial timing variability. Williams (2020b) proposed TimeShifted-TD, an extension of TCA that captures tempo-ral distortions across trials by learning trial-specific time-warping functions and a shared template, directly extending 
+
+affinewarp (Williams et al. 2020a). Despite the breadth of the tensor decomposition literature, it remains, to our knowledge, the only work to incorporate time warping into a tensor de-composition model. The warping method requires selecting a warping function class (shift, linear, or piecewise-linear) and a number of hyperparameters per trial, solved via random search, and fits the template using a square-loss objective that does not suit count-valued data. However, due to the instability in the learning objective and random search pro-cedure, TimeShifted-TD was limited to only shift warping functions and evaluated only on synthetic data sets. In ad-dition, the warping approach follows “output warping” via an affine transformation of a shared template, whereas in 
+
+TTeD we instead warp the inputs. This distinction allows our model to not only capture the trial-to-trial variability, but also implicitly account for correlations across time. Beyond tensor decomposition, Duncker and Sahani (2018) align trials in a factor analysis model with a two-layer Gaus-sian process, whose warps are not constrained to be mono-tonic and which requires a sparse inducing-point approxima-tion. In contrast, the warping functions of TTeD are mono-tonic by construction, and its temporal Gaussian process is exact. In this work, we propose a probabilistic, time-aligned ten-sor decomposition model with count likelihood and smooth non-linear warping functions , addressing the limitations of the prior works. See Appendix A for an extended discussion of related work. 
+
+## Time-aligned Tensor Decomposition 
+
+We now formalize our proposed probabilistic time-aligned tensor decomposition model ( TTeD ). Consider a third-order tensor X ∈ NK×T ×N that represents a spike count data set with K recording trials of N neurons binned into T discrete time bins. We factorize the spike count data set, X , into an interpretable low-rank tensor W and an offset tensor O that varies only along a subset of dimensions (neurons, trials or times). Denoting the number of components (rank) in the decom-position as R, the low-rank tensor W can be written as, 
+
+W =
+
+> R
+
+∑︂ 
+
+> r=1
+
+ur ◦ vr ◦ wr (1) where ◦ represents vector outer product operation. Here 
+
+ur ∈ RK , vr ∈ RT and wr ∈ RN are low-dimensional factors corresponding to the trial, time, and neuron dimen-sions, respectively. This is commonly known as the canonical polyadic (CP) decomposition. This decomposition implicitly assumes all trials share the same underlying temporal struc-ture vr , modulated only by scalar trial factors ur . Therefore, it does not capture trial-to-trial temporal distortions inher-ent in spike data sets. To this end, we propose an expanded version of the low-rank decomposition below. 
+
+Expanded low-rank decomposition In our model, TTeD ,we relax the shared temporal assumption by replacing vr
+
+with trial-specific temporal factors vkr . These factors repre-sent the latent dynamics of the k-th trial evaluated in a shared, time-aligned space, which we refer to as aligned temporal factors . The expanded low-rank tensor W is defined as: 
+
+W =
+
+> R
+
+∑︂ 
+
+> r=1
+
+⎛⎝diag (ur )
+
+⎡⎣ v⊤
+
+> 1r
+
+· · · 
+
+v⊤
+
+> Kr
+
+⎤⎦⎞⎠⏞ ⏟⏟ ⏞
+
+> K×T
+
+⊗ wr
+
+⏞⏟⏟⏞ 
+
+> N
+
+(2) where diag represents the diagonal transformation of a vec-tor into a matrix and ⊗ a matrix-vector outer product. Equivalently, the tensor element at the index k, t, n , cor-responding to the k-th trial, t-th time and n-th neuron, is time trials   
+
+> unaligned raw spikes
+> neurons
+> per-trial time aligned time
+> warping functions
+> time trials
+> time aligned spikes
+> neurons
+> aligned time rank 1
+> trial 1 trial 2 trial 3
+> rank 1  trials time neurons
+> rank 2
+
+# A B
+
+> per-trial time
+> aligned temporal factors low rank decomposition
+> +offset
+
+Figure 1: A Overview of our proposed TTeD with a (synthetic) example unaligned raw spike tensor and its time-aligned decomposition. Unaligned raw spike counts recorded across repeated trials (left) are decomposed into low-rank, time-aligned factors (bottom), with time-warping functions (top) mapping each trial’s time to a shared aligned time (right). B The rank-1 temporal factor in aligned time (left), and its per-trial realizations for three example trials (right), are each obtained by evaluating the function at the warped times per trial. 
+
+Wktn =∑︁ Rr=1 ur,k vkr,t wr,n . Note that in this expanded decomposition, we have T · (K − 1) additional factors per component compared with the standard CP decomposition. However, as we will discuss in the Priors subsection be-low, we carefully constrain the factors by placing structured Bayesian priors such that the factors are merely warped real-izations of an underlying continuous temporal function (see Figure 1 B). Stacking the column vectors {ur , vkr , wr }r
+
+along all R components we obtain U ∈ RK×R trial factors, 
+
+{Vk ∈ RT ×R}Kk=1 aligned temporal factors and neuron fac-tors W ∈ RN ×R.
+
+Offset factors We seek to capture the baseline neural ac-tivity per neuron across all trials and times. Similar to Soulat et al. (2021), we include an offset vector o ∈ RN . The result-ing offset tensor becomes O = 1K ◦1T ◦o where 1K denotes a vector of all ones with the subscript representing its number of dimensions. These offset factors isolate background activ-ity, improving the interpretability of the low-rank factors. 
+
+Likelihood To account for the count nature of spikes and other properties such as the high variance-to-mean ratio in spike data sets, we will work with the following negative binomial likelihood model (Soulat et al. 2021; Nadew, Fan, and Quinn 2024; Tao, Tanaka, and Zhao 2024). Conditional on the decomposition, W and O, and a negative binomial dispersion parameter, ξ, we assume the likelihood of each spike count is independent. The likelihood of the spike count 
+
+Xktn ,
+
+P (Xktn |ξ, Wktn , Oktn )= NB (ξ, p ktn ) = Γ( ξ + Xktn )
+
+Xktn !Γ( ξ) (1 − pktn )ξ pXktn  
+
+> ktn
+
+, (3) where pktn = 1 /(1 + exp( −(Wktn + Oktn ))) denotes the success probability and Γ represents the gamma function. For brevity, we denote the summation of the factors as F =
+
+W + O. While it is known that this likelihood model does not admit a conjugate prior, data-augmentation techniques such as Pólya-gamma (PG) augmentation (Polson, Scott, and Windle 2013; Klami 2015; Nadew, Fan, and Quinn 2024) can be applied to restore (conditional) conjugacy to the model. Following prior works, we introduce auxiliary PG random variables U, with Uktn ∼ PG (ξ + Xktn , 0) corresponding to each observation. The augmented likelihood w.r.t. Fktn can be written as: 
+
+P (Xktn |ξ, Wktn , Oktn , Uktn )
+
+∝ exp( − 12 F2
+
+> ktn
+
+Uktn + Fktn ( Xktn − ξ
+
+2 )) 
+
+∝ exp( − Uktn 
+
+2 (Fktn − Xktn − ξ
+
+2Uktn 
+
+)2). (4) Note that the augmentation results in a much simpler Gaus-sian density with respect to a pseudo observation Xktn −ξ 
+
+> 2Uktn
+
+,mean Fktn , and precision Uktn . For further details on the augmentation, we refer the reader to Appendix D and (Soulat et al. 2021; Nadew, Fan, and Quinn 2024). 
+
+Priors 
+
+The expanded decomposition in (2) introduces per-trial tem-poral factors vkr that are otherwise unconstrained, risking each trial being fit independently rather than sharing structure across time and trials. Our goal is to allow enough flexibil-ity to capture trial-to-trial variability while still encouraging similarity across trials. To address this, we incorporate: (1) a Gaussian process prior that encourages smoothness over time, (2) a warping function that relates each trial’s factors to a single shared temporal structure (see Figure 1B), and (3) sparsity-inducing priors on the trial and neuron factors that automatically select the effective rank. 
+
+Time warping function Let ω(k, t ) denote a warping function defined over a trial index k and time t. This function warps trial times into an aligned time axis shared across all trials. Inspired by a construction for non-stationary surro-gate GPs in Bayesian optimization proposed by Snoek et al. (2014), we propose a non-linear time warping function that translates times from the trial-specific times into a shared time across trials. This translation can potentially be used to account for shifts, compressions, and stretches of the trial times to effectively handle trial-to-trial variability. See Fig-ure 1A for examples from the class of warping functions we propose. Compressions and stretches are captured through non-unitary derivatives ( dω/dt > 1 and < 1 respectively). Ideally, a time-warping function should be bijective and monotonically increasing. Due to its desirable properties— bijective mapping, bounded support, and expressiveness— Snoek et al. (2014) proposed the cumulative distribution function of the beta distribution (BetaCDF) as a class of warping functions for non-stationary GPs in Bayesian op-timization. With only two shape parameters, the BetaCDF captures a rich family of non-linear warping functions, de-fined over the normalized input domain [0 , 1] . While this CDF is available in closed form, it involves special functions, such as the incomplete beta function, that make optimizing its parameters difficult. We therefore instead propose to use the CDF of the Kumaraswamy distribution, a comparatively expressive, computationally tractable alternative (Kumaraswamy 1980). Both CDFs, however, are pinned to fixed endpoints, 
+
+ω(k, 0) = 0 and ω(k, T k − 1) = 1 for every trial, and thus they cannot represent trials that start and/or end at different times than the others. Notably, it is common practice to start and end recordings with resting state activity. For some ex-periments, external cues may be known that correlate with, but do not precisely determine, the start and end time of the neural dynamics of interest. To capture such timing shifts independently of the non-linear distortions, we augment the warping function with an additive shift parameter ck. Combining these, we define our warping function as: 
+
+ω(k, t ) = Kumaraswamy-CDF (t/ (Tk − 1); ak, b k) + ck
+
+= 1 −(︃ 1 −(︃ tTk − 1)︃ 
+
+> ak
+
+)︃ bk
+
+⏞ ⏟⏟ ⏞
+
+> non-linear distortion
+
++ ck
+
+⏞⏟⏟⏞ 
+
+> shift
+
+, (5) where ak, b k > 0 are shape parameters of the Kumaraswamy distribution and t/ (Tk − 1) normalizes trial time t ∈{0, . . . , T k − 1} to [0 , 1] , and ck ∈ (−cmax , c max ) is a bounded shift. In practice, we set cmax = 0 .5 as a flexible default: since aligned time is normalized to the trial length, any two trials can then be shifted relative to each other by up to 2cmax = 1 , i.e., the full length of a trial. For a trial k with ak = bk = 1 and ck = 0 , the warping function ω(k, t ) reduces to the identity mapping t/ (Tk −
+
+1) . To anchor the aligned time axis, we hold the warping parameters of one reference trial fixed while updating those of the remaining trials. To avoid biasing the alignment toward any single trial, the reference trial is redrawn uniformly at random at each update. In contrast to previous tensor methods, our method couples the temporal factors together . This has several advantages: (1) our method accounts for correlations across time, i.e., factors closer in time are highly correlated; (2) our method naturally admits the application of a warping function, which can be directly learned along with latent factors; we note this is not the case in Williams (2020b)’s TimeShifted-TD, as optimization of the warping function is loosely coupled to the factors due to a non-differentiable loss function; and (3) our method pools information across trials, since the temporal factors of all trials are evaluations of the same functions at warped times, making them robust to noise in individual trials. 
+
+Smooth aligned temporal functions Unlike the stan-dard tensor decomposition model, we impose smoothness along the time axis via a Gaussian process prior. In partic-ular, for each component r, we define a function fr over the pair of trial index and time point, (k, t ), as an input: 
+
+fr (k, t ) : ( Z+, R+) ↦ → R. The aligned temporal factors 
+
+Vktr correspond to a point fr (k, t ) in the function. To en-courage smoothness across (aligned) time, we place inde-pendent zero-mean Gaussian process priors on the functions 
+
+{fr }Rr=1 ,
+
+{fr (k, t )}Rr=1 ∼
+
+> R
+
+∏︂ 
+
+> r=1
+
+GP (fr (k, t )|0, C r (ω(k, t ), ω (k′, t ′))) 
+
+⇒ P ({Vk}Kk=1 |θ, ω ) = 
+
+> R
+
+∏︂ 
+
+> r=1
+
+N ({Vktr }k,t |0, Kr ),
+
+(6) where the kernel function Cr (ω(k, t ), ω (k′, t ′)) denotes the covariance between two pairs of factors (k, t ) and (k′, t ′) for the r-th component. This implies that any finite set of points 
+
+{Vktr }k,t follows a multivariate Gaussian distribution with zero-mean and covariance Kr induced by Cr . We denote the hyperparameters of all kernels {Cr }Rr=1 by θ.We choose a Matérn- 32 kernel for each Cr (·, ·). It ad-mits an equivalent state-space representation (Hartikainen and Särkkä 2010), which we exploit for efficient inference. 
+
+Priors on remaining factors The number of components 
+
+R is typically unknown a priori, and manually selecting it risks under- or overfitting. We therefore place priors that au-tomatically shrink redundant components, yielding a concise representation without an explicit search. For each row of the trial factors Uk and each row of the neuron factors Wn, we place a zero-mean Gaussian distribution with a shared di-agonal precision matrix. Following Soulat et al. (2021), we place an automatic relevance determination prior on the pre-cision matrix shared across the factors, effectively reducing the rank of W to a concise representation. Conditional on the shared precision, denoted λ ∈ RR 
+
+> +
+
+and shared by the trial and neuron factors, 
+
+P (Uk|λ) = N (Uk | 0, diag (λ−1)) 
+
+P (Wn|λ) = N (Wn | 0, diag (λ−1)) ,
+
+where P (λr ) = Γ( λr | α0, β 0). Similarly, for the offset fac-tors, we place an independent zero-mean Gaussian distribu-tion with a shared precision λo drawn from a gamma distri-bution, 
+
+P (o|λo) = 
+
+> N
+
+∏︂ 
+
+> n=1
+
+N (on|0, λ −1 
+
+> o
+
+), P (λo) = Γ( λo | α0, β 0).Combining the prior distributions and denoting Z =
+
+{U, {Vk}, W, o, λ, λ o, U} , the joint distribution of all vari-ables in the TTeD model can be written as, 
+
+P (X,Z, ξ, θ, ω ) = P (X| Z, ξ )P (Z|ω, θ)
+
+where the prior distribution is given by 
+
+P (Z|ω, θ)= P ({Vk}Kk=1 |θ, ω )
+
+> K
+
+∏︂ 
+
+> k=1
+
+P (Uk|λ)
+
+×
+
+> N
+
+∏︂ 
+
+> n=1
+
+P (Wn|λ)P (on|λo)
+
+×
+
+> R
+
+∏︂ 
+
+> r=1
+
+P (λr )∏︂ 
+
+> k,t,n
+
+P (Uktn )P (λo). (7) We treat θ and all parameters of the warping function ω:
+
+{ak, b k, c k} as model parameters. Figure 17 in the appendix shows the resulting graphical model. Given this joint distribution, there is no analytical means to compute the joint posterior distribution, P (Z|X , ξ, θ, ω ),over all variables. However, with the augmented Gaussian likelihood in (4), the conditional posteriors of our model variables are indeed available in closed form, resulting in a conditionally conjugate model. In the next section, lever-aging the conjugacy, we develop an efficient variational in-ference algorithm to infer the posterior distribution for our 
+
+TTeD model. 
+
+## Inference 
+
+The goal of variational inference is to approximate the joint posterior distribution using a factorized family of distribu-tions. We begin by specifying this variational family for the 
+
+TTeD model and develop an efficient inference algorithm (see Appendix D for details) based on closed-form updates. 
+
+Variational family We consider the following factoriza-tion for our variational distribution: 
+
+q(Z) = q(U)q({Vk})q(W)q(o)q(λ)q(λo)q(U).
+
+Similar to Soulat et al. (2021), we assume that marginals for latent factors factorize along the different dimensions (trial, time, and neuron). In contrast, however, for our new construction of aligned temporal factors, {Vk}, we introduce the coupling along the time, trial, and rank dimensions. This formulation preserves smoothness along the temporal axis while also capturing correlations shared across all trials. 
+
+Objective Using this variational family, we maximize the lower bound of the marginal log-likelihood, log P (X), also known as evidence lower bound (ELBO), 
+
+log P (X) ≥ Eq [log P (X| Z, ξ )] −KL [q(Z)|| P (Z|ω, θ)] =: L,
+
+(8) where KL [·] denotes the Kullback-Leibler divergence. In this work, we adopt a two-step algorithm called variational expectation-maximization (vEM) (Bishop 2006, Ch. 10) to optimize our variational distributions. 
+
+Expectation step In the expectation step, we cycle through all variables in Z and update their variational distributions. For Zi ∈ Z, we optimize its distribution q(Zi), while keep-ing the remaining distributions in the family fixed. Using the well-known mean-field equation (Bishop 2006, Chapter 10.1), the optimal variational distribution for Zi is: 
+
+q∗(Zi) ∝ exp {Eq(−Zi)[log P (X, Z, ξ, θ, ω )] }, (9) where q(−Zi) denotes the product of all factors in the family except Zi. Using the conditional conjugacy in the model, we derive closed-form solutions for these updates for each model variable. All necessary details on the derivations are included in Appendix D. Here in the main text, we include the important updates on the latent factors. 
+
+Updating aligned temporal factors q∗({Vk}) Using the independent Gaussian process priors on the temporal factors in (6) and the Gaussian augmented likelihood in (4), the optimal variational distribution takes the form of a multi-variate Gaussian distribution. However, this naïve solution to the mean-field equation (9) incurs a prohibitive cost of 
+
+O(( KT R )3) as it involves KT R coupled variables across 
+
+K trials, T time steps, and tensor rank R. To address this, we appeal to the state-space formalism of Gaussian processes to derive a significantly more efficient update rule. By lineariz-ing computation along both trial and time axes, we reduce the overall complexity to O(KT R 3).
+
+Fast linearized updates via dual representation 
+
+From GPs to state spaces Although the GP functions in Eqn. (6) are defined on a pair of indices, the trial k and time 
+
+t, conditional on the warping function and kernel hyperpa-rameters, they are effectively one-dimensional functions of time: each trial time (k, t ) is translated into a trial-agnostic 
+
+aligned time ˆt = ω(k, t ). One-dimensional Gaussian pro-cesses with a Matérn kernel, such as our Matérn- 32 kernel, admit a dual representation as solutions to linear stochas-tic differential equations (SDEs), which can be discretized into an equivalent state-space model whose state is the func-tion value and its time derivative (Hartikainen and Särkkä 2010). Arranging the KT temporal factors of each compo-nent in ascending order of their aligned times, we obtain a linear-Gaussian state-space chain with closed-form transition and process noise matrices, and we stack the R independent chains into a single state-space model with state fz at the z-th aligned time (see Appendix C for the construction). 
+
+Variational update Using (9), we recognize the optimal update of the states as a Gaussian likelihood of pseudo-observations (Appendix D). Therefore, we can apply the standard Kalman filter (Kalman 1960) and the Rauch–Tung– Striebel smoother (Rauch, Tung, and Striebel 1965) to obtain the marginal posterior at each point, q(fz ), in linear time. Al-though q(f ) is a joint distribution across time, its marginal moments are sufficient, since all other variational updates require only marginal expectations. 
+
+Maximization step In this step, we maximize the ELBO (8) w.r.t. the negative binomial dispersion parameter ξ using the moment-matching technique of Soulat et al. (2021, Ap-pendix A-B). For the warping parameters {ak, b k, c k}, and the Gaussian process hyperparameters θ, we used an Adam optimizer (Kingma and Ba 2015) with a learning rate of 
+
+10 −2.
+
+Identifiability and warm initialization Timing variabil-ity can be explained either by the warps or by additional latent components. We therefore warm-initialize the updates by first fitting the trial-averaged activity, with the trial factors fixed to one and the warps to the identity, and then fit all parameters jointly (Algorithm 1 in Appendix D). 
+
+## Experiments 
+
+We evaluate TTeD against baselines on synthetic data sets with known ground-truth warps and components and on four real-world neural recording data sets spanning different ani-mals, brain regions, and behavioral tasks. 1 We highlight the main results on the synthetic data and on two of the real-world data sets here, with the inferred alignment shown for rat OFC, and report the remaining experiments (rat motor cortex and mouse olfaction) and further details in Appendix B. 
+
+Baselines and ablations We compare TTeD with the two closest tensor decomposition methods: VBGCP (Soulat et al. 2021) 2, a probabilistic tensor decomposition for spike counts that does not align trials, and TimeShifted-TD (Williams 2020b) 3, a prior tensor decomposition that incorporates time warping. TimeShifted-TD learns a separate shift for each trial and component. To isolate the contribution of the warping function, we also fitted three restricted vari-ants of TTeD : TTeD[no-warp] , which fixes the warps to the identity; TTeD[shift] , which learns only the shift 
+
+ck; and TTeD[kumaraswamy] , which learns only the Ku-maraswamy shape parameters ak, b k (see Table 3 for details). 
+
+Metrics We compare the methods quantitatively with three metrics (see Appendix B for details): variance explained (VE), Poisson deviance explained (DE), and log predictive density (LPD) on held-out sets. Since TimeShifted-TD is fit-ted with a square loss and has no likelihood, we report only its VE and DE. In the main text, we report DE and VE; the LPD results are in Appendix B. We additionally assess re-covered alignment qualitatively via raster plots before and after alignment. 
+
+Synthetic Experiments 
+
+We first validate TTeD on two generated data sets with two components each ( R = 2 ), one with trial-specific warps and one with identity warps (Appendix B). On the warped data, TTeD attains a better held-out fit than VBGCP and 
+
+TTeD[no-warp] from the true rank R = 2 onward, and ARD retains only the two ground-truth components out of 
+
+R = 9 , whereas TTeD[no-warp] retains six to account for the timing variability and TimeShifted-TD, which has no rank selection, uses all nine. This highlights that TTeD 
+
+learns a succinct representation that is robust to trial-to-trial timing noise. On the identity-warp data, TTeD matches 
+
+TTeD[no-warp] , indicating that the warps do not intro-duce spurious distortions when the trials are already aligned. Finally, the state-space formulation makes each iteration of 
+
+> 1Our code is available at https://github.com/yididiyan/tted.
+> 2https://github.com/hugosou/vbgcp
+> 3https://github.com/neurostatslab/tensortools
+
+TTeD 10 –952 × faster than its batch-GP counterpart, under-scoring the importance of the linear-time updates. 
+
+Real-World Experiments 
+
+We next apply TTeD to four neural data sets in which the timing of the neural responses varies across trials. We present rat OFC and primate motor cortex below. Appendix B reports the warping ablations on all data sets. On each data set, we compare the held-out fit of all methods and visualize the inferred alignment. We used the preprocessed data segments provided with the affinewarp implementation (Williams et al. 2020a) 4.
+
+Rat OFC This data set contains recordings from the or-bitofrontal cortex of rats performing an odor-guided decision task (Uchida et al. 2016; Kepecs et al. 2008). On each trial, the subject pokes its nose into the odor port and waits for a release of the odor mixture at variable delays, perceives it, and pokes out. These variable delays cause temporal mis-alignment across repeated trials. The times of the task events are recorded on each trial, including odor-port exit (odor out), water-port entry (water in), and water-valve opening (water on). These event times are not used for fitting. We use them only to evaluate the inferred alignment, by mapping each event into the aligned time of each trial and measur-ing its spread across trials. In total, the recording includes 
+
+N = 15 neurons and K = 308 trials. We binned the spikes into T = 600 time bins (bin width of 10 ms, spanning a 6 s window from odor-port entry). 
+
+Primate motor cortex This data set contains recordings from pre-/motor cortex of a macaque during a center-out delayed reaching task (Gilja et al. 2012) with N = 96 units (neurons) and K = 410 trials, binned into T = 50 time bins (bin width of 10 ms), spanning −400 to +100 ms around the go cue. Variability in preparation, reaction, and execution times causes temporal distortion across trials. 
+
+Setup We held out 30% of the entries of the spike-count tensor uniformly at random, fitted each method to the re-maining 70% with (maximum) ranks R ∈ { 1, 3, 5, 7, 9}, and repeated this procedure 10 times, each with a different ran-dom held-out set and initialization. For a fair comparison, 
+
+TTeD and TimeShifted-TD used the same maximum shift, 
+
+cmax = 0 .5. We compute all metrics on the held-out test entries and report their mean and standard error across the 10 repetitions. To visualize the effect of the warps, we trans-late the raw spike times and the task events via the inferred warping functions. We show rasters of the five neurons with the highest spike counts, from the first repetition. For these alignments, TTeD and TTeD[shift] use a maximum rank of R = 9 and TimeShifted-TD uses R = 1 , the only rank at which it learns a single shift per trial. 
+
+Rat OFC results. Alignment Figure 3 shows spike rasters of five neurons, with the times of three task events (odor out, water in, and water on) overlaid on each trial. In the raw data, the events are spread across trials along with the neu-ral responses locked to them. After alignment with TTeD ,both the events and the responses line up across trials: the in-terquartile range (IQR) of the event times shrinks from 159 to     
+
+> 4https://github.com/ahwillia/affinewarp 13579
+
+Rank     
+
+> 0.125 0.150 0.175 0.200
+> Test DE 13579
+
+Rank 
+
+> 0.06 0.08
+> Test VE
+
+(a) Rat OFC 1 3 5 7 9
+
+Rank     
+
+> 0.10 0.12 0.14 0.16
+> Test DE 13579
+
+Rank  
+
+> 0.08 0.10 0.12
+> Test VE
+
+(b) Primate motor cortex TimeShifted-TD TTeD TTeD[no-warp] VBGCP TimeShifted-TD TTeD TTeD[no-warp] VBGCP TimeShifted-TD TTeD TTeD[no-warp] VBGCP TimeShifted-TD TTeD TTeD[no-warp] VBGCP 
+
+Figure 2: Held-out fit. Test DE (top) and VE (bottom) across ranks for (a) rat OFC and (b) primate motor cortex, mean ±
+
+standard error over 10 repetitions. 118 ms (odor out), 260 to 178 ms (water in), and 388 to 90 ms (water on). TTeD[shift] also concentrates the water-on event (IQR 100 ms) but widens the spread of the odor-out event (256 ms), since a single shift per trial cannot simul-taneously align events whose relative timing varies across trials. TimeShifted-TD, which at R = 1 likewise learns a single shift per trial, widens the spread of the first two events (239 and 316 ms) and only slightly concentrates the third (321 ms). This suggests that the non-linear warping func-tions of TTeD help align all three events. 
+
+Held-out fit Figure 2a shows that TTeD attains the highest test DE and VE for ranks R ≥ 3. TTeD[no-warp] lies between TTeD and VBGCP, and thus the gain over VBGCP comes partly from the smoothness prior and partly from the warping functions. The test DE and VE of TimeShifted-TD decrease for R > 3 while its train VE keeps increasing (Figure 9 in Appendix B), indicating overfitting. 
+
+Primate motor cortex results. In Figure 2b, TTeD at-tains the highest test DE and VE at every rank, while 
+
+TTeD[no-warp] overlaps VBGCP, and thus the gain of 
+
+TTeD comes from the warping functions. The test DE of TimeShifted-TD decreases for R > 3 even though its test VE keeps increasing. Appendix B shows the inferred align-ment, which recovers sharp oscillations that are averaged out by the trial-to-trial timing variability in the raw data. 
+
+## Conclusion 
+
+We proposed a novel probabilistic tensor decomposition model for neural spike count data that jointly infers factors 0308                  
+
+> neuron 8 trial Raw TTeD TTeD[shift]
+> TimeShifted-TD (R = 1)
+> 0308
+> neuron 4 trial
+> 0308
+> neuron 5 trial
+> 0308
+> neuron 0 trial
+> 0308
+> neuron 11 trial
+> 0246
+> time (s)
+> 0100 200
+> events (trials)
+> IQR 159 ms IQR 260 ms IQR 388 ms
+> 0246
+> time (s)
+> IQR 118 ms IQR 178 ms IQR 90 ms
+> 0246
+> time (s)
+> IQR 256 ms IQR 250 ms IQR 100 ms
+> 0246
+> time (s)
+> IQR 239 ms IQR 316 ms IQR 321 ms
+> spike odor out water in water on
+
+Figure 3: Rat OFC: alignment. Spike rasters of the five neurons with the highest spike counts, in raw time and in the aligned time of each method. Markers show the “odor out”, “water in”, and “water on” events of each trial; the bottom panels show their spread across trials. along with trial-specific distortions to account for commonly seen trial-to-trial variability in neuroscience experiments. Our proposed class of warping functions enables the flexi-bility of capturing trial-to-trial variability without being too flexible that leads to overfitting or prohibitive computational cost. One future direction that could lead to further improve-ments is to account for (some) neuron-specific delay factors. (Williams 2020b) propose each neuron-factor pair to have a delay parameter, which we believe may be overparame-terized, at least for typical data set sizes. Nonetheless, ac-counting for trial-to-trial variability differently for different cortical layers or different brain areas could lead to further improvements. Finally, TTeD could be extended to trials with variable lengths, which are common in behavioral ex-periments. 
+
+## References 
+
+Abramowitz, M.; and Stegun, I. A. 1948. Handbook of math-ematical functions with formulas, graphs, and mathematical tables , volume 55. US Government printing office. Bishop, C. 2006. Pattern Recognition and Machine Learn-ing . Springer New York, NY. Chang, P. E.; Wilkinson, W. J.; Khan, M. E.; and Solin, A. 2020. Fast variational learning in state-space Gaussian process models. In 2020 IEEE 30th International Workshop on Machine Learning for Signal Processing (MLSP) , 1–6. IEEE. Cohen, M. R.; and Maunsell, J. H. 2011. When attention wan-ders: how uncontrolled fluctuations in attention affect perfor-mance. Journal of Neuroscience , 31(44): 15802–15806. Dhawale, A. K.; Poddar, R.; Wolff, S. B.; Normand, V. A.; Kopelowitz, E.; and Ölveczky, B. P. 2017. Automated long-term recording and analysis of neural activity in behaving animals. Elife , 6: e27702. Duncker, L.; and Sahani, M. 2018. Temporal alignment and latent Gaussian process factor inference in population spike trains. Advances in Neural Information Processing Systems ,31. Fang, S.; Narayan, A.; Kirby, R.; and Zhe, S. 2022. Bayesian continuous-time tucker decomposition. In International con-ference on machine learning , 6235–6245. PMLR. Gilja, V.; Nuyujukian, P.; Chestek, C. A.; Cunningham, J. P.; Yu, B. M.; Fan, J. M.; Churchland, M. M.; Kaufman, M. T.; Kao, J. C.; Ryu, S. I.; et al. 2012. A high-performance neu-ral prosthesis enabled by control algorithm design. Nature neuroscience , 15(12): 1752–1757. Hartikainen, J.; and Särkkä, S. 2010. Kalman filtering and smoothing solutions to temporal Gaussian process regression models. In 2010 IEEE International Workshop on Machine Learning for Signal Processing , 379–384. IEEE. Imaizumi, M.; and Hayashi, K. 2017. Tensor decomposition with smoothness. In International Conference on Machine Learning , 1597–1606. PMLR. Jun, J. J.; Steinmetz, N. A.; Siegle, J. H.; Denman, D. J.; Bauza, M.; Barbarits, B.; Lee, A. K.; Anastassiou, C. A.; Andrei, A.; Aydın, Ç.; et al. 2017. Fully integrated silicon probes for high-density recording of neural activity. Nature ,551(7679): 232–236. Kalman, R. E. 1960. A new approach to linear filtering and prediction problems. Transactions of the ASME–Journal of Basic Engineering , 82(1): 35–45. Kao, J. C.; Nuyujukian, P.; Ryu, S. I.; Churchland, M. M.; Cunningham, J. P.; and Shenoy, K. V. 2015. Single-trial dynamics of motor cortex and their applications to brain-machine interfaces. Nature Communications , 6(1): 7759. Katzfuss, M.; Guinness, J.; and Lawrence, E. 2022. Scaled Vecchia approximation for fast computer-model emulation. 
+
+SIAM/ASA Journal on Uncertainty Quantification , 10(2): 537–554. Kepecs, A.; Uchida, N.; Zariwala, H. A.; and Mainen, Z. F. 2008. Neural correlates, computation and behavioural impact of decision confidence. Nature , 455(7210): 227–231. Keshtkaran, M. R.; Sedler, A. R.; Chowdhury, R. H.; Tandon, R.; Basrai, D.; Nguyen, S. L.; Sohn, H.; Jazayeri, M.; Miller, L. E.; and Pandarinath, C. 2022. A large-scale neural network training framework for generalized estimation of single-trial population dynamics. Nature Methods , 19(12): 1572–1577. Kingma, D. P.; and Ba, J. 2015. Adam: A Method for Stochas-tic Optimization. In 3rd International Conference for Learn-ing Representations (ICLR), San Diego, 2015 .Klami, A. 2015. Polya-gamma augmentations for factor mod-els. In Asian Conference on Machine Learning , 112–128. PMLR. Kokoszka, P.; and Reimherr, M. 2017. Introduction to Func-tional Data Analysis . Chapman and Hall/CRC. Kolda, T. G.; and Bader, B. W. 2009. Tensor decompositions and applications. SIAM Review , 51(3): 455–500. Kumaraswamy, P. 1980. A generalized probability density function for double-bounded random processes. Journal of Hydrology , 46(1-2): 79–88. Larsen, B. W.; Kolda, T. G.; Zhang, A. R.; and Williams, A. H. 2024. Tensor decomposition meets rkhs: Efficient algorithms for smooth and misaligned data. arXiv preprint arXiv:2408.05677 .Matuk, J.; Bharath, K.; Chkrebtii, O.; and Kurtek, S. 2022. Bayesian framework for simultaneous registration and es-timation of noisy, sparse, and fragmented functional data. 
+
+Journal of the American Statistical Association , 117(540): 1964–1980. Nadew, Y. Y.; Fan, X.; and Quinn, C. J. 2024. Conditionally-Conjugate Gaussian Process Factor Analysis for Spike Count Data via Data Augmentation. In Forty-first International Conference on Machine Learning .Onken, A.; Liu, J. K.; Karunasekara, P. C. R.; Delis, I.; Gollisch, T.; and Panzeri, S. 2016. Using matrix and tensor factorizations for the single-trial analysis of population spike trains. PLoS Computational Biology , 12(11): e1005189. Pandarinath, C.; O’Shea, D. J.; Collins, J.; Jozefowicz, R.; Stavisky, S. D.; Kao, J. C.; Trautmann, E. M.; Kaufman, M. T.; Ryu, S. I.; Hochberg, L. R.; et al. 2018. Infer-ring single-trial neural population dynamics using sequential auto-encoders. Nature Methods , 15(10): 805–815. Pei, F.; Ye, J.; Zoltowski, D.; Wu, A.; Chowdhury, R. H.; Sohn, H.; O’Doherty, J. E.; Shenoy, K. V.; Kaufman, M. T.; Churchland, M.; et al. 2021. Neural Latents Benchmark’21: Evaluating latent variable models of neural population activ-ity. arXiv preprint arXiv:2109.04463 .Polson, N. G.; Scott, J. G.; and Windle, J. 2013. Bayesian inference for logistic models using Pólya–gamma latent vari-ables. Journal of the American Statistical Association ,108(504): 1339–1349. Rasmussen, C. E.; and Williams, C. K. 2006. Gaussian Processes for Machine Learning , volume 1. Springer. Rauch, H. E.; Tung, F.; and Striebel, C. T. 1965. Maxi-mum likelihood estimates of linear dynamic systems. AIAA Journal , 3(8): 1445–1450. Sakoe, H.; and Chiba, S. 1978. Dynamic programming al-gorithm optimization for spoken word recognition. IEEE Transactions on Acoustics, Speech, and Signal Processing ,26(1): 43–49. Sarkka, S.; and Hartikainen, J. 2012. Infinite-dimensional Kalman filtering approach to spatio-temporal Gaussian pro-cess regression. In Artificial Intelligence and Statistics , 993– 1001. PMLR. Särkkä, S.; and Solin, A. 2019. Applied stochastic differential equations , volume 10. Cambridge University Press. Sarkka, S.; Solin, A.; and Hartikainen, J. 2013. Spatiotem-poral learning via infinite-dimensional Bayesian filtering and smoothing: A look at Gaussian process regression through Kalman filtering. IEEE Signal Processing Magazine , 30(4): 51–61. Snoek, J.; Swersky, K.; Zemel, R.; and Adams, R. 2014. Input warping for Bayesian optimization of non-stationary functions. In International Conference on Machine Learn-ing , 1674–1682. PMLR. Solin, A. 2016. Stochastic differential equation methods for spatio-temporal Gaussian process regression . Ph.D. thesis, Aalto University. Soulat, H.; Keshavarzi, S.; Margrie, T.; and Sahani, M. 2021. Probabilistic tensor decomposition of neural population spik-ing activity. Advances in Neural Information Processing Systems , 34: 15969–15980. Tang, R.; Kolda, T. G.; and Zhang, A. R. 2026. Tensor decomposition with unaligned observations. SIAM Journal on Matrix Analysis and Applications , 47(1): 107–131. Tao, Z.; Tanaka, T.; and Zhao, Q. 2024. Efficient nonpara-metric tensor decomposition for binary and count data. In 
+
+Proceedings of the AAAI Conference on Artificial Intelli-gence , volume 38, 15319–15327. Titsias, M. 2009. Variational learning of inducing variables in sparse Gaussian processes. In Artificial Intelligence and Statistics , 567–574. PMLR. Uchida, N.; Kepecs, A.; Zariwala, H. A.; and Mainen, Z. F. 2016. Single-neuron spike train recordings from rat or-bitofrontal cortex during an odor classification task. (Dataset; CRCNS.org; http://dx.doi.org/10.6080/K0FT8HZ2). Williams, A. H. 2020b. Combining tensor decomposition and time warping models for multi-neuronal spike train anal-ysis. bioRxiv , 2020–03. Williams, A. H.; Kim, T. H.; Wang, F.; Vyas, S.; Ryu, S. I.; Shenoy, K. V.; Schnitzer, M.; Kolda, T. G.; and Ganguli, S. 2018. Unsupervised discovery of demixed, low-dimensional neural dynamics across multiple timescales through tensor component analysis. Neuron , 98(6): 1099–1115. Williams, A. H.; Poole, B.; Maheswaranathan, N.; Dhawale, A. K.; Fisher, T.; Wilson, C. D.; Brann, D. H.; Trautmann, E. M.; Ryu, S.; Shusterman, R.; et al. 2020a. Discover-ing precise temporal patterns in large-scale neural record-ings through robust and interpretable time warping. Neuron ,105(2): 246–259. Wilson, C. D.; Serrano, G. O.; Koulakov, A. A.; and Rin-berg, D. 2017. A primacy code for odor identity. Nature communications , 8(1): 1477. Yokota, T.; Zhao, Q.; and Cichocki, A. 2016. Smooth PARAFAC decomposition for tensor completion. IEEE Transactions on Signal Processing , 64(20): 5423–5436. Yu, B. M.; Cunningham, J. P.; Santhanam, G.; Ryu, S.; Shenoy, K. V.; and Sahani, M. 2008. Gaussian-process factor analysis for low-dimensional single-trial analysis of neural population activity. Advances in Neural Information Processing Systems , 21. Table of Contents 
+
+A. Extended Related Work B. Experiment Results and Details C. State Space Construction for Aligned Temporal Factors D. Variational Updates 
+
+## A Extended Related Work 
+
+Tensor decomposition of neural data Tensor decomposition (TD) factorizes a multi-way array into a sum of low-rank components (Kolda and Bader 2009). When applied to recordings along the trial, time, and neuron dimensions, it disentangles the variability in neural responses along each dimension (Onken et al. 2016; Williams et al. 2018). Subsequent developments have focused primarily on improving the observation model. For example, VBGCP (Soulat et al. 2021) adopts a Bayesian formulation with a negative binomial likelihood that accommodates the discrete, over-dispersed nature of spike counts, together with automatic relevance determination priors to select the number of components. Despite this progress, the existing approaches treat the time axis similar to the trial and neuron axes. Consequently, they neither exploit temporal correlations in the data nor account for temporal misalignment across trials. In contrast, smooth and functional TD methods impose continuous priors on one or more tensor axes (Yokota, Zhao, and Cichocki 2016; Imaizumi and Hayashi 2017; Fang et al. 2022), and recent extensions accommodate observations recorded at irregular times (Larsen et al. 2024), including binary and count data (Tang, Kolda, and Zhang 2026). However, these methods assume that the observation times are known a priori. In our context, the timing of each trial is latent and must be inferred from the data itself. Our TTeD builds on the Bayesian formulation of Soulat et al. (2021)’s VBGCP, couples the temporal factors across trials through a smooth Gaussian process prior, and simultaneously aligns trials via time warping functions. 
+
+Time warping and trial alignment Aligning temporal signals is a long-standing problem in time-series analysis. A classical approach, dynamic time warping (DTW) (Sakoe and Chiba 1978), aligns two discrete signals by using dynamic programming to find an optimal path through a grid constructed from their observations. However, DTW permits arbitrary local jumps in this path, which can yield unrealistic alignments and, when noise levels are high, misattribute noise to temporal distortion. Functional data registration addresses this limitation with smooth, continuous warping functions (Kokoszka and Reimherr 2017; Matuk et al. 2022). In neuroscience, these ideas have been adapted to align neural activity across trials. Williams et al. (2020a) proposed 
+
+affinewarp , an unsupervised method that learns a time-warping function per trial, together with a template shared across trials, directly on the raw spike times. The warping functions are chosen from a set of function classes, such as shift, linear, and piecewise-linear. While the piecewise-linear class can capture more complex distortions, it requires selecting the number and location of knots, a combinatorial problem prone to overfitting. The template and the warping functions are learned via random search over these configurations, which does not scale and makes model selection cumbersome. Furthermore, learning a template and a warping function implicitly assumes that trials differ only in their timing and thus ignores amplitude variability across trials. TimeShifted-TD (Williams 2020b) extends affinewarp from aligning the observations to aligning a latent representation by integrating shift-only warping into tensor decomposition. However, it inherits the random-search inference of affinewarp ,together with its model selection burden and tendency to overfit. Beyond tensor decomposition, Duncker and Sahani (2018) proposed a time-warping method for aligning trials in a factor analysis model, using a two-layer Gaussian process in which the first layer aligns time across trials and the second learns the hidden temporal structure. The main limitation of this approach is that it does not enforce monotonicity of the warping functions, and without this constraint it can learn invalid time warpings. In addition, the intractability of the two-layer Gaussian process requires a sparse inducing-point approximation. In contrast, TTeD warps the inputs of the Gaussian process functions underlying the temporal factors, so that the alignment and the temporal correlations are learned jointly. TTeD ’s warping functions are interpretable and monotonic by construction. Finally, TTeD does not approximate the temporal Gaussian process with inducing points but learns from all observations, avoiding the loss of accuracy due to the choice of the number and location of inducing points. 
+
+Linear-time Gaussian processes and input warping Gaussian processes (GPs) are a flexible class of non-parametric models (Rasmussen and Williams 2006). Despite their wide application, inference in standard GP models incurs cubic complexity with respect to the number of data points, limiting their scalability to large data sets. Prior works have addressed this issue through inducing-point (Titsias 2009) and nearest-neighbor (Katzfuss, Guinness, and Lawrence 2022) approximations. In parallel, state-space formulations of GPs have been developed for one-dimensional inputs, such as time series, and specific kernel families, such as Matérn kernels (Hartikainen and Särkkä 2010; Sarkka and Hartikainen 2012). This dual parameterization of GPs as state-space models enables exact linear-time inference via standard Kalman filtering and smoothing algorithms (Hartikainen and Särkkä 2010; Chang et al. 2020). Separately, Snoek et al. (2014) learn a bijective input warping based on the cumulative distribution function of the beta distribution to model non-stationary functions in Bayesian optimization. While state-space GPs and input warping have primarily been applied to temporal regression and Bayesian optimization, respectively, our TTeD 
+
+couples them to align latent functions across trials within a tensor decomposition. To the best of our knowledge, this work is the first to propose warped state-space GPs in a tensor decomposition. B Experiment Results and Details 
+
+Data Sets 
+
+Table 1 summarizes the synthetic and real-world data sets used in our experiments. 
+
+Data set Trial length Bin width Trials Neurons 
+
+Synthetic (warped) 200 bins ‡ – 10 100 Synthetic (identity warps) 200 bins ‡ – 10 100 OFC † 6000 ms 10 ms 308 15 Rat Motor Cortex † 2000 ms 10 ms 1266 30 Primate Motor Cortex † 500 ms 10 ms 410 96 Olfaction † 500 ms 3.85 ms 45 30 Table 1: Data Set Statistics. Trial length, bin width, and data set size for each experiment. † - we used segments of the data set preprocessed in https://github.com/ahwillia/affinewarp ; ‡ - synthetic data sets have T = 200 time bins on a normalized time axis [0 , 1] .
+
+Synthetic Experiments 
+
+This section details the synthetic experiments summarized in the main paper. We generated two synthetic data sets with the same latent factors, one with non-identity warps and one with identity warps (aligned trials). 
+
+Data set We generated a synthetic spike count tensor with N = 100 neurons, T = 200 time steps, and K = 10 trials with two components ( R = 2 ). Each temporal function fr was a Gaussian curve with standard deviation 0.1, mean-centred across time, which peaked at t = 0 .5 for the first component and at trial onset ( t = 0 ) for the second. To warp each trial, we sampled its warping function ω(k, t ) (5) and evaluated the temporal functions at the warped times, Vktr = fr (ω(k, t )) , on T evenly spaced points in [0 , 1] . The shape parameters ak, b k ∈ [0 .5, 1.25] stretched and compressed the trials, and we drew the shifts ck
+
+from U(−0.2, 0.2) . The first trial served as the reference ( a1 = b1 = 1 , c1 = 0 ). For the second data set, we set all warps to the identity ( ak = bk = 1 , ck = 0 for all k). The trial factors of the two components were linear functions across trials, one rising from 0 to 1 and the other falling from 1 to 0. We drew the neuron factors from N (0 , 22) and the neuron offsets from U[0 , 0.1] .Finally, we sampled spike counts from the negative binomial likelihood (3) with dispersion ξ = 80 .
+
+Setup To measure the quality of the fits, for each data set, we held out 30% of the spike counts uniformly at random and fitted TTeD , its ablations, and the baselines to the remaining 70%, with (maximum) ranks R ∈ { 1, 2, 3, 5, 7, 9}. We repeated this procedure 10 times, each with a different random held-out set and initialization. In addition to the held-out metrics, we compared the latent structure recovered by each model with the ground truth, matching the components of an R = 9 fit, seven more than the ground truth, to the true components with the Hungarian algorithm (Appendix B). To quantify the speed-up from the state-space representation, we also fitted a batch-GP variant of TTeD that factorizes the full KT R × KT R covariance matrix instead of using Kalman filtering and smoothing (see the main paper), and compared its wall-clock running time with that of TTeD , VBGCP, and TimeShifted-TD at ranks R ∈ { 1, 3, 5, 7, 9}.
+
+Results Held-out fit Figure 4 shows the test (top) and train (bottom) metrics across ranks. TTeD reaches its best test LPD, DE, and VE at the true rank R = 2 and remains there for larger ranks, whereas TTeD[no-warp] and VBGCP improve up to 
+
+R ≈ 5 and stay below TTeD . For R ≥ 3, the test scores follow a clear order, TTeD > TTeD[no-warp] > VBGCP: the gap between TTeD[no-warp] and VBGCP reflects the contribution of the smoothness prior, and that between TTeD and 
+
+TTeD[no-warp] the contribution of the warping functions. TimeShifted-TD scores well below the other methods at every rank. For R ≥ 7, VBGCP slightly surpasses TTeD on the training entries while remaining below it on the test entries, and thus VBGCP has a larger gap between its training and test fit. 
+
+Components selected by ARD Figure 6a shows the components recovered by TTeD , and Figure 7a those recovered by 
+
+TTeD[no-warp] , both fitted with a maximum rank of R = 9 to data generated with R = 2 ; the retained components are matched to the ground truth as described in Appendix B. TTeD retains only the two ground-truth components and prunes the remaining seven. TTeD[no-warp] retains six: without a mechanism to align trials, it uses additional components to absorb the trial-to-trial timing noise, offsetting its model misspecification. TimeShifted-TD, which does not select the rank, uses all nine components, and its trial factors deviate from the ground truth (Figure 8a). This highlights a tension between trial factors and timing variability: when misalignment is not modeled explicitly, it is absorbed into the trial factors, inflating the rank and obscuring the interpretation of the components. In addition, TTeD captures the trial-to-trial variability by learning per-trial temporal factors accurately (Figure 6a). In contrast, TTeD[no-warp] learns a single temporal profile shared across trials, which blurs the trial-specific timing (Figure 7a), and the temporal factors of TimeShifted-TD are noisy and do not follow the per-trial ground truth (Figure 8a). 1 2 3 5 7 9
+
+## Rank 
+
+¡4.01 
+
+¡4.00 
+
+¡3.99 
+
+> Test LPD
+
+1 2 3 5 7 9
+
+## Rank 
+
+0.04 0.06 0.08 0.10 
+
+> Test DE
+
+1 2 3 5 7 9
+
+## Rank 
+
+0.04 0.06 0.08 0.10 
+
+> Test VE
+
+1 2 3 5 7 9
+
+## Rank 
+
+¡4.01 
+
+¡4.00 
+
+¡3.99 
+
+> Train LPD
+
+1 2 3 5 7 9
+
+## Rank 
+
+0.04 0.06 0.08 0.10 0.12 
+
+> Train DE
+
+1 2 3 5 7 9
+
+## Rank 
+
+0.050 0.075 0.100 0.125 
+
+> Train VE
+
+TimeShifted-TD TTeD TTeD[no-warp] VBGCP Figure 4: Synthetic Experiment: test and train fit on the warped data. Test (top) and train (bottom) LPD, DE, and VE (left to right) across ranks. TimeShifted-TD has no likelihood, and thus its LPD is not shown. Control experiment with identity warps A flexible warping model could in principle introduce spurious temporal distortions even when the trials are already aligned. To test this, we fitted TTeD and TTeD[no-warp] across ranks to the identity-warp data set, which has no trial-to-trial timing variability. Figures 6b and 7b show the components recovered from the identity-warp data with a maximum rank of R = 9 . Both TTeD and TTeD[no-warp] recover the two ground-truth components; the additional components they retain are small (at most 8% of the magnitude of the largest). Their test and train metrics coincide at every rank (Figure 5), and thus the warping functions cost no accuracy when the trials are already aligned. Hence, TTeD does not force artificial distortions where there are none. TimeShifted-TD again uses all nine components (Figure 8b). 
+
+Running time Table 2 reports the running times. The state-space representation makes each iteration of TTeD 10 × to 952 ×
+
+faster than its batch-GP counterpart from R = 1 to R = 9 , with the gap widening with rank as the batch cost grows cubically in 
+
+KT R ; the batch-GP fits did not finish within 5 hours for R ≥ 5. Learning the warps adds little overhead: TTeD runs about as fast as TTeD[no-warp] at every rank, and only moderately slower than VBGCP. TimeShifted-TD is the fastest, but also the least accurate (Figure 4).                                                            
+
+> R= 1 R= 3 R= 5 R= 7 R= 9
+> Total run time
+> TimeShifted-TD 2 s 6 s 31 s 53 s 1.6 min VBGCP 59 s 1.4 min 1.4 min 1.4 min 1.4 min
+> TTeD[no-warp] 1.2 min 2.1 min 2.7 min 3.3 min 4.0 min
+> TTeD[shift] 1.2 min 2.2 min 2.7 min 3.3 min 4.0 min
+> TTeD[kumaraswamy] 1.2 min 2.2 min 2.7 min 3.3 min 4.1 min
+> TTeD 1.3 min 2.2 min 2.8 min 3.5 min 4.0 min
+> TTeD , batch GP 12.0 min 3.4 h ---
+> Time per iteration (s)
+> TTeD 0.15 0.25 0.32 0.40 0.45
+> TTeD , batch GP 1.43 27.3 82.3 219 432
+> Speed-up 10 ×107 ×257 ×544 ×952 ×
+
+Table 2: Running time on the warped synthetic data. The state-space formulation of TTeD (bold) reduces the time per iteration by 10 × to 952 × relative to its batch-GP counterpart, with the gap growing with rank; the batch-GP fits did not finish within 5 hours for R ≥ 5 (-). 1 2 3 5 7 9
+
+## Rank 
+
+¡4.01 
+
+¡4.00 
+
+¡3.99 
+
+> Test LPD
+
+1 2 3 5 7 9
+
+## Rank 
+
+0.025 0.050 0.075 0.100 0.125 
+
+> Test DE
+
+1 2 3 5 7 9
+
+## Rank 
+
+0.025 0.050 0.075 0.100 0.125 
+
+> Test VE
+
+1 2 3 5 7 9
+
+## Rank 
+
+¡4.00 
+
+¡3.99 
+
+¡3.98 
+
+> Train LPD
+
+1 2 3 5 7 9
+
+## Rank 
+
+0.050 0.075 0.100 0.125 
+
+> Train DE
+
+1 2 3 5 7 9
+
+## Rank 
+
+0.050 0.075 0.100 0.125 
+
+> Train VE
+
+TimeShifted-TD TTeD TTeD[no-warp] VBGCP Figure 5: Synthetic Experiment: test and train fit on the identity-warp control. Test (top) and train (bottom) LPD, DE, and VE (left to right) across ranks. TimeShifted-TD has no likelihood, and thus its LPD is not shown. ¡303
+
+> r = 1
+
+Neurons 
+
+> 024
+
+Time 
+
+> ¡101
+
+Trials   
+
+> 050 100
+
+neuron   
+
+> ¡303
+> r = 2
+> 0100 200
+
+time bin   
+
+> 024048
+
+trial 
+
+> ¡101
+> Components
+
+true inferred (a) Warped data ¡303
+
+> r = 1
+
+Neurons 
+
+> 02
+
+Time 
+
+> ¡101
+
+Trials   
+
+> ¡303
+> r = 2
+> 02
+> ¡101
+> ¡303
+> r = 3
+> 8% of largest 02
+> ¡101
+> 050 100
+
+neuron   
+
+> ¡303
+> r = 4
+> 4% of largest 0100 200
+
+time bin   
+
+> 02048
+
+trial 
+
+> ¡101
+> Components
+
+true inferred 
+
+(b) Identity warps 
+
+Figure 6: Synthetic Experiment: ARD-selected components of TTeD on (a) the warped data and (b) the identity-warp control (maximum rank R = 9 ; ground truth R = 2 ). Each row shows the neuron, time, and trial factors of a retained component (dashed) against the ground truth (solid); components beyond the second are labeled with their magnitude relative to the largest component. TTeD recovers the two ground-truth components accurately on both data sets. On the identity-warp data, it retains additional but negligible components. ¡303
+
+> r = 1
+
+Neurons 
+
+> 024
+
+Time 
+
+> 02
+
+Trials   
+
+> ¡303
+> r = 2
+> 02402
+> ¡303
+> r = 3
+> 100% of largest 02402
+> ¡303
+> r = 4
+> 38% of largest 02402
+> ¡303
+> r = 5
+> 26% of largest 02402
+> 050 100
+
+neuron   
+
+> ¡303
+> r = 6
+> 13% of largest 0100 200
+
+time bin   
+
+> 024048
+
+trial 
+
+> 02
+> Components
+
+true inferred (a) Warped data ¡303
+
+> r = 1
+
+Neurons 
+
+> 02
+
+Time 
+
+> ¡101
+
+Trials   
+
+> ¡303
+> r = 2
+> 02
+> ¡101
+> 050 100
+
+neuron   
+
+> ¡303
+> r = 3
+> 6% of largest 0100 200
+
+time bin   
+
+> 02048
+
+trial 
+
+> ¡101
+> Components
+
+true inferred 
+
+(b) Identity warps 
+
+Figure 7: Synthetic Experiment: ARD-selected components of TTeD[no-warp] on (a) the warped data and (b) the identity-warp control (maximum rank R = 9 ; ground truth R = 2 ), as in Figure 6. On the warped data, TTeD[no-warp] retains additional components to compensate for unmodeled trial-to-trial timing variability; on the identity-warp data, it recovers the two ground-truth components and retains only small additional ones. ¡303
+
+> r = 1
+
+Neurons 
+
+¡303
+
+Time 
+
+¡202
+
+Trials 
+
+¡303
+
+> r = 2
+
+¡303
+
+¡202
+
+¡303
+
+> r = 3
+
+100% of largest 
+
+¡303
+
+¡202
+
+¡303
+
+> r = 4
+
+90% of largest 
+
+¡303
+
+¡202
+
+¡303
+
+> r = 5
+
+83% of largest 
+
+¡303
+
+¡202
+
+¡303
+
+> r = 6
+
+70% of largest 
+
+¡303
+
+¡202
+
+¡303
+
+> r = 7
+
+63% of largest 
+
+¡303
+
+¡202
+
+¡303
+
+> r = 8
+
+52% of largest 
+
+¡303
+
+¡202
+
+0 50 100 
+
+neuron 
+
+¡303
+
+> r = 9
+
+50% of largest 0 100 200 
+
+time bin 
+
+¡3030 4 8
+
+trial 
+
+¡202
+
+> Components
+
+true inferred (a) Warped data ¡303
+
+> r = 1
+
+Neurons 
+
+¡202
+
+Time 
+
+¡101
+
+Trials 
+
+¡303
+
+> r = 2
+
+¡202
+
+¡101
+
+¡303
+
+> r = 3
+
+100% of largest 
+
+¡202
+
+¡101
+
+¡303
+
+> r = 4
+
+65% of largest 
+
+¡202
+
+¡101
+
+¡303
+
+> r = 5
+
+54% of largest 
+
+¡202
+
+¡101
+
+¡303
+
+> r = 6
+
+54% of largest 
+
+¡202
+
+¡101
+
+¡303
+
+> r = 7
+
+52% of largest 
+
+¡202
+
+¡101
+
+¡303
+
+> r = 8
+
+42% of largest 
+
+¡202
+
+¡101
+
+0 50 100 
+
+neuron 
+
+¡303
+
+> r = 9
+
+25% of largest 0 100 200 
+
+time bin 
+
+¡2020 4 8
+
+trial 
+
+¡101
+
+> Components
+
+true inferred (b) Identity warps 
+
+Figure 8: Synthetic Experiment: components of TimeShifted-TD on (a) the warped data and (b) the identity-warp control (rank R = 9 ; ground truth R = 2 ), as in Figure 6. TimeShifted-TD does not select the rank, and thus all nine components are retained. Rat OFC 
+
+Figure 9 complements the held-out fit on the rat OFC data in the main text with the corresponding training scores. 1 3 5 7 9
+
+## Rank 
+
+¡0.178 
+
+¡0.176 
+
+¡0.174 
+
+¡0.172 
+
+¡0.170 
+
+> Test LPD
+
+1 3 5 7 9
+
+## Rank 
+
+0.125 0.150 0.175 0.200 
+
+> Test DE
+
+1 3 5 7 9
+
+## Rank 
+
+0.06 0.08 
+
+> Test VE
+
+1 3 5 7 9
+
+## Rank 
+
+¡0.1775 
+
+¡0.1750 
+
+¡0.1725 
+
+¡0.1700 
+
+¡0.1675 
+
+> Train LPD
+
+1 3 5 7 9
+
+## Rank 
+
+0.15 0.20 
+
+> Train DE
+
+1 3 5 7 9
+
+## Rank 
+
+0.06 0.08 0.10 
+
+> Train VE
+
+TimeShifted-TD TTeD TTeD[no-warp] VBGCP 
+
+Figure 9: Rat OFC: test and train fit. Test (top) and train (bottom) LPD, DE, and VE (left to right) across ranks. TimeShifted-TD has no likelihood, and thus its LPD is not shown. Primate Motor Cortex 
+
+Figures 10, 12, and 11 complement the primate motor cortex results in the main text with the inferred alignment, the trial-averaged population rate, and the test LPD and training scores. 
+
+Alignment Figure 10 shows spike rasters and trial-averaged firing rates of five neurons. In raw time, the trial-averaged rates are nearly flat across the 500 ms window. After alignment with TTeD , they show sharp oscillations, most prominently in the first two peaks, that are averaged out by the trial-to-trial timing variability in the raw data. This is consistent with Williams et al. (2020a), who showed a similar oscillation pattern during movement preparation. In comparison, TTeD[shift] recovers weaker oscillations at similar times, and, unlike TTeD , TimeShifted-TD ( R = 1 ) recovers only the first two peaks, the second one larger, and not the later oscillations. This result suggests that the non-linear warping functions of TTeD help recover sharper and more consistent oscillations throughout the window. 0410            
+
+> neuron 40 trial  Raw TTeD TTeD[shift]
+> TimeShifted-TD (R = 1)
+> 0100
+> Hz
+> 0410
+> neuron 94 trial
+> 0100
+> Hz
+> 0410
+> neuron 5 trial
+> 050
+> Hz
+> 0410
+> neuron 58 trial
+> 050
+> Hz
+> 0410
+> neuron 59 trial
+> 050
+> Hz
+> 0250 500
+> time (ms)
+> 20 40
+> all (Hz)
+> 0250 500
+> time (ms)
+> 0250 500
+> time (ms)
+> 0250 500
+> time (ms)
+> spike trial-averaged rate
+
+Figure 10: Primate motor cortex: alignment. Spike rasters and trial-averaged firing rates of the five neurons with the highest spike counts, in raw time and in the aligned time of each method (bottom: population rate over all neurons). The trial-averaged rates, nearly flat in raw time, show sharp oscillations after alignment with TTeD ; TTeD[shift] recovers weaker oscillations at similar times, and TimeShifted-TD ( R = 1 ) recovers only the first two peaks. 1 3 5 7 9
+
+## Rank 
+
+¡0.590 
+
+¡0.585 
+
+¡0.580 
+
+¡0.575 
+
+¡0.570 
+
+> Test LPD
+
+1 3 5 7 9
+
+## Rank 
+
+0.10 0.12 0.14 0.16 
+
+> Test DE
+
+1 3 5 7 9
+
+## Rank 
+
+0.08 0.10 0.12 
+
+> Test VE
+
+1 3 5 7 9
+
+## Rank 
+
+¡0.59 
+
+¡0.58 
+
+¡0.57 
+
+> Train LPD
+
+1 3 5 7 9
+
+## Rank 
+
+0.10 0.12 0.14 0.16 0.18 
+
+> Train DE
+
+1 3 5 7 9
+
+## Rank 
+
+0.08 0.10 0.12 0.14 
+
+> Train VE
+
+TimeShifted-TD TTeD TTeD[no-warp] VBGCP Figure 11: Primate motor cortex: test and train fit. Test (top) and train (bottom) LPD, DE, and VE (left to right) across ranks. TimeShifted-TD has no likelihood, and thus its LPD is not shown. 0 250 500 
+
+time (ms) 
+
+> 20 30 40
+> population rate (Hz)
+> Raw TTeD TTeD[shift] TimeShifted-TD (R = 1)
+
+Figure 12: Primate motor cortex: population rate. Trial-averaged population firing rate in raw time and in the aligned time of each method (overlaid version of the bottom row of Figure 10). Rat Motor Cortex 
+
+Data Multi-day recordings from rat motor cortex during a timed lever pressing task (Dhawale et al. 2017): N = 30 neurons, 
+
+K = 1266 trials, binned into T = 200 time bins, with a trial window from 500 ms before to 1500 ms after the first lever press. Inter-press intervals varied 0.5–1 s, requiring precise alignment to uncover the underlying activity. We use a bin width of 10 ms in our analysis. 
+
+Alignment Figure 13 shows spike rasters of five neurons, with the times of the first and second lever presses overlaid on each trial. The press times are not used for fitting. Since the trials are aligned to the first press, its spread across trials is zero in raw time, whereas the second press, which follows after a variable interval, has an interquartile range (IQR) of 161 ms. TTeD aligns the two presses jointly: it reduces the IQR of the second press to 88 ms, at the cost of spreading the first press to 83 ms. While this may appear to be a misalignment of the first press, a clear rippling pattern emerges in the spiking around the first press after alignment (most visibly for neuron 19), which is not visible in raw time. This suggests that TTeD aligns the neural activity around the press rather than the recorded press time itself. TTeD[shift] shows a similar but less concentrated alignment, with a wider spread of both presses (132 ms for the second and 90 ms for the first), since a single shift per trial cannot align two events whose interval varies across trials, and TimeShifted-TD ( R = 1 ) spreads both presses (231 and 254 ms). 
+
+Held-out fit Figure 14 shows test LPD, DE, and VE on the rat motor cortex data set. VBGCP has a higher score at R = 1 ,the two methods are comparable at R = 3 , and TTeD is slightly higher for R ≥ 5; TTeD[no-warp] overlaps VBGCP. The warping baseline TimeShifted-TD is below both at every rank. 01266 
+
+> neuron 15 trial
+
+Raw TTeD TTeD[shift] 
+
+TimeShifted-TD (R = 1) 
+
+01266 
+
+> neuron 12 trial
+
+01266 
+
+> neuron 19 trial
+
+01266 
+
+> neuron 4 trial
+
+01266 
+
+> neuron 27 trial
+
+0 1000 2000 
+
+time (ms) 
+
+0200 400 
+
+> events (trials)
+
+IQR 0 ms IQR 161 ms 
+
+0 1000 2000 
+
+time (ms) 
+
+IQR 83 ms IQR 88 ms 
+
+0 1000 2000 
+
+time (ms) 
+
+IQR 90 ms IQR 132 ms 
+
+0 1000 2000 
+
+time (ms) 
+
+IQR 231 ms IQR 254 ms 
+
+spike tap 1 tap 2 Figure 13: Rat motor cortex: alignment. Spike rasters of five neurons (rows) across the K = 1266 trials, in raw time and in the aligned time of TTeD and TTeD[shift] (R = 9 ) and TimeShifted-TD ( R = 1 ) (columns), with the first (blue) and second (red) lever press of each trial. The bottom row shows the distribution of the press times across trials and their IQR. 
+
+TTeD reduces the IQR of the second press from 161 to 88 ms, while that of the first press, zero in raw time, rises to 83 ms; after alignment, a rippling pattern emerges in the spiking around the first press (e.g., neuron 19). 1 3 5 7 9
+
+## Rank 
+
+¡0.234 
+
+¡0.232 
+
+¡0.230 
+
+¡0.228 
+
+> Test LPD
+
+1 3 5 7 9
+
+## Rank 
+
+0.32 0.34 0.36 
+
+> Test DE
+
+1 3 5 7 9
+
+## Rank 
+
+0.17 0.18 0.19 0.20 
+
+> Test VE
+
+1 3 5 7 9
+
+## Rank 
+
+¡0.2325 
+
+¡0.2300 
+
+¡0.2275 
+
+¡0.2250 
+
+> Train LPD
+
+1 3 5 7 9
+
+## Rank 
+
+0.32 0.34 0.36 
+
+> Train DE
+
+1 3 5 7 9
+
+## Rank 
+
+0.18 0.19 0.20 0.21 
+
+> Train VE
+
+TimeShifted-TD TTeD TTeD[no-warp] VBGCP Figure 14: Rat motor cortex: test and train fit. Test (top) and train (bottom) LPD, DE, and VE (left to right) across ranks. TimeShifted-TD has no likelihood, and thus its LPD is not shown. Mouse Olfaction 
+
+Data Recordings from the olfactory bulb of mice during repeated presentations of the odor pinene (Wilson et al. 2017): N = 30 
+
+neurons and K = 45 trials, binned into T = 130 time bins spanning a 500 ms window aligned to odor onset (bin width of 
+
+500 /130 ≈ 3.85 ms). The odor response is locked to the animal’s sniff (inhalation), whose onset varies across trials, causing temporal misalignment. 
+
+Alignment Figure 15 shows spike rasters of five neurons with the sniff onset of each trial overlaid. The sniff onsets are not used for fitting. Alignment with TTeD reduces the IQR of the sniff onsets across trials from 98 to 30 ms, and the responses that follow the sniff line up accordingly. TTeD[shift] achieves a tighter concentration (14 ms). Both TTeD and TTeD[shift] 
+
+recover response peaks that follow the sniff onset in each trial, whereas TimeShifted-TD ( R = 1 ) reduces the IQR only to 74 ms, and its aligned trial-averaged activity is very similar to that of the raw spikes. 
+
+Held-out fit In Figure 16, TTeD attains the highest test LPD, DE, and VE at every rank, followed by TTeD[no-warp] and VBGCP, whose scores do not change with rank. TTeD[no-warp] is above VBGCP at every rank, which shows the benefit of the smoothness prior on the temporal factors even without alignment. 045 
+
+> neuron 20 trial
+
+## Raw TTeD TTeD[shift] 
+
+## TimeShifted-TD (R = 1) 
+
+0100 
+
+> Hz
+
+045 
+
+> neuron 22 trial
+
+0100 
+
+> Hz
+
+045 
+
+> neuron 24 trial
+
+0100 
+
+> Hz
+
+045 
+
+> neuron 9 trial
+
+050 
+
+> Hz
+
+045 
+
+> neuron 18 trial
+
+050 
+
+> Hz
+
+0 250 500 
+
+## time (ms) 
+
+010 20 
+
+> events (trials)
+
+IQR 98 ms 
+
+0 250 500 
+
+## time (ms) 
+
+IQR 30 ms 
+
+0 250 500 
+
+## time (ms) 
+
+IQR 14 ms 
+
+0 250 500 
+
+## time (ms) 
+
+IQR 74 ms 
+
+spike sniff onset trial-averaged rate Figure 15: Mouse olfaction: alignment. Spike rasters of five neurons (rows) across the K = 45 trials, in raw time and in the aligned time inferred by TTeD , TTeD[shift] , and TimeShifted-TD (columns). Blue markers show the sniff onset of each trial; the bottom row shows their distribution across trials and their IQR. 1 3 5 7 9
+
+## Rank 
+
+¡0.254 
+
+¡0.252 
+
+¡0.250 
+
+¡0.248 
+
+¡0.246 
+
+> Test LPD
+
+1 3 5 7 9
+
+## Rank 
+
+0.06 0.08 0.10 
+
+> Test DE
+
+1 3 5 7 9
+
+## Rank 
+
+0.02 0.03 0.04 
+
+> Test VE
+
+1 3 5 7 9
+
+## Rank 
+
+¡0.250 
+
+¡0.245 
+
+¡0.240 
+
+> Train LPD
+
+1 3 5 7 9
+
+## Rank 
+
+0.06 0.08 0.10 0.12 
+
+> Train DE
+
+1 3 5 7 9
+
+## Rank 
+
+0.02 0.04 0.06 
+
+> Train VE
+
+TimeShifted-TD TTeD TTeD[no-warp] VBGCP Figure 16: Mouse olfaction: test and train fit. Test (top) and train (bottom) LPD, DE, and VE (left to right) across ranks. TimeShifted-TD has no likelihood, and thus its LPD is not shown. Ablation Experiments 
+
+To isolate the contribution of each component of our warping function (5), we test TTeD against three restricted variants, each ablating part of the warping function: TTeD[no-warp] , which fixes the warp to the identity; TTeD[shift] , which allows only a per-trial additive shift; and TTeD[kumaraswamy] , which allows the non-linear Kumaraswamy-CDF distortion but no shift. Table 3 summarizes these variants alongside the full TTeD model and their fixed versus learned warping parameters. 
+
+Method Function class ak bk ck
+
+TTeD[no-warp] identity 1 (fixed) 1 (fixed) 0 (fixed) 
+
+TTeD[shift] shift-only 1 (fixed) 1 (fixed) learned 
+
+TTeD[kumaraswamy] non-linear, no shift learned learned 0 (fixed) 
+
+TTeD (full model) non-linear + shift learned learned learned Table 3: TTeD with ablation models as its special cases, ω(k, t ) = Kumaraswamy-CDF (t/ (Tk − 1); ak, b k) + ck (5), parame-terized by the Kumaraswamy shape parameters ak, b k and additive shift ck.
+
+R = 1 R = 3 R = 5 R = 7 R = 9 
+
+Warped data 
+
+Test log predictive density 
+
+TTeD[no-warp] −4.0148 ±.0008 −3.9934 ±.0008 −3.9905 ±.0008 −3.9904 ±.0008 −3.9905 ±.0008 
+
+TTeD[shift] −4.0015 ±.0009 −3.9893 ±.0008 −3.9893 ±.0008 −3.9893 ±.0008 −3.9893 ±.0008 
+
+TTeD[kumaraswamy] −4.0009 ±.0009 −3.9887 ±.0008 −3.9887 ±.0008 −3.9887 ±.0008 −3.9887 ±.0008 
+
+TTeD −4.0008 ±.0009 −3.9887 ±.0008 −3.9887 ±.0008 −3.9887 ±.0008 −3.9887 ±.0008 
+
+Test deviance explained 
+
+TTeD[no-warp] 0.0644 ±.0006 0.1033 ±.0008 0.1083 ±.0008 0.1085 ±.0008 0.1085 ±.0009 
+
+TTeD[shift] 0.0886 ±.0005 0.1105 ±.0009 0.1104 ±.0009 0.1105 ±.0009 0.1104 ±.0009 
+
+TTeD[kumaraswamy] 0.0898 ±.0006 0.1116 ±.0009 0.1116 ±.0009 0.1116 ±.0009 0.1116 ±.0009 
+
+TTeD 0.0899 ±.0006 0.1117 ±.0009 0.1116 ±.0009 0.1116 ±.0009 0.1116 ±.0009 
+
+Test variance explained 
+
+TTeD[no-warp] 0.0645 ±.0006 0.1037 ±.0008 0.1088 ±.0008 0.1090 ±.0008 0.1090 ±.0009 
+
+TTeD[shift] 0.0890 ±.0005 0.1110 ±.0009 0.1110 ±.0009 0.1110 ±.0009 0.1110 ±.0009 
+
+TTeD[kumaraswamy] 0.0902 ±.0006 0.1121 ±.0009 0.1121 ±.0009 0.1121 ±.0009 0.1121 ±.0009 
+
+TTeD 0.0903 ±.0006 0.1122 ±.0009 0.1122 ±.0009 0.1122 ±.0009 0.1122 ±.0009 
+
+Identity warps (control) 
+
+Test log predictive density 
+
+TTeD[no-warp] −4.0109 ±.0008 −3.9899 ±.0007 −3.9899 ±.0007 −3.9899 ±.0007 −3.9900 ±.0007 
+
+TTeD[shift] −4.0108 ±.0008 −3.9899 ±.0007 −3.9900 ±.0007 −3.9900 ±.0007 −3.9900 ±.0007 
+
+TTeD[kumaraswamy] −4.0110 ±.0008 −3.9900 ±.0007 −3.9900 ±.0007 −3.9900 ±.0007 −3.9900 ±.0007 
+
+TTeD −4.0099 ±.0008 −3.9900 ±.0007 −3.9900 ±.0007 −3.9900 ±.0007 −3.9900 ±.0007 
+
+Test deviance explained 
+
+TTeD[no-warp] 0.0846 ±.0007 0.1218 ±.0007 0.1218 ±.0007 0.1218 ±.0007 0.1218 ±.0007 
+
+TTeD[shift] 0.0848 ±.0008 0.1218 ±.0007 0.1218 ±.0007 0.1218 ±.0007 0.1218 ±.0007 
+
+TTeD[kumaraswamy] 0.0844 ±.0007 0.1217 ±.0008 0.1217 ±.0007 0.1217 ±.0007 0.1217 ±.0008 
+
+TTeD 0.0864 ±.0007 0.1217 ±.0008 0.1217 ±.0007 0.1216 ±.0007 0.1216 ±.0008 
+
+Test variance explained 
+
+TTeD[no-warp] 0.0848 ±.0007 0.1225 ±.0007 0.1225 ±.0007 0.1225 ±.0007 0.1225 ±.0007 
+
+TTeD[shift] 0.0851 ±.0007 0.1224 ±.0007 0.1224 ±.0007 0.1224 ±.0007 0.1224 ±.0007 
+
+TTeD[kumaraswamy] 0.0847 ±.0007 0.1224 ±.0008 0.1224 ±.0007 0.1224 ±.0007 0.1224 ±.0007 
+
+TTeD 0.0869 ±.0007 0.1223 ±.0008 0.1223 ±.0007 0.1223 ±.0007 0.1223 ±.0007 
+
+Table 4: Warp ablation on the two synthetic data sets, with trial-specific warps (top) and identity warps (bottom): held-out performance by rank (mean ± SEM over 10 seeds; higher is better). Best per rank in bold. R = 1 R = 3 R = 5 R = 7 R = 9 
+
+Test log predictive density 
+
+TTeD[no-warp] −0.2529 ±.0009 −0.2518 ±.0009 −0.2521 ±.0009 −0.2515 ±.0008 −0.2508 ±.0009 
+
+TTeD[shift] −0.2506 ±.0008 −0.2479 ±.0009 −0.2470 ±.0009 −0.2468 ±.0008 −0.2467 ±.0008 
+
+TTeD[kumaraswamy] −0.2511 ±.0008 −0.2480 ±.0009 −0.2468 ±.0009 −0.2465 ±.0009 −0.2467 ±.0008 
+
+TTeD −0.2511 ±.0008 −0.2480 ±.0009 −0.2468 ±.0009 −0.2465 ±.0008 −0.2467 ±.0009 
+
+Test deviance explained 
+
+TTeD[no-warp] 0.0588 ±.0014 0.0656 ±.0020 0.0639 ±.0017 0.0675 ±.0015 0.0720 ±.0029 
+
+TTeD[shift] 0.0720 ±.0009 0.0880 ±.0011 0.0940 ±.0014 0.0956 ±.0014 0.0962 ±.0013 
+
+TTeD[kumaraswamy] 0.0694 ±.0007 0.0874 ±.0012 0.0951 ±.0012 0.0970 ±.0013 0.0964 ±.0013 
+
+TTeD 0.0692 ±.0012 0.0870 ±.0012 0.0946 ±.0015 0.0969 ±.0014 0.0965 ±.0013 
+
+Test variance explained 
+
+TTeD[no-warp] 0.0218 ±.0006 0.0247 ±.0008 0.0240 ±.0007 0.0255 ±.0007 0.0277 ±.0013 
+
+TTeD[shift] 0.0311 ±.0005 0.0374 ±.0008 0.0416 ±.0009 0.0430 ±.0009 0.0430 ±.0010 
+
+TTeD[kumaraswamy] 0.0296 ±.0006 0.0378 ±.0007 0.0415 ±.0017 0.0441 ±.0011 0.0434 ±.0010 
+
+TTeD 0.0303 ±.0008 0.0371 ±.0009 0.0415 ±.0015 0.0437 ±.0010 0.0434 ±.0014 
+
+Table 5: Warp ablation on the olfaction data: held-out performance by rank (mean ± SEM over 10 seeds; higher is better). Best per rank in bold. 
+
+R = 1 R = 3 R = 5 R = 7 R = 9 
+
+Test log predictive density 
+
+TTeD[no-warp] −0.5913 ±.0002 −0.5860 ±.0002 −0.5831 ±.0002 −0.5811 ±.0002 −0.5794 ±.0002 
+
+TTeD[shift] −0.5871 ±.0002 −0.5817 ±.0003 −0.5788 ±.0004 −0.5760 ±.0004 −0.5738 ±.0004 
+
+TTeD[kumaraswamy] −0.5867 ±.0002 −0.5809 ±.0003 −0.5779 ±.0004 −0.5747 ±.0007 −0.5721 ±.0006 
+
+TTeD −0.5849 ±.0002 −0.5792 ±.0004 −0.5760 ±.0005 −0.5724 ±.0006 −0.5700 ±.0004 
+
+Test deviance explained 
+
+TTeD[no-warp] 0.0999 ±.0002 0.1148 ±.0002 0.1228 ±.0002 0.1282 ±.0002 0.1332 ±.0003 
+
+TTeD[shift] 0.1116 ±.0004 0.1267 ±.0004 0.1348 ±.0010 0.1428 ±.0010 0.1491 ±.0010 
+
+TTeD[kumaraswamy] 0.1125 ±.0003 0.1286 ±.0005 0.1370 ±.0013 0.1462 ±.0018 0.1537 ±.0014 
+
+TTeD 0.1174 ±.0004 0.1333 ±.0007 0.1424 ±.0014 0.1525 ±.0015 0.1595 ±.0011 
+
+Test variance explained 
+
+TTeD[no-warp] 0.0759 ±.0002 0.0916 ±.0002 0.0987 ±.0002 0.1039 ±.0003 0.1088 ±.0003 
+
+TTeD[shift] 0.0856 ±.0003 0.1018 ±.0003 0.1099 ±.0010 0.1180 ±.0010 0.1246 ±.0009 
+
+TTeD[kumaraswamy] 0.0861 ±.0003 0.1030 ±.0005 0.1120 ±.0013 0.1215 ±.0019 0.1290 ±.0014 
+
+TTeD 0.0900 ±.0003 0.1076 ±.0006 0.1175 ±.0016 0.1277 ±.0016 0.1352 ±.0012 
+
+Table 6: Warp ablation on the primate motor cortex data: held-out performance by rank (mean ± SEM over 10 seeds; higher is better). Best per rank in bold. R = 1 R = 3 R = 5 R = 7 R = 9 
+
+Test log predictive density 
+
+TTeD[no-warp] −0.1776 ±.0002 −0.1729 ±.0002 −0.1717 ±.0002 −0.1708 ±.0002 −0.1701 ±.0002 
+
+TTeD[shift] −0.1768 ±.0002 −0.1721 ±.0002 −0.1709 ±.0002 −0.1703 ±.0002 −0.1697 ±.0002 
+
+TTeD[kumaraswamy] −0.1770 ±.0002 −0.1721 ±.0002 −0.1709 ±.0002 −0.1702 ±.0002 −0.1695 ±.0002 
+
+TTeD −0.1771 ±.0002 −0.1721 ±.0002 −0.1709 ±.0002 −0.1702 ±.0002 −0.1696 ±.0002 
+
+Test deviance explained 
+
+TTeD[no-warp] 0.1564 ±.0004 0.1895 ±.0004 0.1990 ±.0005 0.2053 ±.0006 0.2107 ±.0004 
+
+TTeD[shift] 0.1621 ±.0007 0.1963 ±.0005 0.2046 ±.0005 0.2094 ±.0006 0.2140 ±.0005 
+
+TTeD[kumaraswamy] 0.1603 ±.0008 0.1959 ±.0007 0.2045 ±.0004 0.2099 ±.0005 0.2147 ±.0006 
+
+TTeD 0.1601 ±.0009 0.1959 ±.0006 0.2047 ±.0006 0.2096 ±.0005 0.2139 ±.0007 
+
+Test variance explained 
+
+TTeD[no-warp] 0.0629 ±.0005 0.0782 ±.0002 0.0842 ±.0003 0.0871 ±.0004 0.0895 ±.0003 
+
+TTeD[shift] 0.0664 ±.0006 0.0853 ±.0003 0.0891 ±.0003 0.0910 ±.0004 0.0926 ±.0004 
+
+TTeD[kumaraswamy] 0.0653 ±.0008 0.0846 ±.0004 0.0885 ±.0004 0.0905 ±.0003 0.0924 ±.0004 
+
+TTeD 0.0549 ±.0101 0.0850 ±.0003 0.0891 ±.0004 0.0908 ±.0004 0.0922 ±.0005 
+
+Table 7: Warp ablation on the orbitofrontal cortex data: held-out performance by rank (mean ± SEM over 10 seeds; higher is better). Best per rank in bold. 
+
+R = 1 R = 3 R = 5 R = 7 R = 9 
+
+Test log predictive density 
+
+TTeD[no-warp] −0.2331 ±.0001 −0.2306 ±.0001 −0.2289 ±.0001 −0.2280 ±.0001 −0.2274 ±.0001 
+
+TTeD[shift] −0.2333 ±.0002 −0.2306 ±.0001 −0.2286 ±.0001 −0.2276 ±.0001 −0.2269 ±.0001 
+
+TTeD[kumaraswamy] −0.2336 ±.0002 −0.2307 ±.0001 −0.2286 ±.0001 −0.2275 ±.0001 −0.2268 ±.0001 
+
+TTeD −0.2338 ±.0002 −0.2306 ±.0001 −0.2283 ±.0001 −0.2272 ±.0001 −0.2265 ±.0001 
+
+Test deviance explained 
+
+TTeD[no-warp] 0.3269 ±.0004 0.3395 ±.0006 0.3480 ±.0002 0.3525 ±.0002 0.3554 ±.0002 
+
+TTeD[shift] 0.3257 ±.0007 0.3395 ±.0002 0.3493 ±.0003 0.3545 ±.0002 0.3582 ±.0003 
+
+TTeD[kumaraswamy] 0.3241 ±.0008 0.3386 ±.0003 0.3493 ±.0003 0.3549 ±.0002 0.3585 ±.0003 
+
+TTeD 0.3235 ±.0008 0.3394 ±.0003 0.3508 ±.0004 0.3563 ±.0002 0.3600 ±.0003 
+
+Test variance explained 
+
+TTeD[no-warp] 0.1831 ±.0005 0.1910 ±.0004 0.1959 ±.0002 0.1988 ±.0002 0.2011 ±.0003 
+
+TTeD[shift] 0.1811 ±.0012 0.1905 ±.0002 0.1968 ±.0003 0.2018 ±.0003 0.2040 ±.0004 
+
+TTeD[kumaraswamy] 0.1798 ±.0011 0.1901 ±.0003 0.1971 ±.0003 0.2022 ±.0003 0.2042 ±.0004 
+
+TTeD 0.1794 ±.0011 0.1905 ±.0002 0.1984 ±.0003 0.2035 ±.0003 0.2058 ±.0003 
+
+Table 8: Warp ablation on the rat motor cortex data: held-out performance by rank (mean ± SEM over 10 seeds; higher is better). Best per rank in bold. 
+
+Evaluation Metrics 
+
+We evaluated all methods on the held-out spike counts with three metrics. For a spike tensor X, we denote the average spiking rate of the data set by X0 and the mean estimates of a tensor decomposition model by ˆX .
+
+Variance Explained The variance explained (VE) is 
+
+V E = 1 −∑︁ k,n,t ( ˆXktn − X ktn )2∑︁ 
+
+> k,t,n
+
+(X0 − X ktn )2 . (10) 
+
+Deviance Explained The deviance explained (DE) is the reduction in Poisson deviance relative to the constant rate X0,
+
+DE = 1 −∑︁ k,t,n (Xktn log Xktn / ˆXktn + ˆXktn − X ktn )∑︁ 
+
+> k,t,n
+
+(Xktn log Xktn /X0 + X0 − X ktn ) . (11) 
+
+Log Predictive Density For the probabilistic methods (VBGCP and TTeD ), we additionally report the log predictive density 
+
+(LPD) of the held-out spike counts. Denoting the set of held-out entries by Dtest and the logistic function by σ(x) = 1 /(1 + e−x),LPD = 1
+
+|D test |∑︂ (k,t,n )∈D test 
+
+log Eq [NB (︁ Xktn | ξ, σ (Fktn ))︁ ], (12) where NB (·) is the negative binomial likelihood in (3) and q is the variational posterior. Unlike the plug-in log-likelihood, which evaluates the likelihood at the posterior mean Eq [Fktn ], the LPD averages the likelihood over the posterior uncertainty in each logit Fktn = Wktn + Oktn . Since the offset is independent of the low-rank term under the mean-field posterior, we approximate 
+
+q(Fktn ) by a Gaussian with matching first two moments, 
+
+q(Fktn ) ≈ N (︁ mktn , s 2
+
+> ktn
+
+)︁ ,mktn = Eq [Wktn ] + Eq [Oktn ],s2 
+
+> ktn
+
+= Var q [Wktn ] + Var q [Oktn ], (13) where both moments are available in closed form. The resulting one-dimensional integral is computed with J = 20 -point Gauss–Hermite quadrature (Abramowitz and Stegun 1948) with nodes xj and weights wj , evaluated in log space for numerical stability, 
+
+log Eq [NB (︁ Xktn | ξ, σ (Fktn ))︁ ]
+
+≈ log 
+
+> J
+
+∑︂ 
+
+> j=1
+
+wj
+
+√π NB (︁ Xktn | ξ, σ (mktn + √2 sktn xj ))︁ . (14) 
+
+Hyperparameter selection 
+
+For the real-world data sets, we selected the shape and rate parameters α0, β 0 of the gamma priors on the ARD precisions of TTeD and VBGCP from the candidates (α0, β 0) ∈ { (100 , 1) , (10 , 1) , (1 , 1) , (10 −6, 10 −6), (1 , 10) , (1 , 100) } by the log predictive density on a validation set of 10% of the spike counts drawn from the training entries. For the synthetic data, we did not select them and used the non-informative prior (10 −6, 10 −6) for both methods. TimeShifted-TD was run with the default hyperparameters of its tensortools implementation, except for the maximum shift, which we set to cmax = 0 .5 as for TTeD .The remaining settings of TTeD , including the initialization and the number of iterations, are given in Appendix D. 
+
+Experiment platform 
+
+For the experiments we conducted, we used a compute cluster. The nodes had AMD EPYC 7543P processors. Individual jobs used 4–16 cores and 4–16 GB of memory. 
+
+Matching Inferred to Ground-Truth Components 
+
+The CP decomposition (1) identifies components only up to permutation, sign, and scale, and thus we match the inferred components to the ground truth before comparing them. Let u∗ 
+
+> r
+
+∈ RK , v∗ 
+
+> r
+
+∈ RKT , and w∗ 
+
+> r
+
+∈ RN , r = 1 , . . . , R ∗, denote the ground-truth trial, temporal, and neuron factors, and let ˆus = Eq [us], {ˆvks = Eq [vks ]}Kk=1 , and ˆws = Eq [ws], s = 1 , . . . , R ,denote the posterior mean trial, aligned temporal, and neuron factors of the fitted model. We first discard the components pruned by ARD, retaining the set S of components whose magnitude, 
+
+γs = ∥ˆus∥(︂ 
+
+> K
+
+∑︂ 
+
+> k=1
+
+∥ˆvks ∥2)︂ 1/2
+
+∥ ˆws∥, (15) exceeds 10 −3 max s′ γs′ . We then solve the linear assignment problem 
+
+π∗ = arg max 
+
+> πR∗
+
+∑︂ 
+
+> r=1
+
+∏︂ a∈{ u,v,w}⃓⃓ 
+
+⟨a∗ 
+
+> r
+
+, ˆaπ(r)⟩⃓⃓ 
+
+∥a∗ 
+
+> r
+
+∥ ∥ ˆaπ(r)∥ , (16) where ˆvs = vec([ˆ v1s, . . . , ˆvKs ]) ∈ RKT stacks the temporal factors of all trials (for models with a single temporal factor per component, it is repeated across the K trials). We maximize over one-to-one maps π from the ground-truth components to S with the Hungarian algorithm ( linear_sum_assignment in SciPy). Surplus inferred components are matched to zero-padded ground-truth components. 
+
+## C State Space Construction for Aligned Temporal Factors 
+
+Prior works (Hartikainen and Särkkä 2010; Sarkka, Solin, and Hartikainen 2013; Chang et al. 2020) have identified classes of temporal Gaussian processes that admit a dual representation where the process is the solution of a linear stochastic differential equation (SDE). Furthermore, these works have shown that these SDEs can be discretized into a state space and solved using standard filtering and smoothing techniques. In this section, we show complete steps for transforming the aligned temporal 
+
+factors with a set of independent Gaussian processes into their equivalent linear SDEs. Consider a temporal function f (t) drawn from a Gaussian process distribution with a stationary Matérn kernel. With t, t ′
+
+denoting the two points in the function with absolute distance τ = |t − t′|, the general form of a Matérn kernel is given as, 
+
+κ(t, t ′) = κ(τ ) = σ2 21−ν
+
+Γ( ν)(︄ 
+
+√2ντ ℓ)︄ 
+
+> ν
+
+Kν(︄ 
+
+√2ντ ℓ)︄ (17) where σ2 and ℓ denote the marginal variance and lengthscale parameters. ν denotes the smoothness parameter, and Kν is the modified Bessel function of the second kind (Abramowitz and Stegun 1948). The function can be further simplified for half-integer choices, ν = { 12 , 32 , 52 ... },
+
+κν= 12 (τ ) = σ2 exp (︂ − τℓ)︂ (18) 
+
+κν= 32 (τ ) = σ2(︄ 1 + 
+
+√3τℓ)︄ exp (︄ −√3τℓ)︄ (19) 
+
+κν= 52 (τ ) = σ2(︄ 1 + 
+
+√5τℓ + 5τ 2
+
+3ℓ2)︄ exp (︄ −√5τℓ)︄ (20) In this work, we set the marginal variance σ2 to 1. This constraint allows the other factors to determine the magnitude of the signal. In addition, we used ν = 32 in our experiments. 
+
+Matérn-(ν = 32 ) as a solution to linear time-invariant SDE Consider the following linear time-invariant stochastic differential equation (Särkkä and Solin 2019) 
+
+df (t)
+
+dt = Ff (t) + Lw(t), f (t) = [︃ f (t)
+
+f ′(t)]︃ , (21) 
+
+f (t) = h⊤f (t), h =[︃ 10]︃ (22) where w(t) represents a scalar white noise process with spectral density qc = 4 σ2(√3/ℓ )3, feedback matrix F ∈ R2×2 and noise effect matrix L. h is called the measurement model, which extracts the function f from the state f .For careful choices of dynamics parameters F, L and initial condition P0 (set to the stationary state covariance P∞, see (Solin 2016, Eqn. 3.10)), the solution for the above SDE is a process f (t) with a Matérn- 32 covariance function (Särkkä and Solin 2019). 
+
+F =[︃ 0 1
+
+−( √3 
+
+> ℓ
+
+)2 −2( √3 
+
+> ℓ
+
+)]︃ , L =[︃ 01]︃ , (23) 
+
+P0 := P∞ =[︃ σ2 00 σ2( √3 
+
+> ℓ
+
+)2]︃ (24) 
+
+Discretization of SDE into state-space model 
+
+While the continuous-time form of the above SDE is well-suited for model specification, we often deal with discrete-time inputs. We can transform the SDE into a state-space model from discrete inputs (Solin 2016). Denoting the state at time tz by 
+
+fz = f (tz ), the discretized model is 
+
+fz = Az−1fz−1 + qz−1 where qz−1 ∼ N (0, Qz−1) (25) where Az−1 denotes the transition matrix from state z − 1 to z. And qz−1 is a sample process noise drawn from a zero-mean Gaussian distribution with noise covariance Qz−1. The transition matrix and the noise covariance are given by, 
+
+Az−1 = exp( F∆tz−1) where ∆tz = tz − tz−1 (26) 
+
+Qz−1 = P∞ − Az−1P∞A⊤ 
+
+> z−1
+
+(27) where exp is the matrix exponential and P∞ is the stationary covariance matrix. 
+
+Constructing aligned temporal factors as a stack of state-space models 
+
+Recall the prior on the aligned temporal factors (6). Each function fr is an independent Matérn- 32 Gaussian process with lengthscale ℓr . Therefore, using the above state-space formulation, we can represent each function fr (tz ) with its state space analog denoted by fr,z = fr (tz ).fr,z = Ar,z −1fr,z −1 + qr,z −1, qr,z −1 ∼ N (0, Qr,z −1) (28) 
+
+Ar,z −1 = exp( Fr ∆tz−1), ∆tz = tz − tz−1 (29) 
+
+Qr,z −1 = Pr, ∞ − Ar,z −1Pr, ∞A⊤ 
+
+> r,z −1
+
+(30) 
+
+fr (tz ) = h⊤fr,z (31) With slight abuse of notation, we stack the state at time tz for R aligned temporal state-space models, fz =[︁ 
+
+f ⊤ 
+
+> 1,z
+
+f ⊤ 
+
+> 2,z
+
+· · · f ⊤
+
+> R,z
+
+]︁ ⊤.
+
+Az−1 = blkdiag (A1,z −1, A2,z −1 · · · AR,z −1) (32) 
+
+Qz−1 = blkdiag (Q1,z −1, Q2,z −1 · · · QR,z −1) (33) 
+
+P∞ = blkdiag (P1,∞, P2,∞ · · · PR, ∞) (34) where blkdiag represents the block matrix diagonal operation. Hence, the conditional distribution of the stacked state is fz | fz−1 ∼ N (Az−1fz−1, Qz−1), with f1 ∼ N (0, P∞).
+
+## D Variational Updates 
+
+Khatri-Rao product 
+
+The Khatri-Rao product of two matrices, with matching columns, A ∈ RI1×J and B ∈ RI2×J , denoted as A ⊙ B ∈ RI1I2×J ,is defined as, 
+
+A ⊙ B = [ A:1 ⊗ B:1 A:2 ⊗ B:2 · · · A:J ⊗ B:J ] (35) 
+
+Augmented likelihood 
+
+Recall that the likelihood of the spike counts (3) is conditionally independent and given by, 
+
+P (Xktn |ξ, Wktn , Oktn )= NB (ξ, p ktn ) = Γ( ξ + Xktn )
+
+Xktn !Γ( ξ) (1 − pktn )ξ pXktn  
+
+> ktn
+
+(36) where pktn = 1 /(1 + exp( −(Wktn + Oktn ))) denotes the success probability and Γ represents the gamma function. Equivalently, denoting Fktn = Wktn + Oktn 
+
+P (Xktn |ξ, Wktn , Oktn )= Γ( ξ + Xktn )
+
+Xktn !Γ( ξ)exp( Fktn )Xktn 
+
+(1 + exp( Fktn )) (Xktn +ξ) (37) Using an integral identity (Polson, Scott, and Windle 2013), the above exponential term can be expressed as a marginalization of a Pólya-gamma variable,  
+
+> exp( Fktn )Xktn
+> (1+exp( Fktn )) (Xktn +ξ)
+
+= 2 −(Xktn +ξ) exp (︂ Fktn (Xktn −ξ)2)︂ 
+
+×∫︂ 
+
+> ∞
+> 0
+
+exp( − Uktn  
+
+> 2
+
+F2
+
+> ktn
+
+)
+
+× PG (Uktn |X ktn + ξ, 0) dUktn (38) 
+
+Augmented likelihood w.r.t. Uktn Similarly, removing terms with no Uktn dependence, the augmented likelihood w.r.t. Uktn 
+
+can be expressed as, 
+
+P (Xktn |ξ, Wktn , Oktn , Uktn ) ∝ exp (︃ − Uktn 
+
+2 F2
+
+> ktn
+
+)︃ 
+
+× PG (Uktn |X ktn + ξ, 0) (39) 
+
+Augmented likelihood w.r.t. Fktn 
+
+Using the above equivalence, the augmented likelihood w.r.t. Fktn can be expressed as, λo of
+
+## λ
+
+## ω VUW
+
+## Oktn 
+
+## Wktn 
+
+## pktn 
+
+## Uktn 
+
+## Xktn 
+
+## ξK × T × N
+
+Figure 17: Graphical model (plate notation) for TTeD , showing all model variables. 
+
+P (Xktn |ξ, Wktn ,Oktn , Uktn )
+
+∝ exp (︂ Fktn (Xktn −ξ)2 − Uktn  
+
+> 2
+
+F2
+
+> ktn
+
+)︂ 
+
+Completing the square w.r.t. Fktn , this can be simplified as 
+
+∝ exp( − Uktn  
+
+> 2
+
+(Fktn − Xktn −ξ 
+
+> 2Uktn
+
+)2) (40) The above expression can be recognized as an unnormalized Gaussian density with pseudo observation Xktn −ξ 
+
+> 2Uktn
+
+, mean Fktn ,and precision Uktn . This augmented likelihood can be rewritten as, 
+
+P (Xktn |ξ, Wktn , Oktn , Uktn )
+
+∝ exp( − Uktn  
+
+> 2
+
+(Fktn − Xktn −ξ 
+
+> 2Uktn
+
+)2) (41) 
+
+⇔ P (X| Z, ξ ) ∝∏︂ 
+
+> k,t,n
+
+exp (︂ − Uktn 
+
+> 2
+
+(︁∑︂ r
+
+Ukr Vktr Wnr 
+
++ on − Xktn −ξ
+
+> 2Uktn
+
+)︁ 
+
+> 2
+
+)︂ (42) Figure 17 shows the graphical model of TTeD with the auxiliary Pólya-gamma variables. 
+
+E-step 
+
+ELBO: Omitting the dependence on the model parameters, the evidence lower bound is given by, 
+
+log P (X) ≥ Eq [log P (X| Z, ξ )] − KL [q(Z)|| P (Z|ω, θ)] := L (43) with a joint prior distribution, 
+
+P (Z|ω, θ)= P ({Vk}Kk=1 |θ, ω )
+
+> K
+
+∏︂ 
+
+> k=1
+
+P (Uk|λ)
+
+> N
+
+∏︂ 
+
+> n=1
+
+P (Wn|λ)P (on|λo)
+
+> R
+
+∏︂ 
+
+> r=1
+
+P (λr )∏︂ 
+
+> k,t,n
+
+P (Uktn )P (λo) (44) In the following, we show steps to derive E-step variational updates for each model variable. Updates for trial factors Let Yktn := Xktn −ξ 
+
+> 2Uktn
+
+− on. Using ∑︁ r Ukr Vktr Wnr = Uk:(Vkt : ⊙ Wn:)⊤, where ⊙ denotes the Khatri-Rao product, we further define 
+
+∆ktn := Uk:(Vkt : ⊙ Wn:)⊤ − Y ktn ,
+
+Φktn := ( Vkt : ⊙ Wn:)⊤(Vkt : ⊙ Wn:),
+
+Ψktn := ( Vkt : ⊙ Wn:)⊤.
+
+We first rewrite the augmented likelihood, 
+
+P (X| Z, ξ ) ∝∏︂ 
+
+> k,t,n
+
+exp {︃ − 12 ∆ktn Uktn ∆⊤
+
+> ktn
+
+}︃ 
+
+∝∏︂ 
+
+> k,t,n
+
+exp {︃ − 12 Uk:Φktn Uktn U⊤
+
+> k:
+
++Uk:Ψktn Uktn Yktn }∝∏︂ 
+
+> k
+
+exp {︄ − 12 Uk:(︄∑︂ 
+
+> t,n
+
+Φktn Uktn )︄ U⊤
+
+> k:
+
++Uk:(︄∑︂ 
+
+> t,n
+
+Ψktn Uktn Yktn )︄}︄ 
+
+q∗(U) ∝ exp {Eq(−U)[log P (X, Z, ξ, θ, ω )] }∝ exp {E[log P (X| Z, ξ ) + 
+
+> K
+
+∑︂ 
+
+> k=1
+
+log P (Uk|λ)] }∝ exp {︄ 
+
+> K
+
+∑︂ 
+
+> k=1
+
+(︄ 
+
+− 12 Uk:(︄∑︂ 
+
+> t,n
+
+E[Φ ktn ]E[Uktn ] + diag (E[λ]) )︄ 
+
+U⊤ 
+
+> k:
+
++ Uk:(︄∑︂ t,n 
+
+E[Ψ ktn ]E[Uktn Yktn ])︄)︄}︄ 
+
+We recognize the above expression as an unnormalized form of the product of independent Gaussian densities over the factors 
+
+{Uk:},
+
+q∗(Uk:) = N (mUk , SUk ) ,
+
+where the covariance and mean are 
+
+SUk =(︄∑︂ 
+
+> t,n
+
+E[Φ ktn ] E[Uktn ] + diag (E[λ]) )︄ 
+
+> −1
+
+,
+
+mUk = SUk(︄∑︂ t,n 
+
+E[Ψ ktn ] E[Uktn Yktn ])︄ .
+
+Thus the full factor is 
+
+q∗(U) = 
+
+> K
+
+∏︂ 
+
+> k=1
+
+q∗(Uk:). (45) 
+
+Updates for aligned temporal factors Analogously, we define 
+
+Φkn := ( Uk: ⊙ Wn:)⊤(Uk: ⊙ Wn:),
+
+Ψkn := ( Uk: ⊙ Wn:)⊤,
+
+∆ktn := Vkt :(Uk: ⊙ Wn:)⊤ − Y ktn ,where, since Vkt :(Uk: ⊙ Wn:)⊤ = Uk:(Vkt : ⊙ Wn:)⊤, ∆ktn is the same residual as defined above. We rewrite the augmented likelihood w.r.t. Vkt : as, 
+
+P (X| Z, ξ ) ∝∏︂ 
+
+> k,t,n
+
+exp {︃ − 12 ∆ktn Uktn ∆⊤
+
+> ktn
+
+}︃ 
+
+∝∏︂ 
+
+> k,t,n
+
+exp {︃ − 12 Vkt :Φkn Uktn V⊤
+
+> kt :
+
++Vkt :Ψkn Uktn Yktn }∝∏︂ 
+
+> k,t
+
+exp {︄ − 12 Vkt :(︄∑︂ 
+
+> n
+
+Φkn Uktn )︄ V⊤
+
+> kt :
+
++Vkt :(︄∑︂ 
+
+> n
+
+Ψkn Uktn Yktn )︄}︄ 
+
+q∗({Vk}Kk=1 ) ∝ exp {Eq(−V)[log P (X, Z, ξ, θ, ω )] }∝ exp {E[log P (X| Z, ξ )] + log P ({Vk}| θ, ω )} (46) Rather than this joint distribution, we compute the marginal distributions q∗(Vkt :), as described next. With the product of independent GP priors on {fr }Rr=1 and the above Gaussian likelihood w.r.t. {Vkt :}, a naive posterior update would take O(( KT R )3) time. However, here we invoke the state-space equivalent of Gaussian processes described in Appendix C. We denote the warping of the time for the k-th trial and t-th time step as tz = ω(k, t ). And we recognize the factors Vkt : as simply Hf z where fz represents the z-th state in an equivalent linear Gaussian state-space model with a measurement model H. This equivalence yields an efficient inference based on a standard filtering and smoothing algorithm that yields marginal posteriors {q∗(Vkt :)}. We further note that this marginal posterior is sufficient as it provides the means of factors and their marginal covariances at each time step, which are the only requirements for the other updates. 
+
+Updates for neuron factors W.r.t. Wn, we define 
+
+Φkt := ( Uk: ⊙ Vkt :)⊤(Uk: ⊙ Vkt :),
+
+Ψkt := ( Uk: ⊙ Vkt :)⊤,
+
+∆ktn := Wn:(Uk: ⊙ Vkt :)⊤ − Y ktn ,
+
+where, since Wn:(Uk: ⊙ Vkt :)⊤ = Uk:(Vkt : ⊙ Wn:)⊤, ∆ktn is again the same residual as defined above. We then rewrite the augmented likelihood as 
+
+P (X| Z, ξ ) ∝∏︂ 
+
+> k,t,n
+
+exp {︃ − 12 ∆ktn Uktn ∆⊤
+
+> ktn
+
+}︃ 
+
+∝∏︂ 
+
+> k,t,n
+
+exp {︃ − 12 Wn:Φkt Uktn W⊤
+
+> n:
+
++Wn:Ψkt Uktn Yktn }∝∏︂ 
+
+> n
+
+exp 
+
+⎧⎨⎩− 12 Wn:
+
+⎛⎝∑︂ 
+
+> k,t
+
+Φkt Uktn 
+
+⎞⎠ W⊤
+
+> n:
+
++Wn:
+
+⎛⎝∑︂ 
+
+> k,t
+
+Ψkt Uktn Yktn 
+
+⎞⎠⎫⎬⎭ (47) q∗(W) ∝ exp {Eq(−W)[log P (X, Z, ξ, θ, ω )] }∝ exp {E[log P (X| Z, ξ ) + 
+
+> N
+
+∑︂ 
+
+> n=1
+
+log P (Wn|λ)] }∝ exp 
+
+⎧⎨⎩
+
+> N
+
+∑︂ 
+
+> n=1
+
+− 12 Wn:
+
+⎛⎝∑︂ 
+
+> k,t
+
+E[Φ kt ]E[Uktn ] + diag (E[λ]) 
+
+⎞⎠
+
+W⊤ 
+
+> n:
+
++ Wn:
+
+⎛⎝∑︂ 
+
+> k,t
+
+E[Ψ kt ]E[Uktn Yktn ]
+
+⎞⎠⎫⎬⎭
+
+The above quadratic expression can be recognized as the unnormalized density of the product of independent Gaussian distributions over factors {Wn:},
+
+q∗(Wn:) = N (mWn , SWn ) ,
+
+where the covariance and mean are 
+
+SWn =
+
+⎛⎝∑︂ 
+
+> k,t
+
+E[Φ kt ] E[Uktn ] + diag( E[λ]) 
+
+⎞⎠
+
+> −1
+
+,
+
+mWn = SWn
+
+⎛⎝∑︂ 
+
+> k,t
+
+E[Ψ kt ] E[Uktn Yktn ]
+
+⎞⎠ .
+
+Thus the distribution factorizes as 
+
+q∗(W) = 
+
+> N
+
+∏︂ 
+
+> n=1
+
+q∗(Wn:). (48) 
+
+Updates for offset factors 
+
+Letting Wktn := Wktn − Xktn −ξ 
+
+> 2Uktn
+
+, we rewrite the augmented likelihood as, 
+
+P (X| Z, ξ ) ∝∏︂ 
+
+> k,t,n
+
+exp {︂ − 12(︁ Wktn + on)︁ Uktn (︁ 
+
+Wktn + on)︁ ⊤}︂ 
+
+∝∏︂ 
+
+> n
+
+exp {︃ − 12
+
+⎛⎝∑︂ 
+
+> k,t
+
+Uktn 
+
+⎞⎠ o2
+
+> n
+
+− on
+
+⎛⎝∑︂ 
+
+> k,t
+
+Uktn Wktn 
+
+⎞⎠}︃ (49) 
+
+q∗(o) ∝ exp {Eq(−o)[log P (X, Z, ξ, θ, ω )] }∝ exp {E[log P (X| Z, ξ ) + log P (o|λo)] }∝∏︂ 
+
+> n
+
+exp {︃ − 12
+
+⎛⎝∑︂ 
+
+> k,t
+
+E[Uktn ] + E[λo]
+
+⎞⎠ o2
+
+> n
+
+− on
+
+⎛⎝∑︂ 
+
+> k,t
+
+E[Uktn Wktn ]
+
+⎞⎠}︃ (50) The above expression can also be recognized as a product of unnormalized Gaussian densities w.r.t. {on}. Therefore, 
+
+q∗(o) = ∏︂ 
+
+> n
+
+N (mon , s on ) (51) where the mean mon and variance son is given by, 
+
+son = 1∑︁  
+
+> k,t
+
+E[Uktn ] + E[λo] , mon = −son∑︂ k,t 
+
+E[Uktn Wktn ] (52) 
+
+Updates for rank ARD/precision variables 
+
+q∗(λ) ∝ exp {Eq(−λ)[log P (X, Z, ξ, θ, ω )] }∝ exp {E[log ∏︂ 
+
+> k
+
+P (Uk:|λ)∏︂ 
+
+> n
+
+P (Wn:|λ)] + log P (λ)}
+
+q∗(λ) = ∏︂ 
+
+> r
+
+Γ(︂ λr⃓⃓⃓ α0 + K + N
+
+2 ,β0 + 12(︂ 
+
+> K
+
+∑︂ 
+
+> k=1
+
+E[U2 
+
+> kr
+
+] + 
+
+> N
+
+∑︂ 
+
+> n=1
+
+E[W2 
+
+> nr
+
+])︂)︂ (53) 
+
+q∗(λo) = Γ (︂ λo⃓⃓⃓ α0 + N
+
+2 , β 0 + 12
+
+> N
+
+∑︂ 
+
+> n=1
+
+E[o2
+
+> n
+
+])︂ (54) We select α0 and β0 on a validation set (Appendix B). 
+
+Updates for auxiliary variables Using the augmented likelihood w.r.t. {U ktn } (39), 
+
+q∗(U) ∝ exp {Eq(−U )[log P (X, Z, ξ, θ, ω )] }∝ exp {E[log P (X| Z, ξ )P (U)] }∝∏︂ 
+
+> k,t,n
+
+exp (︃ − Uktn 
+
+2 E[F2
+
+> ktn
+
+])︃ PG (Uktn |X ktn + ξ, 0) 
+
+Using the exponential tilting property of the PG distribution (Polson, Scott, and Windle 2013) 
+
+q∗(U) = ∏︂ 
+
+> k,t,n
+
+PG (Uktn |X ktn + ξ, √︂ E[F2
+
+> ktn
+
+]) (55) Inference Algorithm 
+
+Algorithm 1 TTeD Variational EM Algorithm 
+
+Require: Iterations Iwarm ≤ Imax  
+
+> 1:
+
+Initialize: q(Z), ξ, and θ; identity warps ( ak = bk = 1 , ck = 0 ) and trial factors Uk = 1 
+
+> 2:
+
+for i = 1 , . . . , I max do  
+
+> 3:
+
+E-step: given ξ, θ, and {ak, b k, c k} 
+
+> 4:
+
+if i > I warm then ▷ Uk = 1 during warm-up  
+
+> 5:
+
+Update trial factors q(U) (45)  
+
+> 6:
+
+end if  
+
+> 7:
+
+Update aligned temporal factors q(V) (46)  
+
+> 8:
+
+Update neuron factors q(W) (48) and shared precision q(λ) (53)  
+
+> 9:
+
+Update offset factors q(o) (51) and precision q(λo) (54)  
+
+> 10:
+
+Update auxiliary variables q(U) (55)  
+
+> 11:
+
+M-step: given q(Z) 
+
+> 12:
+
+Optimize the dispersion parameter ξ (Soulat et al. 2021)  
+
+> 13:
+
+Optimize the GP hyperparameters θ w.r.t. ELBO  
+
+> 14:
+
+if i > I warm then ▷ identity warps during warm-up  
+
+> 15:
+
+Draw the reference trial kref uniformly at random  
+
+> 16:
+
+Optimize the warping parameters {ak, b k, c k}k̸ =kref w.r.t. ELBO  
+
+> 17:
+
+end if  
+
+> 18:
+
+end for Identifiability and warm initialization Timing variability can be explained either by the warps or by new latent components. For example, if responses peak earlier on some trials than on others, the model can either shift a single component on each trial or add a later-peaking component and let the trial factors weight the two. We therefore warm-initialize the model by first fitting the “trial-averaged” activity, with the trial factors fixed to one and the warps to the identity, and then fitting all parameters jointly (Algorithm 1). In our experiments, we initialize ξ using the average number of spikes across all trials, times, and neurons. For all factors except the trial factors, which are initialized to one (Algorithm 1), we randomly drew samples from a uniform distribution, 
+
+U(0 , 1) . By default, we run Imax = 500 vEM iterations, the first Iwarm = 100 of which are warm-up iterations. In addition, we initialized the warping functions as identity functions by setting the shape parameters to ak = 1 and bk = 1 ,and the shift parameter to ck = 0 . We initialized the lengthscale parameters for our temporal function to be 0.25 (a quarter of the trial length). 
+
+Computational Complexity 
+
+Each vEM iteration consists of a full E-step sweep, a moment-matching update of ξ, and one Adam step on the GP and warping parameters. With the state-space GP, the per-iteration cost of TTeD is O(KT N R 2 + KT R 3), which is linear in both the number of trials K and time bins T . In contrast, a naive batch GP requires factorizing a KT R × KT R covariance matrix in both the update of q({Vk}) and the gradient of the GP and warping parameters, giving O(KT N R 2 + ( KT R )3) per iteration, which is cubic in K and T . Lower-order terms, such as sorting the warped times, O(KT log KT ), and the R × R inversions, 
+
+O(( K + N )R3), are dominated. Since N ≥ R in practice, the cost of TTeD reduces to O(KT N R 2) per iteration, the same as VBGCP (Soulat et al. 2021), and thus trial alignment comes at no additional asymptotic cost. 
+
+Stable Differentiation of the Warping Function 
+
+The partial derivatives of the Kumaraswamy CDF in (5) with respect to the shape parameters {ak, b k} can be numerically unstable as tTk −1 → 0 and tTk −1 → 1. To mitigate this, we rescale the normalized input ˆt = tTk −1 with a small ϵ = 10 −5 before evaluating the CDF, mapping it onto [ϵ, 1 − ϵ] ⊂ (0 , 1) rather than [0 , 1] ,
+
+f (ˆ t) = ϵ + (1 − 2ϵ) ˆ t. (56) This rescaling moves the endpoints of the CDF away from 0 and 1 only negligibly and does not affect the endpoint argument for the shift ck.To allow for unconstrained optimization, we apply log-reparameterization on the shape parameters. For the shift parameter 
+
+ck, in practice, we bounded the support to a predefined maximum shift (−cmax , c max ).

@@ -1,0 +1,2132 @@
+Title: The Missing Certificate: Sparse Sinkhorn for Semi-Relaxed Optimal Transport
+
+URL Source: https://arxiv.org/pdf/2612.10410v2
+
+Published Time: Fri, 11 Dec 2026 17:25:10 GMT
+
+Number of Pages: 19
+
+Markdown Content:
+# The Missing Certificate: Sparse Sinkhorn for Semi-Relaxed Optimal Transport 
+
+## XiaXue Ouyang 1, Xuan Jiang 2∗, Jiadi Lv 1, Jingyi Zhang 2,3 †, Cheng Meng 1†
+
+> 1
+
+Center for Applied Statistics, Institute of Statistics and Big Data, Renmin University of China 
+
+> 2
+
+School of Mathematical Sciences, Beijing University of Posts and Telecommunications 
+
+> 3
+
+Key Laboratory of Mathematics and Information Networks (Beijing University of Posts and Telecommunications), Ministry of Education jyzhang2024@bupt.edu.cn chengmeng@ruc.edu.cn 
+
+Abstract 
+
+Semi-relaxed optimal transport (SROT) enforces one marginal exactly while relaxing the other, making it suitable for com-paring measures with unequal reliability. Although Sinkhorn iterations efficiently solve entropic SROT, each iteration re-quires dense Gibbs kernel actions with quadratic time com-plexity. Existing importance sparsification rules for OT do not directly extend to SROT: at the one-hard-marginal bound-ary, their sampling certificates degenerate to a trivial hard-marginal bound and lose the entrywise information required for effective kernel sampling. We introduce SparSROT, an importance-sparsified Sinkhorn method based on a new com-putable upper bound for the unknown optimal SROT plan. The resulting SROT-specific certificate combines both the distribution prior and local Gibbs geometry. By constructing a sparse kernel with s =˜︁ O(N ) entries, SparSROT reduces the per-iteration cost from O(N 2) to the near-linear com-plexity ˜︁ O(N ) with sample size N . Theoretically, we establish a high-probability guarantee showing that the sparse SROT value consistently approximates its dense counterpart. Exper-iments on synthetic benchmarks, generative modeling, and computer vision applications show that SparSROT achieves accurate approximation and favorable runtime scaling while preserving the task-level gains of dense SROT. 
+
+Code — https://github.com/xiaxueouyang2001/SparSROT 
+
+## 1 Introduction 
+
+Optimal transport (OT) has become a central tool for compar-ing probability measures while respecting the geometry of the underlying space (Villani 2009; Peyre and Cuturi 2019), with applications in statistics (Zhang et al. 2023; Lin et al. 2026), computer vision (Wang et al. 2025), machine learn-ing (Frogner et al. 2015; Arjovsky, Chintala, and Bottou 2017), natural language processing (Kang et al. 2026; Xue et al. 2026), and biomedical data analysis (Li et al. 2025a). Beyond the classical balanced formulation, several variants have been developed to handle different forms of mismatch, including unbalanced OT (UOT, Chizat et al. 2018; Sejourne 
+
+> ∗
+
+Joint first author. 
+
+> †
+
+Corresponding author. Copyright © 2027, Association for the Advancement of Artificial Intelligence (www.aaai.org). All rights reserved. 
+
+et al. 2019; Pham et al. 2020), partial OT (Chapel, Alaya, and Gasso 2020), robust OT (Le et al. 2021; Shen et al. 2021), and Gromov-Wasserstein (GW) distances (Peyré, Cuturi, and Solomon 2016; Solomon et al. 2016). In this work, we fo-cus on semi-relaxed optimal transport (SROT), which en-forces one trusted marginal exactly while allowing the other marginal to deviate from its prescribed distribution (Blondel, Seguy, and Rolet 2018; Le et al. 2021; Fukunaga and Ka-sai 2022b). This asymmetric relaxation is particularly useful when the two measures have unequal reliability. For instance, in robust OT barycenter estimation, the barycenter can be viewed as a clean latent template, whereas the observed input measures may contain noise, outliers, or local mass contami-nation (Nguyen et al. 2024; Gazdieva et al. 2025). SROT has also found applications in robust color transfer (Rabin, Fer-radans, and Papadakis 2014; Fukunaga and Kasai 2022a), graph learning (Vincent-Cuaz et al. 2022), and single-cell dynamics (Wang et al. 2026). OT and its variants remain computationally prohibitive for large-scale applications. Entropic regularization alleviates this issue by turning the transport problem into Sinkhorn iter-ations, whose dominant operation repeatedly applies a Gibbs kernel (Cuturi 2013). For dense Gibbs kernels, however, each iteration still requires a quadratic -time kernel action, which is the main computational bottleneck and limits Sinkhorn scal-ability. A number of Sinkhorn accelerations have been devel-oped from different perspectives, including greedy and ran-domized coordinate/gradient descent updates (Genevay et al. 2016; Altschuler, Weed, and Rigollet 2017; Dvurechensky, Gasnikov, and Kroshnin 2018; Guo, Ho, and Jordan 2020), screening strategies (Alaya et al. 2019), low-rank coupling factorization (Scetbon, Cuturi, and Peyré 2021; Halmos et al. 2024), and parallelized OT implementations (Fatras et al. 2020, 2021). These methods can reduce the number of ef-fective updates or improve practical efficiency, but they do not provide an efficient representation of the Gibbs kernel. With T Sinkhorn iterations, repeated dense kernel actions still incur O(T N 2) cost in the dense case, where N is the sample size. A complementary line of work approximates the ker-nel itself, for example through Nyström approximations (Altschuler et al. 2019), positive feature maps (Scetbon and Cuturi 2020), or sparse kernel approximations (Schmitzer 2019; Gasteiger, Lienen, and Günnemann 2021; Li et al. arXiv:2612.10410v2 [cs.LG] 9 Dec 2026 2023a,b). Nyström methods approximate the dense Gibbs kernel by a low-rank surrogate, while positive-feature meth-ods design nonnegative low-dimensional feature representa-tions of the kernel. Rather than imposing low-rank structure on the kernel, sparse approximation methods work directly with the original Gibbs kernel and preserve the prescribed geometry. For a more detailed discussion, see Ouyang et al. (2026). In particular, Li et al. (2023a) introduced SparSink, which treats kernel sparsification as a computational representation for entropic OT and UOT. Its sampling rule favors entries that are more likely to contribute to the OT objective, lead-ing to an effective sparse approximation of the Gibbs kernel. We therefore examine whether this sampling strategy extends to SROT. However, we show that a direct extension is inef-fective. At the one-hard-marginal limit, the UOT certificate collapses to the one-sided mass constraint and discards the entrywise information carried by the Gibbs kernel and the re-laxed marginal. To address this gap, we propose SparSROT, a sparse accelerated Sinkhorn method based on an SROT-specific certificate derived from the semi-relaxed optimality conditions. The resulting sampling rule yields a sparse Gibbs kernel for semi-relaxed Sinkhorn iterations and recovers the balanced OT certificate in the hard-marginal limit. 
+
+Contributions. Our main contributions are summarized as follows. 
+
+• We propose SparSROT, a sparse accelerated Sinkhorn method tailored to SROT. The method constructs a sparse sketch of the Gibbs kernel using a new computable, SROT-specific sampling certificate. In the hard-target-marginal limit, this certificate recovers the balanced OT case in Li et al. (2023a). 
+
+• We establish the computational and theoretical guarantees of SparSROT. By sampling s =˜︁ O(N ) entries of the kernel, SparSROT reduces the per-iteration cost of semi-relaxed Sinkhorn from O(N 2) to ˜︁ O(N ). We further prove a high-probability SROT value guarantee showing that the sparse solution remains an accurate approximation of the original dense SROT objective, with approximation error vanishing as N → ∞ under regularity conditions. 
+
+• We evaluate SparSROT on diverse synthetic benchmarks and real-world applications, demonstrating near-lossless approximation of dense SROT with more favorable run-time scaling. We further develop SROT-based modules for generative modeling and open-vocabulary multi-label classification, where SROT exhibits greater robustness to unreliable samples than balanced OT, while SparSROT preserves these task-level gains at substantially lower computational cost than dense SROT. 
+
+Notations. We use uppercase bold letters for matrices, low-ercase bold letters for vectors, and regular letters for scalars. Let ∆n−1 = {x ∈ Rn 
+
+> +
+
+:∑︁ ni=1 xi = 1 } be the (n − 1) -dimensional simplex. We denote the all-ones vector by 1. For a vector x, ∥x∥p and ∥x∥∞ denote its ℓp and infinity norms, respectively. Denote osc( x) = max i xi − min i xi. For ma-trices of the same size, ⟨A, B⟩ =∑︁ i,j Aij Bij denotes the Frobenius inner product. We use ∥A∥2 for the spectral norm and nnz( A) for the number of nonzero entries. The shifted generalized Kullback–Leibler divergence is defined by 
+
+KL( A∥B) = ∑︂ 
+
+> i,j
+
+(︃ 
+
+Aij log Aij 
+
+Bij 
+
+− Aij )︃ ,
+
+with the standard convention 0 log 0 = 0 . We use the same definition for vectors. For a coupling matrix T, its entropy is H(T) = −∑︁ i,j Tij (log Tij − 1) . All elementwise opera-tions are understood componentwise. In particular, ⊙ and ⊘
+
+denote elementwise multiplication and division, while log( ·)
+
+and exp( ·) are applied entrywise to vectors or matrices. We write ˜︁ O(·) for bounds up to polylogarithmic factors. 
+
+## 2 Background 
+
+Optimal transport, UOT, and SROT 
+
+Let a ∈ ∆n−1 and b ∈ ∆m−1 denote the source and tar-get weights, and let C ∈ Rn×m 
+
+> +
+
+be the cost matrix and 
+
+N = max {n, m }. In this paper, we consider bounded ground costs between support points, with 0 ≤ Cij ≤ c0 for some constant c0 > 0. Classical OT seeks a coupling between the two empirical probability measures by imposing two hard marginal constraints: 
+
+min 
+
+> T≥0; T1 =a,T⊤1=b
+
+⟨T, C⟩.
+
+To reduce the computational burden, Cuturi (2013) intro-duced an entropic regularization term to OT: 
+
+OT ε(a, b) = min 
+
+> T≥0; T1 =a,T⊤1=b
+
+⟨T, C⟩ − εH (T).
+
+Defining the Gibbs kernel K ∈ Rn×m 
+
+> +
+
+by Kij =exp( −Cij /ε ), the entropic OT problem is equivalently writ-ten as the KL projection of K onto the transport polytope: 
+
+OT ε(a, b; K) = min 
+
+> T≥0; T1 =a,T⊤1=b
+
+ε KL( T∥K). (1) Entropic SROT relaxes one side of this balanced formulation by keeping one marginal constraint hard while penalizing the other (Le et al. 2021; Fukunaga and Kasai 2022b). In this paper, we keep the source marginal fixed and penalize the target marginal as follows. 
+
+SROT ε(a, b; K) = min  
+
+> T≥0; T1 =a
+
+ε KL( T∥K)+ λ KL( T⊤1∥b),
+
+(2) which allows the target marginal to deviate from the pre-scribed measure. Entropic UOT further relaxes both marginal constraints through KL penalties (Chizat et al. 2018; Pham et al. 2020; Sejourne, Vialard, and Peyre 2022). A standard entropic UOT formulation is 
+
+min  
+
+> T≥0
+
+ε KL( T∥K) + λa KL( T1 ∥a) + λb KL( T⊤1∥b). (3) The parameters λa and λb control the strengths of the source and target marginal penalties, respectively. As both penalties tend to infinity, the soft marginal penalties enforce the two hard constraints, and UOT recovers balanced entropic OT. In contrast, SROT arises as a one-sided limiting regime of UOT. Taking λa → ∞ while fixing λb = λ enforces the source marginal constraint and recovers Equation (2). Writing τ = λ/ε , τa = λa/ε , and τb = λb/ε , these entropic formulations admit a common matrix-scaling struc-ture. For UOT, the scaling vectors satisfy the unbalanced Sinkhorn updates 
+
+u = ( a ⊘ Kv ) τa1+ τa , v =(︁ b ⊘ K⊤u)︁  
+
+> τb1+ τb
+
+.
+
+The balanced and semi-relaxed cases are recovered as lim-iting regimes of these updates. When τa = τb → ∞ , the exponents tend to one, and the updates reduce to standard entropic OT Sinkhorn iterations. When τa → ∞ and τb = τ ,the source update becomes a hard row normalization, yield-ing the semi-relaxed Sinkhorn iterations 
+
+u = a ⊘ Kv , v =(︁ b ⊘ K⊤u)︁ τ 
+
+> 1+ τ
+
+.
+
+After convergence, the transport plan takes the form T =diag( u)K diag( v), and the corresponding objective values can be evaluated from this plan and the relevant marginal penalties. For dense kernels, matrix-vector products with 
+
+K and K⊤ dominate each Sinkhorn iteration, yielding 
+
+quadratic per-iteration cost rather than the cubic cost of generic OT solvers. 
+
+Motivation 
+
+We consider constructing a sparse sketch ˜︁ K that approxi-mates the original dense Gibbs kernel K. The overall trans-port cost gives ⟨T, C⟩ =∑︁ i,j Tij Cij , suggesting that en-tries carrying larger transport mass should receive higher sampling priority. Because T = diag( u)K diag( v), the transport plan T shares the sparsity pattern of K. Sparsi-fying K can therefore be interpreted as selecting terms from this summation, which motivates an importance sampling view of kernel sparsification. For estimating this OT objec-tive, the ideal kernel sampling probabilities are proportional to Tij Cij .When ground costs are bounded, the main obstacle is that these ideal sampling weights depend on the unknown transport plan. Li et al. (2023a) addressed this issue through SparSink, which derives computable upper bounds for T
+
+from the Sinkhorn structure. For balanced OT, the two hard marginals imply Tij ≤√︁ aibj , leading to the sampling weight pij ∝√︁ aibj . For UOT, the Sinkhorn equations still expose both marginals, but through softened scaling rather than exact projection. Specifically, 
+
+(ui) 1+ τa 
+
+> τa
+
+Kij vj ≤ ai, uiKij (vj ) 1+ τb 
+
+> τb
+
+≤ bj ,
+
+These inequalities yield the UOT plan upper bound 
+
+Tij ≤ a 
+
+> τa
+> τa+ τb+1
+> i
+
+K 
+
+> 1
+> τa+ τb+1
+> ij
+
+b 
+
+> τb
+> τa+ τb+1
+> j
+
+.
+
+Therefore, the corresponding UOT sampling weight can be chosen as 
+
+pij ∝ a 
+
+> τa1+ τa+ τb
+> i
+
+K 
+
+> 11+ τa+ τb
+> ij
+
+b 
+
+> τb1+ τa+ τb
+> j
+
+.
+
+When both penalties grow at the same rate, the exponent of 
+
+Kij vanishes and the two marginal exponents both approach 
+
+1/2. Then, the UOT weight recovers the balanced OT weight √︁ 
+
+aibj .At the SROT boundary, however, τa → ∞ while τb = τ
+
+remains finite. In this one-sided limit, the exponents of Kij 
+
+and bj vanish, and the inherited certificate degenerates to 
+
+Tij ≤ ai. Although this bound records row feasibility, it removes the local kernel value and target prior that rank entries within a hard source row. The inherited SparSink certificate therefore no longer provides an effective entrywise sampling rule for SROT. This motivates the SROT-specific certificate developed next. 
+
+## 3 Method 
+
+In this section, we develop SparSROT, an importance spar-sification method for SROT. Figure 1 summarizes the overall workflow. We first derive an SROT-specific certificate from the semi-relaxed optimality equations and use it to construct the sampling rule. We then build a sparse sketch ˜︁ K of K, run semi-relaxed Sinkhorn with sparse kernel actions, and ana-lyze the resulting computational and theoretical guarantees. 
+
+SROT certificate 
+
+Importance sampling suggests that the sampling weights should be tied to the entries of the unknown optimal plan. However, as shown in Section 2, the inherited UOT certificate loses this entrywise information at the one-hard-marginal boundary. Here, we return to the SROT optimality equations 
+
+and derive a new natural upper bound for the transport plan. Let T solve Equation (2), and write r = T⊤1. The row-constrained first-order condition of Equation (2), together with ∑︁ j Tij = ai, gives 
+
+Tij = aiKij (bj /r j )τ∑︁  
+
+> l
+
+Kil (bl/r l)τ ,
+
+which still contains the unknown column marginal r. The following proposition removes this dependence and bounds 
+
+Tij using only a, b, K, and τ .
+
+Proposition 1 (SROT certificate) . Let T solve Equation (2). Define 
+
+Bij = (aiKij )1/(1+ τ ) bτ / (1+ τ )
+
+> j
+
+∑︁  
+
+> l
+
+K1/(1+ τ ) 
+
+> il
+
+bτ / (1+ τ )
+
+> l
+
+. (4) 
+
+Then Tij ≤ Bij for all i, j .
+
+It uses Tij ≤ rj to remove the unknown column marginal and then lower bounds the row denominator over the simplex. Because Bij is fully computable before solving SROT, it can guide sampling directly. Compared with the inherited boundary bound Tij ≤ ai, this certificate also retains the local Gibbs geometry Kij and the target prior bj . We use this computable upper envelope to construct the sampling weight. The importance-sampling sparsification strategy for K
+
+suggests that the desired sampling probability pij is propor-tional to Tij Cij . Since the cost Cij is uniformly bounded, this reduces to pij ∝ Tij . Proposition 1 gives Tij ≤ Bij ,while the hard row marginal gives Tij ≤ ai. We combine (a) SROT marginal relaxation. (b) Sparse kernel construction and sparse semi-relaxed Sinkhorn. 
+
+Figure 1: Overview of SparSROT. (a) SROT enforces one marginal and penalizes deviations of the other. (b) SparSROT uses SROT-specific importance probabilities to sample and rescale the dense Gibbs kernel K, forming ˆ︁ K. It repairs empty rows and columns to obtain a valid surrogate ˜︁ K, and then performs sparse semi-relaxed Sinkhorn updates to compute the sparse coupling. The repaired entries are outlined in purple. Color intensity denotes entry magnitude. these two valid upper bounds through a geometric interpola-tion whose exponent connects the zero target-penalty regime (λ → 0) with the balanced OT limit ( λ → ∞ ). 
+
+Proposition 2. Let T solve Equation (2), and let Bij be defined in Proposition 1. Set α(τ ) = τ / (1 + 2 τ ). Then the sampling weight 
+
+wsrot  
+
+> ij
+
+= aα(τ ) 
+
+> i
+
+B1−α(τ ) 
+
+> ij
+
+(5) 
+
+is an upper bound on Tij . As τ → 0, wsrot  
+
+> ij
+
+reduces to 
+
+aiKij /∑︁ l Kil . As τ → ∞ , wsrot  
+
+> ij
+
+recovers the balanced OT sampling weight √︁ aibj in SparSink. 
+
+Proposition 2 formalizes the sampling weight used by SparSROT. We obtain the corresponding sampling prob-ability by normalization: 
+
+pij = wsrot 
+
+> ij
+
+∑︁  
+
+> r,l
+
+wsrot 
+
+> rl
+
+. (6) 
+
+Algorithm 
+
+SparSROT constructs a sparse kernel from wsrot  
+
+> ij
+
+using a Poisson sampling scheme. Denote N = max {n, m }. Given an expected support size N < s < nm , each entry of K is sampled independently with probability p∗ 
+
+> ij
+
+= min {1, (s −
+
+N )pij }. The sparse kernel is defined by ˆ︁ 
+
+Kij ={︃ Kij /p ∗ 
+
+> ij
+
+, with prob. p∗ 
+
+> ij
+
+= min {1, (s − N )pij },
+
+0, otherwise .
+
+(7) The inverse-probability factor 1/p ∗ 
+
+> ij
+
+ensures that E{ˆ︁ Kij } =
+
+Kij . The expected support size satisfies E{nnz( ˆ︁ K)} =∑︁  
+
+> i,j
+
+p∗ 
+
+> ij
+
+≤ (s − N )∑︁ i,j pij = s − N . Thus, the sketch ˆ︁ 
+
+K is entrywise unbiased and has expected support at most 
+
+s − N . Before running semi-relaxed Sinkhorn, we apply the Repair algorithm to each empty row or column of ˆ︁ K.This step guarantees that every source row and target col-umn contains at least one positive entry, ensuring that all sparse kernel actions are well-defined. The repair adds at most max {|S r |, |S c|} ≤ N entries, and hence the repaired sketch satisfies E{nnz( ˜︁ K)} ≤ s. Algorithm 1 summarizes 
+
+Algorithm 1 SparSROT  
+
+> 1:
+
+Input: a ∈ ∆n−1, b ∈ ∆m−1; C, K ∈ Rn×m 
+
+> +
+
+; N < s < nm , ε, λ, δ > 0 
+
+> 2:
+
+Compute {pij } by Equations (4), (5) and (6)  
+
+> 3:
+
+Construct ˆ︁ K with {pij } according to (7)  
+
+> 4:
+
+Repair ˜︁ K = Repair (K,ˆ︁ K) 
+
+> 5:
+
+Compute ˜︁ C = −ε log ˜︁ K 
+
+> 6:
+
+Initialize: t ← 0; ϕ(0) ← 0, ψ(0) ← 0 
+
+> 7:
+
+repeat  
+
+> 8:
+
+t ← t + 1  
+
+> 9:
+
+ϕ(t) ← ε[︂ log a − log (︂˜︁ Keψ(t−1) /ε )︂]︂  
+
+> 10:
+
+ψ(t) ← λε λ+ε[︂ log b − log (︂˜︁ K⊤eϕ(t)/ε )︂]︂  
+
+> 11:
+
+until ∥ϕ(t) − ϕ(t−1) ∥1 + ∥ψ(t) − ψ(t−1) ∥1 ≤ δ 
+
+> 12:
+
+Compute ˜︁ T = diag( eϕ(t)/ε )˜︁ K diag( eψ(t−1) /ε ) 
+
+> 13:
+
+Output: ⟨˜︁ T,˜︁ C⟩ + λ KL( ˜︁ T⊤1∥b) − εH (˜︁ T)
+
+the complete sparse solver. Repair algorithm provided in Appendix B details the repair procedure. 
+
+Computational cost. Let T be the number of Sinkhorn iterations and N = max {n, m }. A standard dense SROT implementation stores the full kernel K and applies matrix-vector products with K and K⊤ per iteration, requiring 
+
+O(N 2) memory and O(T N 2) time. SparSROT first con-structs a sparse sketch ˆ︁ K with sampling budget s − N ,which costs O(N 2) time and can be parallelized. The Re-pair step adds only O(N ) work. After the sketch is formed, each Sinkhorn iteration uses sparse matrix-vector products with O(s) work and O(s + N ) memory. The final reported value computation requires O(s) time. Thus, the total cost of Algorithm 1 is O(N 2 + T s ). Under the sampling schedule 
+
+s =˜︁ O(N ), this becomes ˜︁ O(N 2 + T N ). SparSROT follows the same computational model as SparSink: it accelerates repeated Sinkhorn iterations, while the construction cost is noly incurred once per solve and amortized over the subse-quent iterations. Theoretical guarantee 
+
+We establish a scalar SROT value guarantee for SparSROT that parallels the consistency result for SparSink. Under mild regularity conditions, the sparse dual solution approximately optimizes the dense SROT objective with high probability, and its error vanishes as N → ∞ . All proofs are deferred to Appendix A. Let s denote the expected support size of ˜︁ K, and let bs =
+
+s − N denote the sampling budget. By construction, the repaired sparse kernel ˜︁ K has no empty rows or columns. 
+
+Theorem 1. Under the following regularity conditions: (i) 
+
+Kij ∈ [kmin , 1] for all i, j with some constant kmin > 0; (ii) 
+
+pij ≥ c3/N 2 for 0 < c 3 ≤ 1; (iii) bs ≥ c4N log 4(2 N ),where c4 = 8/(︁ c3 log 4(1 + η))︁ and η > 0; and (iv) 
+
+osc(log a) = O(1) , osc(log b) = O(1) . Then, with prob-ability tending to one, ⃓⃓⃓ 
+
+SROT ε(a, b;˜︁ K) − SROT ε(a, b; K)⃓⃓⃓ ≤ Cε √︁ N/b s,
+
+where C is a constant independent of N .
+
+We now discuss the regularity conditions in Theorem 1. Condition (i) follows from the bounded-cost assumption 
+
+Cij ≤ c0. Condition (ii) can be enforced by mixing the importance distribution with a small uniform component, a standard shrinkage strategy in subsampling (Ma, Mahoney, and Yu 2014; Yu et al. 2022; Li et al. 2023a). Condition (iii) specifies the sampling budget and leads to the nearly linear support regime s =˜︁ O(N ). Condition (iv) excludes highly spiky probability vectors a and b. Under these assumptions, Theorem 1 provides a high-probability scalar value guaran-tee, although the algorithm applies more broadly in practice. The following result characterizes the convergence rate and total computational complexity of Algorithm 1. 
+
+Theorem 2 (Computational complexity of SparSROT) . The number of Sinkhorn iterations in Algorithm 1 satisfies 
+
+T ≤ 2 + log (︂ N (1 + β)∥ψ(1) ∥∞/δ )︂ 
+
+log (1 /β ) . (8) 
+
+where β = λ/ (λ + ε). Under the same conditions as The-orem 1, if nnz( ˜︁ K) = O(s), with fixed λ and ε, the total computational cost of Algorithm 1 is 
+
+O(︃ N 2 + s log (︃ N log Nδ)︃)︃ .
+
+## 4 Experiments 
+
+We evaluate SparSROT in three settings. (1) Synthetic exper-iments measure scalar SROT approximation under matched support budgets. (2) Runtime experiments assess the scala-bility of the CSR-based sparse-kernel solver as the problem size grows. (3) Application experiments examine whether SparSROT preserves the task-level gains of dense SROT relative to balanced OT in generative modeling and open-vocabulary multi-label classification. Appendix B provides implementation details and additional results, including color transfer experiments that assess transport-plan fidelity. All experiments are implemented on a server with 256 GB of RAM, one 64-core Intel(R) Xeon(R) Gold 5218 CPU, and four GeForce RTX 3090 GPUs. 
+
+Synthetic approximation 
+
+Experimental settings. We compare the methods using the empirical relative mean absolute error (RMAE) over 50 replications, 
+
+RMAE = 150 
+
+> 50
+
+∑︂ 
+
+> i=1
+
+|˜︁ F (i)srot − F (i)srot |
+
+F (i)srot 
+
+,
+
+where Fsrot = ⟨T, C⟩ + λ KL( T⊤1∥b), F (i)srot is computed by the classical Sinkhorn algorithm in replication i, and ˜︁ F (i)srot 
+
+is the corresponding estimate from each method. We use synthetic settings C1 and C2 (Appendix B). The source and target supports xi and yj are sampled independently. We use squared Euclidean costs Cij = ∥xi − yj ∥22, N = n = m =1000 , d ∈ { 5, 10 , 20 , 50 }, ε ∈ { 10 −1, 10 −2}, and λ = 1 .We set the expected support size to s ∈ { 2, 22, 23, 24}s0(N ),where s0(N ) = 10 −3N log 4 N is chosen according to The-orem 1. 
+
+Baselines and results. We compare SparSROT with four baselines. RandSROT follows SparSROT but samples en-tries of K uniformly. NysSROT approximates the kernel matrix with a Nyström low-rank surrogate (Altschuler et al. 2019). FeatSROT provides a low-rank kernel approxima-tion using low-dimensional positive feature maps (Scetbon and Cuturi 2020). TruncSROT retains only the largest en-tries of K and sets the rest to zero (Schmitzer 2019). All methods use the same ε, λ, expected support size s, stop-ping tolerance δ, and maximum iteration rule. We select 
+
+r = ⌈s/N ⌉ columns of K for NysSROT and FeatSROT ,so that all baselines use comparable computational budgets. Figure 2 shows that SparSROT consistently achieves the smallest approximation error across all settings. The im-provement over RandSROT and TruncSROT demonstrates the benefit of SROT-specific importance sampling over uni-form sampling and truncation. Compared with the low-rank surrogates NysSROT and FeatSROT , SparSROT is also more accurate under the same computational budget, espe-cially when low-rank approximation is less effective, for ex-ample, when the Gibbs kernel becomes highly concentrated; see Appendix B for additional smaller-ε results. These results suggest that the proposed sparsification strategy preserves the scalar SROT objective more faithfully than competing kernel-approximation baselines. 
+
+Runtime analysis 
+
+Figure 3 reports the CPU runtime of all approximation meth-ods across sample sizes n. All methods use the same support budget s, and SparSROT uses CSR-based kernel actions. Dense SROT becomes substantially more expensive as n
+
+increases, whereas SparSROT scales more favorably. Com-pared with the other methods, SparSROT also achieves com-petitive, and often lower, runtime across most problem sizes. Together with Figure 2, these results show that SparSROT Figure 2: RMAE of the kernel approximation methods as the sparse support budget s increases. The top row compares SparSROT with RandSROT and NysSROT , while the bottom row compares SparSROT with FeatSROT and TruncSROT . All methods are evaluated under matched computational budgets s. Columns correspond to combinations of data mechanisms C1 and C2
+
+and regularization levels ε ∈ { 0.1, 0.01 }.improves the computational efficiency of SROT while pre-serving approximation accuracy. This advantage is partic-ularly pronounced in the large-n, small-ε regimes, where sparse matrix-vector products dominate the computation. 
+
+Figure 3: CPU runtime (s) as sample size n ∈ 100 ×{23, 24, 25, 26, 27, 28} increases in setting C1 with d = 5 .All methods use s = 8 s0(n) and ε ∈ { 0.1, 0.01 }.
+
+Generative Modeling 
+
+We incorporate SROT into the Sinkhorn-type AutoEncoder (AE) framework (Tolstikhin et al. 2018; Patrini et al. 2020; Li et al. 2023a). Let f and g denote an encoder and decoder, respectively, and let pZ = N (0, I) be the latent prior. Given samples x1, . . . , xL ∼ pX , a Sinkhorn-type AE minimizes a reconstruction loss and a transport discrepancy between the encoded distribution f#pX and the prior pZ ,
+
+min 
+
+> f,g
+
+1
+
+L
+
+> L
+
+∑︂ 
+
+> i=1
+
+c(︁ xi, g (f (xi)) )︁ + γ D(pZ , f #pX ),
+
+where c is the reconstruction loss and D is a latent-space transport regularizer with weight γ > 0. We consider two versions of D. The first is the Sinkhorn divergence 
+
+SD ε(pZ , f #pX ), and the second is the debiased SROT divergence SRD ε(pZ , f #pX ), defined analogously to the Sinkhorn divergence but with the entropic SROT objective 
+
+SROT ε(pZ , f #pX ), i.e., 
+
+SRD ε(pZ , f #pX ) = SROT ε(pZ , f #pX )
+
+− 12 SROT ε(pZ , p Z ) − 12 SROT ε(f#pX , f #pX ).
+
+The orientation of SROT is important in this application. We place the latent prior pZ on the hard side and the encoded empirical distribution f#pX on the relaxed side. This choice preserves the prior distribution while allowing the mini-batch posterior produced by the current encoder to absorb mass perturbations caused by contaminated or out-of-distribution training samples. For computational efficiency, we use the sparse solver SparSROT to approximate the dense objective 
+
+SROT ε(pZ , f #pX ).We evaluate the resulting models on MNIST using the convolutional autoencoder architecture of prior Sinkhorn AE experiments, with a 10-dimensional latent space. We com-pare three AE objectives, namely Sinkhorn-AE , DenseS-ROT -AE , and its sparse approximation SparSROT -AE . We train all methods from scratch on the 60,000 MNIST training images for 80 epochs using the same hyperparameters and evaluate them on the 10,000 test images. Table 1 reports the Fréchet inception distance (FID) and runtime. The lower FID achieved by DenseSROT -AE relative to Sinkhorn-AE in-dicates that asymmetric marginal relaxation improves gen-erative quality. SparSROT -AE achieves comparable FID in less training time. Thus, SparSROT preserves nearly all the task-level gain of dense SROT while improving computa-tional efficiency. Appendix B provides reconstruction and latent interpolation results. Method FID Epoch time (s)       
+
+> Sinkhorn-AE 62.5 814.6 DenseSROT -AE 49.2 658.3 SparSROT -AE 49.8 494.9
+
+Table 1: FID and training time for AE objectives on MNIST. Epoch time is the mean CPU time for one training epoch. 
+
+Open-Vocabulary Multi-Label Classification 
+
+Multi-label recognition aims to identify both dominant and localized categories present in an image. CLIP represents an entire image using a global embedding and learns image-text alignment through a contrastive objective (Radford et al. 2021). In the multi-label setting, this global representation tends to be dominated by prominent categories and may underrepresent small or inconspicuous objects (Lin et al. 2024; Li et al. 2025b). We therefore follow a local-to-global approach and extract spatially resolved patch embeddings from the frozen CLIP image encoder. This decomposition allows each candidate category to match the image re-gions that provide its local visual evidence. The resulting image-class scores can rank candidate labels for each image and thereby support open-vocabulary multi-label prediction without dataset-specific training. 
+
+Problem setup. For class ℓ, let Qℓ = ( qℓ1, . . . , qℓn ℓ )⊤ ∈
+
+Rnℓ×d contain the normalized embeddings of its nℓ prompt templates. For image k, let Xk = ( xk1, . . . , xkm k )⊤ ∈
+
+Rmk ×d contain its mk normalized patch embeddings. Rather than averaging the prompt embeddings into a single class prototype (Lin et al. 2024), we retain them as separate sup-port points. For every class-image pair (ℓ, k ), we construct the prompt-patch cost matrix C(ℓ,k ) 
+
+> ij
+
+= 1 − cos( qℓi , xkj ).We set aℓ = 1/n ℓ and bk = 1/m k and define K(ℓ,k ) =exp( −C(ℓ,k )/ε ). For each class-image pair, we solve the SROT objective SROT ε(aℓ, bk; K(ℓ,k )) and use Skℓ =
+
+− SRD ε(aℓ, bk; K(ℓ,k )) as the image-class similarity score. The hard marginal assigns a fixed amount of mass to ev-ery prompt, thereby retaining the complementary linguis-tic realizations of the class. The relaxed patch marginal al-lows SROT to assign more mass to regions that support the class and less mass to irrelevant objects or background. Collecting the scores over all images and classes produces 
+
+S = ( Skℓ ) ∈ RK×L. Each row ranks the candidate labels for an image and can be converted into a multi-label prediction through thresholding, whereas each column ranks the images for one class and is used to compute mean average precision (mAP). 
+
+Baselines and results. Mean-Pooling averages all prompt-patch cosine similarities (Lin et al. 2024). 
+
+OT-Pooling fixes both the prompt and patch marginals, whereas DenseSROT -Pooling relaxes the patch marginal (Wu et al. 2022). SparSROT -Pooling approximates this dense SROT formulation with our sparse solver. We also re-port GlobalCLIP , which uses the global image token and prompt ensemble, as a global semantic reference rather than             
+
+> Method VOC 2007 COCO 2014
+> GlobalCLIP 79.46 53.84
+> DenseSROT -Pooling 78.29 52.07 SparSROT -Pooling 78 .05 51 .59
+> OT-Pooling 53.49 24.25
+> Mean-Pooling 51.45 22.12
+
+Table 2: Multi-label classification mAP across pooling meth-ods. All methods except GlobalCLIP use the same frozen prompt and patch features. a strictly matched local pooling baseline. We consider VOC 2007 (Everingham et al. 2010) and COCO 2014 (Lin et al. 2014). As shown in Table 2, DenseSROT -Pooling achieves the strongest performance among the local patch aggregation methods on both datasets. Its mAP also remains comparable to that of GlobalCLIP , suggesting that the SROT score retains most of the image-level discriminative information available in the pretrained global representation without ad-ditional training. Our SROT module provides a new local ag-gregation mechanism for coarse image-class scoring, analo-gous to TagCLIP’s patch-level classification stage, and can be integrated into its local-to-global frameworks for subsequent refinement and potentially more accurate multi-label predic-tion (Lin et al. 2024). SparSROT provides a near-lossless sparse approximation of the DenseSROT image-class rank-ings. Its computational benefit becomes pronounced in the large category-pool experiment reported in Appendix B. 
+
+## 5 Conclusion 
+
+We introduced SparSROT, a Sinkhorn method that uses im-portance sparsification for SROT. We derived an SROT-specific certificate from the semi-relaxed optimality con-ditions. Unlike UOT certificates at the one-hard-marginal boundary, this certificate retains information from the target prior and local Gibbs geometry, and it recovers the balanced OT sampling rule as the target marginal becomes hard. A sparse kernel with ˜︁ O(N ) entries reduces the cost of each Sinkhorn iteration from O(N 2) to ˜︁ O(N ). Under mild regu-larity conditions, we established a high-probability guaran-tee whose scalar value error vanishes as N grows. Across synthetic benchmarks, SparSROT yields lower scalar value errors than competing kernel approximations under matched budgets and substantially lower runtime than dense SROT. We also developed SROT-based modules for generative mod-eling and open-vocabulary multi-label classification. The results indicate that asymmetric marginal relaxation offers greater robustness to contaminated samples and more ef-fective aggregation of localized visual evidence than bal-anced OT. Beyond these intermediate modules, future work will evaluate SROT in a broader range of end-to-end down-stream tasks and assess whether SparSROT preserves the task-level gains provided by SROT while improving compu-tational scalability. Acknowledgments 
+
+This work was supported by the National Natural Science Foundation of China (Grant No. 12301381), the National Key R&D Program of China (Grant No. 2021YFA1001300), and the Fundamental Research Funds for the Central Universities. 
+
+## References 
+
+Achlioptas, D.; and McSherry, F. 2007. Fast computation of low-rank matrix approximations. Journal of the ACM , 54(2): 9. Alaya, M. Z.; Berar, M.; Gasso, G.; and Rakotomamonjy, A. 2019. Screening Sinkhorn algorithm for regularized opti-mal transport. Advances in Neural Information Processing Systems , 32. Altschuler, J.; Bach, F.; Rudi, A.; and Niles-Weed, J. 2019. Massively scalable Sinkhorn distances via the Nyström method. Advances in Neural Information Processing Sys-tems , 32. Altschuler, J.; Weed, J.; and Rigollet, P. 2017. Near-linear time approximation algorithms for optimal transport via Sinkhorn iteration. In Advances in Neural Information Pro-cessing Systems , volume 30. Arjovsky, M.; Chintala, S.; and Bottou, L. 2017. Wasserstein generative adversarial networks. In Proceedings of the 34th International Conference on Machine Learning , 214–223. PMLR. Blondel, M.; Seguy, V.; and Rolet, A. 2018. Smooth and sparse optimal transport. In Proceedings of the 21st Inter-national Conference on Artificial Intelligence and Statistics ,volume 84 of Proceedings of Machine Learning Research ,880–889. PMLR. Chapel, L.; Alaya, M. Z.; and Gasso, G. 2020. Partial opti-mal tranport with applications on positive-unlabeled learn-ing. Advances in Neural Information Processing Systems ,33: 2903–2913. Chizat, L.; Peyre, G.; Schmitzer, B.; and Vialard, F.-X. 2018. Scaling algorithms for unbalanced optimal transport Prob-lems. Mathematics of Computation , 87(314): 2563–2609. Cuturi, M. 2013. Sinkhorn distances: Lightspeed computa-tion of optimal transport. In Advances in Neural Information Processing Systems , volume 26, 2292–2300. Dvurechensky, P.; Gasnikov, A.; and Kroshnin, A. 2018. Computational optimal transport: Complexity by accelerated gradient descent is better than by Sinkhorn’s algorithm. In 
+
+Proceedings of the 35th International Conference on Ma-chine Learning , 1367–1376. PMLR. Everingham, M.; Van Gool, L.; Williams, C. K.; Winn, J.; and Zisserman, A. 2010. The pascal visual object classes (VOC) challenge. International Journal of Computer Vision , 88(2): 303–338. Fatras, K.; Séjourné, T.; Flamary, R.; and Courty, N. 2021. Unbalanced minibatch optimal transport; applications to do-main adaptation. In Proceedings of the 38th International Conference on Machine Learning , 3186–3197. PMLR. Fatras, K.; Zine, Y.; Flamary, R.; Gribonval, R.; and Courty, N. 2020. Learning with minibatch Wasserstein: Asymp-totic and gradient properties. In Proceedings of the Twenty Third International Conference on Artificial Intelligence and Statistics , volume 108 of Proceedings of Machine Learning Research , 2131–2141. PMLR. Ferradans, S.; Papadakis, N.; Peyré, G.; and Aujol, J.-F. 2014. Regularized discrete optimal transport. SIAM Journal on Imaging Sciences , 7(3): 1853–1882. Frogner, C.; Zhang, C.; Mobahi, H.; Araya-Polo, M.; and Poggio, T. 2015. Learning with a Wasserstein loss. In 
+
+Advances in Neural Information Processing Systems , vol-ume 28, 2053–2061. Fukunaga, T.; and Kasai, H. 2022a. Block-coordinate Frank-Wolfe algorithm and convergence analysis for semi-relaxed optimal transport problem. In ICASSP 2022-2022 IEEE In-ternational Conference on Acoustics, Speech and Signal Pro-cessing (ICASSP) , 5433–5437. IEEE. Fukunaga, T.; and Kasai, H. 2022b. On the convergence of semi-relaxed Sinkhorn with marginal constraint and ot distance gaps. arXiv preprint arXiv:2205.13846 .Gasteiger, J.; Lienen, M.; and Günnemann, S. 2021. Scalable optimal transport in high dimensions for graph distances, embedding alignment, and more. In Proceedings of the 38th International Conference on Machine Learning , 5616–5627. PMLR. Gazdieva, M.; Choi, J.; Kolesov, A.; Choi, J.; Mokrov, P.; and Korotin, A. 2025. Robust barycenter estimation using semi-unbalanced neural optimal transport. In International Con-ference on Learning Representations , volume 2025, 74233– 74262. Genevay, A.; Cuturi, M.; Peyre, G.; and Bach, F. 2016. Stochastic optimization for large-scale optimal transport. In 
+
+Advances in Neural Information Processing Systems , vol-ume 29, 3440–3448. Guo, W.; Ho, N.; and Jordan, M. 2020. Fast algorithms for computational optimal transport and Wasserstein barycenter. In International Conference on Artificial Intelligence and Statistics , 2088–2097. PMLR. Halmos, P.; Liu, X.; Gold, J.; and Raphael, B. J. 2024. Low-rank optimal transport through factor relaxation with latent coupling. Advances in Neural Information Processing Sys-tems , 37: 114374–114433. Kang, X.; Xue, D.; Wang, Z.; Du, C.; Chen, X.; Zhou, H.; Chen, H.; and Meng, C. 2026. Breaking the Echo Chamber: A Dynamic Ensemble Pruning Perspective on MoE. In Pro-ceedings of the 43rd International Conference on Machine Learning , 55756–55776. PMLR. Le, K.; Nguyen, H.; Nguyen, Q. M.; Pham, T.; Bui, H.; and Ho, N. 2021. On robust optimal transport: Computational complexity and barycenter computation. Advances in Neural Information Processing Systems , 34: 21947–21959. Li, M.; Yu, J.; Li, T.; and Meng, C. 2023a. Importance sparsification for Sinkhorn algorithm. Journal of Machine Learning Research , 24(247): 1–44. Li, M.; Yu, J.; Xu, H.; and Meng, C. 2023b. Efficient ap-proximation of Gromov-Wasserstein distance using impor-tance sparsification. Journal of Computational and Graphi-cal Statistics , 32(4): 1512–1523. Li, M.; Zhu, B.; Meng, C.; and Fan, X. 2025a. Double optimal transport for differential gene regulatory network inference with unpaired samples. Bioinformatics , 41(8): btaf352. Li, Y.; Wang, H.; Duan, Y.; Zhang, J.; and Li, X. 2025b. A closer look at the explainability of contrastive language-image pre-training. Pattern Recognition , 162: 111409. Lin, J.; Xue, D.; Yu, J.; Xu, H.; and Meng, C. 2026. An effi-cient SE(p)-invariant transport metric driven by polar trans-port discrepancy-based representation. In The Fourteenth International Conference on Learning Representations .Lin, T.-Y.; Maire, M.; Belongie, S.; Hays, J.; Perona, P.; Ramanan, D.; Dollár, P.; and Zitnick, C. L. 2014. Microsoft coco: Common objects in context. In European Conference on Computer Vision , 740–755. Springer. Lin, Y.; Chen, M.; Zhang, K.; Li, H.; Li, M.; Yang, Z.; Lv, D.; Lin, B.; Liu, H.; and Cai, D. 2024. TagCLIP: A local-to-global framework to enhance open-vocabulary multi-label classification of CLIP without training. In Proceedings of the AAAI Conference on Artificial Intelligence , volume 38, 3513–3521. Luan, F.; Paris, S.; Shechtman, E.; and Bala, K. 2017. Deep photo style transfer. In 2017 IEEE Conference on Computer Vision and Pattern Recognition (CVPR) , 6997–7005. IEEE. Ma, P.; Mahoney, M.; and Yu, B. 2014. A statistical per-spective on algorithmic leveraging. In Proceedings of the 31st International Conference on Machine Learning , 91–99. PMLR. Nguyen, N.-H.; Le, D.; Nguyen, H.-P.; Pham, T.; and Ho, N. 2024. On barycenter computation: Semi-unbalanced op-timal transport-based method on Gaussians. arXiv preprint arXiv:2410.08117 .Ouyang, X.; Zheng, H.; Liang, H.; Zhang, J.; Qiu, Y.; Meng, C.; and Li, M. 2026. Sparsification Techniques for Large-Scale Optimal Transport Problems. Wiley Interdisciplinary Reviews: Computational Statistics , 18(1): e70056. Patrini, G.; Van den Berg, R.; Forre, P.; Carioni, M.; Bhar-gav, S.; Welling, M.; Genewein, T.; and Nielsen, F. 2020. Sinkhorn autoencoders. In Uncertainty in Artificial Intelli-gence , 733–743. PMLR. Peyre, G.; and Cuturi, M. 2019. Computational optimal transport: With applications to data science. Foundations and Trends in Machine Learning , 11(5–6): 355–607. Peyré, G.; Cuturi, M.; and Solomon, J. 2016. Gromov-Wasserstein averaging of kernel and distance matrices. In 
+
+Proceedings of The 33rd International Conference on Ma-chine Learning , 2664–2672. PMLR. Pham, K.; Le, K.; Ho, N.; Pham, T.; and Bui, H. 2020. On unbalanced optimal transport: An analysis of Sinkhorn algo-rithm. In Proceedings of the 37th International Conference on Machine Learning , volume 119 of Proceedings of Ma-chine Learning Research , 7673–7682. PMLR. Rabin, J.; Ferradans, S.; and Papadakis, N. 2014. Adap-tive color transfer with relaxed optimal transport. In 2014 IEEE International Conference on Image Processing (ICIP) ,4852–4856. IEEE. Radford, A.; Kim, J. W.; Hallacy, C.; Ramesh, A.; Goh, G.; Agarwal, S.; Sastry, G.; Askell, A.; Mishkin, P.; Clark, J.; et al. 2021. Learning transferable visual models from natural language supervision. In Proceedings of the 38th International Conference on Machine Learning , 8748–8763. PmLR. Scetbon, M.; and Cuturi, M. 2020. Linear time Sinkhorn divergences using positive features. Advances in Neural In-formation Processing Systems , 33: 13468–13480. Scetbon, M.; Cuturi, M.; and Peyré, G. 2021. Low-rank Sinkhorn factorization. In Proceedings of the 38th Interna-tional Conference on Machine Learning , 9344–9354. PMLR. Schmitzer, B. 2019. Stabilized sparse scaling algorithms for entropy regularized transport problems. SIAM Journal on Scientific Computing , 41(3): A1443–A1481. Sejourne, T.; Feydy, J.; Vialard, F.-X.; Trouve, A.; and Peyre, G. 2019. Sinkhorn Divergences for Unbalanced Optimal Transport. arXiv preprint arXiv:1910.12958 .Sejourne, T.; Vialard, F.-X.; and Peyre, G. 2022. Faster un-balanced optimal transport: Translation invariant Sinkhorn and 1-D Frank-Wolfe. Proceedings of Machine Learning Research , 151: 4995–5021. Shen, Z.; Feydy, J.; Liu, P.; Curiale, A. H.; San Jose Es-tepar, R.; San Jose Estepar, R.; and Niethammer, M. 2021. Accurate point cloud registration with robust optimal trans-port. Advances in Neural Information Processing Systems ,34: 5373–5389. Solomon, J.; Peyré, G.; Kim, V. G.; and Sra, S. 2016. En-tropic metric alignment for correspondence problems. ACM Transactions on Graphics (ToG) , 35(4): 1–13. Tolstikhin, I.; Bousquet, O.; Gelly, S.; and Schölkopf, B. 2018. Wasserstein Auto-Encoders. In International Confer-ence on Learning Representations .Villani, C. 2009. Optimal Transport: Old and New , volume 338 of Grundlehren der Mathematischen Wissenschaften .Springer. Vincent-Cuaz, C.; Flamary, R.; Corneli, M.; Vayer, T.; and Courty, N. 2022. Semi-relaxed Gromov Wasserstein diver-gence with applications on graphs. In International Confer-ence on Learning Representations , 1–28. Wang, D.; Jiang, Y.; Zhang, Z.; Gu, X.; Zhou, P.; and Sun, J. 2026. Joint velocity-growth flow matching for single-cell dynamics modeling. Advances in Neural Information Processing Systems , 38: 160552–160588. Wang, T.; Li, M.; Zeng, G.; Meng, C.; and Zhang, Q. 2025. Gaussian herding across pens: An optimal transport perspec-tive on global Gaussian reduction for 3DGS. Advances in Neural Information Processing Systems .Wu, B.; Cheng, R.; Zhang, P.; Gao, T.; Gonzalez, J. E.; and Vajda, P. 2022. OTTER: Data efficient language-supervised zero-shot recognition with optimal transport distillation. In 
+
+International Conference on Learning Representations .Xue, D.; Du, C.; Wang, Z.; Dai, W.; and Meng, C. 2026. Be-yond Truncation: Rethinking LLM Decoding as Ensemble Pruning. In Proceedings of the 2026 Conference on Empiri-cal Methods in Natural Language Processing , 17229–17253. Yu, J.; Wang, H.; Ai, M.; and Zhang, H. 2022. Optimal distributed subsampling for maximum quasi-likelihood esti-mators with massive data. Journal of the American Statistical Association , 117(537): 265–276. Zhang, J.; Meng, C.; Yu, J.; Zhang, M.; Zhong, W.; and Ma, P. 2023. An optimal transport approach for selecting a representative subsample with application in efficient kernel density estimation. Journal of Computational and Graphical Statistics , 32(1): 329–339. 
+
+## A Theory Proofs 
+
+Proof of Proposition 1. 
+
+Proof. Let γi be the multiplier for the ith hard row constraint. The first-order condition for Equation (2) is 
+
+log( Tij /K ij ) + τ log( rj /b j ) + γi = 0 .
+
+Solving this condition and normalizing by ∑︁ j Tij = ai gives 
+
+Tij = aiKij (bj /r j )τ∑︁  
+
+> l
+
+Kil (bl/r l)τ .
+
+Since rj ≥ Tij , the numerator is bounded by 
+
+aiKij (bj /T ij )τ . Minimizing the denominator over the sim-plex gives the lower bound ∑︂ 
+
+> l
+
+Kil (bl/r l)τ ≥ min 
+
+> z∈∆m−1
+
+∑︂ l
+
+Kil (bl/z l)τ .
+
+The minimizer is proportional to K1/(1+ τ ) 
+
+> il
+
+bτ / (1+ τ ) 
+
+> l
+
+, and the minimum value is (︄∑︂ 
+
+> l
+
+K1/(1+ τ ) 
+
+> il
+
+bτ / (1+ τ )
+
+> l
+
+)︄ 
+
+> 1+ τ
+
+.
+
+Combining the two inequalities gives 
+
+T 1+ τij ≤ aiKij bτj(︂∑︁  
+
+> l
+
+K1/(1+ τ ) 
+
+> il
+
+bτ / (1+ τ )
+
+> l
+
+)︂  
+
+> 1+ τ
+
+,
+
+Taking roots of order 1 + τ yields Tij ≤ Bij .
+
+Proof of Proposition 2. The hard-row constraint gives 
+
+Tij ≤ ai, and Proposition 1 gives Tij ≤ Bij . Taking the geometric mean with any exponent α ∈ [0 , 1] preserves the upper bound. When τ → 0, Bij equals aiKij /∑︁ l Kil and 
+
+α(τ ) → 0, so wsrot  
+
+> ij
+
+→ aiKij /∑︁ l Kil . When τ → ∞ ,
+
+Bij → bj and α(τ ) → 1/2, so wsrot  
+
+> ij
+
+→√︁ aibj .
+
+Proof of Theorem 1. The entropic SROT dual of Equa-tion (2) can be written as 
+
+SROT ε(a, b; K) = max  
+
+> ϕ∈Rn,ψ∈Rm
+
+fsrot (ϕ, ψ; K),
+
+where 
+
+fsrot (ϕ, ψ; K) := a⊤ϕ − λb⊤ exp( −ψ/λ )
+
+− ε exp( ϕ/ε )⊤K exp( ψ/ε ). (9) Let (ϕ∗, ψ∗) maximize the dense SROT dual problem 
+
+fsrot (·, ·; K), and let (˜︁ ϕ,˜︁ ψ) maximize the sparse dual prob-lem fsrot (·, ·;˜︁ K). Equivalently, 
+
+SROT ε(a, b; K) = fsrot (ϕ∗, ψ∗; K),
+
+and 
+
+SROT ε(a, b;˜︁ K) = fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K).
+
+Define bs = s − N . For notational simplicity, we present the analysis for the square case m = n = N . The case 
+
+m̸ = n follows from a similar argument when min {n, m } ≥ 
+
+γ max {n, m } for γ ∈ (0 , 1] .
+
+Lemma 1. Assume Kij ∈ [kmin , 1] for all i, j . The optimal dual pair (˜︁ ϕ,˜︁ ψ) for the sparse SROT problem fsrot (·, ·;˜︁ K)
+
+satisfies 
+
+osc( ˜︁ ϕ) ≤ (λ + ε) osc(log a) + λ osc(log b)+ ( λ + ε) log ρr (˜︁ K) + λ log ρc(˜︁ K),
+
+(10) 
+
+and 
+
+osc( ˜︁ ψ) ≤ λ osc(log a) + λ osc(log b)+ λ log (︂ ρr (˜︁ K)ρc(˜︁ K))︂ .
+
+The optimal dual pair (ϕ∗, ψ∗) for the SROT problem 
+
+fsrot (·, ·; K) satisfies 
+
+osc( ϕ∗) ≤ (λ + ε) osc(log a) + λ osc(log b)+ (2 λ + ε) log(1 /k min ),
+
+and 
+
+osc( ψ∗) ≤ λ osc(log a) + λ osc(log b) + λ log(1 /k min ).
+
+Proof. Since (˜︁ ϕ,˜︁ ψ) is an optimal dual pair, the correspond-ing scaling vectors satisfy the semi-relaxed Sinkhorn equa-tions ˜︁ 
+
+u = a ⊘˜︁ K˜︁ v,˜︁ v =(︂ b ⊘˜︁ K⊤˜︁ u)︂ τ / (1+ τ )
+
+.
+
+Define 
+
+ρr (˜︁ K) := max i(˜︁ K1 )i
+
+min i(˜︁ K1 )i
+
+, ρc(˜︁ K) := max j (˜︁ K⊤1)j
+
+min j (˜︁ K⊤1)j
+
+,
+
+and 
+
+Aa := max i ai
+
+min i ai
+
+, Ab := max j bj
+
+min j bj
+
+.
+
+Let 
+
+U := max i˜︁ u i
+
+min i˜︁ u i
+
+, V := max j˜︁ v j
+
+min j˜︁ v j
+
+.
+
+Since ˜︁ K has no empty row, 
+
+min 
+
+> j
+
+˜︁ v j · (˜︁ K1 )i ≤ (˜︁ K˜︁ v)i ≤ max 
+
+> j
+
+˜︁ v j · (˜︁ K1 )i.
+
+Taking the ratio over i gives 
+
+max i(˜︁ K˜︁ v)i
+
+min i(˜︁ K˜︁ v)i
+
+≤ ρr (˜︁ K)V. (11) From ˜︁ u i = ai/(˜︁ K˜︁ v)i, we have 
+
+U = max i ai/(˜︁ K˜︁ v)i
+
+min i ai/(˜︁ K˜︁ v)i
+
+≤ Aa
+
+max i(˜︁ K˜︁ v)i
+
+min i(˜︁ K˜︁ v)i
+
+. (12) Since ˜︁ K has no empty column, the same argument gives 
+
+min 
+
+> i
+
+˜︁ u i · (˜︁ K⊤1)j ≤ (˜︁ K⊤˜︁ u)j ≤ max 
+
+> i
+
+˜︁ u i · (˜︁ K⊤1)j .
+
+Therefore, 
+
+max j (˜︁ K⊤˜︁ u)j
+
+min j (˜︁ K⊤˜︁ u)j
+
+≤ ρc(˜︁ K)U. 
+
+Using the second equation of ˜︁ v, we obtain 
+
+V =max j(︂ bj /(˜︁ K⊤˜︁ u)j)︂  
+
+> τ / (1+ τ)
+
+min j(︂ bj /(˜︁ K⊤˜︁ u)j)︂  
+
+> τ / (1+ τ)
+
+≤(︄ Ab
+
+max j (˜︁ K⊤˜︁ u)j
+
+min j (˜︁ K⊤˜︁ u)j)︄  
+
+> τ / (1+ τ)
+
+≤(︂ Abρc(˜︁ K)U)︂ τ / (1+ τ )
+
+.
+
+Combining this with Equation (12) yields 
+
+V ≤(︄ AaAbρc(˜︁ K) max i(˜︁ K˜︁ v)i
+
+min i(˜︁ K˜︁ v)i)︄  
+
+> τ / (1+ τ)
+
+.
+
+Equation (11) gives 
+
+max i(˜︁ K˜︁ v)i
+
+min i(˜︁ K˜︁ v)i
+
+≤ ρr (˜︁ K)(︄ AaAbρc(˜︁ K) max i(˜︁ K˜︁ v)i
+
+min i(˜︁ K˜︁ v)i)︄  
+
+> τ / (1+ τ)
+
+.
+
+Rearranging gives 
+
+max i(˜︁ K˜︁ v)i
+
+min i(˜︁ K˜︁ v)i
+
+≤ ρr (˜︁ K)1+ τ(︂ AaAbρc(˜︁ K))︂ τ
+
+. (13) Substituting this bound into the estimate for V also gives 
+
+V ≤[︂ AaAbρr (˜︁ K)ρc(˜︁ K)]︂ τ
+
+. (14) Finally, from ˜︁ u i(˜︁ K˜︁ v)i = ai, we have ˜︁ 
+
+ϕi = ε log ai − ε log( ˜︁ K˜︁ v)i.
+
+Thus 
+
+osc( ˜︁ ϕ) ≤ ε osc(log a) + ε osc (︂ log( ˜︁ K˜︁ v))︂ 
+
+= ε osc(log a) + ε log (︄ max i(˜︁ K˜︁ v)i
+
+min i(˜︁ K˜︁ v)i)︄ 
+
+.
+
+Using Equation (13) and the identity log Aa = osc(log a)
+
+gives 
+
+osc( ˜︁ ϕ) ≤ ε log Aa + ε log [︂ ρr (˜︁ K)1+ τ(︂ AaAbρc(˜︁ K))︂ τ]︂ 
+
+= ( λ + ε) osc(log a) + λ osc(log b)+ ( λ + ε) log ρr (˜︁ K) + λ log ρc(˜︁ K).
+
+Similarly, since ˜︁ v j = exp( ˜︁ ψj /ε ), we have 
+
+osc( ˜︁ ψ) = ε log V. 
+
+Using Equation (14) gives 
+
+osc( ˜︁ ψ) ≤ λ osc(log a) + λ osc(log b)+ λ log (︂ ρr (˜︁ K)ρc(˜︁ K))︂ .
+
+To verify the claim for the dense optimal dual pair 
+
+(ϕ∗, ψ∗), we apply the same argument with ˜︁ K replaced by 
+
+K. Define 
+
+ρr (K) := max i(K1 )i
+
+min i(K1 )i
+
+, ρc(K) := max j (K⊤1)j
+
+min j (K⊤1)j
+
+.
+
+Since Kij ∈ [kmin , 1] for all i, j , we have 
+
+kmin N ≤ (K1 )i ≤ N, kmin N ≤ (K⊤1)j ≤ N. 
+
+Thus 
+
+ρr (K) ≤ 1
+
+kmin 
+
+, ρc(K) ≤ 1
+
+kmin 
+
+.
+
+Applying the preceding bounds with K in place of ˜︁ K gives 
+
+osc( ϕ∗) ≤ (λ + ε) osc(log a) + λ osc(log b)+ (2 λ + ε) log(1 /k min ),
+
+and 
+
+osc( ψ∗) ≤ λ osc(log a) + λ osc(log b) + λ log(1 /k min ).
+
+This proves the claim. 
+
+Corollary 1. Assume Kij ∈ [kmin , 1] for all i, j , and 
+
+osc(log a) = O(1) , osc(log b) = O(1) . For fixed λ and 
+
+ε, we have 
+
+osc( ϕ∗) = O(1) , osc( ψ∗) = O(1) .
+
+Further suppose pij ≥ c3/N 2 for all i, j , where 0 < c 3 ≤ 1.When bs ≥ c4N log 4 N for c4 = 8 /(c3 log 4(1 + η)) , with probability at least 1 − O(N −2), the optimal sparse dual pair satisfies 
+
+osc( ˜︁ ϕ) = O(1) , osc( ˜︁ ψ) = O(1) ,
+
+On the same event, the repair step is inactive, implying ˜︁ K =ˆ︁ 
+
+K.Proof. We prove the row statement, as the column statement follows identically. First, consider the pre-repair sparse kernel ˆ︁ 
+
+K and define 
+
+Si := ( ˆ︁ K1 )i =
+
+> N
+
+∑︂ 
+
+> j=1
+
+Kij 
+
+p∗
+
+> ij
+
+ξij , ξij ∼ Bernoulli( p∗ 
+
+> ij
+
+)
+
+independently, where p∗ 
+
+> ij
+
+= min {1, b spij }. Then, ESi =(K1 )i. Since pij ≥ c3/N 2 and bs ≥ c4N log 4 N , for all sufficiently large N ,
+
+p∗ 
+
+> ij
+
+≥ c3c4 log 4 NN .Let cp := c3c4 = 8 / log 4(1 + η). Using 0 < K ij ≤ 1, we have 
+
+0 ≤ Kij 
+
+p∗
+
+> ij
+
+ξij ≤ Ncp log 4 N ,
+
+and 
+
+> N
+
+∑︂ 
+
+> j=1
+
+Var (︄ Kij 
+
+p∗
+
+> ij
+
+ξij )︄ ≤
+
+> N
+
+∑︂ 
+
+> j=1
+
+K2
+
+> ij
+
+p∗
+
+> ij
+
+≤ N (K1 )i
+
+cp log 4 N .
+
+By Bernstein’s inequality, for any fixed τ ∈ (0 , 1) ,
+
+P {| Si − (K1 )i| ≥ τ (K1 )i}≤ 2 exp (︃ − τ 2(K1 )2 
+
+> i
+
+/2
+
+N (K1 )i/c p log 4 N + N τ (K1 )i/(3 cp log 4 N ))︃ 
+
+≤ 2 exp( −cτ cp log 4 N )
+
+where cτ = τ 2kmin /(2 + 2 τ / 3) depends only on τ and 
+
+kmin . Taking a union bound over i = 1 , . . . , N gives, for all sufficiently large N ,
+
+(1 − τ )( K1 )i ≤ (ˆ︁ K1 )i ≤ (1 + τ )( K1 )i
+
+simultaneously for all i with probability at least 1−O(N −2).On this event, every row of ˆ︁ K is nonempty, since 
+
+(ˆ︁ K1 )i ≥ (1 − τ )kmin N > 0. (15) Thus, all rows of ˆ︁ K are nonempty. On the intersection of the row and column events, all rows and columns of ˆ︁ K are nonempty. Hence, the repair step is inactive and ˜︁ K =ˆ︁ K.Therefore, 
+
+max i(˜︁ K1 )i
+
+min i(˜︁ K1 )i
+
+≤ 1 + τ
+
+1 − τ
+
+max i(K1 )i
+
+min i(K1 )i
+
+≤ 1 + τ
+
+(1 − τ )kmin 
+
+= O(1) .
+
+Thus, ρr (˜︁ K) = O(1) . Applying the same argument to the column sums gives, with probability at least 1 − O(N −2),
+
+ρc(˜︁ K) = max j (˜︁ K⊤1)j
+
+min j (˜︁ K⊤1)j
+
+≤ 1 + τ
+
+(1 − τ )kmin 
+
+= O(1) .
+
+The final claim follows from Lemma 1. If 
+
+osc(log a), osc(log b), ρ r (˜︁ K), ρ c(˜︁ K) = O(1) , then 
+
+osc( ˜︁ ϕ) = O(1) , osc( ˜︁ ψ) = O(1) .
+
+This completes the proof. 
+
+Lemma 2. Let Kij ∈ [kmin , 1] for all i, j and min i(˜︁ K1 )i ≥
+
+cr N . Assume that there exist constants ca and L such that 
+
+N ∥a∥∞ ≤ ca and osc( ψ∗), osc( ˜︁ ψ) ≤ L. Then, ⃓⃓⃓ 
+
+fsrot (ϕ∗, ψ∗; K) − fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K)⃓⃓⃓ ≤ εC srot 
+
+N ∥˜︁ K − K∥2
+
+(16) 
+
+where Csrot = √caeL/ε max {1/c r , 1/k min }.Proof. Let 
+
+u∗ = exp( ϕ∗/ε ), v∗ = exp( ψ∗/ε ),
+
+and ˜︁ 
+
+u = exp( ˜︁ ϕ/ε ),˜︁ v = exp( ˜︁ ψ/ε ).
+
+Since (ϕ∗, ψ∗) maximizes fsrot (·, ·; K) and (˜︁ ϕ,˜︁ ψ) maxi-mizes fsrot (·, ·;˜︁ K), we have 
+
+fsrot (ϕ∗, ψ∗; K) ≥ fsrot (˜︁ ϕ,˜︁ ψ; K),
+
+and 
+
+fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K) ≥ fsrot (ϕ∗, ψ∗;˜︁ K).
+
+Thus, 
+
+fsrot (ϕ∗, ψ∗; K) − fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K)
+
+≤ fsrot (ϕ∗, ψ∗; K) − fsrot (ϕ∗, ψ∗;˜︁ K),
+
+and 
+
+fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K) − fsrot (ϕ∗, ψ∗; K)
+
+≤ fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K) − fsrot (˜︁ ϕ,˜︁ ψ; K).
+
+Therefore, ⃓⃓⃓ 
+
+fsrot (ϕ∗, ψ∗; K) − fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K)⃓⃓⃓ 
+
+≤ max {︄⃓⃓⃓ fsrot (ϕ∗, ψ∗; K) − fsrot (ϕ∗, ψ∗;˜︁ K)⃓⃓⃓ ,⃓⃓⃓ 
+
+fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K) − fsrot (˜︁ ϕ,˜︁ ψ; K)⃓⃓⃓}︄ .
+
+(17) The first-order optimality condition of fsrot (·, ·; K) with respect to ϕ gives 
+
+u∗ ⊙ (Kv ∗) = a. (18) Similarly, the sparse dual optimizer satisfies ˜︁ 
+
+u ⊙ (˜︁ K˜︁ v) = a. (19) Using Equation (18), we have 
+
+u∗ 
+
+> i
+
+= ai
+
+(Kv ∗)i
+
+≤ ai
+
+N k min vmin 
+
+.
+
+Thus, ∥u∗∥2 ≤ ∥a∥2/(N k min vmin ). Since osc( ψ∗) =
+
+ε osc(log v∗) ≤ L,
+
+∥v∗∥2 ≤ √N v ∗ 
+
+> max
+
+≤ √N e L/ε v∗
+
+> min
+
+.
+
+Hence, 
+
+∥u∗∥2∥v∗∥2 ≤ eL/ε ∥a∥2
+
+kmin 
+
+√N ≤ eL/ε √ca
+
+kmin N .
+
+The same argument applied to Equation (19) yields 
+
+∥˜︁ u∥2∥˜︁ v∥2 ≤ eL/ε √ca
+
+cr N .
+
+For notational simplicity, here we set Csrot =
+
+√caeL/ε max {1/c r , 1/k min }. For the first term, ⃓⃓⃓ 
+
+fsrot (ϕ∗, ψ∗; K) − fsrot (ϕ∗, ψ∗;˜︁ K)⃓⃓⃓ 
+
+= ε⃓⃓⃓ (u∗)⊤(˜︁ K − K)v∗⃓⃓⃓ 
+
+≤ ε∥u∗∥2∥v∗∥2∥˜︁ K − K∥2
+
+≤ εC srot 
+
+N ∥˜︁ K − K∥2.Similarly, for the second term, ⃓⃓⃓ 
+
+fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K) − fsrot (˜︁ ϕ,˜︁ ψ; K)⃓⃓⃓ 
+
+= ε⃓⃓⃓˜︁ u⊤(˜︁ K − K)˜︁ v⃓⃓⃓ 
+
+≤ ε∥˜︁ u∥2∥˜︁ v∥2∥˜︁ K − K∥2
+
+≤ εC srot 
+
+N ∥˜︁ K − K∥2
+
+Combining the two bounds with Equation (17) proves Equa-tion (16). 
+
+Proposition 3. Under the regularity conditions, (i) Kij ∈
+
+[kmin , 1] for all i, j , where kmin > 0 is a constant; (ii) pij ≥
+
+c3/N 2 for 0 < c 3 ≤ 1; (iii) s ≥ c4N log 4(2 N ) + N , where 
+
+c4 = 8 /(︁ c3 log 4(1 + η))︁ and η > 0. Then, for N ≥ 76 , we have 
+
+P{︄ ∥ˆ︁ K − K∥2
+
+N ≥ 2√2(2 + η)
+
+√c3√︃ 
+
+Nbs}︄ 
+
+≤ 2 exp (︃ − 16 
+
+η4 log 4 N)︃ .
+
+Proof. For each entry, ˆ︁ Kij = Kij ξij /p ∗ 
+
+> ij
+
+, where ξij ∼
+
+Bernoulli( p∗ 
+
+> ij
+
+) independently. Hence, 
+
+E(︂ˆ︁ Kij )︂ = Kij ,
+
+and the entries of ˆ︁ K are independent. Condition (ii) implies 
+
+p∗ 
+
+> ij
+
+= min {1, b spij } ≥ c3bs
+
+N 2 . (20) If bspij ≤ 1, then p∗ 
+
+> ij
+
+= bspij ≥ c3bs/N 2; if bspij > 1,then p∗ 
+
+> ij
+
+= 1 ≥ c3bs/N 2 since bs < nm ≤ N 2 and c3 ≤ 1.Since 0 < K ij ≤ 1,
+
+Var (︄ˆ︁ Kij 
+
+N)︄ = K2 
+
+> ij
+
+(1 − p∗ 
+
+> ij
+
+)
+
+p∗ 
+
+> ij
+
+N 2 ≤ 1
+
+p∗ 
+
+> ij
+
+N 2 ≤ 1
+
+c3bs
+
+:= σ2.
+
+We verify the bounded-interval condition in Theorem 3.1 of Achlioptas and McSherry (2007). Since ˆ︁ Kij takes either the value Kij /p ∗ 
+
+> ij
+
+or zero, ˆ︁ Kij /N lies in an interval of length at most L := N/ (c3bs). Then, 
+
+Lσ√2N ≤√︃ N
+
+2c3bs
+
+.
+
+Condition (iii) implies bs ≥ c4N log 4(2 N ). Therefore, by the definition of c4,
+
+L ≤(︃ log(1 + η)2 log(2 N ))︃ 
+
+> 2
+
+σ√2N . 
+
+Applying Theorem 3.1 in Achlioptas and McSherry (2007) to ˆ︁ K/N gives 
+
+P{︄ ∥ˆ︁ K − K∥2
+
+N ≥ 2(2 + η)σ√2N}︄ ≤ 2 exp (︃ − 16 
+
+η4 log 4 N)︃ .
+
+Substituting the definition of σ2 yields 
+
+2(2 + η)σ√2N = 2√2(2 + η)
+
+√c3√︃ 
+
+Nbs
+
+.
+
+The proof follows the general perturbation framework of Li et al. (2023a), adapted to the semi-relaxed SROT setting. 
+
+Theorem 1. Assume that osc(log a) = O(1) , osc(log b) = 
+
+O(1) . Under the same sampling conditions in Proposition 3, for any fixed η > 0, with probability at least 
+
+1 − 2 exp (︃ − 16 
+
+η4 log 4 N)︃ − O(N −2),
+
+we have ⃓⃓⃓ 
+
+fsrot (ϕ∗, ψ∗; K) − fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K)⃓⃓⃓ ≤ Cε √︃ Nbs
+
+,
+
+where C is a constant independent of N .Proof. By Corollary 1, with probability at least 1−O(N −2),we have osc( ˜︁ ϕ) = O(1) , osc( ˜︁ ψ) = O(1) , and ˜︁ K =ˆ︁ K.The same corollary also gives the deterministic bounds 
+
+osc( ϕ∗) = O(1) and osc( ψ∗) = O(1) . Since ε is fixed, there exists a constant L, independent of N , such that 
+
+osc( ψ∗) ≤ L, osc( ˜︁ ψ) ≤ L. 
+
+Setting τ = 1 /2 and cr = kmin /2 in Equation (15) gives 
+
+min i(˜︁ K1 )i ≥ cr N . Since osc(log a) = O(1) and a ∈ ∆N ,
+
+N ∥a∥∞ ≤ ca also holds for some constant ca > 0. There-fore, all conditions in Lemma 2 hold on the degree-balance event, with 
+
+Csrot = 2 √caeL/ε /k min ,
+
+where Csrot is independent of N . Define Aη = 2 √2(2 + 
+
+η)/√c3. By Proposition 3, for any fixed η > 0, with proba-bility at least 
+
+1 − 2 exp (︃ − 16 
+
+η4 log 4 N)︃ ,
+
+the pre-repair sparse kernel ˆ︁ K satisfies the relative spectral bound. On the degree-balance event, ˜︁ K =ˆ︁ K, so the same bound holds for ˜︁ K on the intersection event. 
+
+∥˜︁ K − K∥2
+
+N ≤ Aη√︃ Nbs
+
+.
+
+Taking a union bound over the kernel-concentration event and the degree-balance event, both events hold simultane-ously with probability at least 
+
+1 − 2 exp (︃ − 16 
+
+η4 log 4 N)︃ − O(N −2).
+
+On this intersection event, Lemma 2 gives ⃓⃓⃓ 
+
+fsrot (ϕ∗, ψ∗; K) − fsrot (˜︁ ϕ,˜︁ ψ;˜︁ K)⃓⃓⃓ 
+
+≤ εC srot 
+
+N ∥˜︁ K − K∥2
+
+≤ εA η Csrot √︃ Nbs
+
+.
+
+Setting C = Aη Csrot proves the claim. Proof of Theorem 2 Since every row and column of ˜︁ K
+
+contains at least one positive entry, the sparse semi-relaxed Sinkhorn updates are well-defined on the repaired support. Let 
+
+u(t) = exp( ϕ(t)/ε ), v(t) = exp( ψ(t)/ε ).
+
+The log-domain updates in Algorithm 1 are 
+
+ϕ(t) = ε[︂ log a − log (︂˜︁ Kv (t−1) )︂]︂ , (21) and 
+
+ψ(t) = λε λ + ε[︂ log b − log (︂˜︁ K⊤u(t))︂]︂ . (22) 
+
+Lemma 3. Let S = {(i, j ) : ˜︁ Kij > 0} be the support of the repaired sparse kernel ˜︁ K. Define kS := min (i,j )∈S ˜︁ Kij and 
+
+kS := max (i,j )∈S ˜︁ Kij . Let dr := max i |{ j : ( i, j ) ∈ S}| 
+
+and dc := max j |{ i : ( i, j ) ∈ S}| . Define 
+
+A˜︁ K := osc(log a) + log (︃ drkS
+
+kS)︃ ,
+
+and 
+
+B˜︁ K := osc(log b) + log (︃ dckS
+
+kS)︃ .
+
+Then, the semi-relaxed Sinkhorn iterates in Algorithm 1 on ˜︁ 
+
+K satisfy 
+
+osc( ϕ(t)) ≤ R˜︁ K, osc( ψ(t)) ≤ R˜︁ K, (23) 
+
+where 
+
+R˜︁ K := ( ε + λ)A˜︁ K + λB ˜︁ K.
+
+The same bound holds for the optimal dual pair (˜︁ ϕ,˜︁ ψ).Proof. For any row i, since the row support is nonempty, 
+
+kS min  
+
+> j
+
+v(t−1)  
+
+> j
+
+≤ (˜︁ Kv (t−1) )i ≤ drkS max  
+
+> j
+
+v(t−1)  
+
+> j
+
+.
+
+Therefore, 
+
+osc (︂ log( ˜︁ Kv (t−1) ))︂ ≤ log (︃ drkS
+
+kS)︃ + osc (︂ log v(t−1) )︂ .
+
+(24) Taking oscillations on both sides of Equation (21) gives 
+
+osc( ϕ(t)) = ε osc (︂ log a − log( ˜︁ Kv (t−1) ))︂ 
+
+≤ ε osc(log a) + ε osc (︂ log( ˜︁ Kv (t−1) ))︂ 
+
+≤ εA ˜︁ K + ε osc (︂ log v(t−1) )︂ 
+
+= εA ˜︁ K + osc( ψ(t−1) ).
+
+(25) The third inequality follows from Equation (24), and the last equality uses log v(t−1) = ψ(t−1) /ε . Similarly, for any column j,
+
+kS min  
+
+> i
+
+u(t) 
+
+> i
+
+≤ (˜︁ K⊤u(t))j ≤ dckS max  
+
+> i
+
+u(t) 
+
+> i
+
+.
+
+Hence, 
+
+osc (︂ log( ˜︁ K⊤u(t)))︂ ≤ log (︃ dckS
+
+kS)︃ + osc (︂ log u(t))︂ .
+
+Using the update for ψ(t) in Equation (22) gives 
+
+osc( ψ(t)) ≤ λε λ + ε B˜︁ K + λλ + ε osc( ϕ(t)). (26) Combining the two inequalities (25) and (26) yields 
+
+osc( ψ(t)) ≤ λε λ + ε(︁ A˜︁ K + B˜︁ K)︁ + λλ + ε osc( ψ(t−1) ).
+
+Since λ/ (λ + ε) < 1, iterating this inequality gives 
+
+osc( ψ(t)) ≤ λε/ (λ + ε)1 − λ/ (λ + ε)(︁ A˜︁ K + B˜︁ K)︁ 
+
+= λ(︁ A˜︁ K + B˜︁ K)︁ .
+
+Substituting this bound into the estimate for osc( ϕ(t)) gives 
+
+osc( ϕ(t)) ≤ εA ˜︁ K + λ(︁ A˜︁ K + B˜︁ K)︁ .
+
+Thus, both oscillations are bounded by R˜︁ K.The same bound also holds for the optimal support-restricted dual pair (˜︁ ϕ,˜︁ ψ). The optimality conditions imply that (˜︁ ϕ,˜︁ ψ) satisfies the same equations as the semi-relaxed Sinkhorn updates. Repeating the preceding oscillation esti-mates with (˜︁ ϕ(t)
+
+,˜︁ ψ(t)
+
+) replaced by (˜︁ ϕ,˜︁ ψ) yields the desired bound. This proves the claim. 
+
+Corollary 2. Assume Kij ∈ [kmin , 1] for all i, j , and pij ≥
+
+c3/N 2 for 0 < c 3 ≤ 1. The sparse semi-relaxed Sinkhorn iterates in Algorithm 1 satisfy 
+
+osc( ϕ(t)) ≤ R˜︁ K, osc( ψ(t)) ≤ R˜︁ K,
+
+where one may take 
+
+R˜︁ K = ( ε + λ) osc(log a) + λ osc(log b)+ ( ε + 2 λ) log (︃ N 3
+
+c3bskmin )︃ .
+
+Suppose further that osc(log a) = O(1) and osc(log b) = 
+
+O(1) . When bs ≥ c4N log 4(2 N ) for c4 > 0, we have 
+
+R˜︁ K = O(log N ).
+
+Proof. By Lemma 3, it suffices to upper bound A˜︁ K and B˜︁ K
+
+in terms of the sampling parameters. On the support S =
+
+{(i, j ) : ˜︁ Kij > 0}, every repaired entry is either a sampled entry Kij /p ∗ 
+
+> ij
+
+or a repaired entry Kij . Since Kij ∈ [kmin , 1] 
+
+and p∗ 
+
+> ij
+
+≤ 1, we have 
+
+kS = min 
+
+> (i,j )∈S
+
+˜︁ Kij ≥ kmin .
+
+Equation (20) also implies 
+
+Kij 
+
+p∗
+
+> ij
+
+≤ N 2
+
+c3bs
+
+,while each repaired entry satisfies Kij ≤ 1. Since bs < N 2
+
+and c3 ≤ 1, we have 1 ≤ N 2/(c3bs), and hence 
+
+kS = max 
+
+> (i,j )∈S
+
+˜︁ Kij ≤ N 2
+
+c3bs
+
+.
+
+Since dr ≤ N and dc ≤ N ,
+
+drkS
+
+kS
+
+≤ N 3
+
+c3bskmin 
+
+, dckS
+
+kS
+
+≤ N 3
+
+c3bskmin 
+
+.
+
+Substituting these bounds into the definitions of A˜︁ K and B˜︁ K
+
+in Lemma 3 gives 
+
+R˜︁ K = ( ε + λ) osc(log a) + λ osc(log b)+ ( ε + 2 λ) log (︃ N 3
+
+c3bskmin )︃ .
+
+This proves the claim. 
+
+Proposition 4. Let (ϕ(t), ψ(t)) be the iterates generated by Algorithm 1, initialized with ψ(0) = 0. Define β := 
+
+λ/ (λ + ε) and D0 := ∥ψ(1) ∥∞. Then, for all t ≥ 2,
+
+∥ϕ(t) − ϕ(t−1) ∥1 + ∥ψ(t) − ψ(t−1) ∥1 ≤ N (1 + β)D0βt−2.
+
+(27) 
+
+Consequently, for any stopping tolerance δ > 0, Algorithm 1 terminates once 
+
+t ≥ 2 + log ( N (1 + β)D0/δ )log (1 /β ) . (28) 
+
+Proof. We first show that the ψ update is a contraction in the 
+
+ℓ∞ norm. For two vectors ψ and ψ′, let v = exp( ψ/ε ), v′ =exp( ψ′/ε ). Set r := ∥ψ − ψ′∥∞. Then, componentwise, 
+
+e−r/ε v′ ≤ v ≤ er/ε v′.
+
+Since ˜︁ K is nonnegative and has no empty row, 
+
+e−r/ε ˜︁ Kv ′ ≤˜︁ Kv ≤ er/ε ˜︁ Kv ′.
+
+Taking logarithms gives ⃦⃦⃦ 
+
+log( ˜︁ Kv ) − log( ˜︁ Kv ′)⃦⃦⃦ ∞
+
+≤ rε .
+
+Therefore, the ϕ update is nonexpansive. 
+
+∥ϕ − ϕ′∥∞ = ε⃦⃦⃦ log( ˜︁ Kv ) − log( ˜︁ Kv ′)⃦⃦⃦ ∞
+
+≤ ∥ ψ − ψ′∥∞.
+
+(29) Applying the same argument to any u = exp( ϕ/ε ) and 
+
+u′ = exp( ϕ′/ε ) gives ⃦⃦⃦ 
+
+log( ˜︁ K⊤u) − log( ˜︁ K⊤u′)⃦⃦⃦ ∞
+
+≤ ∥ϕ − ϕ′∥∞
+
+ε .
+
+Substituting v = v(t−1) , v′ = v(t−2) , ϕ = ϕ(t), ϕ′ =
+
+ϕ(t−1) , ψ = ψ(t−1) , ψ′ = ψ(t−2) , u = u(t), and u′ =
+
+u(t−1) gives 
+
+∥ψ(t) − ψ(t−1) ∥∞
+
+= λε λ + ε⃦⃦⃦ log( ˜︁ K⊤u(t)) − log( ˜︁ K⊤u(t−1) )⃦⃦⃦ ∞
+
+≤ β∥ψ(t−1) − ψ(t−2) ∥∞.
+
+(30) Iterating Equation (30) yields 
+
+∥ψ(t) − ψ(t−1) ∥∞ ≤ D0βt−1 (31) since ψ(0) = 0. Similarly, Equation (29) gives 
+
+∥ϕ(t) − ϕ(t−1) ∥∞ ≤ D0βt−2. (32) Using ∥x∥1 ≤ N ∥x∥∞ in Equations (31) and (32) gives 
+
+∥ϕ(t) − ϕ(t−1) ∥1 + ∥ψ(t) − ψ(t−1) ∥1
+
+≤ N D 0βt−2 + N D 0βt−1 = N (1 + β)D0βt−2.
+
+This proves Equation (27). The stopping criterion is satisfied whenever 
+
+N (1 + β)D0βt−2 ≤ δ. 
+
+Equivalently, 
+
+βt−2 ≤ δN (1 + β)D0
+
+.
+
+Taking logarithms gives Equation (28). 
+
+Theorem 2. The number of Sinkhorn iterations in Algo-rithm 1 is satisfies 
+
+T ≤ 2 + log (︂ N (1 + β)∥ψ(1) ∥∞/δ )︂ 
+
+log (1 /β ) ,
+
+where β = λ/ (λ + ε). Under the same conditions as The-orem 1, if nnz( ˜︁ K) = O(s), the total computational cost of Algorithm 1 is 
+
+O(︃ N 2 + s log (︃ N log Nδ)︃)︃ 
+
+with fixed λ and ε.Proof. Under the stated sampling and regularity assump-tions, Corollary 2 gives 
+
+osc( ψ(1) ) ≤ R˜︁ K = O(log N ).
+
+Let 
+
+Ra = osc(log a), Rb = osc(log b).
+
+Since a, b ∈ ∆N −1, we have 
+
+min  
+
+> i
+
+ai ≥ e−Ra
+
+N , min  
+
+> j
+
+bj ≥ e−Rb
+
+N .
+
+To see this, max i ai/ min i ai ≤ eRa and 1 = ∑︁ i ai ≤
+
+N max i ai ≤ N e Ra min i ai. The same argument applies to 
+
+b. Hence, if Ra = O(1) and Rb = O(1) , then 
+
+∥ log a∥∞ = O(log N ), ∥ log b∥∞ = O(log N ).
+
+We now use the first Sinkhorn update. Since ψ(0) = 0,
+
+exp( ϕ(1) /ε ) = a ⊘˜︁ K1 .
+
+For every nonzero entry of the repaired sparse kernel, the construction gives 
+
+kmin ≤˜︁ Kij ≤ N 2
+
+c3bs
+
+for (i, j ) ∈ S .The lower bound follows from Kij ≥ kmin and p∗ 
+
+> ij
+
+≤ 1,while the upper bound follows from p∗ 
+
+> ij
+
+≥ c3bs/N 2. Since each row of ˜︁ K is nonempty after repair, we have 
+
+kmin ≤ (˜︁ K1 )i ≤ N 3
+
+c3bs
+
+.
+
+Consequently, 
+
+c3bs
+
+N 3 ai ≤ exp( ϕ(1)  
+
+> i
+
+/ε ) ≤ ai
+
+kmin 
+
+.
+
+Since each column of ˜︁ K is nonempty, for every j,(︂˜︁ 
+
+K⊤eϕ(1) /ε )︂ 
+
+> j
+
+≥ kmin · c3bs
+
+N 3 min  
+
+> i
+
+ai
+
+≥ c3bskmin e−Ra
+
+N 4 .
+
+On the other hand, (︂˜︁ 
+
+K⊤eϕ(1) /ε )︂ 
+
+> j
+
+≤
+
+> N
+
+∑︂ 
+
+> i=1
+
+N 2
+
+c3bs
+
+· ai
+
+kmin 
+
+= N 2
+
+c3bskmin 
+
+.
+
+Therefore, ⃦⃦⃦ 
+
+log (︂˜︁ K⊤eϕ(1) /ε )︂⃦⃦⃦ 
+
+> ∞
+
+= O(log N ),
+
+provided that bs is polynomial in N , k−1min is polynomial in 
+
+N , and Ra = O(1) .Finally, the first ψ update gives 
+
+ψ(1) = λε λ + ε[︂ log b − log (︂˜︁ K⊤eϕ(1) /ε )︂]︂ .
+
+Thus, for fixed λ and ε,
+
+∥ψ(1) ∥∞ ≤ λε λ + ε(︂ ∥ log b∥∞ +⃦⃦⃦ log (︂˜︁ K⊤eϕ(1) /ε )︂⃦⃦⃦ 
+
+> ∞
+
+)︂ 
+
+= O(log N ).
+
+Substituting this bound into Equation (8) gives 
+
+T = O(︃ log (︃ N log Nδ)︃)︃ .
+
+The stated computational complexity follows when 
+
+nnz( ˜︁ K) = O(s).
+
+## B Additional Experiment Results 
+
+Feasibility repair 
+
+Algorithm 2 repairs empty rows and columns of ˆ︁ K to ensure well-defined sparse Sinkhorn iterations. It first pairs empty rows with empty columns so that each insertion re-pairs both simultaneously, and then repairs any remaining empty rows or columns individually. This procedure adds the minimum possible number of entries, max {|S r |, |S c|} .Each entry is placed at the admissible coordinate with the largest inclusion probability p∗ 
+
+> ij
+
+, favoring entries that were most likely to be retained by the original sampling scheme. 
+
+Algorithm 2 Repair 
+
+1: Input: K,ˆ︁ K
+
+2: Initialize: ˜︁ K ←ˆ︁ K; Sr ← { i :˜︁ Kij = 0 , ∀j},
+
+Sc ← { j :˜︁ Kij = 0 , ∀i}
+
+3: if |S r | ≥ |S c| then 
+
+4: for i ∈ S r do 
+
+5: if Sc̸ = ∅ then 
+
+6: jrep ∈ arg max j∈S c p∗ 
+
+> ij
+
+, Sc ← S c \ { jrep }
+
+7: else 
+
+8: jrep ∈ arg max j p∗
+
+> ij
+
+9: end if 
+
+10: ˜︁ Kij rep ← Kij rep 
+
+11: end for 
+
+12: else 
+
+13: for j ∈ S c do 
+
+14: if Sr̸ = ∅ then 
+
+15: irep ∈ arg max i∈S r p∗ 
+
+> ij
+
+, Sr ← S r \ { irep }
+
+16: else 
+
+17: irep ∈ arg max i p∗
+
+> ij
+
+18: end if 
+
+19: ˜︁ Kirep j ← Kirep j
+
+20: end for 
+
+21: end if 
+
+22: Output: ˜︁ K
+
+Simulation results 
+
+The detailed simulation settings C1 and C2 for generating 
+
+a, b, {xi}ni=1 , and {yj }mj=1 are as follows. 
+
+C1. a ∼ N (︁ 13 , 125 )︁ , b ∼ N (︁ 12 , 125 )︁ ; xi, yj ∼ U [0 , 1] d.
+
+C2. a ∼ N (︁ 13 , 125 )︁ , b ∼ N (︁ 12 , 125 )︁ ; xi, yj ∼ N (0d, Σ)
+
+with Σlk = 0 .2|l−k| for (l, k ) ∈ [d] × [d].
+
+Figure 5: RMAE versus the sparse support budget s with 
+
+ε = 0 .001 under settings C1 and C2. All configurations match those in Figure 2. Figure 5 shows that SparSROT remains accurate in this more challenging regime, whereas the low-rank methods Figure 4: RMAE versus the sparse support budget s for SparSROT and the two additional baselines, LSH-SROT and LCN-SROT ,under settings C1 and C2 with ε ∈ { 0.1, 0.01 , 0.001 }. All configurations match those in Figure 2. 
+
+NysSROT and FeatSROT deteriorate to performance com-parable to RandSROT . When ε = 0 .001 , the kernel K be-comes highly localized and is better viewed as approximately sparse rather than globally low rank. We additionally compare SparSROT with two strong baselines adapted from Gasteiger, Lienen, and Günne-mann (2021): LSH-SROT and LCN-SROT . LSH-SROT uses locality-sensitive hashing to construct a sparse kernel from nearby sample pairs, whereas LCN-SROT corrects a global Nyström approximation with exact kernel values on selected local pairs. For both methods, the data and tuning parameters determine how many local pairs are retained, making it dif-ficult to match a prescribed support size. We carefully tune the parameters to make their budgets comparable and match the rank of LCN-SROT to that of NysSROT . As presented in Figure 4, SparSROT achieves lower RMAE than both base-lines in the simulations. A detailed runtime comparison can be found in the Color Transfer section. 
+
+Runtime results 
+
+The following Figure 6 shows the runtime comparison in the small-regularization regime ε = 0 .001 , where Sinkhorn iterations typically require more steps to converge. Under the same computational budget, SparSROT achieves the lowest runtime across all baselines. The advantage increases with 
+
+n, indicating the efficiency of sparse SROT-aware kernel actions for large-scale problems with small ε.
+
+Figure 6: CPU runtime in seconds versus the sample size n
+
+with ε = 0 .001 . All configurations match those in Figure 3. 
+
+Algorithm 3 Sinkhorn-type AE training  
+
+> 1:
+
+Input: training set Strain ; prior pZ ; encoder fθ , decoder 
+
+gθ ; epochs E; batch size N ; γ 
+
+> 2:
+
+Initialize: encoder and decoder parameters θ 
+
+> 3:
+
+for e = 1 , . . . , E do  
+
+> 4:
+
+for each mini-batch {xi}Ni=1 ⊂ S train do  
+
+> 5:
+
+Draw prior samples {ζi}Ni=1 i.i.d.
+
+∼ pZ 
+
+> 6:
+
+Encode zi ← fθ (xi) and reconstruct ˆ︁ xi ← gθ (zi) 
+
+> 7:
+
+Construct the empirical prior ˆ︁ p Z = 1
+
+> N
+
+∑︁ Ni=1 δζi ,and the encoded distribution ˆ︁ q θ = 1
+
+> N
+
+∑︁ Ni=1 δzi 
+
+> 8:
+
+Compute L ← 1
+
+N
+
+> N
+
+∑︂ 
+
+> i=1
+
+c(xi,ˆ︁ xi) + γ D(ˆ︁ p Z ,ˆ︁ q θ ) 
+
+> 9:
+
+Update θ using Adam with gradient ∇θ L 
+
+> 10:
+
+end for  
+
+> 11:
+
+end for  
+
+> 12:
+
+Output: trained encoder fθ and decoder gθ
+
+Generative model 
+
+Algorithm 3 summarizes the overall training procedure, where the latent-space regularizer D(pZ , f #pX ) can be cho-sen as either of the following divergences: 
+
+• Sinkhorn divergence 
+
+SD ε(pZ ,f #pX ) = OT ε(pZ , f #pX )
+
+− 12 OT ε(pZ , p Z ) − 12 OT ε(f#pX , f #pX ); 
+
+• Debiased SROT divergence 
+
+SRD ε(pZ , f #pX ) = SROT ε(pZ , f #pX )
+
+− 12 SROT ε(pZ , p Z ) − 12 SROT ε(f#pX , f #pX ).
+
+We train all methods with Adam using the same hyperpa-rameters, including learning rate 10 −3, batch size N = 1000 ,regularization weight γ = 0 .5, ε = 0 .001 , and λ = 0 .01 .We fix the support budget of SparSROT at s = 8 s0(N ). The latent transport cost C in D is the Euclidean distance, and re-construction loss c combines binary cross entropy with an ℓ1
+
+reconstruction loss. Our reported FID metric uses the same Fréchet distance between real and generated feature distri-butions, but computes the features using a 64-dimensional MNIST classifier embedding instead of the traditional 2048-dimensional ImageNet Inception-v3 representation. The in-terpolation and latent reconstruction visualization results of SparSROT are provided in Figure 7.  
+
+> (a) Digit interpolation. (b) Digit reconstruction.
+
+Figure 7: Visualization results of SparSROT -AE on MNIST. (a) Digit interpolations in the learned latent space. (b) Digit reconstructions, where odd rows show the original MNIST images and the following even rows show their corresponding reconstructions. 
+
+Open-Vocabulary Multi-Label Classification 
+
+Experiment settings. We use frozen CLIP ViT-B/16 fea-tures with nℓ = 8 curated prompts and embedding dimen-sion d = 512 . We evaluate all K = 4 ,952 images from the official VOC 2007 test split over L = 20 classes (Ever-ingham et al. 2010) and all K = 40 ,137 images from the official COCO 2014 evaluation split over L = 80 classes (Lin et al. 2014). For an image of size Hk × Wk, ViT-B/16 produces mk = ⌈Hk/16 ⌉⌈ Wk/16 ⌉ patch embeddings, so 
+
+mk varies across images. We set ε = 0 .001 , λ = 0 .01 , the maximum iteration count to 1,000 , and the stopping toler-ance to 10 −6. For each class-image pair, we set the sparse sampling budget to s(ℓ,k ) = s0(max {nℓ, m k}). For each class ℓ, we rank all evaluation images in descending order of Skℓ and compute the class-wise average precision AP ℓ
+
+from the corresponding binary ground-truth labels. We re-port mAP = L−1∑︁ Lℓ=1 AP ℓ.
+
+Scaling to a large category pool. The preceding per-image transport problems are relatively small. We therefore evaluate solver scalability separately on a large, category-conditioned COCO pool. From COCO 2014, we select n = 2 ,048 fil-tered cat captions and pool m = 215 ,354 patch tokens from 200 cat images. Let Qcat = ( q1, . . . , qn)⊤ ∈ Rn×d
+
+denote the normalized caption embeddings and Xcat =(x1, . . . , xm)⊤ ∈ Rm×d the normalized patch embeddings with d = 512 . We construct the caption-patch cost matrix 
+
+Cij = 1 − cos( qi, xj ). Using uniform marginals a = 1/n 
+
+and b = 1/m and the kernel K = exp( −C/ε ), we solve 
+
+SROT ε(a, b; K). The hard caption marginal preserves every description, whereas the relaxed patch marginal concentrates transport mass on caption-relevant regions and downweights unrelated objects and background. This formulation extends the image-level many-to-many matching task in Wu et al.                      
+
+> Method RMAE CPU speedup Mem. reduction SparSROT 1.139 85.19 ×55.53
+> TruncSROT 11.57 74 .69 ×54.91
+> NysSROT r=3 98.59 29 .30 ×48.08
+> NysSROT r=200 19.52 6.52 ×48.06
+> FeatSROT r=3 17.34 50 .42 ×45.78
+> FeatSROT r=200 16.35 1.46 ×42.18
+
+Table 3: Scalability on the COCO category pool. RMAE, end-to-end CPU-time speedup, and peak-memory reduction are measured relative to dense SROT. RMAE and memory reduction are reported in percent. (2022) to patch-level alignment between natural-language descriptions and visual features. The resulting coupling in-duces soft caption–patch correspondences without region-level text annotations. All hyperparameters and the feature-extraction pipeline follow the preceding experiment. This caption–patch pool serves solely as a large-scale, real-world stress test of SparSROT. Evaluating the induced soft correspondences on downstream classification and grounding tasks is left for future work. We adopt the same approximation base-lines as in the synthetic experiments and evaluate all sparse methods under identical settings with a support budget of 
+
+s = 4 max {n, m }. We run dense SROT once as a de-terministic reference, requiring 4,462 .23 seconds of CPU time and 17 .78 GiB of peak memory. As shown in Table 3, SparSROT approximates the dense SROT scalar with the smallest RMAE while achieving an 85 .19 × CPU speedup and reducing peak memory by 55 .53% . These results demon-strate a favorable balance among approximation accuracy, runtime, and memory efficiency. 
+
+Color Transfer 
+
+We use color transfer to assess how closely the transport plan obtained with SparSROT reproduces the color map induced by dense SROT. Color transfer is naturally asymmetric: every source color must be mapped, but the reference palette need not determine the proportions of colors in the output (Rabin, Ferradans, and Papadakis 2014; Fukunaga and Kasai 2022a; Le et al. 2021). We therefore enforce the source marginal and relax the reference marginal. For each of the 60 image pairs in the Deep Photo Style Transfer (DPST) dataset (Luan et al. 2017), we transfer the reference palette to the source image, as depicted in Figure 8a. Following Ferradans et al. (2014) and Le et al. (2021), we sample N = 5000 pixels with replacement from each image. We represent the sampled source and reference colors by 
+
+{xi}Ni=1 and {yj }Nj=1 in R3, respectively, and assign uniform weights a and b. We use the squared Euclidean cost Cij =
+
+∥xi − yj ∥22 in RGB space. From the resulting transport plan, we compute a color shift for each sampled source pixel. To recolor the full source image, we add to each pixel a weighted average of the shifts of its 16 nearest sampled source pixels in RGB space (Ferradans et al. 2014; Li et al. 2023a). We evaluate each approximate plan against the dense SROT plan using two criteria. First, we measure pointwise Table 4: Mean color-transfer errors relative to DenseSROT across 60 DPST image pairs ( λ = 0 .1, ε ∈ { 0.01 , 0.001 }). For each pair, we compute RMSE and SW 2 relative to DenseSROT. The reported CPU time is the mean end-to-end time per pair, including matrix preprocessing, Sinkhorn iterations, and color mapping. All methods share a comparable sampling budget. 
+
+Method RMSE ε=0 .01 ↓ SW 2ε=0 .01 ↓ Time ε=0 .01 (s) RMSE ε=0 .001 ↓ SW 2ε=0 .001 ↓ Time ε=0 .001 (s) DenseSROT - - 61.12 - - 505.32 SparSROT 0.0362 0.0035 4.61 0.0463 0.0045 7.12 
+
+RandSROT 0.1291 0.0387 5.45 0.0830 0.0130 7.92 
+
+TruncSROT 0.3860 0.1210 4.41 0.1644 0.0607 6.85 
+
+NysSROT 0.3079 0.1691 4.57 0.3300 0.1346 18.64 
+
+FeatSROT 0.2248 0.1241 4.72 0.1909 0.0857 20.30 
+
+LSH-SROT 0.1666 0.0914 40.57 0.1334 0.0686 60.77 
+
+LCN-SROT 0.1701 0.0904 96.10 0.1078 0.0418 140.78 
+
+(a) Color-transfer outputs for one DPST image pair. All methods transfer the reference palette to the same source image. 
+
+(b) Red–blue projections of RGB samples from the source, refer-ence, and final transferred images of each method. 
+
+Figure 8: Qualitative comparison of color-transfer methods on DPST with λ = 0 .1, ε = 0 .01 .deviations between their barycentric color maps on the sam-pled source pixels using the root mean squared error (RMSE) 
+
+RMSE = 
+
+⌜⃓⃓ ⎷ 1
+
+N
+
+> N
+
+∑︂ 
+
+> i=1
+
+∥ Color i(˜︁ T) − Color i(T)∥22,
+
+where T is the dense SROT plan, ˜︁ T is the plan obtained with the surrogate kernel, and Color i(T) = ∑︁ Nj=1 Tij yj /a i
+
+is the barycentric color assigned to xi. Second, we com-pute the sliced Wasserstein-2 distance (SW 2) between the RGB distributions of the two full output images after in-terpolation. Thus, RMSE measures agreement at individual sampled pixels, whereas SW 2 measures agreement between the output palettes as a whole. We fix λ = 0 .1 and evaluate both ε = 0 .01 and ε = 0 .001 . We set the sparse sampling budget to s = 8 s0(N ) and compare accelerated methods under comparable computational budgets. At both regularization levels, SparSROT achieves the low-est mean RMSE and SW 2 among the approximations, as pre-sented in Table 4. It illustrates that SparSROT best preserves dense SROT plans under these metrics while substantially re-ducing end-to-end CPU time. LSH-SROT and LCN-SROT 
+
+take longer than SparSROT due to their higher preprocessing costs. Figure 8a compares the recolored images for one DPST pair. For this pair, the red–blue projection of the SparSROT output most closely resembles that of DenseSROT (Fig-ure 8b), consistent with the quantitative comparison.

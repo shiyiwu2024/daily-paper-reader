@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-11</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-12</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 10 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 18 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>4</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-11 07:09:18 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-12 07:04:03 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日深入研读了神经最优传输与多状态计数数据联合学习的最新进展。重点关注了神经最优传输模型的创新方法及多状态网络结构的可扩展学习。建议关注这些领域的新算法应用，提升对复杂数据建模的理解。</p>
+<p>今日成功精读18篇前沿论文，深入解析细胞动态预测与剂量反应建模。重点关注多模态大语言模型在胚胎发育中的应用及有限重叠下的剂量反应估计方法。建议普通读者关注人工智能与生物医学交叉领域的新进展，提升对复杂系统建模的理解。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">4 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Advances in Neural Optimal Transport">Advances in Neural Optimal Transport</span></li><li><span class="dpr-home-dashboard-paper-title" title="Scalable joint learning of shared and state-specific directed networks from multi-state count data">Scalable joint learning of shared and state-specific directed networks from multi-state count data</span></li><li><span class="dpr-home-dashboard-paper-title" title="Proving Nonidentifiability in Causal Inference and Missing Data Problems by Extending Elementary Constructions">Proving Nonidentifiability in Causal Inference and Missing Data Problems by Extending Elementary Constructions</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="CellDev-LLM: A Multimodal Large Language Model Framework for Predicting Cellular Dynamics during Caenorhabditis elegans Embryogenesis">CellDev-LLM: A Multimodal Large Language Model Framework for Predicting Cellular Dynamics during Caenorhabditis elegans Embryogenesis</span></li><li><span class="dpr-home-dashboard-paper-title" title="Heterogeneous Dose-Response Surface Estimation via Blockwise Decomposition under Limited Overlap">Heterogeneous Dose-Response Surface Estimation via Blockwise Decomposition under Limited Overlap</span></li><li><span class="dpr-home-dashboard-paper-title" title="Task Adaptation Preferentially Improves Shared Regulatory-Effect Prediction in Genomic Language Models">Task Adaptation Preferentially Improves Shared Regulatory-Effect Prediction in Genomic Language Models</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>2</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>5</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Optimality Diagnostics for Corrected Diffusion and Flow Models">Optimality Diagnostics for Corrected Diffusion and Flow Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Self-Cleaning Diffusion Models">Self-Cleaning Diffusion Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Inference-Time Self-Aligned Drift for Few-Step Flow Matching">Inference-Time Self-Aligned Drift for Few-Step Flow Matching</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Scale-dependent constraint geometry of complex systems from snapshots">Scale-dependent constraint geometry of complex systems from snapshots</span></li><li><span class="dpr-home-dashboard-paper-title" title="The Missing Certificate: Sparse Sinkhorn for Semi-Relaxed Optimal Transport">The Missing Certificate: Sparse Sinkhorn for Semi-Relaxed Optimal Transport</span></li><li><span class="dpr-home-dashboard-paper-title" title="Uncertainty-Aware Heterogeneous Graph Learning for Spatial Transcriptomics Prediction from Histology">Uncertainty-Aware Heterogeneous Graph Learning for Spatial Transcriptomics Prediction from Histology</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>3</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>6</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>3</strong></span></div>
 </section>
 </div>
 

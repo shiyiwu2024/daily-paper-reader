@@ -1,0 +1,1176 @@
+Generative Clustering of Irregularly Sampled Time Series with
+Latent ODEs
+Chao Han1,†, Stefanos Ioannou2,†, Felix Breach2,
+Zoe Kourtzi2, Eleni Vasilaki1
+1School of Computer Science, The University of Sheffield, UK
+2Department of Psychology, University of Cambridge, Cambridge, UK
+†Equal contribution
+e.vasilaki@sheffield.ac.uk
+Abstract
+Clustering irregularly sampled time series is challenging due to sparse, noisy, and variable-length
+observations. We propose Latent Ordinary Differential Equation with Gaussian Mixture (L-ODE-GM), a
+generative framework that integrates continuous-time latent dynamics with a Gaussian-mixture prior
+for joint trajectory clustering and reconstruction. We evaluate L-ODE-GM on synthetic toy trajectories,
+MuJoCo locomotion dynamics, and real-world speech sequences across clustering, interpolation, and
+extrapolation tasks. Experimental results demonstrate improved clustering and reconstruction performance
+over recurrent and post-hoc clustering baselines, particularly under irregular temporal sampling. We
+also investigate different encoder–decoder architectures and robustness to varying sampling irregularity,
+observation noise, and limited observation contexts. We further demonstrate the effectiveness of cross-fold
+clustering stability for unsupervised cluster-number selection, providing a practical means of identifying
+reproducible cluster structures without ground-truth labels.
+1
+Introduction
+Time-series clustering aims to identify groups of trajectories with similar temporal patterns without predefined
+class labels. It is widely applied in areas such as healthcare, human activity recognition, and dynamical
+systems analysis (Aghabozorgi et al., 2015). Unlike clustering static data, time-series clustering must account
+for temporal dependencies, varying sequence lengths, and irregular observation times. Sparse and noisy
+measurements further complicate this task, motivating representations that capture the underlying temporal
+dynamics.
+Traditional approaches often rely on similarity measures, such as dynamic time warping (DTW) (Petitjean
+et al., 2011) and shape-based distances (Paparrizos and Gravano, 2015). More recently, deep learning methods
+have enabled clustering in learned latent spaces. Deep Temporal Clustering (DTC) (Madiraju et al., 2018)
+and Deep Temporal Clustering Representation (DTCR) (Ma et al., 2019) combine temporal representation
+learning with clustering objectives, while Variational Deep Embedding (VaDE) (Jiang et al., 2017) introduces
+a Gaussian-mixture prior for joint representation learning and probabilistic clustering. However, these
+methods do not explicitly model continuous-time latent dynamics. Addressing irregular sampling more
+directly, VISTA-SSM (Brindle et al., 2025) clusters multivariate trajectories using mixtures of linear-Gaussian
+state-space models.
+Neural ordinary differential equations (ODEs) (Chen et al., 2018) provide a flexible framework for
+modelling nonlinear continuous-time dynamics. Latent ODEs (Rubanova et al., 2019) combine neural ODEs
+with variational inference to model irregularly sampled trajectories, while related approaches such as GRU-
+ODE-Bayes (De Brouwer et al., 2019) and neural controlled differential equations (Kidger et al., 2020) also
+address irregular observations. Neural differential equations have further been applied to dynamics learning
+in model-based reinforcement learning (Han et al., 2026), and dynamical VAEs to learning hidden causal
+1
+arXiv:2612.16129v1  [cs.LG]  10 Dec 2026
+
+
+dynamics under partial observability (Han et al., 2024). However, the standard latent ODE typically employs
+a unimodal Gaussian prior over its initial latent state and does not explicitly model trajectory-level clustering.
+More flexible and learnable priors, such as mixture-based priors, have been explored in VAEs to improve
+latent representations and mitigate over-regularization (Tomczak and Welling, 2018).
+In this work, we introduce Latent ODE with Gaussian Mixture (L-ODE-GM), a continuous-time
+generative framework for joint trajectory reconstruction and clustering. The model introduces a Gaussian-
+mixture prior over the initial latent state, with each mixture component representing a trajectory cluster,
+while a shared neural ODE captures nonlinear latent dynamics. We derive a variational lower bound (VLB)
+that enables joint optimization of the encoder, decoder, and Gaussian-mixture parameters. By incorporating
+clustering into the generative model rather than applying it to independently learned embeddings, L-ODE-GM
+provides a unified approach to trajectory clustering, interpolation, and extrapolation.
+To evaluate the framework, we compare continuous-time and recurrent encoder–decoder architectures,
+examine the benefits of joint fine-tuning over reconstruction-only training and post-hoc clustering, and
+investigate performance under varying observation conditions. In addition, motivated by stability-based
+clustering methods (Ben-Hur et al., 2002; Lange et al., 2004), we investigate unsupervised cluster-number
+selection by measuring the agreement between independently trained models on a common validation set.
+This provides a complementary evaluation of cluster reproducibility without relying on ground-truth labels.
+2
+Background
+Neural ordinary differential equation (ODE).
+Neural ODEs (Chen et al., 2018) model continuous-time
+dynamical systems by parameterizing their vector fields with neural networks (Kidger, 2022). The evolution
+of a state xt is described by
+dxt
+dt = fθ(xt, t),
+where
+xt0 = x0,
+(1)
+where fθ is a neural network parameterized by θ, and x0 is the initial state at time t0. Given x0 and a
+sequence of timestamps t0:T , the trajectory is obtained using a numerical ODE solver:
+x0:T = ODEsolve(fθ, x0, t0:T ).
+(2)
+This formulation allows the state to evolve continuously and be evaluated at arbitrary timestamps, without
+requiring a fixed temporal discretization.
+Latent ODE.
+A latent ODE (Rubanova et al., 2019) combines neural ODEs with the variational autoencoder
+(VAE) framework (Kingma and Welling, 2014) to model temporal dynamics in a continuous latent space.
+Given an observed trajectory x0:T at timestamps t0:T , the model is formulated as
+z0 ∼qϕ(z0 | x0:T ),
+z0:T = ODEsolve(fθ, z0, t0:T ),
+(3)
+xt ∼pθ(xt | zt),
+t = 0, . . . , T.
+The encoder qϕ infers a distribution over the initial latent state z0 from the observed trajectory. A neural
+ODE then evolves z0 into a continuous latent trajectory, while an emission model pθ(xt | zt) maps each latent
+state to the observation space. This generative formulation accommodates variable-length and irregularly
+sampled sequences, with predictions obtained by evaluating the latent dynamics at the required timestamps.
+3
+Methodology
+We formulate L-ODE-GM as a probabilistic generative model and develop a variational inference framework
+for joint learning of latent dynamics and trajectory-level clustering. We first specify the modelling assumptions,
+then derive the variational lower bound (VLB), and finally describe the training procedure and learning tasks.
+2
+
+
+3.1
+Modelling assumptions
+We consider a dataset D of N independently and identically distributed (i.i.d.) trajectories, each observed at
+potentially irregular timestamps:
+D = {(t(n)
+0:Tn, x(n)
+0:Tn)}N
+n=1,
+(4)
+where x(n)
+0:Tn ∈R(Tn+1)×D denotes the n-th trajectory with Tn + 1 observations and D features. For notational
+simplicity, we omit the trajectory index n and denote a generic trajectory by x0:Tx.
+We introduce an initial latent state z0 ∈Rd that summarizes the entire observed trajectory, together with a
+trajectory-level cluster label c ∈{1, . . . , K}. We assume that, given z0, the observed trajectory x0:Tx provides
+no additional information about the cluster label c. Formally, we impose the conditional-independence
+relation:
+p(c | x0:Tx, z0) = p(c | z0).
+(5)
+This implies that the latent dynamics and observation emission function are shared across clusters, since
+p(x0:Tx | c, z0) = p(x0:Tx | z0).
+The joint generative distribution can therefore be factorized as
+p(x0:Tx, z0, c) = p(x0:Tx | z0) p(z0 | c) p(c),
+(6)
+where p(c) = Cat(c; π1, . . . , πK) is a categorical prior over K clusters, with ∑︁K
+c=1 πc = 1. The cluster-
+conditional prior p(z0 | c) = N(z0; µz0(c), diag(σ2
+z0(c))) is a diagonal-covariance Gaussian. The likelihood
+p(x0:Tx | z0) is defined by a cluster-independent decoder comprising a latent ODE and an observation emission
+function.
+Similarly, the posterior distribution can be factorized as
+p(z0, c | x0:Tx) = p(c | z0) p(z0 | x0:Tx),
+(7)
+where p(c | z0) is the cluster responsibility, representing the posterior probability that z0 belongs to cluster c.
+We define p(z0 | x0:Tx) = N(z0; µz0(x0:Tx), diag(σ2
+z0(x0:Tx))) as a diagonal-covariance Gaussian, whose mean
+and variance are inferred from the observed trajectory.
+3.2
+Variational lower bound
+Our goal is to maximize the marginal log-likelihood of observed trajectories x0:Tx, parameterized by θ, under
+the true data distribution p(x0:Tx):
+max
+θ
+Ep(x0:Tx) [log pθ(x0:Tx)] .
+(8)
+By introducing a joint variational posterior qϕ(z0, c | x0:Tx), parameterized by ϕ, we can decompose the
+expected marginal log-likelihood as follows (see Appendix A.1):
+Ep(x0:Tx) [log pθ(x0:Tx)] = Ep(x0:Tx) [ℓVLB(θ, ϕ; x0:Tx) + DKL(qϕ(z0, c | x0:Tx) ∥pθ(z0, c | x0:Tx))] ,
+(9)
+where ℓVLB(θ, ϕ; x0:Tx) is the variational lower bound (VLB), defined as
+ℓVLB(θ, ϕ; x0:Tx) = Eqϕ(z0,c|x0:Tx) [log pθ(x0:Tx, z0, c) −log qϕ(z0, c | x0:Tx)] .
+(10)
+Since the KL divergence in Eq. 9 is non-negative, the VLB provides a lower bound on the marginal log-
+likelihood. We therefore maximize the expected VLB as a tractable training objective. In practice, we employ
+sampled trajectories from dataset D to construct a Monte Carlo estimate of the expected VLB:
+LVLB(θ, ϕ) = E(x0:Tx)∼D [ℓVLB(θ, ϕ; x0:Tx)] .
+(11)
+3
+
+
+Substituting the factorized joint generative and variational distributions described in Section 3.1 into the
+VLB in Eq. 10, we obtain the final form of the VLB (see Appendix A.2):
+ℓVLB(θ, ϕ; x0:Tx) = Eqϕ(z0|x0:Tx) [log pθ(x0:Tx | z0)] −DKL(qϕ(z0 | x0:Tx) ∥pθ(z0)),
+(12)
+where the prior over z0 is a Gaussian mixture:
+pθ(z0) =
+K
+∑︂
+c=1
+pθ(c) pθ(z0 | c) =
+K
+∑︂
+c=1
+πc N(z0; µz0(c), diag(σ2
+z0(c))).
+(13)
+The first term in Eq. 12 encourages accurate reconstruction of the observed trajectory x0:Tx, while the second
+regularizes the initial latent representation z0 towards the Gaussian-mixture prior. The VLB objective has
+the same general form as that of the standard latent ODE, except that the standard Gaussian prior is
+replaced by a Gaussian-mixture prior. During optimization, we use the reparameterization trick to sample
+z0 = µz0(x0:Tx) + σz0(x0:Tx) ⊙ϵ, where ϵ ∼N(0, I), and construct a Monte Carlo approximation of the
+expectations over qϕ(z0 | x0:Tx).
+The trajectory likelihood in Eq. 12 can be further factorized as
+pθ(x0:Tx | z0) =
+Tx
+∏︂
+t=0
+pθ(xt | zt) =
+Tx
+∏︂
+t=0
+N(xt; µxt(zt), diag(σ2
+xt(zt))),
+(14)
+where each latent state zt is obtained by solving the ODE from z0 using the vector field fθ. The first
+equality follows from the conditional independence of observations given the latent trajectory, while the
+second assumes Gaussian emission distributions for continuous observations. Alternatively, ordinal-logistic
+likelihoods (McCullagh, 1980; Vargas et al., 2020), discretized Gaussian likelihoods (Cheng et al., 2020), or
+mixed-type likelihoods (Naz´abal et al., 2020) can be employed for other observation types. The trajectory
+reconstruction and clustering framework is illustrated in Fig. 1.
+Figure 1: Overview of L-ODE-GM. An encoder infers a posterior distribution over the initial latent state
+z0 from an observed trajectory. A Gaussian-mixture prior organizes latent embeddings into clusters, while a
+shared neural ODE evolves z0 continuously over time. An emission model reconstructs observations from the
+resulting latent states, and cluster assignments are determined by the Gaussian-mixture responsibilities.
+3.3
+Model training and evaluation
+Following the training strategy of VaDE (Jiang et al., 2017), we first pretrain the encoder and decoder using
+the reconstruction objective, without Gaussian-mixture regularization. After pretraining, we fit a Gaussian
+mixture model (GMM) to the encoded initial latent states to initialize the mixture prior. We then fine-tune
+4
+
+
+Algorithm 1: L-ODE-GM
+Input
+: Dataset D of N trajectories, initial encoder qϕ, decoder pθ, cluster prior pθ(c) and
+cluster-conditional prior pθ(z0 | c).
+Params : Number of clusters K, pretraining steps MPT and fine-tuning steps MFT.
+Output : Trained encoder qϕ, decoder pθ and Gaussian-mixture prior pθ(z0).
+1 for i = 1 to MPT do
+2
+Sample a minibatch of trajectories from D;
+3
+For each trajectory, compute the reconstruction-only objective:
+ℓrec(θ, ϕ; x0:Tx) = Eqϕ(z0|x0:Tx) [log pθ(x0:Tx | z0)]
+Compute the batch-averaged reconstruction objective Lrec;
+4
+Update the encoder and decoder parameters {θ, ϕ} by maximizing Lrec;
+5 end
+6 Encode each trajectory in D into its mean initial latent state z(n)
+0
+= µz0(x(n)
+0:Tn), n = 1, . . . , N;
+7 Fit a K-component diagonal-covariance GMM to {z(n)
+0
+}N
+n=1;
+8 Initialize the Gaussian-mixture prior pθ(z0) in Eq. 13 using the fitted GMM means µz0(c), diagonal
+variances diag(σ2
+z0(c)) and mixture weights πc, for c = 1, . . . , K;
+9 for i = 1 to MFT do
+10
+Sample a minibatch of trajectories from D;
+11
+Compute the batch-averaged VLB objective LVLB in Eq. 12 using the initialized pθ(z0);
+12
+Jointly update the encoder, decoder and mixture parameters {θ, ϕ} by maximizing LVLB;
+13 end
+the full VLB, jointly updating the encoder, decoder, and Gaussian-mixture parameters. The complete training
+procedure is summarized in Algorithm 1.
+During evaluation, z0 is deterministically set to the encoder posterior mean µz0(x0:Tx). The most likely
+cluster is assigned to each trajectory according to
+c(x0:Tx) = arg
+max
+c∈{1,...,K} qϕ(c | z0 = µz0(x0:Tx)),
+(15)
+where the cluster responsibility is computed analytically using Bayes’ rule:
+qϕ(c | z0) = pθ(c | z0) =
+pθ(c) pθ(z0 | c)
+∑︁K
+j=1 pθ(j) pθ(z0 | j)
+=
+πc N(z0; µz0(c), diag(σ2
+z0(c)))
+∑︁K
+j=1 πj N(z0; µz0(j), diag(σ2z0(j)))
+,
+c = 1, . . . , K. (16)
+Thus, cluster assignments are inferred directly from the learned latent representations without requiring
+ground-truth labels.
+3.4
+Learning tasks
+Once the initial latent state z0 is inferred, the learned neural ODE can generate trajectories at arbitrary
+timestamps. We consider three learning tasks for irregularly sampled time series:
+Clustering.
+Given the full observation index set I = {0, . . . , Tx}, we encode the trajectory into qϕ(z0 | xI)
+and reconstruct xI through the latent ODE. Cluster assignments are obtained using Eqs. 15 and 16.
+Interpolation.
+Given a subset of observed indices Iobs ⊂I, we infer qϕ(z0 | xIobs) and reconstruct the full
+trajectory xI by evaluating the latent ODE at all timestamps, including those without observations.
+5
+
+
+Extrapolation.
+We divide each trajectory into an early observed context Iobs = {0, . . . , Tobs} and a future
+prediction interval Ipred = {Tobs + 1, . . . , Tx}. We infer z0 from xIobs and predict xIpred by evolving the latent
+trajectory beyond the observed context.
+For all three tasks, cluster assignments are evaluated using the initial latent state inferred from the
+available observations.
+4
+Experiments
+We evaluate L-ODE-GM on trajectory clustering, interpolation, and extrapolation using synthetic and
+real-world time-series datasets. We compare different encoder–decoder architectures, assess the benefits of
+joint fine-tuning and generative clustering over post-hoc clustering, and investigate robustness to irregular
+temporal sampling, observation noise, and limited observation contexts. We further evaluate an unsupervised
+criterion for selecting the number of clusters based on cross-fold clustering stability.
+Benchmarks.
+We consider three time-series clustering benchmarks of increasing complexity, spanning
+synthetic periodic signals, simulated locomotion dynamics, and real-world speech sequences:
+• Periodic. A synthetic toy dataset comprising two classes of noisy one-dimensional periodic trajectories
+with distinct frequency and amplitude patterns. Each class contains 800 trajectories, each with 20
+irregularly sampled observations over the interval [0, 5]. We use a stratified 80/20 development–test
+split, followed by an 80/20 training–validation split within the development set.
+• Swimmer. A synthetic dataset of eight-dimensional movement trajectories generated from the three-
+link Swimmer environment in MuJoCo (Towers et al., 2024). The swimmer moves through a fluid under
+sinusoidal actions, and we vary its link lengths to generate four classes of locomotion dynamics. Each
+class contains 800 trajectories, each with 40 irregularly sampled observations over [0, 5]. We use the
+same stratified 80/20 development–test split and 80/20 training–validation split within the development
+set as for Periodic.
+• Vowels. The Japanese Vowels dataset (Kudo et al., 1999) contains 640 real-world speech sequences
+represented by 12-dimensional features from nine speakers. The dataset is class-imbalanced, with 54–118
+sequences per speaker, and contains variable-length sequences of 7–29 regularly sampled observations.
+The time axis is normalized by the maximum sequence length. We use a stratified 85/15 development–test
+split, followed by an 85/15 training–validation split within the development set.
+To evaluate robustness to irregular temporal sampling, we control the coefficient of variation of the
+inter-observation gaps (Gap CV) in the synthetic datasets. A Gap CV of zero corresponds to regular
+sampling, while larger values indicate increasingly irregular observation intervals. The sampling procedure
+is described in Appendix B.1. We also investigate robustness to observation noise by adding independent,
+zero-mean Gaussian noise to each feature at each observation time, with varying noise standard deviations.
+We further assess robustness to limited observation contexts by varying the proportion of observed time points
+available for interpolation and the fraction of the shortest trajectory duration used as the initial observed
+context for extrapolation.
+Baselines.
+We compare three encoder–decoder configurations within the generative clustering framework:
+L-ODE-GM (ODE-RNN Enc.), which combines an ODE-RNN encoder with an ODE decoder; L-ODE-
+GM (RNN Enc.), which combines an RNN encoder with an ODE decoder; and RNN-VAE-GM, which
+uses an RNN encoder and decoder with a Gaussian-mixture prior. The recurrent components are implemented
+using gated recurrent units (GRUs) (Cho et al., 2014). These configurations follow the training procedure
+described in Algorithm 1.
+To assess the contribution of variational fine-tuning, we also evaluate L-ODE-GM (ODE-RNN Enc.,
+no FT), which omits the fine-tuning stage after Gaussian-mixture initialization. In addition, we compare
+against L-ODE (ODE-RNN Enc.) + post-hoc GM, which uses a standard latent ODE with a unimodal
+Gaussian prior (Rubanova et al., 2019), followed by Gaussian-mixture clustering of the learned embeddings.
+This comparison isolates the benefit of incorporating the Gaussian-mixture prior into the generative model
+rather than applying clustering after representation learning.
+6
+
+
+Tasks and metrics.
+We evaluate the three learning tasks defined in Section 3.4. For clustering, each model
+is conditioned on the full observed trajectory. For interpolation, a randomly selected subset of observation
+times is provided to the encoder, while the remaining observations are masked. For extrapolation, the
+observed context is defined by an initial fraction of the shortest trajectory duration, and the model predicts
+subsequent observations. Unless otherwise specified, the interpolation ratio is 0.5 (50% of observation time
+points are retained), and the extrapolation ratio is 0.5 (the initial 50% of the shortest trajectory duration is
+used as the observed context).
+Across all tasks, we evaluate trajectory-level clustering using the Adjusted Rand Index (ARI) (Hubert
+and Arabie, 1985), which measures agreement between inferred and ground-truth partitions while adjusting
+for chance. An ARI of 1 indicates perfect agreement, while values near zero indicate chance-level agreement.
+Reconstruction and prediction accuracy are measured using Mean Squared Error (MSE). For clustering and
+interpolation, MSE is evaluated over the full trajectory; for extrapolation, it is evaluated over the future
+prediction interval only. All clustering and reconstruction metrics are reported on the held-out test set, while
+cluster-number selection is evaluated using a separate validation set.
+4.1
+Periodic
+Figure 2: Trajectory reconstruction and latent clustering on Periodic. Reconstructed trajectories
+and latent cluster representations obtained using L-ODE-GM with an ODE-RNN encoder across clustering,
+interpolation, and extrapolation under irregular temporal sampling (Gap CV = 2), without additional
+observation noise.
+For the Periodic dataset, L-ODE-GM with an ODE-RNN encoder accurately reconstructs and clusters
+trajectories across all three tasks under irregular temporal sampling (Fig. 2). The RNN encoder variant
+achieves comparable reconstruction and clustering performance. In contrast, RNN-VAE-GM and L-ODE with
+post-hoc GM perform well mainly under regular sampling, while their performance deteriorates as temporal
+irregularity increases. These models exhibit a higher proportion of misclustered trajectories and distorted
+class-wise mean reconstructions, with RNN-VAE-GM collapsing the trajectories into a single cluster in the
+clustering and interpolation tasks under irregular sampling (Figs. 11–13 in Appendix C.1).
+Figure 3 compares the sensitivity of different models to sampling irregularity and observation noise.
+The L-ODE-GM variants with an ODE decoder consistently outperform RNN-VAE-GM in both clustering
+and reconstruction across the three tasks. Meanwhile, L-ODE-GM with ODE-RNN and RNN encoders
+generally achieves comparable performance, except in extrapolation, where the ODE-RNN encoder provides
+greater robustness in clustering under increasing observation noise (Fig. 3(b)). These results suggest that
+continuous-time latent evolution through the ODE decoder plays a more important role than the choice
+between RNN and ODE-RNN encoders for this dataset.
+7
+
+
+a
+b
+Figure 3: Robustness to sampling irregularity and observation noise on Periodic. Clustering
+performance (ARI) and reconstruction or prediction error (MSE) across the three tasks as a function of (a)
+temporal sampling irregularity (Gap CV), with no additional observation noise, and (b) observation-noise
+standard deviation, with Gap CV fixed at 1. Solid lines indicate the mean across three random seeds, with
+shaded regions representing one standard deviation.
+Joint fine-tuning further improves performance in several settings. Compared with its pretrained counter-
+part, L-ODE-GM with an ODE-RNN encoder achieves higher clustering accuracy under increasing sampling
+irregularity in extrapolation (Fig. 3(a)), as well as lower reconstruction error under increasing observation
+noise in clustering and interpolation (Fig. 3(b)). Moreover, L-ODE-GM consistently outperforms the post-hoc
+GM baseline in both clustering and reconstruction, despite sharing the same encoder–decoder architecture.
+This supports the benefit of jointly learning trajectory representations and Gaussian-mixture parameters
+through the variational objective.
+Overall, L-ODE-GM appears more sensitive to observation noise than to sampling irregularity in these
+experiments. However, this comparison should be interpreted cautiously because the two perturbations are
+varied on different scales.
+Figure 4 examines the effect of reducing the proportion of observations available to the encoder. Per-
+formance differences between models generally increase as the observation context becomes more limited.
+When only 10% of observations are available, all models exhibit substantial performance degradation in both
+interpolation and extrapolation. Nevertheless, L-ODE-GM with an ODE-RNN encoder consistently achieves
+8
+
+
+a
+b
+Figure 4: Effect of observation context on Periodic. Clustering accuracy (ARI) and reconstruction or
+prediction error (MSE) as the observation context varies in interpolation and extrapolation, with Gap CV
+= 1 and observation-noise standard deviation = 0.4.
+the highest ARI and lowest MSE across the evaluated observation ratios, while RNN-VAE-GM and L-ODE
+with post-hoc GM generally perform less well.
+4.2
+Swimmer
+Figure 5: Trajectory reconstruction and latent clustering on Swimmer. Reconstructed locomotion
+trajectories and latent cluster representations obtained using L-ODE-GM with an ODE-RNN encoder across
+clustering, interpolation, and extrapolation under irregular temporal sampling (Gap CV = 2), without
+additional observation noise.
+For the more complex, multidimensional Swimmer dataset, L-ODE-GM with an ODE-RNN encoder
+achieves good reconstruction and clustering performance in the clustering and interpolation tasks under
+irregular temporal sampling (Fig. 5). However, distinguishing the four trajectory classes becomes more
+challenging in extrapolation when only early observations are available. Reconstructed trajectory snapshots
+are provided in Fig. 17 in Appendix C.2.
+The L-ODE-GM variants generally achieve similar clustering and reconstruction performance and outper-
+form RNN-VAE-GM and L-ODE with post-hoc GM. The latter two models exhibit noticeable misclustering
+even under regular sampling (Figs. 14–16 in Appendix C.2).
+Figure 6 compares model robustness to sampling irregularity and observation noise. The L-ODE-GM
+variants consistently achieve higher ARI and lower MSE than RNN-VAE-GM and L-ODE with post-hoc
+GM across the three tasks. Their performance also generally degrades more gradually as these perturbations
+increase, demonstrating greater robustness to irregular and noisy measurements. Nevertheless, in extrapolation
+9
+
+
+a
+b
+Figure 6: Robustness to sampling irregularity and observation noise on Swimmer. Clustering
+performance (ARI) and reconstruction or prediction error (MSE) across the three tasks as a function of (a)
+temporal sampling irregularity (Gap CV), with no additional observation noise, and (b) observation-noise
+standard deviation, with Gap CV fixed at 0.5.
+with a fixed 50% observation context, clustering accuracy declines substantially across all models as temporal
+sampling becomes increasingly irregular (Fig. 6(a)). This suggests that inferring trajectory classes from early
+observations becomes more challenging when the available timestamps are highly irregular.
+The pretrained L-ODE-GM performs similarly to its fine-tuned counterpart in most settings. An exception
+occurs in the clustering task under increasing observation noise, where fine-tuning provides a more noticeable
+improvement (Fig. 6(b)).
+Figure 7 examines robustness to limited observation contexts in interpolation and extrapolation. The
+L-ODE-GM variants maintain relatively stable clustering and reconstruction performance as the available
+context decreases, with only a modest decline in extrapolation clustering accuracy even when the observed
+context is reduced to 10%. These results demonstrate the ability of L-ODE-GM to infer meaningful trajectory
+representations from limited observations.
+10
+
+
+a
+b
+Figure 7: Effect of observation context on Swimmer. Clustering accuracy (ARI) and reconstruction or
+prediction error (MSE) as the observation context varies in interpolation and extrapolation, with Gap CV
+= 0.5 and observation-noise standard deviation = 0.4.
+Figure 8: Trajectory reconstruction and latent clustering on Japanese Vowels. Reconstructed
+speech-feature sequences and latent cluster representations obtained using L-ODE-GM with an ODE-RNN
+encoder across clustering, interpolation, and extrapolation tasks. The dataset contains nine speaker classes
+with variable-length sequences.
+4.3
+Vowels
+Unlike the two synthetic datasets, Japanese Vowels consists of real-world, regularly sampled speech sequences
+with variable lengths and imbalanced speaker classes. Figure 8 illustrates the reconstructed trajectories and
+latent clustering structure across the nine speaker classes for the three tasks. Corresponding results for the
+other models are provided in Figs. 18–20 in Appendix C.3.
+Table 1 summarizes clustering and reconstruction performance across models and tasks. Overall, L-ODE-
+GM with an ODE-RNN encoder achieves the strongest performance, obtaining the highest ARI in clustering
+and interpolation, together with the lowest MSE across all three tasks. The RNN encoder variant achieves a
+slightly higher ARI in extrapolation, while matching the ODE-RNN variant’s reported MSE. The pretrained
+L-ODE-GM generally provides the next-best results, whereas RNN-VAE-GM and L-ODE with post-hoc GM
+perform less well. These findings are consistent with the advantages of continuous-time latent dynamics and
+joint generative clustering observed on the synthetic benchmarks.
+Figure 9 further compares performance across different observation ratios for interpolation and extrapola-
+tion. L-ODE-GM with an ODE-RNN encoder generally maintains the best clustering and reconstruction
+performance, followed by the other L-ODE-GM variants. RNN-VAE-GM and L-ODE with post-hoc GM
+consistently exhibit lower clustering accuracy and higher reconstruction or prediction error. This demonstrates
+the effectiveness of L-ODE-GM when only partial speech sequences are available.
+11
+
+
+Table 1: Clustering and reconstruction performance on Japanese Vowels. Adjusted Rand Index
+(ARI; higher is better) and Mean Squared Error (MSE; lower is better) across clustering, interpolation, and
+extrapolation. Bold and underlined entries indicate the best and second-best reported results, respectively.
+ARI ↑
+MSE ↓
+Model/Task
+Clustering
+Interpolation
+Extrapolation
+Clustering
+Interpolation
+Extrapolation
+L-ODE-GM (ODE-RNN enc.)
+0.962(0.013)
+0.953(0.026)
+0.725(0.029)
+0.004(0.000)
+0.005(0.000)
+0.013(0.000)
+L-ODE-GM (RNN enc.)
+0.890(0.090)
+0.829(0.093)
+0.746(0.051)
+0.005(0.000)
+0.006(0.000)
+0.013(0.000)
+RNN-VAE-GM
+0.811(0.127)
+0.619(0.050)
+0.660(0.076)
+0.005(0.000)
+0.014(0.001)
+0.015(0.000)
+L-ODE-GM (ODE-RNN enc., no FT)
+0.906(0.036)
+0.904(0.017)
+0.702(0.036)
+0.005(0.000)
+0.006(0.000)
+0.014(0.000)
+L-ODE (ODE-RNN enc.) + post-hoc GM
+0.777(0.058)
+0.815(0.037)
+0.490(0.127)
+0.013(0.000)
+0.013(0.001)
+0.021(0.003)
+a
+b
+Figure 9: Effect of observation context on Japanese Vowels. Clustering accuracy (ARI) and recon-
+struction or prediction error (MSE) as the observation context varies in interpolation and extrapolation.
+4.4
+Cluster number selection
+We investigate unsupervised cluster-number selection by measuring the stability of cluster assignments across
+training folds. For each candidate number of clusters K ∈K, we independently train F = 5 fold-specific
+L-ODE-GM models with ODE-RNN encoders and evaluate their cluster assignments on a common held-out
+validation set. Let ˆc(i)
+K denote the predicted cluster labels of all validation trajectories obtained from the
+model trained on fold i.
+We quantify clustering stability using the mean pairwise ARI between the cluster assignments produced
+by different folds:
+S(K) =
+2
+F(F −1)
+F −1
+∑︂
+i=1
+F
+∑︂
+j=i+1
+ARI
+(︂
+ˆc(i)
+K , ˆc(j)
+K
+)︂
+.
+(17)
+The number of clusters is then estimated by maximizing the cross-fold stability:
+ˆK = arg max
+K∈K S(K).
+(18)
+Unlike ARI evaluated against ground-truth labels, this criterion measures the reproducibility of inferred
+cluster assignments across independently trained models without requiring labelled data. In practice, stability
+can be complemented by examining the minimum cluster occupancy and the interpretability of the inferred
+clusters. These additional checks help identify solutions containing nearly empty clusters or partitions that
+are stable but do not provide meaningful distinctions between trajectory patterns.
+Figure 10 presents the mean cross-fold ARI for different values of K on the three benchmarks. The
+estimated cluster numbers are ˆK = 2, 2, and 9 for Periodic, Swimmer, and Vowels, respectively, compared
+with the ground-truth values of 2, 4, and 9. Thus, the stability criterion correctly identifies the number of
+clusters for Periodic and Vowels.
+For Swimmer, the maximum stability occurs at K = 2, although the stability score at the ground-truth
+K = 4 is very close to the maximum. This suggests that the four-cluster solution is nearly as reproducible
+across training folds as the selected two-cluster partition. Overall, these results demonstrate the usefulness of
+cross-fold clustering stability for unsupervised cluster-number selection, while illustrating that highly stable
+partitions may not always capture the full underlying cluster structure.
+12
+
+
+Figure 10: Cluster-number selection based on cross-fold stability. Mean pairwise ARI across five
+fold-specific L-ODE-GM models as a function of the number of clusters K, evaluated on a common held-out
+validation set. The panels correspond to Periodic, Swimmer, and Vowels, with ground-truth cluster numbers
+of 2, 4, and 9, respectively. Each point represents the mean ARI over the 10 unique fold pairs, with error bars
+indicating the standard deviation. Red dashed vertical lines indicate the values of K achieving the highest
+mean cross-fold ARI.
+5
+Discussion
+Our experiments demonstrate the effectiveness of L-ODE-GM for joint trajectory clustering and reconstruction,
+particularly under irregular temporal sampling, observation noise, and limited observation contexts. The
+results highlight the benefits of continuous-time latent dynamics and joint variational fine-tuning over
+recurrent and post-hoc clustering approaches.
+Cross-fold clustering stability also provides a practical
+criterion for unsupervised cluster-number selection, although complementary checks on cluster occupancy
+and interpretability remain important for identifying meaningful cluster structures.
+A limitation of the current framework is its assumption of a common temporal origin across trajectories.
+Although L-ODE-GM accommodates irregular observation intervals and variable-length sequences, it does not
+explicitly account for differences in the underlying progression stage at which individuals are first observed.
+This assumption is particularly restrictive for longitudinal healthcare data, such as neurodegenerative disease
+studies, where patients may enter a cohort at different stages of disease progression. Aligning trajectories by
+their first recorded observation may therefore confound differences in disease stage with genuine differences in
+progression patterns. Disease progression modelling approaches have addressed this challenge by characterizing
+temporal and phenotypic heterogeneity (Young et al., 2024). For example, Subtype and Stage Inference
+(SuStaIn) identifies disease subtypes and their progression stages from biomarker measurements (Young et al.,
+2018), while SubLign explicitly models temporal misalignment caused by interval censoring to learn disease
+subtypes from longitudinal observations (Chen et al., 2022).
+A promising direction for future work is to extend L-ODE-GM with a subject-specific temporal offset
+that aligns each observed trajectory with an underlying disease timeline. Rather than assuming that the
+first observation corresponds to a common progression stage, the extended model would infer both the initial
+latent representation and a temporal offset for each individual. The neural ODE would then evolve the latent
+state along an aligned timeline, allowing trajectory reconstruction, clustering, and temporal alignment to
+be learned jointly through variational inference. Such an extension could better separate heterogeneity in
+disease progression patterns from differences in observation timing, enabling the application of L-ODE-GM
+to longitudinal neuroimaging and other clinical datasets where disease onset and progression stages are not
+directly observed.
+References
+Saeed Aghabozorgi, Ali Seyed Shirkhorshidi, and Teh Ying Wah. Time-series clustering – a decade review.
+Information Systems, 53:16–38, 2015. doi: 10.1016/j.is.2015.04.007.
+Asa Ben-Hur, Andr´e Elisseeff, and Isabelle Guyon. A stability based method for discovering structure
+13
+
+
+in clustered data. In Pacific Symposium on Biocomputing, volume 7, pages 6–17, 2002. URL https:
+//pubmed.ncbi.nlm.nih.gov/11928511/.
+Benjamin Brindle, Thomas Derrick Hull, Matteo Malgaroli, and Nicolas Charon.
+Vista-ssm: Varying
+and irregular sampling time-series analysis via state-space models. Psychological Methods, 2025. doi:
+10.1037/met0000785.
+Irene Y. Chen, Rahul G. Krishnan, and David Sontag. Clustering interval-censored time-series for disease
+phenotyping. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 36, pages 6211–6221,
+2022. doi: 10.1609/aaai.v36i6.20570.
+Ricky T. Q. Chen, Yulia Rubanova, Jesse Bettencourt, and David Duvenaud. Neural ordinary differential
+equations.
+In Advances in Neural Information Processing Systems, volume 31, 2018.
+URL https:
+//papers.neurips.cc/paper/7892-neural-ordinary-differential-equations.
+Zhengxue
+Cheng,
+Heming
+Sun,
+Masaru
+Takeuchi,
+and
+Jiro
+Katto.
+Learned
+image
+compres-
+sion
+with
+discretized
+gaussian
+mixture
+likelihoods
+and
+attention
+modules.
+In
+Proceedings
+of
+the
+IEEE/CVF
+Conference
+on
+Computer
+Vision
+and
+Pattern
+Recognition,
+2020.
+URL
+https://openaccess.thecvf.com/content_CVPR_2020/html/Cheng_Learned_Image_Compression_
+With_Discretized_Gaussian_Mixture_Likelihoods_and_Attention_CVPR_2020_paper.html.
+Kyunghyun Cho, Bart Van Merri¨enboer, Dzmitry Bahdanau, and Yoshua Bengio. On the properties of neural
+machine translation: Encoder–decoder approaches. In Proceedings of SSST-8, eighth workshop on syntax,
+semantics and structure in statistical translation, pages 103–111, 2014.
+Edward De Brouwer, Jaak Simm, Adam Arany, and Yves Moreau. Gru-ode-bayes: Continuous modeling of
+sporadically-observed time series. In Advances in Neural Information Processing Systems, volume 32, 2019.
+Chao Han, Debabrota Basu, Michael Mangan, Eleni Vasilaki, and Aditya Gilra. Dynamical-vae-based
+hindsight to learn the causal dynamics of factored-pomdps. arXiv preprint arXiv:2411.07832, 2024.
+Chao Han, Stefanos Ioannou, Luca Manneschi, Thomas J Hayward, Michael Mangan, Aditya Gilra, and Eleni
+Vasilaki. Neural ode and sde models for adaptation and planning in model-based reinforcement learning.
+arXiv preprint arXiv:2603.23245, 2026.
+Lawrence Hubert and Phipps Arabie. Comparing partitions. Journal of Classification, 2(1):193–218, 1985.
+doi: 10.1007/BF01908075.
+Zhuxi Jiang, Yin Zheng, Huachun Tan, Bangsheng Tang, and Hanning Zhou. Variational deep embedding:
+An unsupervised and generative approach to clustering. In Proceedings of the Twenty-Sixth International
+Joint Conference on Artificial Intelligence, pages 1965–1972, 2017. doi: 10.24963/ijcai.2017/273.
+Patrick Kidger. On Neural Differential Equations. PhD thesis, University of Oxford, 2022. URL https:
+//arxiv.org/abs/2202.02435. Also available as arXiv:2202.02435.
+Patrick Kidger, James Morrill, James Foster, and Terry Lyons. Neural controlled differential equations for
+irregular time series. Advances in neural information processing systems, 33:6696–6707, 2020.
+Diederik P. Kingma and Max Welling. Auto-encoding variational bayes. In International Conference on Learn-
+ing Representations, 2014. URL https://arxiv.org/abs/1312.6114. First released as arXiv:1312.6114
+in 2013.
+Mineichi Kudo, Jun Toyama, and Masaru Shimbo. Japanese vowels. UCI Machine Learning Repository, 1999.
+URL https://archive.ics.uci.edu/dataset/128/japanese+vowels.
+Tilman Lange, Volker Roth, Mikio L. Braun, and Joachim M. Buhmann. Stability-based validation of
+clustering solutions. Neural Computation, 16(6):1299–1323, 2004. doi: 10.1162/089976604773717621.
+Qianli Ma, Jiawei Zheng, Sen Li, and Gary W. Cottrell. Learning representations for time series clustering.
+In Advances in Neural Information Processing Systems, volume 32, 2019.
+14
+
+
+Naveen Sai Madiraju, Seid M. Sadat, Dimitry Fisher, and Homa Karimabadi. Deep temporal clustering:
+Fully unsupervised learning of time-domain features, 2018. URL https://arxiv.org/abs/1802.01059.
+Peter McCullagh. Regression models for ordinal data. Journal of the Royal Statistical Society: Series B
+(Methodological), 42(2):109–127, 1980. doi: 10.1111/j.2517-6161.1980.tb01109.x.
+Alfredo Naz´abal, Pablo M. Olmos, Zoubin Ghahramani, and Isabel Valera. Handling incomplete heterogeneous
+data using VAEs. Pattern Recognition, 107:107501, 2020. doi: 10.1016/j.patcog.2020.107501.
+John Paparrizos and Luis Gravano. k-shape: Efficient and accurate clustering of time series. In Proceedings
+of the 2015 ACM SIGMOD International Conference on Management of Data, pages 1855–1870, 2015. doi:
+10.1145/2723372.2737793.
+Fran¸cois Petitjean, Alain Ketterlin, and Pierre Gan¸carski. A global averaging method for dynamic time warping,
+with applications to clustering. Pattern Recognition, 44(3):678–693, 2011. doi: 10.1016/j.patcog.2010.09.013.
+Yulia Rubanova, Ricky T. Q. Chen, and David Duvenaud. Latent ODEs for irregularly-sampled time series.
+In Advances in Neural Information Processing Systems, volume 32, 2019. URL https://papers.neurips.
+cc/paper_files/paper/2019/hash/42a6845a557bef704ad8ac9cb4461d43-Abstract.html.
+Jakub Tomczak and Max Welling. Vae with a vampprior. In International conference on artificial intelligence
+and statistics, pages 1214–1223. PMLR, 2018.
+Mark Towers, Ariel Kwiatkowski, Jordan Terry, John U. Balis, Gianluca De Cola, Tristan Deleu, Manuel
+Goul˜ao, Andreas Kallinteris, Markus Krimmel, et al. Gymnasium: A standard interface for reinforcement
+learning environments, 2024. URL https://arxiv.org/abs/2407.17032.
+V´ıctor Manuel Vargas, Pedro Antonio Guti´errez, and C´esar Herv´as-Mart´ınez. Cumulative link models for
+deep ordinal classification. Neurocomputing, 401:48–58, 2020. doi: 10.1016/j.neucom.2020.03.034.
+Alexandra L. Young, Razvan V. Marinescu, Neil P. Oxtoby, et al. Uncovering the heterogeneity and temporal
+complexity of neurodegenerative diseases with subtype and stage inference. Nature Communications, 9:
+4273, 2018. doi: 10.1038/s41467-018-05892-0.
+Alexandra L. Young, Neil P. Oxtoby, Sara Garbarino, Nick C. Fox, Frederik Barkhof, Jonathan M. Schott,
+and Daniel C. Alexander. Data-driven modelling of neurodegenerative disease progression: thinking outside
+the black box. Nature Reviews Neuroscience, 25:111–130, 2024. doi: 10.1038/s41583-023-00779-6.
+15
+
+
+A
+Extended derivations
+A.1
+Log-likelihood decomposition
+The expected marginal log-likelihood in Eq. 8 can be decomposed into the VLB and a KL divergence term as
+follows:
+Ep(x0:Tx) [log pθ(x0:Tx)]
+=Ep(x0:Tx)
+[︁
+Eqϕ(z0,c|x0:Tx) [log pθ(x0:Tx)]
+]︁
+(19)
+=Ep(x0:Tx)
+[︃
+Eqϕ(z0,c|x0:Tx)
+[︃
+log pθ(x0:Tx, z0, c)
+pθ(z0, c | x0:Tx)
+]︃]︃
+(20)
+=Ep(x0:Tx)
+[︃
+Eqϕ(z0,c|x0:Tx)
+[︃
+log pθ(x0:Tx, z0, c)
+qϕ(z0, c | x0:Tx)
+qϕ(z0, c | x0:Tx)
+pθ(z0, c | x0:Tx)
+]︃]︃
+(21)
+=Ep(x0:Tx)
+[︃
+Eqϕ(z0,c|x0:Tx)
+[︃
+log pθ(x0:Tx, z0, c)
+qϕ(z0, c | x0:Tx)
+]︃
++ Eqϕ(z0,c|x0:Tx)
+[︃
+log qϕ(z0, c | x0:Tx)
+pθ(z0, c | x0:Tx)
+]︃]︃
+(22)
+=Ep(x0:Tx)
+[︁
+Eqϕ(z0,c|x0:Tx) [log pθ (x0:Tx, z0, c) −log qϕ (z0, c | x0:Tx)]
+⏞
+⏟⏟
+⏞
+ℓVLB(θ,ϕ;x0:Tx)
++ DKL(qϕ(z0, c | x0:Tx) ∥pθ(z0, c | x0:Tx))
+]︁
+(23)
+A.2
+VLB decomposition
+Substituting the factorized joint generative distribution in Eq. 6 and the variational posterior in Eq. 7 into
+the VLB defined in Eq. 10, we obtain:
+ℓVLB (θ, ϕ; x0:Tx)
+=Eqϕ(z0|x0:Tx) qϕ(c|z0) [log pθ (x0:Tx | z0) + log pθ (z0 | c) + log pθ (c) −log qϕ (z0 | x0:Tx) −log qϕ (c | z0)] (24)
+=Eqϕ(z0|x0:Tx) [log pθ (x0:Tx | z0)] + Eqϕ(z0|x0:Tx) qϕ(c|z0)
+[︃
+log pθ (z0 | c) pθ (c)
+qϕ (c | z0)
+−log qϕ (z0 | x0:Tx)
+]︃
+(25)
+=Eqϕ(z0|x0:Tx) [log pθ (x0:Tx | z0)] + Eqϕ(z0|x0:Tx) [log pθ,ϕ (z0) −log qϕ (z0 | x0:Tx)]
+(26)
+=Eqϕ(z0|x0:Tx) [log pθ (x0:Tx | z0)] −Eqϕ(z0|x0:Tx)
+[︃
+log qϕ (z0 | x0:Tx)
+pθ (z0)
+]︃
+(27)
+=Eqϕ(z0|x0:Tx) [log pθ (x0:Tx | z0)] −DKL(qϕ(z0 | x0:Tx) ∥pθ(z0))
+(28)
+16
+
+
+B
+Experiment setup
+B.1
+Irregular sampling procedure
+To evaluate robustness to irregular temporal sampling, we generate observation timestamps with controlled
+variability in the intervals between consecutive observations. As introduced in Section 4, we characterize
+sampling irregularity using the coefficient of variation of the inter-observation gaps (Gap CV):
+CV(∆) =
+√︁
+Var(∆)
+E[∆]
+= λ,
+(29)
+where ∆denotes a random inter-observation gap and λ ≥0 controls the degree of temporal irregularity. A
+value of λ = 0 corresponds to regular sampling, while larger values produce increasingly variable observation
+intervals.
+For a trajectory n with Tn + 1 observations over the interval [0, Tmax], we construct its observation
+timestamps t(n)
+0:Tn from Tn positive inter-observation gaps. When λ > 0, these gaps are independently sampled
+from a Gamma distribution with shape parameter α and rate parameter β:
+∆(n)
+i
+∼Gamma(α, β),
+i = 1, . . . , Tn,
+E[∆(n)
+i
+] = α
+β = Tmax
+Tn
+,
+CV(∆(n)
+i
+) =
+1
+√α = λ.
+(30)
+Accordingly, the distribution parameters are chosen as
+α = λ−2,
+β = αTn
+Tmax
+.
+(31)
+To ensure that each trajectory spans the fixed interval [0, Tmax], we normalize the sampled gaps and
+construct timestamps by cumulative summation:
+˜︁∆(n)
+i
+=
+∆(n)
+i
+∑︁Tn
+j=1 ∆(n)
+j
+Tmax,
+t(n)
+i
+=
+i
+∑︂
+j=1
+˜︁∆(n)
+j
+,
+i = 1, . . . , Tn,
+(32)
+with t(n)
+0
+= 0 and t(n)
+Tn = Tmax. This normalization preserves the relative spacing of the sampled gaps
+while fixing the trajectory endpoints. The parameter λ controls the variability of the underlying Gamma
+distribution, although the empirical Gap CV of an individual sampled trajectory may differ from its specified
+value.
+For regular sampling (λ = 0), timestamps are instead placed on a uniform grid:
+t(n)
+i
+= i
+Tn
+Tmax,
+i = 0, . . . , Tn.
+(33)
+In the synthetic Periodic and Swimmer experiments, we use subject-specific observation grids rather
+than a single shared grid. For Periodic, timestamps are independently generated for each trajectory. For
+Swimmer, independently generated grids are indexed by the within-class sample index and reused across the
+four morphology classes for corresponding indices. Thus, trajectories generally have different observation
+times while sharing the same temporal origin and duration. For Japanese Vowels, the original regularly
+sampled, variable-length sequences are retained.
+For multivariate trajectories, the sampling procedure can be extended to feature-wise observation patterns,
+where different features are observed at different timestamps. Let Tn,d denote the observation times of feature
+17
+
+
+d for trajectory n, with d = 1, . . . , D. The full observation set is then defined as
+Tn =
+D
+⋃︂
+d=1
+Tn,d.
+(34)
+Feature-wise missingness can be represented using a binary observation mask:
+mn(t, d) =
+{︄
+1,
+t ∈Tn,d,
+0,
+otherwise,
+(35)
+where mn(t, d) indicates whether feature d of trajectory n is observed at time t. This formulation accommodates
+asynchronous measurements and feature-specific missing observations.
+However, feature-wise irregular
+sampling is not considered in the reported experiments, where all features within each trajectory share the
+same observation timestamps.
+B.2
+Benchmark construction
+Periodic.
+We generate two classes of one-dimensional periodic trajectories with time-varying amplitude
+and frequency. Each class c ∈{1, 2} is characterized by a ground-truth trajectory prototype:
+xc(t) = Ac(t) sin(φc(t)),
+(36)
+where the amplitude Ac(t) and frequency νc(t) vary linearly over the interval [0, 5]:
+Ac(t) = 1 + (Ac,end −1) t
+5,
+νc(t) = 0.5 + (νc,end −0.5) t
+5.
+(37)
+The phase is initialized at φc(0) and updated at consecutive observation times according to
+φc(ti) = φc(ti−1) + 2πνc(ti)(ti −ti−1).
+(38)
+The two classes share the same initial amplitude and frequency but differ in their final amplitudes, final
+frequencies, and initial phases. Specifically, (Ac,end, νc,end, φc(0)) is set to (3, 0.3, 0) for class 1 and (5, 0.1, 2)
+for class 2. These parameters produce distinct oscillatory patterns with different amplitude growth and
+frequency evolution.
+To introduce within-class variability, each trajectory is generated by adding a random vertical offset to its
+class prototype, consisting of independent samples from N(0, 0.12) and Uniform(0, 2). Additional Gaussian
+observation noise is applied only in the corresponding noise-robustness experiments.
+Swimmer.
+We generate four classes of locomotion trajectories using the three-link Swimmer environment
+in MuJoCo (Towers et al., 2024). The classes are distinguished by swimmer morphology: the length of each
+link is set to 0.10, 0.08, 0.06, and 0.12 for classes 1–4, respectively. All other physical and control parameters
+are shared across classes.
+The swimmer is controlled by a sinusoidal action policy:
+uj(t) = aj sin(2πνjt + φj + ξj),
+j = 1, 2,
+(39)
+where aj, νj, and φj denote the amplitude, frequency, and initial phase of actuator j, respectively. We set
+(a1, a2) = (0.4, 0.4), (ν1, ν2) = (0.25, 0.75), and (φ1, φ2) = (0, π/2). The phase perturbations are independently
+sampled as ξj ∼N(0, 0.22) for each rollout.
+The environment uses a fluid viscosity of 0.1, a capsule radius of 0.1, and a reset noise scale of 0.1. By
+varying only the link lengths while maintaining the same control policy, the four classes exhibit distinct
+locomotion dynamics associated with different swimmer morphologies.
+18
+
+
+Vowels.
+For the Japanese Vowels dataset (Kudo et al., 1999), the nine speaker identities serve as the ground-
+truth classes. We retain the original acoustic feature sequences without additional temporal subsampling
+or feature normalization. The observation times are represented on a common time axis normalized by the
+maximum sequence length, preserving the variable lengths of individual sequences.
+B.3
+Model configurations and hyperparameters
+Table 2 summarizes the model architectures and training hyperparameters across the three benchmarks. We
+group shared configurations and model components to avoid redundant entries. The ODE-RNN encoder is
+shared by L-ODE-GM (ODE-RNN Enc.), its no-fine-tuning variant, and L-ODE with post-hoc GM. Similarly,
+L-ODE-GM (RNN Enc.) and RNN-VAE-GM use the same RNN encoder architecture, but differ in their
+decoders.
+Table 2: Hyperparameter summary of model configurations across benchmarks. Neural network
+architectures are specified by network type and hidden-layer sizes, e.g., MLP [64, 64] denotes a two-hidden-layer
+multilayer perceptron with 64 units per layer. PT and FT denote pretraining and fine-tuning, respectively.
+Epoch counts indicate the maximum configured values, subject to early stopping.
+Hyperparameter
+Periodic
+Swimmer
+Vowels
+Shared
+Optimizer
+Adamax
+Batch size
+128
+Weight decay
+0
+Latent dimension
+32
+64
+Number of clusters (K)
+2
+4
+9
+Validation interval (epochs)
+20
+Early stopping patience (validation checks)
+10
+ODE-RNN encoder
+Recognition state dimension
+32
+64
+32
+Recognition ODE arch.
+MLP [64]
+MLP [128, 128]
+MLP [32]
+GRU update gate arch.
+MLP [32]
+MLP [64]
+MLP [32]
+Posterior arch.
+MLP [32]
+MLP [64]
+MLP [32]
+RNN encoder
+Encoder arch.
+GRU [32]
+GRU [64]
+GRU [32]
+Posterior arch.
+MLP [32]
+MLP [64]
+MLP [32]
+Decoder
+Latent ODE arch.
+MLP [64]
+MLP [128, 128]
+MLP [32]
+RNN decoder arch. (RNN-VAE-GM)
+GRU [32]
+GRU [64]
+Emission arch.
+MLP [64]
+MLP [128]
+ODE solver
+RK4
+Mixture-prior models
+PT epochs
+200
+500
+FT epochs (ODE-RNN encoder)
+500
+1000
+FT epochs (RNN encoder / RNN-VAE-GM)
+500
+1500
+1000
+Learning rate (PT / FT)
+10−2 / 10−3
+KL coefficient (PT / FT)
+0 / 1
+Post-hoc GM
+Training epochs
+700
+2000
+1500
+Learning rate
+10−3
+KL coefficient
+1
+For the ODE-RNN encoder, the recognition state dimension specifies the hidden state evolved by the
+recognition ODE, while the GRU update and posterior networks are parameterized by MLPs. The RNN
+encoder uses a GRU followed by an MLP to infer the posterior distribution over the initial latent state.
+All ODE-based models use the fourth-order Runge–Kutta (RK4) solver, whereas RNN-VAE-GM employs a
+GRU decoder. The emission network maps the decoded latent states to the parameters of the observation
+distribution.
+The mixture-prior models are first pretrained with the reconstruction objective (KL coefficient = 0),
+followed by GMM initialization and joint VLB fine-tuning (KL coefficient = 1). The no-FT variant uses the
+19
+
+
+same pretrained architecture and GMM initialization as L-ODE-GM (ODE-RNN Enc.) but omits subsequent
+fine-tuning. In contrast, L-ODE with post-hoc GM is trained using a standard Gaussian prior (KL coefficient
+= 1), after which a GMM is fitted to the learned initial latent representations without further fine-tuning.
+Pretraining and fine-tuning checkpoints are selected using validation MSE and negative VLB, respectively,
+while the post-hoc GM baseline uses negative VLB during training.
+20
+
+
+C
+Supplementary figures
+This section provides additional trajectory reconstructions and latent cluster visualizations for the five model
+configurations evaluated in Section 4. The figures complement the main experimental results by comparing
+the learned representations across clustering, interpolation, and extrapolation tasks. For the trajectory
+reconstruction and latent clustering figures, the model configurations are arranged from top to bottom as
+L-ODE-GM (ODE-RNN Enc.), L-ODE-GM (RNN Enc.), RNN-VAE-GM, L-ODE-GM (ODE-RNN Enc., no
+FT), and L-ODE (ODE-RNN Enc.) + post-hoc GM.
+C.1
+Periodic
+Figure 11: Trajectory reconstruction and latent clustering on Periodic: Clustering task. Compari-
+son of reconstructed trajectories and latent cluster representations across the five model configurations. The
+left and right groups correspond to regular (Gap CV = 0) and irregular (Gap CV = 2) temporal sampling,
+respectively. Within each group, trajectory reconstructions (feature 0) and PCA projections of the inferred
+initial latent states are shown. No additional observation noise is applied.
+21
+
+
+Figure 12: Trajectory reconstruction and latent clustering on Periodic: Interpolation task.
+Comparison of reconstructed trajectories and latent cluster representations across the five model configurations,
+using 50% of observation time points as the encoder input. The left and right groups correspond to regular
+(Gap CV = 0) and irregular (Gap CV = 2) temporal sampling, respectively. Within each group, trajectory
+reconstructions (feature 0) and PCA projections of the inferred initial latent states are shown. No additional
+observation noise is applied.
+22
+
+
+Figure 13: Trajectory reconstruction and latent clustering on Periodic: Extrapolation task.
+Comparison of reconstructed trajectories and latent cluster representations across the five model configurations,
+using the initial 50% of the shortest trajectory duration as the observed context. The left and right groups
+correspond to regular (Gap CV = 0) and irregular (Gap CV = 2) temporal sampling, respectively. Within
+each group, trajectory reconstructions (feature 0) and PCA projections of the inferred initial latent states are
+shown. No additional observation noise is applied.
+23
+
+
+C.2
+Swimmer
+Figure 14: Trajectory reconstruction and latent clustering on Swimmer: Clustering task. Com-
+parison of reconstructed locomotion trajectories and latent cluster representations across the five model
+configurations. The left and right groups correspond to regular (Gap CV = 0) and irregular (Gap CV
+= 2) temporal sampling, respectively. Within each group, trajectory reconstructions (feature 0) and PCA
+projections of the inferred initial latent states are shown. No additional observation noise is applied.
+24
+
+
+Figure 15: Trajectory reconstruction and latent clustering on Swimmer: Interpolation task.
+Comparison of reconstructed locomotion trajectories and latent cluster representations across the five model
+configurations, using 50% of observation time points as the encoder input. The left and right groups correspond
+to regular (Gap CV = 0) and irregular (Gap CV = 2) temporal sampling, respectively. Within each group,
+trajectory reconstructions (feature 0) and PCA projections of the inferred initial latent states are shown. No
+additional observation noise is applied.
+25
+
+
+Figure 16: Trajectory reconstruction and latent clustering on Swimmer: Extrapolation task.
+Comparison of reconstructed locomotion trajectories and latent cluster representations across the five model
+configurations, using the initial 50% of the shortest trajectory duration as the observed context. The left
+and right groups correspond to regular (Gap CV = 0) and irregular (Gap CV = 2) temporal sampling,
+respectively. Within each group, trajectory reconstructions (feature 0) and PCA projections of the inferred
+initial latent states are shown. No additional observation noise is applied.
+26
+
+
+Figure 17: Reconstructed Swimmer dynamics across learning tasks. Snapshots of the three-link
+swimmer at selected timestamps (t = 3, 4, 5) for the four locomotion classes. The top row shows the ground-
+truth swimmer configurations, while the subsequent rows compare reconstructions from L-ODE-GM with an
+ODE-RNN encoder and RNN-VAE-GM across clustering, interpolation, and extrapolation tasks.
+27
+
+
+C.3
+Vowels
+Figure 18: Trajectory reconstruction and latent clustering on Japanese Vowels: Clustering task.
+Comparison of reconstructed speech-feature sequences and latent cluster representations across the five model
+configurations. Each row corresponds to a different model, showing trajectory reconstructions (feature 0) on
+the left and PCA projections of the inferred initial latent states on the right. The dataset comprises nine
+speaker classes with variable-length sequences.
+28
+
+
+Figure 19: Trajectory reconstruction and latent clustering on Japanese Vowels: Interpolation
+task. Comparison of reconstructed speech-feature sequences and latent cluster representations across the
+five model configurations, using 50% of observation time points as the encoder input. Each row corresponds
+to a different model, showing trajectory reconstructions (feature 0) on the left and PCA projections of the
+inferred initial latent states on the right.
+29
+
+
+Figure 20: Trajectory reconstruction and latent clustering on Japanese Vowels: Extrapolation
+task. Comparison of reconstructed speech-feature sequences and latent cluster representations across the five
+model configurations, using the initial 50% of the shortest trajectory duration as the observed context. Each
+row corresponds to a different model, showing trajectory reconstructions (feature 0) on the left and PCA
+projections of the inferred initial latent states on the right.
+30
