@@ -1,0 +1,4022 @@
+OT-Steering: Inference-time Scaling and Steering of Diffusion Models Via
+Optimal Transport
+Qichao Wang1
+Shizhuo Cheng1
+Junyi Zhang1
+Yuanchuan Wang1
+Wenzhe Qian1
+Min Zhang1,2
+1Zhejiang University
+2Shanghai Institute for Mathematics and Interdisciplinary Sciences
+qichaowang@zju.edu.cn
+Abstract
+Particle-based inference-time steering improves diffusion
+generation by reallocating computation according to inter-
+mediate rewards, but typically overlooks inter-particle ge-
+ometry. Reward-driven replacement can therefore discard
+promising particles whose potential is not yet reflected in
+their scores. Our insight is to formulate steering as trans-
+port from the current particle distribution to a reward-tilted
+target distribution. Accordingly, we propose OT-steering,
+which uses optimal transport to approach the reward-tilted
+distribution while controlling geometric cost. The resulting
+transport plan provides particle-specific conditional dis-
+tributions for two steering mechanisms. Discrete Trans-
+port Steering (DTS) realizes transport through resampling
+or greedy selection based on these conditional distribu-
+tions, jointly accounting for rewards and geometry. Its con-
+strained variant incorporates capacity and coverage con-
+straints, offering a flexible design space for diversity and
+stability. To extend the framework to flow matching models
+with deterministic sampling, Barycentric Transport Steer-
+ing (BTS) constructs barycenters as conditional expecta-
+tions under the transport plan, enabling directed explo-
+ration while retaining the highest-reward particle. Exper-
+iments on SDXL, SD3.5, FLUX.1, and FLUX.2 demonstrate
+further improvements in generation quality, highlighting the
+value of particle geometry for inference-time scaling.
+1. Introduction
+Pretrained diffusion and flow matching models can syn-
+thesize high-quality images, yet their outputs do not con-
+sistently satisfy complex compositional requirements or
+align with user preferences [1, 6, 15, 30].
+Unlike post-
+training [20, 22, 23, 36, 45], inference-time scaling im-
+proves image quality by increasing computation during in-
+ference. Recent work [5, 7, 38, 42, 43] introduces explicit,
+Reward Only
+Reward +
+Geometry
+1
+2
+3
+4
+1
+2
+3
+4
+1
+2
+3
+4
+Best of N
+FK-steering
+OT-steering
+Without
+Reward
+1
+1
+1
+2
+1
+2
+3
+4
+1
+1
+3
+4
+No Steering
+Shared Sampling
+Distribution
+Particle-specific
+Transport
+Without
+Reward
+Figure 1. Conceptual comparison with existing particle-based
+methods. Best-of-N uses no intermediate steering, while FK-
+steering [33] resamples particles from a shared sampling distri-
+bution. OT-steering combines rewards and geometry to construct
+particle-specific conditional distributions for steering.
+differentiable reward signals to guide inference, achieving
+substantial advances in generation quality.
+Despite their
+strong performance, these methods require backpropagation
+through the reward model, limiting their computational ef-
+ficiency, applicability, and sampling stability [11].
+Particle-based methods offer another attractive approach
+to inference-time steering. They maintain multiple particles
+and select the best sample through reward evaluation. Sub-
+sequent work uses intermediate rewards to reallocate com-
+putation during generation. Search-based methods [2, 11,
+17, 24, 44] use these rewards to prioritize promising sam-
+pling trajectories. Sequential Monte Carlo (SMC) meth-
+ods [13, 18, 31–33, 37, 39] instead reweight and resample
+particles according to intermediate rewards, maintaining ex-
+ploration while progressively targeting a reward-tilted dis-
+1
+arXiv:2612.16641v1  [cs.CV]  10 Dec 2026
+
+
+FLUX.1 [dev]
+with Linear SDE sampler
+Prompt
+BoN
+FKD
+DTS
+“… half body,
+glowin eyes,
+tiara with
+sapphire,
+pharaoh,
+android, …”
+“a photo of an
+orange truck
+and a pink
+sink”
+FLUX.1 [dev]
+with ODE sampler
+Prompt
+BoN
+NR-SMC
+BTS
+“a photo of a
+kite above a
+toothbrush”
+“a photo of
+four knifes”
+FLUX.2 [klein]
+with ODE sampler
+Prompt
+BoN
+NR-SMC
+BTS
+“a photo of a
+yellow stop
+sign and a blue
+potted plant”
+“a photo of a
+purple dog and
+a black dining
+table”
+Figure 2. Qualitative comparison on FLUX models [15, 16]. Left: FLUX.1 [dev] with linear SDE sampler [12]. Middle: FLUX.1 [dev]
+with ODE sampler. Right: FLUX.2 [klein] with ODE sampler. The examples demonstrate improved image quality and prompt adherence.
+tribution. These methods accommodate a broader range of
+reward models [14, 25, 28, 40, 41]. However, they rely on
+imperfect intermediate reward estimates and overlook geo-
+metric relationships between particles.
+Our insight is to formulate particle-based steering as
+transport from the current particle distribution to a reward-
+tilted target distribution.
+Inspired by optimal transport
+(OT) [3, 26, 29, 35], we introduce particle geometry as
+the transport cost to optimize transport.
+We thus estab-
+lish OT-steering, a framework whose optimal transport
+plan induces particle-specific conditional distributions that
+jointly account for rewards and geometry. These distribu-
+tions guide high-reward particles to take over nearby lower-
+reward particles while limiting disruption to distant parti-
+cles. Figure 1 highlights the conceptual distinction between
+our framework and existing particle-based methods.
+We further build on the transport plan to design steer-
+ing mechanisms for stochastic and deterministic sam-
+plers. For stochastic samplers, Discrete Transport Steer-
+ing (DTS) replaces a shared sampling distribution with
+particle-specific conditional distributions, enabling reward-
+and geometry-guided discrete steering. On this basis, DTS
+supports both SMC-style resampling and search-style deter-
+ministic steering. We further introduce capacity and cover-
+age constraints to jointly regulate steering across particles,
+providing a flexible design space for diversity and stability.
+Under deterministic sampling, copies of the same par-
+ticle follow identical sampling trajectories, preventing dis-
+crete steering from creating new sampling branches [18]. To
+address this, we introduce Barycentric Transport Steer-
+ing (BTS), which uses the conditional expectation of clean
+predictions under the transport plan to construct transport
+barycenters.
+These barycenters move particles towards
+high-reward regions according to their geometric relation-
+ships, enabling exploration beyond particle replication.
+We evaluate our framework on two datasets using four
+diffusion and flow matching models under stochastic and
+deterministic sampling. Compared with best-of-N with the
+base models, DTS and BTS improve ImageReward by up
+to 6.25% and 5.89%, respectively, with BTS also improv-
+ing GenEval by up to 3.27%. Figure 2 presents qualitative
+results on FLUX models, showing improvements in object
+counts, attribute binding, and text rendering.
+Our contributions are threefold:
+• We propose OT-steering, a unified optimal transport
+framework that jointly models particle rewards and ge-
+ometry for inference-time steering.
+• We develop DTS and BTS for geometry-aware parti-
+cle steering, supporting stochastic and deterministic sam-
+pling within a shared transport framework.
+• We provide theoretical motivation and error analysis for
+OT-steering. Diverse experiments on four diffusion and
+flow matching backbones demonstrate stronger reward
+alignment and improved generation quality with modest
+additional computational overhead.
+2. Related Work
+Inference-time scaling improves diffusion generation by
+increasing inference computation. Steering progressively
+guides generation towards reward-defined objectives with-
+out modifying model parameters. Steering can be catego-
+rized into gradient-based and particle-based methods.
+Gradient-based Methods.
+These methods steer denois-
+ing through gradients of differentiable guidance objectives.
+FreeDoM [43] incorporates energy gradients derived from
+pretrained networks into diffusion sampling to enforce con-
+ditional constraints.
+TFG [42] formulates training-free
+guidance within a unified framework and develops a sys-
+tematic strategy for selecting guidance hyperparameters.
+These methods require differentiable objectives and risk
+driving sampling trajectories off the data manifold.
+Particle-based Methods.
+Particle-based methods evalu-
+ate particles using rewards and reallocate computation to-
+wards promising particles. Search-based methods such as
+BFS [44] use intermediate rewards to prioritize promis-
+ing sampling trajectories. SMC-based methods implement
+steering by alternating propagation, weighting, and resam-
+pling. FK-steering [33] uses reward-derived potentials to
+target a reward-tilted distribution, while VASR [32] com-
+2
+
+
+bines variance-aware mass allocation with systematic re-
+sampling. PSP [9] introduces a pruning strategy to further
+adjust computational budget allocation. Noise-rejuvenated
+SMC (NR-SMC) [18] extends particle exploration to deter-
+ministic flow samplers by reconstructing resampled parti-
+cles with fresh noise. These methods rely only on reward
+models and overlook particle geometry. OT-steering jointly
+models reward marginals and geometric costs for particle-
+specific steering through DTS and BTS.
+3. Preliminaries
+3.1. Diffusion and Flow Matching Models
+Given a prompt c, diffusion models [10] generate sam-
+ples by progressively denoising Gaussian noise. Using the
+DDIM formulation [34], the update from step t to t −1 is
+xt−1 = √¯αt−1 ˆx0|t +
+√︂
+1 −¯αt−1 −σ2
+t ˆϵt + σtξ,
+(1)
+where ¯αt is the cumulative signal retention coefficient, ˆϵt =
+ϵθ(xt, t, c) is the predicted noise, and ˆx0|t is the predicted
+clean sample. ξ ∼N(0, I) is fresh Gaussian noise and σt
+controls its strength. Setting σt = 0 yields deterministic
+sampling, while σt > 0 yields stochastic sampling.
+Flow-matching models [19, 21] learn a velocity field
+along a data–noise interpolation:
+xt = (1 −t)x0 + tϵ,
+ϵ ∼N(0, I).
+(2)
+The training objective is LFM = E[∥vθ(xt, t, c) −(ϵ −
+x0)∥2
+2], with t ∼U(0, 1). Using an Euler step, determin-
+istic sampling updates the state as
+xt−1 = xt −∆t vθ(xt, t, c),
+(3)
+where ∆t > 0 is the sampling step size and t −1 denotes
+the next sampling step towards data. Starting from Gaussian
+noise, each initial noise sample and prompt determines a
+fixed sampling trajectory.
+3.2. Optimal Transport
+Given two discrete probability vectors a ∈∆n and b ∈∆m,
+and a cost matrix C ∈Rn×m, optimal transport (OT) [35]
+seeks a plan that minimizes the total transport cost:
+π⋆= arg
+min
+π∈Π(a,b)⟨π, C⟩,
+(4)
+where ∆n denotes the probability simplex, Π(a, b) contains
+nonnegative plans with row and column sums a and b, and
+⟨·, ·⟩denotes the matrix inner product. The marginals spec-
+ify how much mass to transport, while Cij specifies the cost
+of moving unit mass from point i to point j.
+Solving exact OT can be computationally expensive, mo-
+tivating its entropically regularized form:
+π⋆
+ε = arg
+min
+π∈Π(a,b)⟨π, C⟩−εH(π),
+(5)
+where H(π) = −∑︁
+i,j πij log πij is the entropy of the
+plan and ε > 0 controls the regularization strength. This
+problem can be solved efficiently using the Sinkhorn algo-
+rithm [4], which alternately rescales the rows and columns
+of the transport plan to satisfy the prescribed marginals.
+4. Method
+Given a reward model r(x0, c), particle-based steering uses
+intermediate reward evaluations to guide particle selection
+during generation. These rewards indicate particle quality
+but do not capture geometric relationships between parti-
+cles. Our core insight is to formulate particle-based dif-
+fusion steering as optimal transport, unifying reward guid-
+ance and particle geometry within a single framework. Ac-
+cordingly, we first establish the OT-steering framework
+(Sec. 4.1), then design its steering mechanisms (Secs. 4.2
+and 4.3). We also provide a brief theoretical analysis of OT-
+steering (Sec. 4.4).
+4.1. Diffusion Steering as Optimal Transport
+For particles {xi
+t}N
+i=1 at steering step t, we obtain their clean
+predictions {ˆxi
+0|t}N
+i=1 and define the source measure as the
+uniform empirical distribution on these predictions:
+µt =
+N
+∑︂
+i=1
+aiδˆxi
+0|t,
+ai = 1
+N .
+(6)
+where δˆxi
+0|t denotes the Dirac measure at the clean predic-
+tion ˆxi
+0|t, and ai is its source marginal mass.
+We construct the target distribution by exponentially tilt-
+ing the source marginal towards higher-reward particles:
+νt =
+N
+∑︂
+j=1
+bjδˆxj
+0|t,
+bj =
+aj exp(β˜rj)
+∑︁N
+ℓ=1 aℓexp(β˜rℓ)
+.
+(7)
+where ˜rj is obtained by z-score normalization of rewards
+rj = r(ˆxj
+0|t, c) across the current particles, and β > 0
+controls reward sensitivity. To control reliance on uncer-
+tain intermediate rewards, we smooth the target distribution
+by mixing it with the uniform source distribution:
+bα = a + (1 −α)(b −a),
+α ∈[0, 1].
+(8)
+Inspired by transport-based particle filtering [29], we for-
+mulate generative steering as transport from the current par-
+ticle distribution to a reward-tilted target.
+Distinct from
+prior work [33], our insight is to realize this transport
+with minimal geometric cost. With geometric cost Cij =
+d(ˆxi
+0|t, ˆxj
+0|t) between support points, we formulate steering
+as an entropic optimal transport problem [4]:
+π⋆
+t = arg
+min
+π∈Π(a,bα)⟨π, C⟩−εH(π).
+(9)
+3
+
+
+​
+﻿
+F
+​ = {I ∈{1, … , N}
+: max
+​ n
+​(I) ≤U,
+​{j : n
+​(I) > 0}
+​ ≥M}
+U,M
+N
+j
+j
+∣∣
+j
+∣∣
+​
+﻿
+F
+​ = {I ∈{1, … , N}
+: max
+​ n
+​(I) ≤U,
+​{j : n
+​(I) > 0}
+​ ≥M}
+U,M
+N
+j
+j
+∣∣
+j
+∣∣
+​
+﻿
+​ =
+xˉ0∣t
+i
+​ Q
+​
+​
+∑j=1
+N
+ijx^0∣t
+j
+2
+3
+4
+1
+1
+2
+3
+4
+Geometry Cost Matrix C 
+Optimal Transport Plan 
+﻿
+π∗
+Entropic
+OT
+Sinkhorn
+2
+OT-Steering Framework
+1
+2
+3
+4
+Reward
+model
+1
+2
+3
+4
+Clean Prediction
+Reward-tilted target marginal
+target 
+marginal
+Discrete Transport Steering
+Barycentric Transport Steering
+Uniform source
+marginal
+2
+Resample
+Argmax
+2
+1
+Constraint
+2
+propagate
+propagate
+Barycenter
+1
+2
+3
+4
+NR
+ Xt
+ X0|t
+ X0
+T
+Geometric cost d
+Transport probability Q 
+Steering and Diffusion Sampling
+T
+Correct/Incorrect
+1
+4
+2
+3
+​
+​
+﻿
+x
+​ =
+t
+i,new
+(1 −t)
+​ +
+xˉ0∣t
+i
+tξ
+​i
+​
+﻿
+x
+​ =
+t
+i,new
+(1 −t)
+​ +
+xˉ0∣t
+i
+tξ
+​i
+​
+﻿
+​ =
+xˉ0∣t
+i
+​ Q
+​
+​
+∑j=1
+N
+ijx^0∣t
+j
+Figure 3. Overview of OT-steering with the example prompt: “a photo of a brown giraffe and a white stop sign.” Rewards and geometry
+determine an optimal transport plan that induces particle-specific conditional distributions. These distributions guide discrete updates
+through Discrete Transport Steering (DTS) or barycentric exploration through Barycentric Transport Steering (BTS).
+The transport plan π⋆
+t specifies how mass is transported
+from each source particle to the target distribution based on
+reward and geometry. It provides particle-specific condi-
+tional distributions in place of a shared sampling distribu-
+tion. Intuitively, it encourages high-reward particles to take
+over nearby lower-reward particles. This design aims to en-
+courage exploration of high-reward regions while preserv-
+ing rare particles whose reward rankings may reverse later
+in sampling. We define a particle-specific steering operator
+to realize the transport plan:
+xi,new
+t
+= Steer
+(︁
+{xℓ
+t}N
+ℓ=1, Qi:
+)︁
+,
+Qij = π⋆
+t,ij
+ai
+,
+(10)
+where Qi: gives the conditional probabilities for updating
+particle i. This establishes a unified framework and design
+space for inference-time scaling and steering of diffusion
+models, which we call OT-steering. We illustrate the OT-
+steering framework in Fig. 3 and provide its algorithmic
+procedure in Sec. A.
+4.2. Discrete Transport Steering
+Particle-based steering makes a discrete choice of which
+particles to propagate [33]. In our optimal transport frame-
+work, the transport plan induces a particle-specific condi-
+tional distribution Qi: for each source particle. These dis-
+tributions incorporate both rewards and geometric relation-
+ships into discrete steering, providing a common basis for
+different particle selection mechanisms. We refer to this
+formulation as Discrete Transport Steering (DTS):
+pQ(I) =
+N
+∏︂
+i=1
+QiIi,
+xi,new
+t
+←xIi
+t .
+(11)
+where I = (I1, . . . , IN) collects the target indices and pQ
+denotes their joint distribution under independent sampling
+from Qi:. DTS can be implemented by conditional resam-
+pling, preserving the target marginal in expectation:
+Ii ∼Categorical(Qi:),
+xi,new
+t
+←xIi
+t .
+(12)
+where Categorical(Qi:) samples target index j with prob-
+ability Qij. In practice, with a small number of particles,
+the conditional distributions often exhibit a dominant par-
+ticle. Inspired by search-based methods [11, 44], we use
+greedy selection based on maximization (Max) to further
+strengthen reward tilting and eliminate the randomness in-
+troduced by resampling:
+I⋆
+i = arg max
+j
+Qij,
+xi,new
+t
+←xI⋆
+i
+t .
+(13)
+Both realizations use the same geometry-aware conditional
+distributions. Section C further examines the roles of both
+designs through experiments.
+We introduce constrained DTS (C-DTS) to extend inde-
+pendent particle steering to joint regulation of the steering
+configuration. Let nj(I) = ∑︁
+i 1[Ii = j] count the source
+particles transported to target particle j. We introduce a ca-
+pacity constraint that limits this count to U, and a coverage
+constraint that retains at least M distinct particles. These
+constraints define the feasible set
+FU,M =
+{︁
+I ∈{1, . . . , N}N :
+max
+j
+nj(I) ≤U,⃓⃓{j : nj(I) > 0}⃓⃓≥M
+}︁
+.
+(14)
+C-DTS restricts steering to feasible configurations. Its
+resampling realization can be implemented through rejec-
+tion sampling, while its Max realization can be formulated
+as a constrained optimization problem. C-DTS controls par-
+ticle concentration under either realization, offering a flex-
+ible design space for diversity and stability. We provide
+further implementation details of C-DTS in Sec. A.
+4
+
+
+4.3. Barycentric Transport Steering
+Flow matching models typically use ODE solvers for high-
+quality image generation [15, 21].
+Traditional particle-
+based steering relies on stochastic transitions to branch
+into distinct sampling trajectories, a mechanism that breaks
+down under deterministic dynamics [12].
+Our insight is
+to use the conditional expectation under the transport plan
+to guide particle evolution, incorporating information from
+multiple particles according to their conditional transport
+probabilities. We introduce Barycentric Transport Steering
+(BTS), which steers particles through transport barycenters:
+¯xi
+0|t = Ej∼Qi:
+[︂
+ˆxj
+0|t
+]︂
+=
+N
+∑︂
+j=1
+Qij ˆxj
+0|t,
+i̸ = i⋆.
+(15)
+where i⋆= arg maxj rj. To ensure stability, we retain
+xi⋆
+t to avoid perturbing the highest-reward particle. For the
+remaining particles, we apply BTS to enable directed ex-
+ploration. Intuitively, BTS guides lower-reward particles to
+evolve towards high-reward regions, enabling additional ex-
+ploration beyond deterministic sampling. Barycentric trans-
+port is defined in the clean latent space, whereas the sam-
+pling dynamics require states at time t. Inspired by noise
+rejuvenation [18], we use the linear interpolation in Eq. (2)
+to reconstruct particles at time t:
+xi,new
+t
+= (1 −t)¯xi
+0|t + tξi,
+ξi
+i.i.d.
+∼N(0, I).
+(16)
+BTS also inherits the exploration benefit of noise rejuvena-
+tion, enabling stochastic exploration through reconstruction
+with independent noise even when barycenters coincide.
+4.4. Theoretical Analysis
+OT-steering views steering as transport from the current par-
+ticle distribution to a reward-tilted target. This perspective
+allows us to analyze the resulting reward gain and the role
+of geometry. Detailed proofs are provided in Sec. B.
+Proposition 1 (Reward gain through transport) For
+β > 0 and α ∈[0, 1], exact transport from the source µt to
+the smoothed reward-tilted target να
+t = (1 −α)νt + αµt
+yields the following reward gain:
+∆R = 1 −α
+β
+[KL(νt∥µt) + KL(µt∥νt)] ≥0,
+(17)
+where ∆R = Eνα
+t [˜r] −Eµt[˜r], and KL(·∥·) denotes the
+Kullback–Leibler divergence.
+Proposition 1 explains the reward gain from transport to
+the reward-tilted target marginal. When intermediate re-
+wards consistently identify promising particles, successive
+transport steps guide the population towards high-reward re-
+gions. Existing particle-based methods correspond to spe-
+cific forms of transport [33]. Furthermore, OT-steering in-
+corporates particle geometry into the transport cost, yield-
+ing the geometric control established below.
+Proposition 2 (Geometric control) Let Q denote the con-
+ditional distributions induced by the entropic optimal trans-
+port plan with regularization ε > 0.
+For source parti-
+cles i, k and target particles j, ℓ, the two transport pairings
+(i →j, k →ℓ) and (i →ℓ, k →j) satisfy
+QijQkℓ
+QiℓQkj
+= exp
+(︃Ciℓ+ Ckj −Cij −Ckℓ
+ε
+)︃
+.
+(18)
+For symmetric costs with zero diagonal, self-transport (i →
+i, k →k) and reciprocal transport (i →k, k →i) satisfy
+QiiQkk
+QikQki
+= exp
+(︃2Cik
+ε
+)︃
+.
+(19)
+Proposition 2 shows that optimal transport favors lower-
+cost pairings while preserving the reward-tilted marginal.
+Geometry gives lower-cost pairings an exponentially larger
+product of conditional transport probabilities and favors
+self-transport over reciprocal transfer between dissimilar
+particles.
+Following transport-based particle filtering [3,
+29], OT-steering can further accommodate SMC by revers-
+ing the transport direction, retaining unbiased conditional
+resampling and asymptotic consistency for the correspond-
+ing reward targets. See Sec. B for further discussion.
+With finitely many particles, practical steering realiza-
+tions introduce discrepancies from the ideal transport tar-
+get. We use the Wasserstein distance to provide a unified
+perspective on these realization errors.
+Proposition 3 (Steering realization error) Let ˆ︁νt be the
+realized particle distribution. If the standardized reward ˜r
+is L-Lipschitz, then
+Eˆ︁νt[˜r] −Eµt[˜r] ≥∆R −LW(ˆ︁νt, να
+t ).
+(20)
+where W denotes the Wasserstein distance.
+Based on Proposition 3, we analyze the realization errors
+of DTS and BTS. Specifically, we examine how conditional
+resampling, greedy selection, and barycentric updates ap-
+proximate transport and analyze their error bounds. Sec-
+tion B provides derivations and analysis.
+5. Experiments
+We evaluate OT-steering on text-to-image generation and
+explore its design space. All experiments are conducted
+on a single NVIDIA A800 GPU with 80 GB of memory.
+In particular, we investigate the following questions: (1)
+Does OT-steering improve inference-time scaling for dif-
+fusion models (Tabs. 1 and 3; Fig. 4)? (2) Can OT-steering
+extend to flow matching models (Tab. 2; Fig. 2)? (3) How
+do geometric costs and steering mechanisms contribute to
+effectiveness and stability (Tabs. 4 to 6)?
+5
+
+
+Table 1. Comparison with stochastic samplers with 4 particles on the GenEval dataset and the ImageReward dataset using SDXL [27] and
+FLUX.1 [dev] [15] with linear SDE. We report metrics for the final particle with the highest ImageReward score and the mean runtime
+with standard deviation over ImageReward dataset. We highlight the top and second highest results within each column.
+GenEval dataset
+ImageReward dataset
+Time↓
+(s/prompt)
+Method
+ImageReward↑Single↑Two↑Counting↑Colors↑Position↑Color Attr.↑Overall↑ImageReward↑HPS↑
+SDXL [27]
+BoN
+1.2783
+1.0000 0.9091
+0.5625
+0.9043
+0.1500
+0.3200
+0.6410
+1.2736
+0.3019 41.13±0.25
+FKD [33]
+1.2878
+1.0000 0.8485
+0.6250
+0.9043
+0.1500
+0.3200
+0.6413
+1.3105
+0.3022 48.26±0.58
+BFS [44]
+1.3349
+1.0000 0.9091
+0.5875
+0.9043
+0.1700
+0.3700
+0.6568
+1.3523
+0.3023 48.27±0.40
+VASR [32]
+1.3213
+1.0000 0.8182
+0.5750
+0.9255
+0.1600
+0.3800
+0.6431
+1.3668
+0.2864 46.27±0.27
+DTS
+1.3352
+1.0000 0.8586
+0.6375
+0.8830
+0.1600
+0.4300
+0.6615
+1.3532
+0.3035 46.38±0.35
+C-DTS
+1.3361
+1.0000 0.8586
+0.6375
+0.8830
+0.1600
+0.4200
+0.6598
+1.3590
+0.3039 48.13±0.66
+FLUX.1 [dev] [15] with linear SDE
+BoN
+1.3536
+0.9875 0.8788
+0.8250
+0.7766
+0.2400
+0.5600
+0.7113
+1.3002
+0.3071 109.05±0.35
+FKD [33]
+1.3611
+0.9875 0.8889
+0.8250
+0.7872
+0.2500
+0.5500
+0.7148
+1.3155
+0.3069 110.38±0.44
+DTS
+1.4014
+1.0000 0.8889
+0.8375
+0.8085
+0.2400
+0.5600
+0.7225
+1.3516
+0.3084 110.32±0.42
+C-DTS
+1.4015
+1.0000 0.8889
+0.8375
+0.8191
+0.2300
+0.5600
+0.7226
+1.3456
+0.3089 111.37±1.52
+Table 2. Comparison with deterministic samplers with 4 particles on the GenEval dataset using SD3.5 Medium [6], FLUX.1 [dev] [15], and
+FLUX.2 [klein] [16]. GenEval denotes the overall score. We report metrics for the final particle with the highest ImageReward score and
+the mean runtime with standard deviation over GenEval dataset. We highlight the top and second highest results within each column.
+SD3.5 Medium [6]
+FLUX.1 [dev] [15]
+FLUX.2 [klein] [16]
+Method
+GenEval↑ImageReward↑
+Time↓
+GenEval↑ImageReward↑
+Time↓
+GenEval↑ImageReward↑
+Time↓
+BoN
+0.7408
+1.3438
+41.40±0.35
+0.7066
+1.3406
+108.80±0.86
+0.7996
+1.3800
+81.47±0.69
+NR-SMC [18]
+0.7565
+1.3537
+50.07±0.49
+0.7007
+1.3422
+126.79±1.62
+0.8128
+1.3771
+98.07±0.80
+BTS
+0.7558
+1.4005
+49.85±0.42
+0.7105
+1.4195
+127.10±1.32
+0.8323
+1.4145
+98.95±0.44
+5.1. Experimental Setup
+Benchmarks and metrics.
+Following FK-steering [33],
+we evaluate on GenEval [8] (553 prompts) and the Im-
+ageReward dataset [41] (466 prompts). We use ImageRe-
+ward [41] as both the guidance reward and an evaluation
+metric to assess reward alignment. We use the cosine dis-
+tance between predicted clean latents as the geometric met-
+ric. On GenEval, we report the scores for all six tasks and
+their macro-average. We additionally evaluate image qual-
+ity using HPSv2.1 [40]. We report all metrics on the fi-
+nal particle with the highest ImageReward score. We report
+mean end-to-end inference time in seconds per prompt to
+compare computational efficiency. All experiments across
+all backbone models use a single fixed random seed.
+Baselines.
+For stochastic samplers, we use SDXL [27]
+and FLUX.1 [dev] [15] with a linear SDE sampler [12] as
+backbones, comparing against best-of-N (BoN) and FK-
+steering (FKD) [33]. On SDXL, we additionally compare
+against state-of-the-art (SOTA) search-based BFS [44] and
+SMC-based VASR [32].
+For deterministic samplers, we
+use SD3.5 Medium [6], FLUX.1 [dev] [15], and FLUX.2
+[klein] [16] as backbones, comparing against best-of-N and
+the SOTA noise-rejuvenated SMC method (NR-SMC) [18].
+Section A provides baseline reproduction details.
+5.2. Comparison with Stochastic Samplers
+We use 100-step SDE sampling for SDXL and 50-step
+linear SDE sampling for FLUX.1 [dev].
+Following FK-
+steering [33], we apply five steering steps. We set α = 0.25
+for SDXL and 0.1 for FLUX.1 [dev], with β = 1 for both.
+With four particles, C-DTS uses only the capacity constraint
+U = 3. See Sec. A for further parameter settings.
+On SDXL, Tab. 1 shows improved reward alignment
+across both datasets.
+Our methods achieve the highest
+ImageReward scores on the GenEval dataset and are sur-
+6
+
+
+5
+9
+12
+17
+32
+Number of steering steps
+1.470
+1.475
+1.480
+1.485
+1.490
+1.495
+1.500
+1.505
+ImageReward
+BoN
+FKD
+BFS
+VASR
+DTS
+C-DTS
+“… portrait of two
+beautiful medieval village
+maidens in the woods, …
+studio ghibli fantasy …”
+“a photo of a cow right of
+a laptop”
+SDXL
+Figure 4. Left: qualitative comparison of best-of-N, FK-steering [33], BFS [44], VASR [32], DTS, and C-DTS on SDXL [27]. Prompts
+are from the ImageReward dataset [41] (top) and the GenEval dataset [8] (bottom). Right: ImageReward of C-DTS versus the number of
+steering steps on 100 test prompts from the ImageReward dataset.
+passed only by the SOTA baseline VASR on the ImageRe-
+ward dataset. Our methods also achieve the highest over-
+all GenEval and HPS scores. On the challenging counting
+and color-attribute tasks, DTS reaches 63.75% and 43.00%,
+with gains of 1.25% and 5.00% over the strongest base-
+lines, respectively. These results show that OT-steering im-
+proves reward alignment, image quality, and compositional
+generation. We present qualitative comparisons in Fig. 4.
+These gains extend to flow matching models.
+On
+FLUX.1 [dev], our methods improve ImageReward by up
+to 3.95% over best-of-N. Our methods also achieve the
+best GenEval and HPS scores. DTS and C-DTS have run-
+times comparable to existing particle-based methods on
+both SDXL and FLUX.1 [dev]. Optimal transport and con-
+strained steering improve generation at little extra cost.
+Overall, both DTS and C-DTS improve steering perfor-
+mance. With few particles, DTS and C-DTS yield simi-
+lar highest-reward particles and thus comparable top-1 per-
+formance. C-DTS further improves particle diversity and
+steering stability. Section C further examines our methods
+through qualitative comparisons, cross-seed experiments,
+pruning comparisons, and diversity evaluations.
+5.3. Comparison with Deterministic Samplers
+We use 50-step ODE sampling and a smoothing coefficient
+of α = 0.1 for all flow matching models. Following NR-
+SMC [18], we apply seven steering steps.
+As shown in Tab. 2, BTS achieves the highest ImageRe-
+ward across all three flow matching models, demonstrat-
+ing stronger reward alignment with deterministic samplers.
+Compared with NR-SMC, BTS enables additional explo-
+ration of high-reward regions through barycentric move-
+ment, improving ImageReward by 3.46%, 5.76%, and
+2.72% on SD3.5, FLUX.1, and FLUX.2, respectively.
+Meanwhile, BTS creates new sampling branches, improv-
+ing prompt adherence over the best-of-N baseline, with the
+largest GenEval gain of 3.27% on FLUX.2 [klein]. Optimal
+transport and barycentric updates introduce little computa-
+tional overhead. BTS has comparable average runtime to
+Table 3.
+Comparison with 8 and 16 particles on the GenEval
+dataset using SDXL. We highlight the top and second high-
+est results within each column.
+N = 8
+N = 16
+Method ImageReward GenEval
+HPS
+ImageReward GenEval
+HPS
+BoN
+1.3787
+0.6535
+0.3119
+1.4450
+0.6745
+0.3122
+FKD
+1.4191
+0.6760
+0.3122
+1.4827
+0.6695
+0.3134
+BFS
+1.4518
+0.6748
+0.3126
+1.5110
+0.6764
+0.3136
+VASR
+1.4528
+0.6753
+0.3128
+1.5219
+0.6886
+0.3135
+DTS
+1.4561
+0.6800
+0.3128
+1.5055
+0.6707
+0.3135
+C-DTS
+1.4530
+0.6817
+0.3127
+1.5303
+0.6858
+0.3136
+NR-SMC on all three models. Figure 2 illustrates improve-
+ments in object relationships and image quality.
+5.4. Scaling with the Number of Particles
+We evaluate particle scaling on SDXL with 8 and 16 parti-
+cles. Since the number of particles affects reward marginals
+and constraints, we make minor parameter adjustments ac-
+cordingly, as detailed in Sec. A.
+Table 3 shows that OT-steering achieves the highest Im-
+ageReward with both 8 and 16 particles.
+With 8 par-
+ticles, DTS improves ImageReward over FK-steering by
+2.61%, while C-DTS achieves the highest GenEval score of
+68.17%. With 16 particles, more particles can receive sim-
+ilar probabilities within each conditional distribution, am-
+plifying Max selection bias. Thus, DTS gains less from ad-
+ditional particles than the SOTA baselines BFS and VASR.
+Through additional constraints, C-DTS makes more effec-
+tive use of these particles, achieving the highest ImageRe-
+ward and second-highest GenEval score with 16 particles.
+HPS scores remain close on the relatively simple GenEval
+prompts, suggesting limited differentiation in perceptual
+quality.
+In Sec. C, we explore resampling-based DTS,
+which mitigates selection bias with more particles for more
+stable performance gains.
+7
+
+
+Table 4. Ablation of geometric cost, transport mechanism, and
+constraints on the GenEval dataset using SDXL [27] with four par-
+ticles. We highlight the top and second highest results.
+Geometry
+Mechanism
+Constraints
+ImageReward
+GenEval
+✗
+Resample
+✗
+1.3009
+0.6398
+✗
+Max
+✗
+1.2901
+0.6369
+✓
+Resample
+✗
+1.3304
+0.6489
+✓
+Max
+✗
+1.3352
+0.6615
+✓
+Max
+✓
+1.3361
+0.6598
+5.5. Ablation Study
+Ablation of DTS.
+We ablate DTS on the GenEval dataset
+using SDXL with 4 particles. We replace the cosine trans-
+port cost with a constant cost to construct OT-steering with-
+out geometry. In Tab. 4, both Resample and Max improve
+reward alignment over best-of-N without geometry, but
+Max yields a lower ImageReward than Resample. With-
+out geometric costs, the conditional distributions reduce to
+a shared sampling distribution, so Max concentrates all par-
+ticles on the same highest-reward particle and restricts ex-
+ploration. Introducing geometry improves ImageReward by
+2.27% for Resample and 3.50% for Max.
+With geome-
+try, Max exploits particle-specific transport preferences and
+eliminates resampling randomness, further improving re-
+ward alignment under limited particle budgets.
+By introducing additional constraints, C-DTS further im-
+proves reward alignment over DTS with modest computa-
+tional overhead. With 4 or 8 particles, the two methods
+often select the same highest-reward particle, limiting the
+improvement. With 16 particles, C-DTS mitigates selection
+bias and improves performance, demonstrating its practical
+potential. See Sec. C for experiments and analysis.
+Ablation of BTS.
+Table 5 presents BTS ablations on
+FLUX.1 and FLUX.2. We use NR-SMC as a baseline with
+noise rejuvenation but no additional barycentric transport.
+Without elite retention, BTS improves ImageReward over
+NR-SMC by 4.48% and 1.13%, and GenEval by 1.31%
+and 0.84% on the two models, respectively. These gains
+show that barycentric exploration provides benefits beyond
+noise rejuvenation. Retaining the best particle improves Im-
+ageReward by 1.23% and 1.57% over BTS without reten-
+tion. Elite retention further stabilizes reward alignment and
+complements exploration through barycentric transport.
+5.6. Hyperparameter Analysis
+We analyze the hyperparameters of OT-steering on SDXL.
+Further hyperparameter analysis is provided in Sec. C.
+Number of steering steps.
+Figure 4 (right) shows that
+moderately increasing steering steps improves reward align-
+ment, demonstrating that OT-steering effectively guides
+particles towards the reward target. The slight performance
+Table 5. Ablation of elite retention in BTS on the GenEval dataset
+using FLUX.1 [dev] [15] and FLUX.2 [klein] [16] with four par-
+ticles. We highlight the top and second highest results.
+FLUX.1 [dev] [15]
+FLUX.2 [klein] [16]
+BTS
+ImageReward GenEval ImageReward GenEval
+Without elite retention
+1.4023
+0.7138
+1.3926
+0.8212
+With elite retention
+1.4195
+0.7105
+1.4145
+0.8323
+NR-SMC [18]
+1.3422
+0.7007
+1.3771
+0.8128
+Table 6. DTS hyperparameter analysis on SDXL [27] with four
+particles on GenEval. Defaults are β = 1, α = 0.25, and cosine
+cost. We highlight the top and second highest results.
+(default)
+α
+β
+Cost
+Metric
+DTS
+0
+0.1
+0.5
+5
+10
+MSE
+ImageReward
+1.3352
+1.3384 1.3448 1.2783 1.3105 1.3010 1.3274
+GenEval
+0.6615
+0.6463 0.6502 0.6410 0.6432 0.6390 0.6578
+drop with excessive steering is associated with overreliance
+on uncertain early-stage rewards.
+Smoothing coefficient α.
+α controls the smoothing of the
+reward-tilted target. Table 6 shows that reducing α further
+strengthens reward tilting. However, excessive reward tilt-
+ing lowers GenEval scores, indicating “reward hacking”.
+With strong smoothing (α = 0.5), geometric costs favor
+self-transport, and DTS matches best-of-N.
+Reward coefficient β.
+β controls how strongly the target
+concentrates on high-reward particles. Increasing β accen-
+tuates differences in unstable early-stage rewards, further
+amplifying Max selection bias and reducing performance.
+Geometric cost.
+Using MSE as the geometric cost still
+improves ImageReward and GenEval over best-of-N. This
+further validates the role of geometric cost and the stability
+of the OT-steering framework.
+6. Conclusion
+We established OT-steering,
+a unified framework for
+inference-time scaling and steering of diffusion models.
+OT-steering jointly models particle rewards and geometry
+through a transport plan that induces particle-specific condi-
+tional distributions. We further developed DTS and BTS to
+realize transport through particle selection and barycentric
+exploration, respectively, supporting stochastic and deter-
+ministic samplers within the same framework. Experiments
+across four diffusion and flow matching models demon-
+strate improved reward alignment, image quality, and com-
+positional generation with little additional computational
+cost. These results highlight the value of particle geome-
+try in inference-time steering of diffusion models.
+8
+
+
+LLM Usage Statement
+We used OpenAI Codex with GPT-6 Astra to assist with
+this research. Based on our core research ideas, we imple-
+mented the code and developed an automated experimental
+pipeline with assistance from the tool. We also used the tool
+to assist with verifying, summarizing, and visualizing ex-
+perimental results. During manuscript preparation, we used
+the tool for translation, language editing, and reviewer-style
+feedback on the full manuscript to improve its quality. We
+created the core methodological diagram without AI assis-
+tance. We selected and provided the related work and ref-
+erences; assistance from the tool in this area was limited to
+reference verification. We reviewed all AI-assisted outputs
+and take full responsibility for the final submission, includ-
+ing all AI-assisted text, claims, and experimental results.
+References
+[1] Huanqia Cai, Sihan Cao, Ruoyi Du, Peng Gao, Aiming Hao,
+Steven Hoi, Zhaohui Hou, Shijie Huang, Dengyang Jiang,
+Yuming Jiang, et al. Z-image: An efficient image generation
+foundation model with single-stream diffusion transformer.
+arXiv preprint arXiv:2511.22699, 2025. 1
+[2] Hengyuan Cao, Shizhuo Cheng, Mingxuan Liu, Weicheng
+Huang, Yunhong Lu, Chenxi Cai, Yan Zhang, and Min
+Zhang. Chamaileon: Cross-context binder design with con-
+textualized modeling and mixed sampling. arXiv preprint
+arXiv:2607.23518, 2026. 1
+[3] Adrien Corenflos, James Thornton, George Deligiannidis,
+and Arnaud Doucet.
+Differentiable particle filtering via
+entropy-regularized optimal transport. In International Con-
+ference on Machine Learning, pages 2100–2111. PMLR,
+2021. 2, 5
+[4] Marco Cuturi. Sinkhorn distances: Lightspeed computation
+of optimal transport. Advances in neural information pro-
+cessing systems, 26, 2013. 3
+[5] Prafulla Dhariwal and Alexander Nichol. Diffusion models
+beat gans on image synthesis. Advances in neural informa-
+tion processing systems, 34:8780–8794, 2021. 1
+[6] Patrick Esser, Sumith Kulal, Andreas Blattmann, Rahim
+Entezari, Jonas Müller, Harry Saini, Yam Levi, Dominik
+Lorenz, Axel Sauer, Frederic Boesel, et al. Scaling recti-
+fied flow transformers for high-resolution image synthesis.
+In Forty-first international conference on machine learning,
+2024. 1, 6
+[7] Weixi Feng, Xuehai He, Tsu-Jui Fu, Varun Jampani, Ar-
+jun Reddy Akula, Pradyumna Narayana, Sugato Basu,
+Xin Eric Wang, and William Yang Wang.
+Training-
+free structured diffusion guidance for compositional text-to-
+image synthesis. In The Eleventh International Conference
+on Learning Representations, 2023. 1
+[8] Dhruba Ghosh, Hannaneh Hajishirzi, and Ludwig Schmidt.
+Geneval: An object-focused framework for evaluating text-
+to-image alignment. Advances in Neural Information Pro-
+cessing Systems, 36:52132–52152, 2023. 6, 7
+[9] Rogério Guimarães and Pietro Perona. Inference-time scal-
+ing of diffusion models via progressive seed pruning.
+In
+European Conference on Computer Vision, pages 672–690.
+Springer, 2026. 3
+[10] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising dif-
+fusion probabilistic models. Advances in neural information
+processing systems, 33:6840–6851, 2020. 3
+[11] Vineet Jain, Kusha Sareen, Mohammad Pedramfar, and
+Siamak Ravanbakhsh.
+Diffusion tree sampling: Scalable
+inference-time alignment of diffusion models.
+Advances
+in Neural Information Processing Systems, 38:145576–
+145615, 2026. 1, 4
+[12] Jaihoon Kim, Taehoon Yoon, Jisung Hwang, and Minhyuk
+Sung. Inference-time scaling for flow models via stochastic
+generation and rollover budget forcing. Advances in Neural
+Information Processing Systems, 38:30830–30864, 2026. 2,
+5, 6
+[13] Sunwoo Kim, Minkyu Kim, and Dongmin Park.
+Test-
+time alignment of diffusion models without reward over-
+optimization. In International Conference on Learning Rep-
+resentations, pages 87238–87272, 2025. 1
+[14] Yuval Kirstain, Adam Polyak, Uriel Singer, Shahbuland Ma-
+tiana, Joe Penna, and Omer Levy.
+Pick-a-pic: An open
+dataset of user preferences for text-to-image generation. Ad-
+vances in neural information processing systems, 36:36652–
+36663, 2023. 2
+[15] Black Forest Labs.
+Flux.
+https://github.com/
+black-forest-labs/flux, 2024. 1, 2, 5, 6, 8
+[16] Black Forest Labs. FLUX.2: Frontier Visual Intelligence.
+https://bfl.ai/blog/flux-2, 2025. 2, 6, 8
+[17] Xiner Li, Yulai Zhao, Chenyu Wang, Gabriele Scalia, Gok-
+cen Eraslan, Surag Nair, Tommaso Biancalani, Shuiwang Ji,
+Aviv Regev, Sergey Levine, et al. Derivative-free guidance
+in continuous and discrete diffusion models with soft value-
+based decoding. arXiv preprint arXiv:2408.08252, 2024. 1
+[18] Wenyi Lian, Zheng Zhao, et al. Test-time scaling of text-to-
+image flow matching models with noise-rejuvenated sequen-
+tial monte carlo. arXiv preprint arXiv:2610.25479, 2026. 1,
+2, 3, 5, 6, 7, 8
+[19] Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximil-
+ian Nickel, and Matt Le. Flow matching for generative mod-
+eling. arXiv preprint arXiv:2210.02747, 2022. 3
+[20] Jie Liu, Gongye Liu, Jiajun Liang, Yangguang Li, Jiaheng
+Liu, Xintao Wang, Pengfei Wan, Di Zhang, and Wanli
+Ouyang. Flow-grpo: Training flow matching models via on-
+line rl. Advances in neural information processing systems,
+38:40783–40818, 2026. 1
+[21] Xingchao Liu, Chengyue Gong, and Qiang Liu.
+Flow
+straight and fast: Learning to generate and transfer data with
+rectified flow. arXiv preprint arXiv:2209.03003, 2022. 3, 5
+[22] Yunhong Lu, Qichao Wang, Hengyuan Cao, Xierui Wang,
+Xiaoyin Xu, and Min Zhang. Inpo: Inversion preference op-
+timization with reparametrized ddim for efficient diffusion
+model alignment. In 2025 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 28629–
+28639. IEEE, 2025. 1
+[23] Yunhong Lu, Qichao Wang, Hengyuan Cao, Xiaoyin Xu, and
+Min Zhang. Smoothed preference optimization via renoise
+9
+
+
+inversion for aligning diffusion models with varied human
+preferences. arXiv preprint arXiv:2506.02698, 2025. 1
+[24] Nanye Ma, Shangyuan Tong, Haolin Jia, Hexiang Hu, Yu-
+Chuan Su, Mingda Zhang, Xuan Yang, Yandong Li, Tommi
+Jaakkola, Xuhui Jia, et al. Inference-time scaling for diffu-
+sion models beyond scaling denoising steps. arXiv preprint
+arXiv:2501.09732, 2025. 1
+[25] Yuhang Ma, Xiaoshi Wu, Keqiang Sun, and Hongsheng Li.
+Hpsv3: Towards wide-spectrum human preference score. In
+2025 IEEE/CVF International Conference on Computer Vi-
+sion (ICCV), pages 15086–15095. IEEE, 2025. 2
+[26] Eduardo Fernandes Montesuma,
+Fred Maurice Ngole
+Mboula, and Antoine Souloumiac. Recent advances in op-
+timal transport for machine learning.
+IEEE Transactions
+on Pattern Analysis and Machine Intelligence, 47(2):1161–
+1180, 2024. 2
+[27] Dustin
+Podell,
+Zion
+English,
+Kyle
+Lacey,
+Andreas
+Blattmann, Tim Dockhorn, Jonas Müller, Joe Penna, and
+Robin Rombach. Sdxl: Improving latent diffusion models
+for high-resolution image synthesis. In International Confer-
+ence on Learning Representations, pages 1862–1874, 2024.
+6, 7, 8
+[28] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya
+Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry,
+Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen
+Krueger, and Ilya Sutskever.
+Learning transferable visual
+models from natural language supervision. In Proceedings
+of the 38th International Conference on Machine Learning,
+pages 8748–8763. PMLR, 2021. 2
+[29] Sebastian Reich.
+A nonparametric ensemble transform
+method for bayesian inference. SIAM Journal on Scientific
+Computing, 35(4):A2013–A2024, 2013. 2, 3, 5
+[30] Robin Rombach, Andreas Blattmann, Dominik Lorenz,
+Patrick Esser, and Björn Ommer. High-resolution image syn-
+thesis with latent diffusion models. In 2022 IEEE/CVF con-
+ference on computer vision and pattern recognition (CVPR),
+pages 10674–10685. ieee, 2022. 1
+[31] Amirmojtaba Sabour, Michael S Albergo, Carles Domingo-
+Enrich, Nicholas M Boffi, Sanja Fidler, Karsten Kreis, and
+Eric Vanden-Eijnden. Test-time scaling of diffusions with
+flow maps. arXiv preprint arXiv:2511.22688, 2025. 1
+[32] Shivanshu Shekhar, Sagnik Mukherjee, Jia Yi Zhang,
+and Tong Zhang.
+Vasr:
+Variance-aware systematic re-
+sampling for reward-guided diffusion.
+arXiv preprint
+arXiv:2604.06779, 2026. 2, 6, 7
+[33] Raghav Singhal, Zachary Horvitz, Ryan Teehan, Mengye
+Ren, Zhou Yu, Kathleen McKeown, and Rajesh Ranganath.
+A general framework for inference-time scaling and steering
+of diffusion models. arXiv preprint arXiv:2501.06848, 2025.
+1, 2, 3, 4, 5, 6, 7
+[34] Jiaming
+Song,
+Chenlin
+Meng,
+and
+Stefano
+Ermon.
+Denoising diffusion implicit models.
+arXiv preprint
+arXiv:2010.02502, 2020. 3
+[35] Cédric Villani et al.
+Optimal transport:
+old and new.
+Springer, 2009. 2, 3
+[36] Bram Wallace, Meihua Dang, Rafael Rafailov, Linqi Zhou,
+Aaron Lou, Senthil Purushwalkam, Stefano Ermon, Caim-
+ing Xiong, Shafiq Joty, and Nikhil Naik. Diffusion model
+alignment using direct preference optimization.
+In 2024
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 8228–8238. IEEE, 2024. 1
+[37] Chenyang Wang,
+Weizhong Wang,
+Yinuo Ren,
+Jose
+Blanchet, and Yiping Lu. Simple approximation and deriva-
+tive free inference-time scaling for diffusion models via se-
+quential monte carlo on path measures. In Forty-third Inter-
+national Conference on Machine Learning, 2026. 1
+[38] Qichao Wang, Yunhong Lu, Hengyuan Cao, Junyi Zhang,
+and Min Zhang. Dmgd: Train-free dataset distillation with
+semantic-distribution matching in diffusion models. arXiv
+preprint arXiv:2605.03877, 2026. 1
+[39] Luhuan Wu, Brian Trippe, Christian Naesseth, David Blei,
+and John Cunningham. Practical and asymptotically exact
+conditional sampling in diffusion models. Advances in neu-
+ral information processing systems, 36:31372–31403, 2023.
+1
+[40] Xiaoshi Wu, Yiming Hao, Keqiang Sun, Yixiong Chen, Feng
+Zhu, Rui Zhao, and Hongsheng Li. Human preference score
+v2: A solid benchmark for evaluating human preferences of
+text-to-image synthesis. arXiv preprint arXiv:2306.09341,
+2023. 2, 6
+[41] Jiazheng Xu, Xiao Liu, Yuchen Wu, Yuxuan Tong, Qinkai
+Li, Ming Ding, Jie Tang, and Yuxiao Dong.
+Imagere-
+ward: Learning and evaluating human preferences for text-
+to-image generation. Advances in Neural Information Pro-
+cessing Systems, 36:15903–15935, 2023. 2, 6, 7
+[42] Haotian Ye, Haowei Lin, Jiaqi Han, Minkai Xu, Sheng Liu,
+Yitao Liang, Jianzhu Ma, James Zou, and Stefano Ermon.
+Tfg: Unified training-free guidance for diffusion models.
+Advances in Neural Information Processing Systems, 37:
+22370–22417, 2024. 1, 2
+[43] Jiwen Yu, Yinhuai Wang, Chen Zhao, Bernard Ghanem,
+and Jian Zhang.
+Freedom: Training-free energy-guided
+conditional diffusion model.
+In 2023 IEEE/CVF Inter-
+national Conference on Computer Vision (ICCV), pages
+23117–23127. IEEE, 2023. 1, 2
+[44] Xiangcheng Zhang, Haowei Lin, Haotian Ye, James Y Zou,
+Jianzhu Ma, Yitao Liang, and Yilun Du.
+Inference-time
+scaling of diffusion models through classical search. In In-
+ternational Conference on Learning Representations, pages
+39133–39166, 2026. 1, 2, 4, 6, 7
+[45] Kaiwen Zheng, Huayu Chen, Haotian Ye, Haoxiang Wang,
+Qinsheng Zhang, Kai Jiang, Hang Su, Stefano Ermon, Jun
+Zhu, and Ming-Yu Liu. Diffusionnft: Online diffusion rein-
+forcement with forward process. In International Conference
+on Learning Representations, pages 134129–134150, 2026.
+1
+10
+
+
+OT-Steering: Inference-time Scaling and Steering of Diffusion Models Via
+Optimal Transport
+Supplementary Material
+Algorithm 1 OT-steering
+Require: Model pθ, reward model r, prompt c, particle count N, sampling times 1 = t0 > · · · > tK = 0
+Require: Steering indices S ⊆{0, . . . , K −1}, steering operator Steer, cost d, parameters α, β, ε
+Ensure: Generated particles {xi
+0}N
+i=1
+1: Sample xi
+1
+i.i.d.
+∼N(0, I) for i = 1, . . . , N
+2: for k = 0, . . . , K −1 do
+3:
+t ←tk, s ←tk+1
+4:
+if k ∈S then
+5:
+Predict {ˆxi
+0|t}N
+i=1 from {xi
+t}N
+i=1 conditioned on c
+6:
+ri ←r(ˆxi
+0|t, c) for all i
+7:
+¯r ←N −1 ∑︁
+i ri; σr ←
+√︁
+N −1 ∑︁
+i(ri −¯r)2
+8:
+˜ri ←(ri −¯r)/σr; ai ←1/N for all i
+9:
+bj ←ajeβ˜rj/ ∑︁
+ℓaℓeβ˜rℓ; bα
+j ←(1 −α)bj + αaj for all j
+10:
+Cij ←d(ˆxi
+0|t, ˆxj
+0|t) for all i, j
+11:
+Solve Eq. (9) with Sinkhorn to obtain π⋆
+t ∈Π(a, bα)
+12:
+Qij ←π⋆
+t,ij/ai for all i, j
+13:
+{xi,new
+t
+}i ←Steer({xi
+t}i, Q; {ˆxi
+0|t, ri}i, t)
+▷DTS, C-DTS, or BTS
+14:
+{xi
+t}i ←{xi,new
+t
+}i simultaneously
+15:
+end if
+16:
+Advance all particles from t to s using the model sampler conditioned on c
+17: end for
+18: return {xi
+0}N
+i=1
+A. Implementation Details
+A.1. OT-steering Algorithm
+Algorithm 1 presents the overall sampling procedure. At
+each steering step, we evaluate rewards and geometric
+costs on predicted clean states, construct the reward-tilted
+marginal, and solve for the transport plan. The resulting
+conditional distributions are passed to a steering operator:
+DTS selects current noisy states, while BTS reconstructs
+noisy states from clean barycenters. All particle updates use
+the same pre-steering states and are applied simultaneously
+before the next sampler step.
+Discrete Transport Steering.
+Algorithm 2 implements
+the two DTS realizations in Sec. 4.2. Resample indepen-
+dently draws a target index from each row of Q, while Max
+selects its largest-probability target. Both copy the selected
+particle’s current noisy state. Ties in Max are resolved by a
+fixed index order.
+Constrained Discrete Transport Steering.
+Algorithm 3
+enforces the capacity U and coverage M in Eq. (14). Max
+solves a binary assignment problem; Resample indepen-
+dently draws an index from each row of Q and rejects in-
+Algorithm 2 Discrete Transport Steering (DTS)
+Require: Current states {xi
+t}N
+i=1, conditional matrix Q, mode ∈
+{Resample, Max}
+Ensure: Updated states {xi,new
+t
+}N
+i=1
+1: for i = 1, . . . , N do
+2:
+if mode = Resample then
+3:
+Sample Ii ∼Categorical(Qi:)
+4:
+else
+5:
+Ii ←arg maxj Qij
+6:
+end if
+7: end for
+8: xi,new
+t
+←xIi
+t for all i
+9: return {xi,new
+t
+}N
+i=1
+feasible selections, with at most T attempts. Solver failure
+or exhausted attempts raises an error.
+Barycentric Transport Steering.
+Algorithm 4 imple-
+ments BTS for the flow-matching interpolation in Eq. (2).
+We retain the highest-reward particle’s current state. For
+each remaining particle, we compute a barycenter of the
+predicted clean states using Qi:, then reconstruct its state
+at time t with independent Gaussian noise. Ties in elite se-
+11
+
+
+Algorithm 3 Constrained DTS (C-DTS)
+Require: States X = {xi
+t}N
+i=1, conditional matrix Q, mode, ca-
+pacity U, coverage M, attempt limit T
+Ensure: Updated states {xi,new
+t
+}N
+i=1
+1: Verify Qij > 0 and ∑︁
+j Qij = 1
+2: if mode = Max then
+3:
+Sij ←log Qij
+4:
+Solve maxz,y
+∑︁
+i,j zijSij subject to
+∑︁
+j zij = 1,
+yj ≤∑︁
+i zij ≤Uyj,
+∑︁
+j yj ≥M,
+zij, yj ∈{0, 1}
+5:
+Raise an error if the solver fails
+6:
+Ii ←the unique j with zij = 1 for all i
+7: else
+8:
+for a = 1, . . . , T do
+9:
+Sample Ii ∼Categorical(Qi:) for all i
+10:
+if I ∈FU,M then
+11:
+break
+12:
+end if
+13:
+end for
+14: end if
+15: Raise an error if I /∈FU,M
+16: xi,new
+t
+←xIi
+t for all i
+17: return {xi,new
+t
+}N
+i=1
+Algorithm 4 Barycentric Transport Steering (BTS)
+Require: Current states {xi
+t}N
+i=1, clean predictions {ˆxi
+0|t}N
+i=1, re-
+wards {ri}N
+i=1, conditional matrix Q, time t
+Ensure: Updated states {xi,new
+t
+}N
+i=1
+1: i⋆←arg maxi ri
+2: xi⋆,new
+t
+←xi⋆
+t
+3: for each i̸ = i⋆do
+4:
+¯xi
+0|t ←∑︁
+j Qij ˆxj
+0|t
+5:
+Sample ξi ∼N(0, I)
+6:
+xi,new
+t
+←(1 −t)¯xi
+0|t + tξi
+7: end for
+8: return {xi,new
+t
+}N
+i=1
+lection are resolved by a fixed index order.
+A.2. Baseline Reproduction
+• Best-of-N (BoN). For each prompt, we independently
+generate N candidate images using the backbone model’s
+sampler and select the image with the highest ImageRe-
+ward score. All candidates follow the original sampling
+process without intermediate steering. We use the same
+particle count and backbone sampling settings as the cor-
+responding steering methods.
+• Feynman–Kac Steering (FKD), ICML 2025 [33]. FKD
+uses Feynman–Kac interacting particle systems to steer
+diffusion models toward reward-tilted target distributions
+through potential-based reweighting and particle resam-
+pling. We reproduce FKD using its official public imple-
+mentation, following the original recommendations with
+λ = 10, the MAX potential, and its adaptive resam-
+pling gate. We use FKD as our primary framework-level
+baseline. For fair comparison, all steering baselines and
+our methods follow its intermediate reward evaluation us-
+ing ImageReward on decoded clean predictions and its
+five-step steering schedule in experiments with stochastic
+samplers. The intervention indices are specified in Ta-
+bles 7 and 8.
+• Breadth-First Search (BFS), ICLR 2026 [44]. BFS for-
+mulates diffusion sampling as a fixed-width tree search,
+allocating offspring to candidate trajectories according to
+intermediate rewards. We reproduce the BFS variant used
+in the paper’s text-to-image experiments using its offi-
+cial public implementation. It combines a MAX potential
+with increasing reward tempering and uses the Srinivasan
+Sampling Process (SSP), a low-variance randomized re-
+sampling scheme, to allocate a fixed number of offspring
+according to reward weights. Subsequent stochastic dif-
+fusion transitions allow replicated trajectories to diverge
+and continue exploration. We retain the official settings
+of λ = 10 and increasing tempering.
+• Variance-Aware
+Systematic
+Resampling
+(VASR),
+NeurIPS 2026 [32].
+VASR, introduced as Fleming–
+Viot Diffusion (FVD) in an earlier version, combines
+variance-aware mass allocation with systematic resam-
+pling to control particle offspring variance.
+Following
+the paper’s text-to-image experiments, we adopt VASR-
+MAX, which redirects additional copies produced by
+systematic resampling to the highest-reward particle.
+As no official implementation was available at the time
+of reproduction, we implement the method based on
+the original paper within the FK-steering codebase. We
+follow the recommended settings with λ = 1 and z-score
+normalization of reward values.
+• Noise-Rejuvenated Sequential Monte Carlo (NR-
+SMC), TMLR 2026 [18].
+NR-SMC adapts reward-
+guided SMC to flow matching models through noise re-
+juvenation and look-ahead refinement. Noise rejuvena-
+tion combines fresh Gaussian noise with the predicted
+endpoint to create alternative trajectories after resam-
+pling, while look-ahead refinement uses an additional
+flow-matching step to improve reward estimation before
+weighting. We reproduce NR-SMC using its official pub-
+lic implementation and retain the parameter settings pro-
+vided in the code. We use NR-SMC as our primary base-
+line for deterministic samplers and adopt its sampling set-
+tings and steering schedule for fair comparison. Our noise
+rejuvenation also follows the same construction.
+A.3. Parameter Details
+Due to space constraints in the main paper, we provide de-
+tailed experimental parameter settings in this section. We
+organize the parameters into five categories. General pa-
+12
+
+
+Table 7. SDXL and FLUX.1 [dev] parameter settings for Table 1. Steering indices are zero-based. Guidance scale denotes CFG for SDXL
+and distilled guidance for FLUX.1 [dev].
+Category
+Parameter
+Table 1
+SDXL
+FLUX.1 [dev]
+GenEval
+ImageReward
+GenEval
+ImageReward
+General
+parameters
+Particles N
+4
+4
+4
+4
+Image resolution
+1024 × 1024
+1024 × 1024
+1024 × 1024
+1024 × 1024
+Guidance scale
+7.5
+7.5
+3.5
+3.5
+Sampling steps
+100
+100
+50
+50
+Steering indices S
+{20, 40, 60, 80, 99}
+{20, 40, 60, 80, 99}
+{10, 20, 30, 40, 49}
+{10, 20, 30, 40, 49}
+Optimal transport
+parameters
+Cost
+Cosine
+Cosine
+Cosine
+Cosine
+Regularization ε
+0.2
+0.2
+0.2
+0.2
+Sinkhorn iterations
+100
+100
+100
+100
+Reward-tilted
+marginal
+parameters
+Reward model
+ImageReward
+ImageReward
+ImageReward
+ImageReward
+Normalization
+Z-score
+Z-score
+Z-score
+Z-score
+Reward sensitivity β
+1
+1
+1
+1
+Smoothing coefficient α
+0.25
+0.1
+0.1
+0.1
+Steering mechanism
+Discrete steering
+Max
+Max
+Max
+Max
+Constraints
+(C-DTS)
+Capacity U
+3
+3
+3
+3
+Coverage M
+/
+/
+/
+/
+rameters specify the backbone diffusion model’s sampling
+configuration and are held fixed across methods within each
+comparison. Optimal transport parameters govern the
+computation of the transport plan. Reward-tilted marginal
+parameters control the reward marginal defined in Sec-
+tion 4.1. Steering mechanism specifies the realization in-
+troduced in Sections 4.2 and 4.3. Constraints specify the
+maximum number of copies per parent particle U and the
+minimum number of distinct parents retained M in C-DTS.
+SDXL.
+We compare our methods with the baselines on
+SDXL using the same diffusion model parameters across
+methods. With 4 particles, we observe reward hacking on
+GenEval, potentially because ImageReward favors visual
+appeal over compositional correctness. We therefore use
+stronger uniform smoothing with α = 0.25 on GenEval,
+while setting α = 0.1 for the ImageReward dataset and
+particle-scaling experiments. For C-DTS, we use only the
+capacity constraint with 4 particles.
+Across all particle
+counts, we fix the maximum copies per parent to U =
+3N/4. With 8 and 16 particles, we additionally activate the
+coverage constraint with M = 4. With 16 particles, weaker
+reward-based differentiation can make self-transport dom-
+inant, so we increase β to 5 to strengthen reward-driven
+redistribution. Detailed parameter settings are provided in
+Tables 7 and 8.
+FLUX.1 [dev] with a linear SDE sampler.
+Following
+Kim et al. [12], we adopt a linear SDE sampler for FLUX.1
+[dev] to provide stochastic exploration for our steering
+methods. For t ∈[0, 1], we consider the linear interpola-
+tion path
+xt = (1 −t)x0 + tϵ,
+ϵ ∼N(0, I).
+(21)
+Using the score derived from the predicted velocity, we con-
+vert the flow ODE into a reverse-time SDE. We set the noise
+coefficient to
+g(t) = 3t2
+and use Euler–Maruyama integration with the scheduler’s
+noise scale as time. Independent noise allows replicated
+particles to diverge after resampling, while its decreasing
+strength reduces perturbations toward the end of generation.
+Since flow matching models provide more stable clean-state
+estimates ˆx0|t, we use a uniform smoothing coefficient of
+α = 0.1 across these models. Detailed parameter settings
+are provided in Table 7.
+Flow matching models with deterministic samplers.
+For deterministic samplers, we use the official Euler solver
+for SD3.5 Medium, FLUX.1 [dev], and FLUX.2 [klein],
+with uniform parameter settings across models, as detailed
+in Table 9.
+13
+
+
+Table 8. SDXL parameter settings for Table 3 on GenEval. Steer-
+ing indices are zero-based.
+Category
+Parameter
+Table 3
+General
+parameters
+Particles N
+8
+16
+Image resolution
+1024 × 1024
+CFG scale
+7.5
+Sampling steps
+100
+Steering indices S
+{20, 40, 60, 80, 99}
+Optimal
+transport
+parameters
+Cost
+Cosine
+Regularization ε
+0.2
+Sinkhorn iterations
+100
+Reward-tilted
+marginal
+parameters
+Reward model
+ImageReward
+Normalization
+Z-score
+Reward sensitivity β
+1
+5
+Smoothing coefficient α
+0.1
+Steering
+mechanism
+Discrete steering
+Max
+Constraints
+(C-DTS)
+Capacity U
+6
+12
+Coverage M
+4
+Table 9. Parameter settings for SD3.5 Medium, FLUX.1 [dev],
+and FLUX.2 [klein] in Table 2.
+Category
+Parameter
+Table 2
+General
+parameters
+Particles N
+4
+Image resolution
+1024 × 1024
+Guidance scale
+3.5
+Sampling steps
+50
+Steering indices S
+{5, 10, 15, 20, 25, 30, 35}
+Optimal
+transport
+parameters
+Cost
+Cosine
+Regularization ε
+0.2
+Sinkhorn iterations
+100
+Reward-tilted
+marginal
+parameters
+Reward model
+ImageReward
+Normalization
+Z-score
+Reward sensitivity β
+1.0
+Smoothing coefficient α
+0.1
+Steering
+mechanism
+Barycentric steering
+BTS
+B. Theoretical Analysis and Proofs
+B.1. Background
+We fix a steering step t, the prompt c, and the current par-
+ticle population, and follow the notation in Sec. 4.1. To
+explain the construction of the reward-tilted target, we con-
+sider maximizing expected reward while controlling redis-
+tribution relative to the source. We introduce the Kullback–
+Leibler (KL) divergence.
+Definition B.1 (Kullback–Leibler divergence). For proba-
+bility measures P and Q, the Kullback–Leibler divergence
+is
+KL(P∥Q) =
+∫︂
+log
+(︃dP
+dQ
+)︃
+dP
+(22)
+when P is absolutely continuous with respect to Q, and +∞
+otherwise.
+The following lemma shows that exponential reward tilt-
+ing arises as the unique solution to KL-regularized reward
+maximization.
+Lemma
+B.1
+(Reward-tilted
+distribution).
+Let
+µ
+=
+∑︁N
+j=1 ajδxj be a source distribution with aj > 0, and let
+˜rj denote the finite reward at xj. For β > 0, consider max-
+imizing expected reward with KL regularization:
+max
+ν≪µ
+{︃
+Eν[˜r] −1
+β KL(ν∥µ)
+}︃
+.
+(23)
+The optimization is over probability distributions ν sup-
+ported on the source particles. The unique optimal target
+distribution is ν⋆= ∑︁
+j b⋆
+jδxj, where
+b⋆
+j =
+aj exp(β˜rj)
+∑︁N
+ℓ=1 aℓexp(β˜rℓ)
+.
+(24)
+Proof. Writing ν = ∑︁
+j bjδxj, we expand the objective as
+∑︂
+j
+bj˜rj −1
+β
+∑︂
+j
+bj log bj
+aj
+,
+bj ≥0,
+∑︂
+j
+bj = 1.
+(25)
+Introduce a Lagrange multiplier λ for the normalization
+constraint:
+L(b, λ) =
+∑︂
+j
+bj
+(︃
+˜rj −1
+β log bj
+aj
+−λ
+)︃
++ λ.
+(26)
+For bj > 0, setting the derivative with respect to bj to zero
+gives
+∂L
+∂bj
+= ˜rj −1
+β
+(︃
+log bj
+aj
++ 1
+)︃
+−λ = 0.
+(27)
+Rearranging yields
+bj = aj exp(β˜rj) exp(−1 −βλ).
+(28)
+The factor exp(−1 −βλ) is shared by all particles. The
+constraint ∑︁
+j bj = 1 therefore determines it as
+exp(−1 −βλ) =
+[︄∑︂
+ℓ
+aℓexp(β˜rℓ)
+]︄−1
+,
+(29)
+14
+
+
+Substituting Eq. (29) into Eq. (28) gives the target masses
+in Eq. (24). This solution is strictly positive and satisfies the
+stationarity and normalization conditions. Since the objec-
+tive is strictly concave on the probability simplex, it is the
+unique global maximizer.
+This result motivates the exponential reward weighting
+in Eq. (7).
+The reward term favors higher-reward parti-
+cles, while KL regularization controls deviation from the
+source distribution.
+Increasing β reduces the regulariza-
+tion strength and increases the relative weighting of higher-
+reward particles.
+The target distribution describes the intended reward al-
+location, whereas DTS and BTS realize transport through
+particle selection and barycentric updates. To measure the
+discrepancy between the realized distribution and the target
+while accounting for distances between their support points,
+we use the Wasserstein distance.
+Definition B.2 (Wasserstein distance). Let (X, ρ) be a met-
+ric space, where ρ(x, y) denotes the distance between x and
+y. For probability measures P and Q with finite second
+moments, the second-order Wasserstein distance is
+W2(P, Q) =
+[︃
+inf
+γ∈Π(P,Q)
+∫︂
+X×X
+ρ(x, y)2 dγ(x, y)
+]︃1/2
+,
+(30)
+where Π(P, Q) denotes the set of couplings with marginals
+P and Q.
+Unless otherwise specified, we use W = W2 in our the-
+oretical analysis.
+B.2. Reward Gain
+Proposition 1 (Reward gain through transport). For β > 0
+and α ∈[0, 1], exact transport from the source µt to the
+smoothed reward-tilted target να
+t = (1 −α)νt + αµt yields
+the following reward gain:
+∆R = 1 −α
+β
+[KL(νt∥µt) + KL(µt∥νt)] ≥0,
+(17)
+where ∆R = Eνα
+t [˜r] −Eµt[˜r], and KL(·∥·) denotes the
+Kullback–Leibler divergence.
+Proof. Following Lemma B.1, we set the reward-tilted dis-
+tribution to
+νt =
+∑︂
+j
+bjδˆxj
+0|t,
+bj =
+ajeβ˜rj
+∑︁
+ℓaℓeβ˜rℓ.
+(31)
+Expanding the reward gain ∆R and substituting bα
+j = (1 −
+α)bj + αaj, we obtain
+∆R = Eνα
+t [˜r] −Eµt[˜r]
+=
+∑︂
+j
+bα
+j ˜rj −
+∑︂
+j
+aj˜rj
+=
+∑︂
+j
+[︁
+(1 −α)bj + αaj −aj
+]︁
+˜rj
+= (1 −α)
+∑︂
+j
+(bj −aj)˜rj
+= 1 −α
+β
+∑︂
+j
+(bj −aj)(β˜rj).
+(32)
+To rewrite the reward term, we divide the target-weight ex-
+pression in Eq. (31) by aj > 0:
+bj
+aj
+=
+eβ˜rj
+∑︁
+ℓaℓeβ˜rℓ.
+(33)
+Taking logarithms gives
+log bj
+aj
+= β˜rj −log
+(︄∑︂
+ℓ
+aℓeβ˜rℓ
+)︄
+.
+(34)
+Substituting Eq. (34) into Eq. (32) and separating the two
+terms yields
+∆R = 1 −α
+β
+∑︂
+j
+(bj −aj) log bj
+aj
++ 1 −α
+β
+log
+(︄∑︂
+ℓ
+aℓeβ˜rℓ
+)︄∑︂
+j
+(bj −aj)
+= 1 −α
+β
+∑︂
+j
+(bj −aj) log bj
+aj
+.
+(35)
+The normalization term is independent of j and multiplies
+∑︁
+j(bj −aj) = 1 −1 = 0. In contrast, log(bj/aj) depends
+on j and remains inside the weighted sum.
+Splitting the sum in Eq. (35) and using −log(bj/aj) =
+log(aj/bj), we obtain
+∆R = 1 −α
+β
+⎡
+⎣∑︂
+j
+bj log bj
+aj
+−
+∑︂
+j
+aj log bj
+aj
+⎤
+⎦
+= 1 −α
+β
+⎡
+⎣∑︂
+j
+bj log bj
+aj
++
+∑︂
+j
+aj log aj
+bj
+⎤
+⎦
+= 1 −α
+β
+[︁
+KL(νt∥µt) + KL(µt∥νt)
+]︁
+≥0.
+(36)
+The last step follows from the definition and nonnegativity
+of KL divergence, together with β > 0 and α ∈[0, 1].
+Exact transport realizes να
+t , so ∆R is the expected reward
+gain after transport.
+15
+
+
+Discussion.
+Proposition 1 formalizes our view of reward-
+guided steering as transport from the current particle dis-
+tribution to a reward-tilted target. Under this view, the ex-
+pected reward gain admits an exact expression in terms of
+the KL divergences between the source and target distribu-
+tions, providing a common reference for analyzing differ-
+ent steering mechanisms. Since this gain depends only on
+the source and target distributions, geometric costs can con-
+trol transport pairings while preserving the gain under exact
+transport. These properties support the separation of reward
+allocation and geometric control in our framework; Propo-
+sition 3 further accounts for errors introduced by steering
+realization.
+B.3. Geometric Control
+Proposition 2 (Geometric control). Let Q denote the con-
+ditional distributions induced by the entropic optimal trans-
+port plan with regularization ε > 0.
+For source parti-
+cles i, k and target particles j, ℓ, the two transport pairings
+(i →j, k →ℓ) and (i →ℓ, k →j) satisfy
+QijQkℓ
+QiℓQkj
+= exp
+(︃Ciℓ+ Ckj −Cij −Ckℓ
+ε
+)︃
+.
+(18)
+For symmetric costs with zero diagonal, self-transport (i →
+i, k →k) and reciprocal transport (i →k, k →i) satisfy
+QiiQkk
+QikQki
+= exp
+(︃2Cik
+ε
+)︃
+.
+(19)
+Proof. To prove the proposition, we first introduce the fol-
+lowing lemma.
+Lemma B.2 (Scaling form of entropic optimal trans-
+port [4]). Let a and bα be strictly positive probability vec-
+tors, C a finite cost matrix, and ε > 0. The unique solution
+to
+min
+π∈Π(a,bα)⟨π, C⟩−εH(π)
+(37)
+has the form
+π⋆
+ij = ui exp
+(︃
+−Cij
+ε
+)︃
+vj,
+(38)
+where ui > 0 and vj > 0 are scaling factors chosen to
+satisfy the marginal constraints
+∑︂
+j
+π⋆
+ij = ai,
+∑︂
+i
+π⋆
+ij = bα
+j .
+(39)
+By Lemma B.2 and the definition Qij = π⋆
+t,ij/ai, the
+conditional transport probabilities satisfy
+Qij = ui
+ai
+exp
+(︃
+−Cij
+ε
+)︃
+vj.
+(40)
+Under conditionally independent selection, the products of
+conditional probabilities represent the joint probabilities of
+the two transport pairings. For the pairings (i →j, k →ℓ)
+and (i →ℓ, k →j), these products are
+QijQkℓ= uiukvjvℓ
+aiak
+exp
+(︃
+−Cij + Ckℓ
+ε
+)︃
+,
+QiℓQkj = uiukvℓvj
+aiak
+exp
+(︃
+−Ciℓ+ Ckj
+ε
+)︃
+.
+(41)
+Both pairings in Eq. (41) involve the same source and tar-
+get particles, so the factors uiukvjvℓ/(aiak) are identical.
+Taking the ratio of these two products gives
+QijQkℓ
+QiℓQkj
+= exp[−(Cij + Ckℓ)/ε]
+exp[−(Ciℓ+ Ckj)/ε]
+= exp
+(︃Ciℓ+ Ckj −Cij −Ckℓ
+ε
+)︃
+.
+(42)
+This proves Eq. (18). Under conditionally independent se-
+lection, the pairing with lower total geometric cost is expo-
+nentially more likely, with the probability ratio determined
+by the cost difference divided by ε. In particular, consider
+self-transport under symmetric costs with zero diagonal.
+Setting j = i and ℓ= k in Eq. (18) gives
+QiiQkk
+QikQki
+= exp
+(︃Cik + Cki −Cii −Ckk
+ε
+)︃
+.
+(43)
+Since Cik = Cki and Cii = Ckk = 0, we obtain
+QiiQkk
+QikQki
+= exp
+(︃2Cik
+ε
+)︃
+,
+(44)
+which proves Eq. (19). Under conditionally independent se-
+lection, the relative preference for self-transport over recip-
+rocal transport increases exponentially with the geometric
+cost between the two particles.
+Discussion.
+Geometric costs reshape the relative proba-
+bilities of particle transport pairings. Equation (18) shows
+that pairings with lower total geometric cost receive expo-
+nentially larger products of conditional transport probabil-
+ities. This favors transport between geometrically nearby
+particles, consistent with our design intuition that higher-
+reward particles should preferentially take over nearby
+lower-reward particles. For self-transport, Eq. (19) shows
+that retaining two particles is increasingly favored over ex-
+changing them as their geometric separation grows. This
+preference may help retain rare particles in underexplored
+regions, allowing their trajectories to continue until their
+potential is better reflected by subsequent rewards.
+Optimal transport introduces these geometric prefer-
+ences while preserving the prescribed reward allocation.
+Directly combining reward and geometric cost into source-
+specific scores and normalizing each row generally changes
+16
+
+
+the aggregate target marginal.
+In contrast, OT-steering
+specifies the reward-tilted marginal first and optimizes the
+coupling subject to this constraint.
+Proposition 1 then
+characterizes the reward gain determined by the marginal,
+while Proposition 2 characterizes the geometric preferences
+within the coupling. This separation allows geometry to
+organize particle interactions without altering the expected
+reward gain under exact transport.
+These preferences also affect finite-particle steering.
+Without geometry, a constant cost yields Qij = bα
+j , so all
+source particles share the same selection distribution. Un-
+der Max, a unique maximizer therefore directs every source
+particle to the same target. Geometric costs make the condi-
+tional preferences source-dependent, allowing different par-
+ticles to select different targets and helping avoid premature
+concentration on a single particle. Under Resample, geom-
+etry replaces repeated sampling from a shared reward dis-
+tribution with source-specific choices that account for ge-
+ometric proximity, while preserving the target marginal in
+expectation. The ablations in Tab. 4 support the benefit of
+this design, showing improved reward alignment for both
+Resample and Max when geometry is introduced.
+B.4. Error Analysis
+Proposition 3 (Steering realization error). Let ˆ︁νt be the re-
+alized particle distribution. If the standardized reward ˜r is
+L-Lipschitz, then
+Eˆ︁νt[˜r] −Eµt[˜r] ≥∆R −LW(ˆ︁νt, να
+t ).
+(20)
+where W denotes the Wasserstein distance.
+Proof. The realized reward gain can be written as
+Eˆ︁νt[˜r] −Eµt[˜r]
+=
+(︁
+Eνα
+t [˜r] −Eµt[˜r]
+)︁
++
+(︁
+Eˆ︁νt[˜r] −Eνα
+t [˜r]
+)︁
+= ∆R + Eˆ︁νt[˜r] −Eνα
+t [˜r].
+(45)
+It therefore suffices to bound the expected reward difference
+between the realized and target distributions. For any cou-
+pling γ ∈Π(ˆ︁νt, να
+t ), its marginals give
+Eˆ︁νt[˜r] −Eνα
+t [˜r] =
+∫︂
+[˜r(x) −˜r(y)] dγ(x, y).
+(46)
+Using the distance metric ρ from Definition B.2, the L-
+Lipschitz condition on ˜r implies
+˜r(x) −˜r(y) ≥−Lρ(x, y).
+(47)
+Substituting into Eq. (46) yields
+Eˆ︁νt[˜r] −Eνα
+t [˜r] ≥−L
+∫︂
+ρ(x, y) dγ(x, y).
+(48)
+To express the bound in Eq. (48) in terms of W2, we apply
+the Cauchy–Schwarz inequality to the functions ρ(x, y) and
+1. Since γ is a probability measure,
+∫︂
+ρ(x, y) dγ(x, y)
+≤
+[︃∫︂
+ρ(x, y)2 dγ(x, y)
+]︃1/2 [︃∫︂
+12 dγ(x, y)
+]︃1/2
+=
+[︃∫︂
+ρ(x, y)2 dγ(x, y)
+]︃1/2
+.
+(49)
+Multiplying Eq. (49) by −L reverses the inequality. Com-
+bining with Eq. (48) gives
+Eˆ︁νt[˜r] −Eνα
+t [˜r] ≥−L
+∫︂
+ρ(x, y) dγ(x, y)
+≥−L
+[︃∫︂
+ρ(x, y)2 dγ(x, y)
+]︃1/2
+.
+(50)
+Equation (50) holds for every feasible coupling. Taking the
+supremum of its right-hand side amounts to taking the in-
+fimum of the quadratic transport cost. By the definition
+W = W2 in Definition B.2,
+Eˆ︁νt[˜r] −Eνα
+t [˜r]
+≥−L
+[︃
+inf
+γ∈Π(ˆ︁νt,να
+t )
+∫︂
+ρ(x, y)2 dγ(x, y)
+]︃1/2
+= −LW(ˆ︁νt, να
+t ).
+(51)
+Substituting into Eq. (45), we obtain
+Eˆ︁νt[˜r] −Eµt[˜r] ≥∆R −LW(ˆ︁νt, να
+t ),
+(52)
+which proves Eq. (20).
+Conditional resampling.
+Based on Proposition 3, we an-
+alyze the expected squared Wasserstein error of conditional
+resampling through the following corollary.
+Corollary B.1 (Conditional resampling error). Fix the cur-
+rent particles and transport plan, with ai = 1/N and
+Qij = Nπ⋆
+t,ij. Let Ii ∼Categorical(Qi:) be independent,
+and define the realized distribution on the predicted clean
+states as
+ˆ︁νt = 1
+N
+∑︂
+i
+δˆx
+Ii
+0|t.
+(53)
+Then
+E
+[︁
+W 2
+2 (ˆ︁νt, να
+t )
+]︁
+≤1
+N
+∑︂
+i,j,k
+QijQikρ
+(︂
+ˆxj
+0|t, ˆxk
+0|t
+)︂2
+,
+(54)
+where the expectation is over the resampling choices.
+17
+
+
+Proof. For any realization I = (I1, . . . , IN), construct the
+coupling
+γI = 1
+N
+∑︂
+i,j
+Qijδ(ˆx
+Ii
+0|t,ˆxj
+0|t).
+(55)
+Its first marginal is ˆ︁νt, since ∑︁
+j Qij = 1.
+Its second
+marginal is να
+t , since
+1
+N
+∑︂
+i
+Qij =
+∑︂
+i
+π⋆
+t,ij = bα
+j .
+(56)
+Thus γI ∈Π(ˆ︁νt, να
+t ). Substituting the coupling in Eq. (55)
+into the definition of W2 gives
+W 2
+2 (ˆ︁νt, να
+t ) ≤1
+N
+∑︂
+i,j
+Qijρ
+(︂
+ˆxIi
+0|t, ˆxj
+0|t
+)︂2
+.
+(57)
+Taking expectations in Eq. (57) and using Pr(Ii = k) =
+Qik, we obtain
+E
+[︁
+W 2
+2 (ˆ︁νt, να
+t )
+]︁
+≤1
+N
+∑︂
+i,j,k
+QijQikρ
+(︂
+ˆxj
+0|t, ˆxk
+0|t
+)︂2
+,
+(58)
+which proves Eq. (54).
+Using Corollary B.1, we fix the reward-tilted target and
+examine how geometry-induced conditional distributions
+affect the realization-error bound relative to the shared dis-
+tribution obtained without geometry. For this comparison,
+take ρ(x, y) = ∥x −y∥in the predicted clean state space.
+With constant transport cost, the entropy-maximizing cou-
+pling is π0
+t,ij = aibα
+j , giving the shared conditional distribu-
+tion Q0
+ij = bα
+j . If ˆ︁ν0
+t denotes the corresponding resampled
+distribution, substituting Q0 into Eq. (54) gives
+E
+[︁
+W 2
+2 (ˆ︁ν0
+t , να
+t )
+]︁
+≤
+∑︂
+j,k
+bα
+j bα
+k∥ˆxj
+0|t −ˆxk
+0|t∥2
+= 2
+∑︂
+j
+bα
+j⃦⃦⃦⃦⃦
+ˆxj
+0|t −
+∑︂
+k
+bα
+k ˆxk
+0|t⃦⃦⃦⃦⃦
+2
+.
+(59)
+With geometric costs, the conditional means are
+¯xi
+0|t =
+∑︂
+j
+Qij ˆxj
+0|t.
+(60)
+Expanding the pairwise squared distances in Eq. (54) gives
+E
+[︁
+W 2
+2 (ˆ︁νt, να
+t )
+]︁
+≤2
+N
+∑︂
+i,j
+Qij∥ˆxj
+0|t −¯xi
+0|t∥2.
+(61)
+To compare Eqs. (59) and (61), expand each squared dis-
+tance around its conditional mean. The cross terms vanish
+because ∑︁
+j Qij(ˆxj
+0|t −¯xi
+0|t) = 0. Together with Eq. (56),
+this yields
+2
+N
+∑︂
+i,j
+Qij∥ˆxj
+0|t −¯xi
+0|t∥2
+= 2
+∑︂
+j
+bα
+j⃦⃦⃦⃦⃦
+ˆxj
+0|t −
+∑︂
+k
+bα
+k ˆxk
+0|t⃦⃦⃦⃦⃦
+2
+−2
+N
+∑︂
+i⃦⃦⃦⃦⃦
+¯xi
+0|t −
+∑︂
+k
+bα
+k ˆxk
+0|t⃦⃦⃦⃦⃦
+2
+.
+(62)
+Equation (62) shows that source-specific conditional alloca-
+tion yields an error bound no larger than shared-distribution
+resampling, with a strict reduction when the conditional
+means differ. In OT-steering, geometric costs determine this
+allocation through the transport preferences characterized in
+Proposition 2.
+Greedy selection.
+Based on Proposition 3, we analyze the
+deterministic realization error of Max selection.
+Corollary B.2 (Max selection error). Fix the current parti-
+cles and transport plan, with ai = 1/N, Qij = Nπ⋆
+t,ij, and
+ρ(x, y) = ∥x −y∥. Let
+I⋆
+i ∈arg max
+j
+Qij,
+ˆ︁νt = 1
+N
+∑︂
+i
+δˆx
+I⋆
+i
+0|t
+.
+(63)
+Using the conditional means in Eq. (60), we have
+W 2
+2 (ˆ︁νt, να
+t )
+≤1
+N
+∑︂
+i,j
+Qij∥ˆxI⋆
+i
+0|t −ˆxj
+0|t∥2
+= 1
+N
+∑︂
+i
+[︂∑︂
+j
+Qij∥ˆxj
+0|t −¯xi
+0|t∥2 + ∥ˆxI⋆
+i
+0|t −¯xi
+0|t∥2]︂
+.
+(64)
+Proof. Set I = (I⋆
+1, . . . , I⋆
+N) in the coupling in Eq. (55). Its
+first marginal is ˆ︁νt, and Eq. (56) gives its second marginal
+να
+t . Applying Eq. (57) yields the first inequality in Eq. (64).
+For the equality, decompose each displacement as
+ˆxI⋆
+i
+0|t −ˆxj
+0|t = (ˆxI⋆
+i
+0|t −¯xi
+0|t) + (¯xi
+0|t −ˆxj
+0|t).
+(65)
+Square Eq. (65) and sum over j with weights Qij. The
+cross term vanishes because ∑︁
+j Qij(¯xi
+0|t−ˆxj
+0|t) = 0, while
+∑︁
+j Qij = 1 leaves the squared displacement of the selected
+particle from the conditional mean. Averaging over i gives
+the equality in Eq. (64).
+Based on Corollaries B.1 and B.2, we compare the real-
+ization error bounds of conditional resampling and greedy
+18
+
+
+selection. Retaining both directions of pairs involving the
+selected particle gives
+∑︂
+j,k
+QijQik∥ˆxj
+0|t −ˆxk
+0|t∥2
+≥2QiI⋆
+i
+∑︂
+j
+Qij∥ˆxI⋆
+i
+0|t −ˆxj
+0|t∥2.
+(66)
+Intuitively, if maxj Qij
+≥1/2 for every i, averaging
+Eq. (66) and applying Eqs. (61) and (64) yields
+∑︂
+i
+∥ˆxI⋆
+i
+0|t −¯xi
+0|t∥2 ≤
+∑︂
+i,j
+Qij∥ˆxj
+0|t −¯xi
+0|t∥2.
+(67)
+Thus, the Max bound is no larger than the expected resam-
+pling bound. This supports using Max when conditional
+distributions have dominant particles, providing a theoreti-
+cal basis for the design in Sec. 4.2 motivated by this behav-
+ior with small particle populations.
+We further study when greedy selection minimizes
+marginal error among all discrete selections of N equally
+weighted particles, as characterized by Proposition B.1.
+Proposition B.1 (Optimal integer marginal alignment). Let
+Q be a nonnegative matrix satisfying ∑︁
+j Qij = 1 and
+∑︁
+i Qij = Nbα
+j , and let I⋆
+i ∈arg maxj Qij. Define the
+count vector by nj(I⋆) = ∑︁
+i 1{I⋆
+i = j}. If
+∑︂
+i
+(1 −max
+j
+Qij) < 1
+2,
+(68)
+then n(I⋆) is the unique solution to
+min
+n∈ZN
+≥0, ∑︁
+j nj=N ∥n −Nbα∥p,
+(69)
+where p ∈{1, 2, ∞}. Max therefore optimally aligns inte-
+ger marginals among all selections of N equally weighted
+particles.
+Proof. For every i, j, |1{I⋆
+i = j} −Qij| ≤1 −maxk Qik.
+Using the column-sum constraint and Eq. (68), we obtain
+|nj(I⋆) −Nbα
+j | =⃓⃓⃓⃓⃓
+∑︂
+i
+(︁
+1{I⋆
+i = j} −Qij
+)︁⃓⃓⃓⃓⃓
+≤
+∑︂
+i
+(1 −max
+k
+Qik) < 1
+2.
+(70)
+For any other feasible integer vector m̸ = n(I⋆), each
+changed coordinate satisfies |mj −nj(I⋆)| ≥1. By the
+reverse triangle inequality and Eq. (70),
+|mj −Nbα
+j | ≥1 −|nj(I⋆) −Nbα
+j |
+> 1
+2 > |nj(I⋆) −Nbα
+j |.
+(71)
+Thus, every changed coordinate has strictly larger error,
+proving strict optimality for p = 1, 2.
+For p = ∞,
+Eqs. (70) and (71) gives ∥m −Nbα∥∞> 1/2 > ∥n(I⋆) −
+Nbα∥∞. Since n(I⋆) is feasible, it is the unique minimizer
+in Eq. (69).
+Proposition B.1 identifies a condition on the conditional
+distributions under which Max achieves globally optimal in-
+teger marginal alignment. In future work, we will investi-
+gate adaptive steering mechanisms that use this condition to
+guide the choice of particle selection strategies.
+Barycentric updates.
+Based on Proposition 3, we ana-
+lyze the realization error of barycentric transport. Each con-
+ditional distribution is represented by its mean, so the ap-
+proximation error is controlled by the distances of its parti-
+cles from that mean.
+Corollary B.3 (Barycentric transport error). Fix the cur-
+rent particles and transport plan, with ai = 1/N, Qij =
+Nπ⋆
+t,ij, and ρ(x, y) = ∥x−y∥. Replacing each conditional
+distribution by its mean in Eq. (60) gives
+¯νt = 1
+N
+∑︂
+i
+δ¯xi
+0|t.
+(72)
+Its squared Wasserstein error is bounded by the average
+conditional squared distance,
+W 2
+2 (¯νt, να
+t ) ≤1
+N
+∑︂
+i,j
+Qij∥ˆxj
+0|t −¯xi
+0|t∥2.
+(73)
+Proof. For each row i, couple its barycenter ¯xi
+0|t to the tar-
+get particles with masses Qij/N. This gives
+γB = 1
+N
+∑︂
+i,j
+Qijδ(¯xi
+0|t,ˆxj
+0|t).
+(74)
+Since ∑︁
+j Qij = 1, its first marginal is ¯νt. By Eq. (56), the
+mass assigned to target particle j is N −1 ∑︁
+i Qij = bα
+j , so
+its second marginal is να
+t . Thus, γB is a feasible coupling.
+By the definition of W2 in Definition B.2,
+W 2
+2 (¯νt, να
+t ) ≤
+∫︂
+∥x −y∥2 dγB(x, y)
+= 1
+N
+∑︂
+i,j
+Qij∥ˆxj
+0|t −¯xi
+0|t∥2,
+(75)
+which proves Eq. (73).
+For a fixed transport plan and a finite particle popula-
+tion, barycentric transport represents each conditional dis-
+tribution by its mean, minimizing the coupling-based upper
+19
+
+
+bound on the squared Wasserstein error. For arbitrary rep-
+resentative locations yi, this follows from
+1
+N
+∑︂
+i,j
+Qij∥yi −ˆxj
+0|t∥2
+= 1
+N
+∑︂
+i
+⎡
+⎣∑︂
+j
+Qij∥ˆxj
+0|t −¯xi
+0|t∥2 + ∥yi −¯xi
+0|t∥2
+⎤
+⎦.
+(76)
+Compared with discrete selection, it incorporates informa-
+tion from multiple particles and permits updates beyond
+the existing particle locations, motivating our BTS design
+in Sec. 4.3. In generative steering, averaging particles can
+move them away from the distribution expected by the sam-
+pler.
+We therefore interpolate predicted clean latents in
+Eq. (15), where particle geometry reflects estimated image
+content.
+B.5. SMC Variant
+OT-steering can be incorporated into SMC by combining
+sequential importance weighting with transport-based con-
+ditional resampling. Let pbase(x0 | c) be the output distri-
+bution of a fixed reference sampler. We consider the termi-
+nal target
+pλ(x0 | c) = Z−1pbase(x0 | c)eλr(x0,c),
+(77)
+where λ > 0 and Z = Epbase[eλr(x0,c)] ∈(0, ∞). Both λ
+and β control reward selectivity: λ scales raw rewards in the
+SMC target, whereas β scales z-score-normalized rewards
+in OT-steering. This construction sets α = 0 in Eq. (8).
+Following FK-steering [33], let 1 = t0 > · · · > tK = 0
+and choose positive potentials ht with h0(x) = eλr(x,c).
+Propagate particles with the reference sampler and use in-
+cremental weights
+Gk(xtk−1, xtk) =
+htk(xtk)
+htk−1(xtk−1).
+(78)
+For example, ht(xt) = eλr(ˆx0|t(xt),c), with ˆx0|0(x0) = x0.
+Sample initial particles from the reference noise distribution
+and initialize their weights proportionally to ht0. The path
+weights telescope:
+ht0(xt0)
+K
+∏︂
+k=1
+Gk(xtk−1, xtk) = eλr(x0,c).
+(79)
+Thus,
+the weighted reference path law has terminal
+marginal Eq. (77). At each step, normalize wi
+k−1Gi
+k to ob-
+tain the ancestor weights ai
+k.
+Place the weighted ancestors on the source side and N
+equally weighted output slots on the target side. This re-
+verses the uniform-to-weighted convention by transposing
+the plan and cost matrix. Solve OT with marginals ak and
+bj
+k = 1/N, using predicted clean states to compute geomet-
+ric costs. Each output slot independently selects an ancestor
+through
+QSMC
+k,ij = NπSMC,⋆
+k,ij
+,
+Ij ∼Categorical(QSMC
+k,·j ).
+(80)
+Copy the selected noisy states and ancestral potential val-
+ues, and reset weights to 1/N. For any bounded test func-
+tion f, the transport marginals give
+E
+⎡
+⎣1
+N
+∑︂
+j
+f(xIj
+tk)⃓⃓⃓⃓⃓⃓{xi
+tk, ai
+k}i
+⎤
+⎦=
+∑︂
+i
+ai
+kf(xi
+tk).
+(81)
+Hence, resampling is conditionally unbiased, with con-
+ditional variance at most ∥f∥2
+∞/N.
+For a fixed num-
+ber of steps and bounded positive initial and incremental
+weights, induction over propagation, weighting, and resam-
+pling gives consistency for Eq. (77) as N →∞.
+Relation to OT particle filtering.
+Reich [29] studies OT
+ensemble transforms for Bayesian inference, including con-
+ditional resampling and barycentric updates.
+Corenflos
+et al. [3] develop differentiable particle filtering through
+entropy-regularized OT. OT-steering shares these transport
+principles and adapts them to reward-guided diffusion and
+flow matching generation. Rewards and geometry are eval-
+uated on predicted clean states, while DTS selects current
+noisy trajectories. C-DTS adds capacity and coverage con-
+straints, and BTS combines clean-state barycentric updates
+with elite retention and independent noise reconstruction.
+The distinction lies in these generative steering designs and
+their evaluation across stochastic and deterministic sam-
+plers.
+C. Additional Results
+To further validate the effectiveness of OT-steering, we con-
+duct experiments on additional models and datasets, along
+with more extensive hyperparameter analysis. Unless oth-
+erwise specified, OT-steering uses cosine cost, entropic reg-
+ularization ε = 0.2, 100 Sinkhorn iterations, and z-score
+reward normalization.
+C.1. Results across Random Seeds on SDXL
+We further conduct experiments across random seeds on
+SDXL to evaluate the effectiveness of our methods. We
+perform inference-time scaling with five additional random
+seeds beyond the seed used in the main paper. Due to com-
+putational constraints, we compare our methods with BoN
+and the representative baseline FKD. We follow the param-
+eter and dataset settings in Table 1 without additional pa-
+rameter tuning.
+As shown in Table 10, DTS and C-DTS maintain perfor-
+mance gains across random seeds. On the ImageReward
+20
+
+
+dataset, both methods achieve strong reward alignment,
+with improvements also reflected in HPS. On GenEval,
+DTS and C-DTS achieve the highest and second-highest
+overall scores, respectively, improving the average perfor-
+mance of the 4-particle setting over BoN. These results
+show that steering improves performance over BoN with 4
+particles for most of the evaluated random seeds. These
+results extend the single-seed comparisons to multiple ran-
+dom initializations and further support the effectiveness and
+robustness of geometry-aware steering in reward alignment,
+image quality, and compositional generation.
+C.2. Results across Random Seeds on SD1.5
+We further conduct comparative experiments on SD1.5 us-
+ing three random seeds and report the mean and standard
+deviation for our method and all baselines. Except for an
+image resolution of 512×512, all settings follow the SDXL
+configuration in Table 7. To further assess the effectiveness
+of steering, we additionally evaluate human preference with
+PickScore, aesthetics with Aesthetic, and semantic align-
+ment with CLIP. These evaluators are not used during opti-
+mization, allowing us to assess the generalization of steer-
+ing beyond the guidance reward.
+As shown in Table 11, DTS achieves the highest
+GenEval, HPS, and Aesthetic scores. It ranks second in
+ImageReward and PickScore, achieving competitive results
+with the SOTA baseline VASR. Compared with BoN, DTS
+improves all six metrics, including a 1.63-percentage-point
+gain in GenEval. These results extend the benefits of jointly
+modeling rewards and particle geometry to SD1.5, improv-
+ing reward alignment and compositional generation while
+maintaining competitive image quality across multiple eval-
+uators. They further demonstrate the generalizability of OT-
+steering.
+C.3. Additional Comparisons on Z-Image
+We further evaluate BTS using the official Z-Image 6B
+model, comparing it with BoN and NR-SMC on all 553
+prompts in GenEval. We follow the parameter settings in
+Table 9, with a guidance scale of 5.0 for Z-Image.
+We
+report ImageReward and the GenEval macro-average over
+six tasks: Mean evaluates all candidate images, while Best
+evaluates the image with the highest ImageReward score for
+each prompt.
+Table 12 shows that BTS achieves the highest GenEval
+and ImageReward under both evaluation protocols. Com-
+pared with BoN, BTS improves Best GenEval by 1.25 per-
+centage points and Best ImageReward by 1.26%. Its gains
+in both Mean and Best indicate improvements in the candi-
+date population and the final selected images. These results
+support the use of barycentric exploration on an additional
+generative backbone and further demonstrate the applicabil-
+ity of BTS across models.
+C.4. Additional Results on T2I-CompBench
+We further assess the ability of BTS to improve upon deter-
+ministic sampling baselines. We evaluate BoN and BTS on
+T2I-CompBench using deterministic samplers. We use 900
+prompts covering color, shape, and texture attribute bind-
+ing, with 300 prompts per subtask. Due to computational
+constraints, we apply only two steering interventions, at de-
+noising indices 10 and 20 (zero-based), for a concise eval-
+uation of our method’s effectiveness. In addition to reward
+alignment and the preference metric HPS, we use the bench-
+mark’s BLIP-VQA (BVQA) metric to evaluate attribute-
+binding ability. We report results averaged over all particles
+and for the final particle selected by ImageReward.
+As shown in Tables 13 and 14, BTS improves ImageRe-
+ward, HPS, and BVQA over BoN on all three backbones
+under both evaluation protocols. The gains in mean Im-
+ageReward show that steering improves reward alignment
+across the particle population, while the improvements in
+the selected-particle results demonstrate that these gains
+also benefit the final output. In particular, BTS increases
+BVQA for both the average and selected particles, indicat-
+ing improved attribute binding on the color, shape, and tex-
+ture subtasks. The accompanying HPS gains further show
+that these improvements extend to a preference metric not
+used for guidance.
+These gains are obtained with only two steering inter-
+ventions, demonstrating that BTS can improve determin-
+istic sampling with infrequent intervention.
+By combin-
+ing information from multiple particles through transport
+barycenters, BTS introduces alternative trajectories into the
+deterministic generation process. The improvements across
+FLUX.1, SD3.5, and FLUX.2 support this design across
+different flow matching backbones. Together, these results
+extend our findings beyond GenEval and show that BTS im-
+proves reward alignment, preference quality, and composi-
+tional generation at both the particle-population and final-
+output levels.
+C.5. Resampling Comparisons with 16 Particles
+In this section, we further compare the two realizations of
+DTS. With 16 particles, we follow the parameter settings
+in Table 8 and replace Max selection with resampling. For
+C-DTS, we use the rejection-sampling procedure in Algo-
+rithm 3 to enforce the constraints. We evaluate the final
+particle with the highest ImageReward score.
+As shown in Table 15, resampling outperforms Max in
+both reward alignment and the additional metrics with 16
+particles, contrasting with our small-particle ablation re-
+sults.
+Our analysis of the transport plans indicates that
+larger particle populations contain more particles with simi-
+lar rewards and comparable conditional transport probabili-
+ties. In this setting, greedy Max selection can amplify small
+probability differences into imbalanced particle counts, in-
+21
+
+
+Table 10. Comparison across random seeds using SDXL on the GenEval and ImageReward datasets. We report means with standard
+deviations as subscripts for the final particle with the highest ImageReward. GenEval statistics use five random seeds and sample standard
+deviations. We highlight the top and second highest means within each column.
+GenEval dataset
+ImageReward dataset
+Method
+Single↑
+Two↑
+Counting↑
+Colors↑
+Position↑
+Color Attr.↑
+Overall↑
+ImageReward↑
+HPS↑
+BoN
+0.9950±0.0068 0.8929±0.0300 0.6150±0.0105 0.9021±0.0139 0.1380±0.0228 0.3400±0.0200 0.6472±0.0110 1.2832±0.0084 0.3012±0.0005
+FKD
+0.9900±0.0105 0.8707±0.0381 0.6325±0.0288 0.9021±0.0175 0.1440±0.0230 0.3380±0.0482 0.6462±0.0189 1.3029±0.0136 0.3015±0.0001
+DTS
+0.9950±0.0068 0.8869±0.0298 0.6575±0.0360 0.9106±0.0245 0.1420±0.0370 0.3500±0.0292 0.6570±0.0145 1.3431±0.0100 0.3024±0.0003
+C-DTS 0.9950±0.0068 0.8869±0.0230 0.6625±0.0375 0.9085±0.0245 0.1380±0.0327 0.3420±0.0239 0.6555±0.0195 1.3379±0.0079 0.3023±0.0005
+Table 11. Comparison on the GenEval dataset [8] using SD1.5 [30]. We evaluate the ImageReward-selected best-of-4 image for each
+prompt and report means across three random seeds, with cross-seed standard deviations as subscripts. We highlight the best and
+second-best results within each column.
+Method
+GenEval↑
+ImageReward↑
+HPS↑
+PickScore↑
+Aesthetic↑
+CLIP↑
+BoN
+0.5458±0.0113
+0.7527±0.0191
+0.2779±0.0013
+0.2222±0.0003
+5.3214±0.0028
+0.2842±0.0005
+FKD [33]
+0.5243±0.0143
+0.7933±0.0577
+0.2759±0.0026
+0.2217±0.0004
+5.3297±0.0110
+0.2824±0.0015
+VASR [32]
+0.5608±0.0014
+0.8524±0.0277
+0.2796±0.0013
+0.2228±0.0003
+5.3392±0.0195
+0.2849±0.0010
+BFS [44]
+0.5578±0.0155
+0.8467±0.0169
+0.2789±0.0010
+0.2225±0.0003
+5.3292±0.0126
+0.2850±0.0007
+DTS
+0.5621±0.0047
+0.8499±0.0336
+0.2796±0.0014
+0.2227±0.0003
+5.3397±0.0121
+0.2846±0.0010
+Table 12. Comparison on the GenEval dataset [8] using Z-Image
+6B [1]. Mean evaluates all candidate images; Best evaluates the
+final particle with the highest ImageReward score for each prompt.
+We highlight the top and second highest results within each
+column.
+GenEval
+ImageReward
+Method
+Mean↑
+Best↑
+Mean↑
+Best↑
+BoN
+0.7507
+0.7783
+1.1026
+1.3843
+NR-SMC [18]
+0.7626
+0.7875
+1.2411
+1.3586
+BTS
+0.7797
+0.7908
+1.3163
+1.4017
+Table 13. Best-particle results on T2I-CompBench. We highlight
+the top and second highest results within each model and met-
+ric.
+Model
+Method
+ImageReward↑
+HPS↑
+BVQA↑
+FLUX.1
+BoN
+1.4007
+0.2988
+0.6914
+BTS
+1.4618
+0.2989
+0.6962
+SD3.5
+BoN
+1.4875
+0.2917
+0.7470
+BTS
+1.5321
+0.2920
+0.7556
+FLUX.2
+BoN
+1.3775
+0.2860
+0.7300
+BTS
+1.4041
+0.2864
+0.7355
+creasing the discrepancy from the reward-tilted marginal,
+Table 14. Results averaged over all particles on T2I-CompBench.
+We highlight the top and second highest results within each
+model and metric.
+Model
+Method
+ImageReward↑
+HPS↑
+BVQA↑
+FLUX.1
+BoN
+1.0000
+0.2920
+0.6334
+BTS
+1.2842
+0.2954
+0.6737
+SD3.5
+BoN
+1.1725
+0.2858
+0.7107
+BTS
+1.3758
+0.2884
+0.7415
+FLUX.2
+BoN
+0.9506
+0.2776
+0.6897
+BTS
+1.1471
+0.2799
+0.7056
+consistent with the analysis in Section B.4. Increasing re-
+ward selectivity can partly address this issue, but excessive
+reliance on rewards can restrict exploration and impair per-
+formance. We therefore recommend resampling for 16 or
+more particles, as discussed in Section 5.4. In future work,
+we will explore hybrid strategies combining the two mecha-
+nisms. Meanwhile, the capacity and coverage constraints in
+C-DTS limit excessive particle duplication and retain dis-
+tinct parents, preserving opportunities for exploration. C-
+DTS consistently improves performance under both Max
+and resampling, indicating more robust steering across real-
+ization mechanisms and supporting its potential for scaling
+to larger particle populations.
+22
+
+
+Table 15. Comparison of Max and resampling on GenEval using
+SDXL with 16 particles. Max results are from Table 3. We high-
+light the top and second highest results within each metric.
+Method
+Selection
+ImageReward↑
+GenEval↑
+HPS↑
+DTS
+Max
+1.5055
+0.6707
+0.3135
+C-DTS
+Max
+1.5303
+0.6858
+0.3136
+DTS
+Resample
+1.5319
+0.6914
+0.3142
+C-DTS
+Resample
+1.5353
+0.6932
+0.3143
+C.6. Guidance with Different Reward Models
+To further demonstrate the general applicability of OT-
+steering, we evaluate its performance under different guid-
+ance rewards. We use two human-preference reward mod-
+els, HPS and PickScore, on the ImageReward dataset,
+whose diverse and complex prompts support the evaluation
+of image quality and human preferences. We follow the
+parameter settings in Table 7 without additional tuning for
+either reward model. ImageReward, HPS, and PickScore
+are all used for evaluation, while only one reward model
+provides guidance in each experiment.
+As shown in Table 16, DTS achieves the best reward
+alignment under both guidance models while also improv-
+ing the other evaluation metrics. These gains extend be-
+yond the reward used for guidance, supporting the flexibil-
+ity of OT-steering across reward evaluators. The consistent
+improvements across guidance models further support the
+value of incorporating particle geometry into reward-guided
+steering.
+Table 16. Comparison with different guidance rewards and 4 par-
+ticles. Metrics are evaluated on the particle with the highest guid-
+ance reward. We highlight the top and second highest results
+within each block and column.
+Method
+HPS↑
+PickScore↑
+ImageReward↑
+HPS guidance
+BoN
+0.3057
+0.2186
+1.0595
+FKD
+0.3103
+0.2194
+1.1029
+DTS
+0.3148
+0.2198
+1.1176
+PickScore guidance
+BoN
+0.2993
+0.2199
+1.0153
+FKD
+0.3034
+0.2216
+1.0705
+DTS
+0.3055
+0.2230
+1.0781
+C.7. Additional Comparisons on Pruning
+Progressive Seed Pruning (PSP) [9] introduces an alterna-
+tive form of inference-time scaling for deterministic sam-
+plers by progressively reducing the number of distinct tra-
+jectories. Starting with a larger particle population, it evalu-
+ates predicted clean images at intermediate denoising steps
+and retains the top-Kt particles according to their rewards.
+This allocates more computation to early exploration and
+concentrates subsequent computation on promising trajec-
+tories, achieving better performance than BoN at a matched
+number of function evaluations (NFE).
+Our framework also accommodates progressive pruning.
+A simple and intuitive adaptation is to solve C-DTS with a
+stricter coverage constraint that requires exactly Kt distinct
+parents:⃓⃓
+{j : nj(I) > 0}⃓⃓= Kt.
+(82)
+We then deduplicate the selected particle trajectories, re-
+taining each parent once and reducing the batch to Kt.
+This yields C-DTS-P, which jointly incorporates rewards
+and particle geometry into pruning.
+We reproduce PSP using its official implementation and
+follow its sampling configuration on SDXL and FLUX.1.
+Both models use 64 sampling steps with an 8 →4 →2
+particle schedule, pruning after steps 16 and 32. We com-
+pare PSP and C-DTS-P on the ImageReward and GenEval
+datasets and select the final image from the two surviv-
+ing particles by ImageReward. Following PSP’s reliance
+on stable intermediate reward rankings, we use the reward-
+tilted marginal without additional smoothing, setting α = 0.
+Table 17 shows that C-DTS-P improves reward alignment
+on the ImageReward dataset for both models and achieves
+additional GenEval gains on FLUX.1. These results sup-
+port extending OT-steering to pruning through a simple con-
+straint modification. In future work, we will further explore
+pruning-specific designs, including the integration of unbal-
+anced optimal transport.
+Table 17.
+Pruning comparisons on the ImageReward [41] and
+GenEval [8] datasets using SDXL [27] and FLUX.1 [15]. We re-
+port the highest ImageReward score per prompt. We highlight the
+top and second highest results within each model and column.
+ImageReward
+GenEval
+Method
+ImageReward↑
+ImageReward↑
+GenEval↑
+SDXL
+PSP [9]
+1.2437
+1.2280
+0.6616
+C-DTS-P
+1.2445
+1.2260
+0.6616
+FLUX.1
+PSP [9]
+1.3476
+1.4098
+0.7405
+C-DTS-P
+1.3513
+1.4102
+0.7422
+23
+
+
+C.8. Hyperparameter Analysis of ε
+The parameter ε controls entropic regularization in the
+OT problem. As ε approaches zero, the regularized solu-
+tion approaches an unregularized optimal transport solution.
+Larger values make the conditional transport distributions
+more similar across source particles, approaching the shared
+reward-tilted marginal. We analyze ε ∈{0.1, 0.2, 0.5, 1.0}
+using DTS on SDXL with the GenEval dataset.
+As shown in Table 18, the small values ε = 0.1 and
+0.2 yield similar performance. Increasing ε reduces both
+ImageReward and GenEval scores, particularly at ε =
+1.0. Very small values can cause numerical instability in
+Sinkhorn iterations [4], so we do not explore further reduc-
+tions. We use ε = 0.2 as a fixed default without further
+tuning.
+Table 18. Effect of entropic regularization ε on DTS using SDXL
+with 4 particles on GenEval. The default is ε = 0.2. We highlight
+the top and second highest results within each metric.
+ε
+GenEval↑
+ImageReward↑
+0.2 (default)
+0.6615
+1.3352
+0.1
+0.6619
+1.3304
+0.5
+0.6607
+1.3285
+1.0
+0.6452
+1.3196
+C.9. Additional C-DTS Parameter Analysis
+We analyze the hyperparameters of C-DTS in Table 19.
+Compared with DTS in Table 6, C-DTS shows lower sen-
+sitivity to changes in reward sensitivity. Even with large
+β, C-DTS maintains stable reward alignment. We also ob-
+serve reward hacking, as in DTS, with higher ImageReward
+accompanied by lower GenEval scores, further supporting
+the effectiveness of smoothing through α. In future work,
+we will investigate adaptive selection of α.
+Table 19. C-DTS hyperparameter analysis. Defaults are β = 1
+and α = 0.25. We highlight the top and second highest results
+within each metric.
+(default)
+α
+β
+Metric
+C-DTS
+0
+0.1
+5
+10
+ImageReward↑
+1.3361
+1.3417
+1.3463
+1.3295
+1.3210
+GenEval↑
+0.6598
+0.6510
+0.6475
+0.6390
+0.6476
+C.10. SMC Variant of DTS
+We further explore combining OT-steering with SMC. Fol-
+lowing Section B.5, we combine sequential importance
+weighting with transport-based conditional resampling to
+construct DTS(SMC). Specifically, we adopt the reward-
+tilted target distribution and MAX potential from FK-
+steering [33], and use geometric costs to couple weighted
+ancestors with equally weighted output particles. We use
+λ = 10, matching FKD. Both λ and β control reward se-
+lectivity, but λ acts on raw rewards whereas β acts on z-
+score-normalized rewards; we therefore distinguish the two
+parameters. We compare DTS(SMC) with DTS on SDXL
+using the GenEval dataset.
+As shown in Table 20, DTS(SMC) achieves reward
+alignment and GenEval performance close to DTS, show-
+ing that geometry-aware steering maintains stable perfor-
+mance under the SMC formulation. The main benefit of
+incorporating SMC is improved particle diversity. Table 21
+shows that DTS(SMC) achieves the highest LPIPS distance
+and lowest CLIP similarity among the compared variants,
+indicating greater variation across candidate images while
+maintaining comparable best-particle performance. In fu-
+ture work, we will further explore the integration of SMC
+and optimal transport to improve the balance between re-
+ward alignment and particle diversity.
+Table 20. Comparison of DTS and its SMC variant on the GenEval
+dataset (553 prompts). We report metrics for the final particle with
+the highest ImageReward. DTS results are from Table 1. We high-
+light the top and second highest results within each metric.
+Method
+ImageReward↑
+GenEval↑
+DTS
+1.3352
+0.6615
+DTS(SMC)
+1.3292
+0.6556
+C.11. Diversity Analysis
+We analyze particle diversity using the average pairwise
+LPIPS distance and CLIP similarity among the four gen-
+erated images after steering. Higher LPIPS distance and
+lower CLIP similarity indicate greater diversity.
+As shown in Table 21, repeated Max selection concen-
+trates the particle population, yielding lower diversity than
+resampling.
+The performance gains in our main experi-
+ments are measured on the best particle for all compared
+methods, reflecting the inference-time scaling objective of
+improving the final selected image. C-DTS improves diver-
+sity through additional selection constraints, demonstrating
+its ability to regulate particle concentration. We observe
+that SMC resampling and potential design are closely as-
+sociated with greater diversity, with DTS(SMC) yielding
+the most diverse particles among the compared methods.
+Compared with FKD under the same SMC settings, incor-
+porating geometry further improves both diversity and final-
+particle performance (Tables 1, 20 and 21), further support-
+ing the effectiveness of our framework.
+24
+
+
+Table 22.
+OT plan computation time for SDXL [27] and
+FLUX.1 [15]. We report the mean runtime with standard deviation
+over 200 runs, including reward normalization, marginal construc-
+tion, cosine cost computation, and 100 Sinkhorn iterations.
+Particles N
+SDXL (ms)
+FLUX.1 (ms)
+4
+8.992 ± 0.154
+8.920 ± 0.021
+8
+8.941 ± 0.047
+8.981 ± 0.023
+16
+9.025 ± 0.061
+8.987 ± 0.043
+32
+8.976 ± 0.054
+9.013 ± 0.024
+64
+9.061 ± 0.032
+9.047 ± 0.026
+128
+9.039 ± 0.143
+8.998 ± 0.063
+Table 21. Diversity comparison with 4 particles after steering. We
+report average pairwise LPIPS distance and CLIP similarity.
+Method
+LPIPS
+distance↑
+CLIP
+similarity↓
+DTS
+0.0888
+0.9877
+C-DTS
+0.1134
+0.9845
+DTS (Resample)
+0.1469
+0.9774
+DTS(SMC)
+0.2190
+0.9659
+FKD
+0.2019
+0.9704
+C.12. OT Computation Time
+To evaluate the computational overhead of the OT module,
+we benchmark OT plan computation independently of im-
+age generation across particle counts. We use the latent con-
+figurations of SDXL and FLUX.1 at an image resolution of
+1024×1024: each SDXL particle has shape 4×128×128 in
+FP16, while each FLUX.1 particle uses a packed 4096 × 64
+representation in FP32. We generate random latents and re-
+ward vectors with N ∈{4, 8, 16, 32, 64, 128}. The timed
+computation includes reward normalization and marginal
+construction, the pairwise cosine distance matrix, and 100
+Sinkhorn iterations.
+All tests run on an NVIDIA A800
+80GB PCIe GPU, with 20 warm-up runs followed by 200
+measurements.
+As shown in Table 22, OT plan computation takes ap-
+proximately 9 ms for both latent configurations, with lit-
+tle variation from 4 to 128 particles. The similar runtimes
+across the two configurations show that the larger FLUX.1
+representation adds little measured cost to this module. To-
+gether with the end-to-end comparisons in Tables 1 and 2,
+these results support incorporating geometric transport into
+inference-time scaling with little additional computation.
+C.13. Additional Visualizations
+We further visualize the generated images in Figures 5 to 8
+to complement the quantitative evaluations. Figure 5 com-
+pares DTS and C-DTS with BoN, FKD, BFS, and VASR
+across prompts describing varied visual styles and compo-
+sitional requirements. Figures 6 to 8 compare BTS with
+BoN and NR-SMC on SD3.5 Medium, FLUX.1 [dev], and
+FLUX.2 [klein], respectively. The examples cover object
+counting, spatial relationships, and color binding, allowing
+direct inspection of whether the generated images preserve
+the objects and attributes specified by each prompt. To-
+gether, these comparisons illustrate how OT-steering affects
+visual appearance and compositional fidelity across differ-
+ent generative backbones, providing qualitative support for
+the quantitative results.
+25
+
+
+BoN
+FKD
+BFS
+VASR
+DTS
+C-DTS
+High-energy anime…
+hero characters together,
+running, jumping…
+…waterfall, green plants,
+intricate environment,
+watercolor painting…
+Fractal princess,
+highly detailed face…
+digital painting…
+Plants, flowers, trees
+being mixed in a bowl
+A photo of a donut
+below a cat
+A photo of a brown
+dining table and
+a white suitcase
+A photo of a blue laptop
+and a brown bear
+A photo of four clocks
+A photo of four chairs
+A photo of a hot dog
+above a knife
+Figure 5. Additional qualitative comparisons. Each row corresponds to a prompt shown on the left. Columns show results from BoN,
+FKD [33], BFS [44], VASR [32], DTS, and C-DTS, respectively.
+26
+
+
+SD3.5 Medium
+BoN
+NR-SMC
+BTS
+four baseball gloves
+a bird below a
+skateboard
+a vase right of a
+horse
+a broccoli above a
+bottle
+a green skis and a
+brown airplane
+a purple sheep and a
+pink banana
+Figure 6. Qualitative comparisons on SD3.5-Medium. Each column corresponds to a prompt shown above. Rows show results from BoN,
+NR-SMC, and BTS with elite retention, respectively.
+FLUX.1 [dev]
+BoN
+NR-SMC
+BTS
+three benchs
+a vase above a fire
+hydrant
+a zebra below a
+broccoli
+an orange motorcycle
+and a pink donut
+an orange handbag and
+a red car
+a white dog and a blue
+potted plant
+Figure 7. Qualitative comparisons on FLUX.1 [dev]. Each column corresponds to a prompt shown above. Rows show results from BoN,
+NR-SMC, and BTS with elite retention, respectively.
+27
+
+
+FLUX.2 [klein]
+BoN
+NR-SMC
+BTS
+three sinks
+a zebra below a
+computer keyboard
+a book and a laptop
+a tie right of a
+baseball bat
+a white banana and a
+black elephant
+a baseball bat and a
+bear
+Figure 8. Qualitative comparisons on FLUX.2 [klein]. Each column corresponds to a prompt shown above. Rows show results from BoN,
+NR-SMC, and BTS with elite retention, respectively.
+28

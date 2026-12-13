@@ -1,0 +1,2499 @@
+Learning from Relative Difficulty: Reducing the Sample–Noise Confound in
+Diffusion Models
+Aryan Das1
+Surjo Dey2
+Koushik Biswas3
+Shubham Kumar Nigam4
+Arnab Bhattacharya1
+Vinay Kumar Verma1
+1Indian Institute of Technology Kanpur, India
+2Rajiv Gandhi Institute of Petroleum Technology, India
+3Indraprastha Institute of Information Technology Delhi, India
+4University of Birmingham Dubai, UAE
+Abstract
+Diffusion and flow matching models are trained using an
+absolute objective, where each sample’s prediction is com-
+pared with its own regression target and the batch loss is
+the average of these errors. However, this objective does not
+capture how difficult one sample is relative to another. In dif-
+fusion training, the error also depends on the sampled noise
+level, so a high loss may reflect a challenging noise condition
+rather than a difficult sample. We find that, under matched
+noise conditions, relative differences in prompt or sample
+difficulty provide a clearer and more fine-grained training
+signal. Motivated by this observation, we introduce Rela-
+tive Pairwise Bradley–Terry (RPBT), which adds a relative
+pairwise loss to the standard objective. We randomly pair
+samples within each minibatch, assigning both samples the
+same timestep but independent noise. For each pair, we com-
+pute the difference between their flow matching errors and
+normalize it by their average. The lower-error sample serves
+as a detached reference, while a Bradley–Terry-inspired lo-
+gistic comparison emphasizes pairs with similar errors and
+gradually saturates as their gap grows, preventing large
+differences from dominating training. A single mixing co-
+efficient balances the absolute and relative terms. Since
+RPBT operates directly on per-sample scalar losses, it can
+be applied to different prediction targets, architectures, and
+timestep-weighting schemes without changing the model or
+training pipeline. The proposed method adds only O(n)
+overhead and requires no additional forward passes. Ex-
+periments across 3 models and 5 datasets show that RPBT
+consistently improves FID, CLIP score and LPIPS over stan-
+dard absolute-loss training.
+1. Introduction
+Image generation has advanced significantly with the devel-
+opment of diffusion models [17, 44], which learn to generate
+images by reversing a progressive noising process. Fur-
+ther advances in flow matching [29, 30] have introduced a
+complementary framework for learning continuous trans-
+formations between probability distributions. These devel-
+opments have improved image quality and controllability,
+while the increasing scale of generative models has made
+training efficiency an important research direction. Existing
+studies have explored several aspects of the training process,
+including prediction targets such as noise, clean data, and
+velocity [17, 20, 26, 41], model architectures [35, 39], and
+noise scheduling strategies [20, 33]. Additional research has
+investigated efficient sampling methods to reduce inference
+costs [41, 44]. Despite these advances, the training objec-
+tive itself has remained absolute. The loss of each instance
+is measured only against its own regression target, and the
+batch objective is their mean. Such an objective cannot ex-
+press the relative difficulty i.e. how the prediction error of
+one instance compares with that of another instance under
+similar conditions. Therefore we ask the question:
+How can diffusion models learn not only from absolute
+prediction errors but also from the relative complexity
+of samples or prompts under matched noise conditions?
+Answering this question requires separating two sources
+of prediction error. In diffusion training, the error of an in-
+stance depends jointly on the input and on the sampled noise
+condition, so an absolute loss mixes the difficulty of the input
+with the difficulty of the noise level. Existing approaches
+refine this absolute objective without changing its pointwise
+nature. P2 weighting [4], Min-SNR weighting [14], and
+logit normal timestep sampling [13] reshape the absolute
+loss across noise levels through predefined functions of the
+noise schedule, treating all inputs at a given level identically.
+Hard example mining methods such as OHEM [43] and fo-
+cal loss [28], developed for object detection, transform the
+absolute loss of each example, which in diffusion inherits
+the same entanglement with the noise level. In all of these
+methods, every instance is still evaluated in isolation. The
+distinction between pointwise and pairwise objectives is well
+established in learning to rank, where pairwise objectives
+1
+arXiv:2612.11542v1  [cs.CV]  7 Dec 2026
+
+
+Figure 1. Qualitative image generations using the proposed RPBT loss on the SANA 1.6B architecture.
+such as RankNet [3] learn from comparisons between items
+rather than from targets for each item. Diffusion-DPO [46]
+brings such comparisons to diffusion alignment using human
+preference labels (§5), while the standard training objective
+still evaluates each instance on its own.
+We argue that diffusion models can learn by combining
+the absolute loss of each sample with a relative loss between
+samples evaluated at the same noise level. An absolute loss
+measures how far a prediction is from its target, but it does
+not tell us whether that error is high for the chosen noise
+level. By comparing two samples at the same timestep, we
+can control for the noise level and identify differences in
+their relative difficulty. Based on this idea, we introduce
+Relative Pairwise Bradley–Terry (RPBT), which adds a pair-
+wise relative loss to the standard absolute objective. During
+training, we randomly divide each minibatch into disjoint
+pairs. Samples within a pair share the same timestep but
+receive independent noise. We define the relative loss using
+the difference between their prediction errors, divided by
+the average error. This normalization makes the comparison
+unchanged if both errors are scaled by the same factor. The
+sample with the lower error provides a detached reference,
+encouraging the model to reduce the larger error toward its
+partner’s value. In this way, each sample is evaluated not
+only against its regression target but also against another
+sample under a matched noise condition.
+Inspired by the Bradley–Terry comparison model [2],
+RPBT uses a logistic function with temperature τ to com-
+pare the normalized errors of two samples. This gives more
+importance to pairs with similar errors, while reducing the
+influence of pairs with large differences, including outliers.
+Since both samples share the same timestep, their common
+timestep weight cancels out during normalization. This al-
+lows RPBT to work with different timestep weighting and
+sampling schemes, prediction targets, and model architec-
+tures. For each pair, the sample with the lower error serves
+as a fixed reference, while the relative loss encourages the
+model to reduce the higher error. We combine this with
+the standard absolute loss to ensure that every sample still
+learns from its own regression target. A mixing coefficient λ
+controls the balance between the two losses. Since RPBT
+works directly with scalar losses, it adds only O(n) over-
+head without requiring additional forward passes, sorting, or
+memory banks. It can therefore be easily added to existing
+diffusion training methods. Our key contributions are:
+• We introduce the Relative Pairwise Bradley–Terry (RPBT)
+loss, a relative pairwise loss for diffusion and flow match-
+ing training. By comparing normalized prediction errors
+between instances that share a timestep, RPBT measures
+each instance against a peer under identical noise condi-
+tions, complementing the pointwise absolute objective.
+• We analyze how the relative loss shapes the training signal.
+We show that its contribution is bounded with respect to
+the absolute objective, that it saturates for widely separated
+pairs, and that it is invariant to a common rescaling of the
+paired losses, including a shared timestep weight.
+• We demonstrate the effectiveness of RPBT across multiple
+text-to-image architectures and datasets, where it improves
+image fidelity over the standard absolute objective.
+2. Methodology
+The standard diffusion objective is absolute and pointwise.
+The loss of each instance is measured only against its own re-
+gression target, and the batch objective is their mean. RPBT
+augments this objective with a relative loss defined between
+2
+
+
+A
+Pair 2 (shared t2)
+(xt2
+(a2) , ϵ(a2)) (xt2
+(b2) , ϵ(b2))
+Adscape
+ape
+Denoising
+Backbone
+VAE
+Encoder
+Text
+Encoder
+🔥
+A vibrant Blue
+bird perched
+on a branch
+❄︎
+❄︎
+❄︎= Frozen
+🔥 = Trainable
+Per-instance
+Loss
+l 3
+l 4
+l 2
+l 1
+Random Disjoint Pairs
+Random Disjoint Pairs
+Pair 1 (shared t1)
+(xt1
+(a1) , ϵ(a1)) (xt1
+(b1) , ϵ(b1))
+Pair Comparison
+(l 1 , l 2), (l 3 , l 4)
+l +
+k = Max l ak, l bk
+Hard Sample
+With Gradient
+Easy Sample
+Without Gradient
+l -
+k = Min l ak, l bk
+Relative Gap
+BT Loss
+Absolute Loss
+Relative Loss
+Relative Pairwise BT Loss 
+Noise latents
+Figure 2. Overview of RPBT. A minibatch is randomly partitioned into disjoint pairs whose members share a sampled timestep tk but
+receive independent noise realizations. The denoising backbone produces a per-instance loss ℓi for each sample. Within each pair, the higher
+loss ℓ+
+k (hard sample) receives the gradient, while the lower loss ℓ−
+k (easy sample) is a detached reference. Their gap is normalized by the
+pair average to give the relative gap ∆k, which is passed through a logistic function φ to form the relative loss Lrel. The per-instance losses
+are also averaged into the absolute loss Labs. The final objective LRPBT mixes the two with coefficient λ.
+instances. Comparing instances directly is not straightfor-
+ward, since prediction errors also depend on the sampled
+noise level and on the overall loss scale. RPBT addresses
+this through three principles, namely (a) matched timestep
+pairing, so that compared instances share a noise level, (b) a
+normalized relative gap, so that the comparison is invariant
+to a common change in loss scale, and (c) a bounded logistic
+comparison, so that the relative loss is most sensitive when
+paired errors are close and saturates when they are far apart.
+The final objective combines the absolute and relative losses
+through a single mixing coefficient.
+2.1. Problem Formulation
+Let x(i)
+0
+denote the clean representation of instance i, either
+in the original data space or an encoded latent space, and let
+ci denote its conditioning information. In conditional flow
+matching [29, 30], a timestep t ∈[0, 1] and a Gaussian noise
+sample ϵ ∼N(0, I) define, along a linear interpolation path,
+the noisy input and target velocity. Omitting the instance
+index for clarity, these are
+xt = (1 −t)x0 + tϵ,
+ut = ϵ −x0.
+(1)
+The prediction model fθ takes (xt, t, c) and predicts ut,
+where θ denotes its trainable parameters. Although velocity
+prediction establishes our notation, RPBT operates only
+on scalar prediction losses and can also be used with other
+prediction targets. For each instance i, the corresponding
+timestep, noise draw, noisy input, and target are denoted by
+ti, ϵ(i), x(i)
+ti , and u(i)
+ti , respectively. For a minibatch of n
+instances, the absolute loss of instance i and the absolute
+objective are
+ℓi(θ) = ω(ti)
+d
+fθ(x(i)
+ti , ti, ci) −u(i)
+ti
+2
+2,
+(2)
+Labs(θ) = 1
+n
+n
+X
+i=1
+ℓi(θ),
+(3)
+where d is the number of predicted scalar elements and
+ω(ti) ≥0 is an optional timestep weight, set to one when
+no weighting is used. This objective is pointwise, since
+each ℓi depends only on instance i and its own target, and
+its gradient assigns every ∇θℓi the coefficient 1/n. RPBT
+keeps the prediction target and the absolute loss unchanged,
+and adds a relative loss defined between instances.
+2.2. Relative Loss Between Paired Instances
+§ 2.1 defined the absolute loss of each instance. We now
+define a relative loss between instances. A direct comparison
+of absolute losses is confounded by differences in timestep
+and in numerical loss scale, so we construct the comparison
+in two steps.
+• Matching the noise condition. Absolute losses depend
+on the sampled noise condition, so a larger error does not
+necessarily indicate a more difficult input. We partition an
+even local minibatch of n = 2m instances into m disjoint
+pairs (ak, bk) = (π2k−1, π2k), for k = 1, . . . , m, where
+π = (π1, . . . , πn) is a uniformly random permutation of
+instance indices. The integers ak and bk identify the two
+instances in pair k. Let q(t) denote the training timestep
+distribution. For each pair, we independently draw tk ∼q(t)
+and assign tak = tbk = tk, while sampling the two noise
+realizations independently. Thus, each instance participates
+in exactly one comparison under a shared timestep, and its
+marginal timestep distribution remains q(t). Differences in
+image content and noise realizations still affect the losses,
+so the comparison reflects observed prediction errors rather
+than an intrinsic ranking of image difficulty.
+• Normalizing the gap. Even at a shared timestep, absolute
+losses may differ in magnitude across pairs and training
+objectives, so the same raw difference may correspond to
+different relative errors. Let ℓak and ℓbk denote the absolute
+losses defined in Eq. (2) for indices ak and bk. We write
+ℓ+
+k = max(ℓak, ℓbk) and ℓ−
+k = min(ℓak, ℓbk) for the higher
+and lower absolute losses in pair k. We define the relative
+loss gap by normalizing their difference with the average
+3
+
+
+loss of the pair,
+sk = max
+
+sg
+ℓak + ℓbk
+2
+
+, δ
+
+,
+∆k = ℓ+
+k −sg[ℓ−
+k ]
+τsk
+,
+τ > 0.
+(4)
+Here sg[·] denotes the stop gradient operator, δ > 0 prevents
+division by zero, sk is the detached normalization scale,
+and τ controls the sensitivity of the comparison. Detaching
+sk removes the gradient of the denominator, and detaching
+ℓ−
+k makes the lower loss a fixed reference, so the relative
+loss cannot be reduced by increasing the lower error. When
+both the original and rescaled pair averages exceed δ, mul-
+tiplying both losses by the same positive constant leaves
+∆k unchanged, and therefore leaves the relative loss de-
+fined below unchanged. A strictly positive timestep weight
+shared by both members of a pair therefore cancels from the
+comparison under the same condition. Since the losses are
+nonnegative and sk is at least their average, 0 ≤∆k ≤2/τ.
+2.3. Objective Function
+We now turn the relative loss gap into a relative loss. In-
+spired by the Bradley–Terry comparison model [2], which
+expresses the outcome of a comparison as a logistic function
+of a score difference, we use φ(z) = (1 + e−z)−1 as a com-
+parison surrogate rather than a likelihood fitting objective.
+The relative loss of pair k is
+rk = sk φ(∆k).
+(5)
+The derivative φ′(z) = φ(z)[1 −φ(z)] is largest at zero
+and decreases for positive arguments. The relative loss is
+therefore most sensitive when the two errors in a pair are
+close, where their ordering is least settled, and saturates
+as the gap widens. The outer factor sk keeps rk on the
+scale of the absolute losses. Since the lower loss and the
+normalization scale are detached, differentiating rk with
+respect to the higher loss gives
+∂rk
+∂ℓ+
+k
+= skφ′(∆k) 1
+τsk
+= φ′(∆k)
+τ
+,
+(6)
+so sk cancels the inverse normalization scale, and the sensi-
+tivity of rk depends only on the relative loss gap.
+To combine the relative and absolute losses on a com-
+mon scale, consider the averaged relative loss eLrel =
+(γ/m) Pm
+k=1 rk, with γ > 0. We calibrate γ so that, as
+all relative loss gaps approach zero, the total sensitivity of
+eLrel to the instance losses equals one, matching the abso-
+lute objective, whose coefficients 1/n sum to one. Since
+φ′(0) = 1/4,
+γ
+mτ
+m
+X
+k=1
+φ′(0) = γ
+4τ = 1
+=⇒
+γ = 4τ.
+(7)
+Algorithm 1 Training with RPBT
+Require: Dataset D, fθ, q(t), ω(t), n = 2m, d, τ > 0,
+λ ∈[0, 1], δ > 0
+1: for each minibatch B of n instances from D do
+2:
+π ←RandPerm(n)
+3:
+(ak, bk) ←(π2k−1, π2k), ∀k
+4:
+tk ∼q(t), ∀k
+5:
+tak, tbk ←tk, ∀k
+▷Matched timesteps
+6:
+ϵ(i) ∼N(0, I), ∀i
+7:
+x(i)
+ti ←(1 −ti)x(i)
+0 + tiϵ(i)
+8:
+u(i)
+ti ←ϵ(i) −x(i)
+0
+9:
+ˆui ←fθ(x(i)
+ti , ti, ci)
+10:
+ℓi ←ω(ti)
+d ∥ˆui −u(i)
+ti ∥2
+2, ∀i
+▷Absolute losses
+11:
+ℓ+
+k ←max(ℓak, ℓbk), ℓ−
+k ←min(ℓak, ℓbk)
+12:
+sk ←max
+
+sg
+h ℓak +ℓbk
+2
+i
+, δ
+
+13:
+∆k ←ℓ+
+k −sg[ℓ−
+k ]
+τsk
+, ∀k
+▷Relative loss gaps
+14:
+rk ←skφ(∆k), ∀k
+▷Relative losses
+15:
+Labs ←1
+n
+Pn
+i=1 ℓi
+▷Absolute objective
+16:
+Lrel ←8τ
+n
+Pm
+k=1 rk
+▷Relative objective
+17:
+LRPBT ←(1 −λ)Labs + λLrel
+18:
+θ ←OptimizerStep(θ, ∇θLRPBT)
+19: end for
+Substituting γ = 4τ and m = n/2 gives the relative objec-
+tive, which we combine with the absolute objective,
+Lrel(θ) = 8τ
+n
+m
+X
+k=1
+rk,
+LRPBT(θ) = (1 −λ)Labs(θ) + λLrel(θ).
+(8)
+The mixing coefficient λ ∈[0, 1] balances the absolute and
+relative losses. The absolute term acts as an anchor, since
+the reference member of each pair receives no signal from
+the relative term, and it keeps every instance tied to its re-
+gression target when λ < 1. At λ = 0, the objective reduces
+exactly to the absolute objective, although the batch still uses
+matched timestep sampling, and at λ = 1, only the relative
+objective remains. The calibration matches the sum of scalar
+coefficients in the limit of nearly equal losses, not the norms
+of the resulting parameter gradients.
+2.4. Induced Gradient and Training
+As with any pairwise objective, such as RankNet [3], the
+gradient of the relative loss decomposes into terms for in-
+dividual instances. The resulting coefficients are not as-
+signed to instances directly, but are determined by the rel-
+ative loss gap of each pair.
+Define the pair sensitivity
+wk = 4φ(∆k)[1 −φ(∆k)], where 0 < wk ≤1 for finite
+gaps. For distinct losses in each pair, differentiating Eq. (8)
+4
+
+
+under the stop gradient convention gives
+∇θLRPBT = 1 −λ
+n
+n
+X
+i=1
+∇θℓi + 2λ
+n
+m
+X
+k=1
+wk∇θℓ+
+k .
+(9)
+The first term comes from the absolute objective, and the
+second from the relative objective, which acts only on the
+higher loss of each pair, scaled by its pair sensitivity. The
+coefficients for the members with the higher and lower loss
+in pair k are
+β+
+k = 1 −λ + 2λwk
+n
+,
+β−
+k = 1 −λ
+n
+.
+(10)
+• Bounded contribution. Because 0 < wk ≤1 and 0 ≤
+λ ≤1, the coefficient βi of every instance, equal to β+
+k or
+β−
+k according to its role in its pair, satisfies
+1 −λ
+n
+≤βi ≤1 + λ
+n
+.
+(11)
+The lower bound is the coefficient retained through the ab-
+solute objective, and the upper bound limits the coefficient
+of the member with the higher loss. For λ > 0 and distinct
+losses, the member with the higher loss receives a larger
+coefficient than its partner, although this coefficient need not
+exceed the coefficient 1/n of the absolute objective. These
+are bounds on scalar coefficients, not on the norms of param-
+eter gradients.
+• Saturation for widely separated pairs. The pair sensi-
+tivity wk is maximal for a vanishing relative loss gap and
+decreases as the gap grows, so the relative loss contributes
+less to pairs whose errors are already clearly separated. The
+coefficients also satisfy
+m
+X
+k=1
+(β+
+k + β−
+k ) = 1 −λ + λ
+m
+m
+X
+k=1
+wk ≤1.
+(12)
+Thus, RPBT changes the coefficients within each pair and
+can reduce their total. Because ∆k ≤2/τ, the pair sensitiv-
+ity remains strictly positive for finite τ, so widely separated
+pairs are attenuated rather than excluded. The coefficient
+sum should not be interpreted as the norm of an optimizer
+update.
+Algorithm 1 summarizes the training procedure. Ran-
+dom pairing, matched timestep assignment, and the relative
+loss each require O(n) additional operations, without an
+extra evaluation of the prediction model, global sorting, or a
+memory bank.
+3. Theoretical Analysis
+We analyze the coefficients induced by the relative loss, its
+consistency with the ordering of instances under matched
+timesteps, and the anchoring role of the absolute objective.
+Proofs are given in Appendix A.
+Setting. We use the notation of § 2, with n = 2m instances
+in disjoint pairs, 0 ≤λ ≤1, τ > 0, and floor δ > 0, and
+assume that paired losses are distinct almost surely. For fixed
+θ and a clean instance (x(i)
+0 , ci), let Li(t) denote its random
+absolute loss at timestep t, given by Eq. (2) with a fresh
+noise draw, and let
+vFM(x, t, c) = E[ut | xt = x, t, c]
+(13)
+be the population minimizer of the flow matching mean
+squared error.
+Proposition 1 (Bounded coefficients induced by the relative
+loss). For distinct paired losses, the gradient of LRPBT is
+given by Eq. (9), with
+wk ∈
+
+sech2(1/τ), 1
+
+,
+β+
+k −β−
+k = 2λwk
+n
+,
+1 −λ
+n
+= β−
+k ≤β+
+k ≤1 + λ
+n
+.
+(14)
+The pair sensitivity wk decreases strictly in ∆k > 0, and
+∆k and wk are invariant to a common positive rescaling of
+both paired losses while the floor δ is inactive. With βi the
+coefficient of instance i,
+1 −λ + λ sech2(1/τ) ≤
+n
+X
+i=1
+βi ≤1.
+(15)
+Proposition 2 (Ordering consistency of the relative loss).
+Fix θ and the clean instances, and call an instance active
+when its absolute loss exceeds that of its partner, so that it
+receives the gradient of the relative loss. Suppose that for
+almost every t under q, Pr[Li(t) > y | t] ≥Pr[Lj(t) >
+y | t] for all y, the losses are conditionally independent
+across instances given t, and their conditional distributions
+are continuous. Under uniform disjoint pairing with a shared
+timestep per pair,
+Pr(i is active) ≥Pr(j is active).
+(16)
+This concerns how often an instance is active, not the size of
+its coefficient.
+Theorem 1 (Anchoring by the absolute objective). Sup-
+pose clean instances are i.i.d., the predictor ranges over
+all measurable functions, ω(t) > 0 almost surely under q,
+0 ≤λ < 1, the target has a finite first moment, and the
+expected first variations are finite. If f ⋆is stationary for
+the expected stop gradient update of RPBT, then for almost
+every (x, t, c), with arguments omitted,
+f ⋆−vFM
+2 ≤
+λ
+1 −λ E
+
+∥ut −vFM∥2 | xt = x, t, c
+
+.
+(17)
+In particular, f ⋆= vFM at λ = 0 and wherever ut is
+determined by (xt, t, c).
+5
+
+
+Implications. The relative loss induces bounded coefficients
+set by the gap of each pair, with a total no larger than that
+of the absolute objective (Proposition 1). Under matched
+timesteps, it acts more often on instances whose errors are
+systematically larger at the same noise level (Proposition 2).
+The absolute objective anchors every stationary solution
+within λ/(1 −λ) times the conditional spread of the target
+from the flow matching field (Theorem 1). These results give
+no convergence rate and do not assume stochastic ordering
+for arbitrary examples.
+4. Experiments
+We evaluate the generality and effectiveness of RPBT on 3
+models and 5 benchmarks.
+Datasets MultiGen-20M [36] and COCO [27] serve as
+large-scale benchmarks. Models trained on MultiGen-20M
+are tested on the COCO 2017 validation set to measure
+cross-dataset generalization, and COCO-trained models are
+evaluated on their own validation split. Flickr8k [18], CUB-
+200 [45] and Oxford Flowers [34], with captions from [38],
+test fine-grained generation of textures, visual details and
+caption alignment. We split each of these 3 datasets into
+80% training and 20% validation images.
+Training Protocol: All experiments are conducted under
+a unified setup using the AdamW optimizer [32], constant
+with warmup scheduling, and mixed-precision (bf16) train-
+ing. We evaluate our approach on 3 models, SANA 0.6B and
+1.6B [48] and Stable Diffusion 3 Medium [13]. For compari-
+son, we consider three recent baseline methods: SRA [19],
+Temporal Diff [49], and SpeeD [47]. All models are fine-
+tuned for 10k steps on 512×512 images, with a batch size of
+8. Base denotes the same model fine-tuned under the same
+protocol with the standard absolute objective of Eq. (3). We
+select τ and λ on a subset sampled from the training data,
+never on the evaluation splits.
+Evaluation Protocol: We evaluate generated images us-
+ing Fr´echet Inception Distance (FID) [16], CLIP score [15],
+and Learned Perceptual Image Patch Similarity (LPIPS) [50].
+FID measures distributional similarity to real images (qual-
+ity and diversity). CLIP score captures alignment with text
+prompts, while LPIPS assesses perceptual similarity. FID
+is computed using the Inception-V3 network with 2048-
+dimensional pool features. CLIP Score is computed using
+the CLIP ViT-L/14 model from OpenAI. LPIPS is computed
+with a VGG backbone between each generated image and the
+ground-truth image of the same caption. Additional settings
+are given in Appendix C.
+4.1. Results and Discussion
+Quantitative Analysis: Table 1 compares RPBT with
+SpeeD, Temporal Diff and SRA on 5 datasets at 512 × 512
+resolution, using SANA 1.6B, SANA 0.6B and Stable Diffu-
+sion 3. After 10k training steps, RPBT achieves the lowest
+FID and LPIPS and the highest CLIP score for every dataset
+and model. The proposed loss therefore improves visual
+quality while preserving alignment with the prompts across
+architectures and datasets.
+Qualitative Analysis. Figure 3 compares generated im-
+ages on CUB-200, Oxford Flowers, MultiGen-20M, COCO
+and Flickr8k. Baseline models often lose fine visual and
+semantic details, which gives wrong bird and flower colors,
+unrealistic interactions with branches, distorted faces and
+inaccurate text. Figure 4 compares RPBT with Base, SpeeD,
+SRA and Temporal Diff on SANA 1.6B and Stable Diffusion
+3. RPBT produces sharper images that better preserve object
+boundaries, textures, colors and the content of the caption
+(green boxes), while the other methods show artifacts or miss
+details (red boxes).
+Additional experiments. Appendix D reports results with
+100k training steps, compares RPBT with noise level weight-
+ing and timestep sampling schemes on SANA 0.6B, reports
+community checkpoints and training budgets from 10k to
+100k steps, and gives more visual comparisons.
+4.2. Ablation Study
+We run ablations on COCO, whose scene and compositional
+diversity gives large within-batch variation in sample diffi-
+culty, which makes it a demanding test-bed for the pairwise
+mechanism. All experiments use SANA-0.6B trained for
+10,000 steps under the main evaluation protocol. Table 2
+changes one component of the final setting at a time, and
+the blocks follow the design of §2. The ablations test the
+mechanisms analyzed in Propositions 1 and 2, which route
+the gradient to the harder member of each pair and attenuate
+widely separated pairs.
+Objective. The absolute objective with standard mean reduc-
+tion (Eq. (3)) is the Base model of Table 1, with an FID of
+31.61 and a CLIP score of 26.81. To understand whether the
+improvement comes from the relative term or other optimiza-
+tion effects, we test two alternatives: matching the learning
+rate (FID 33.45, CLIP 26.85) and assigning higher weights
+to samples with larger losses (FID 33.60, CLIP 26.82). Nei-
+ther improves FID over the baseline. In contrast, adding
+the relative term improves FID to 30.55 and CLIP to 27.16.
+This suggests that the improvement comes from comparing
+instances with one another, rather than from a different step
+size or a global reweighting by loss.
+Pairing. Our default draws a shared timestep within each
+pair and independent timesteps across pairs, so the batch
+keeps its natural spread of noise levels. Since each pair
+already shares its timestep, using one timestep for the whole
+batch only removes the spread of noise levels across pairs.
+Each update then trains a single noise level, which gives a
+less representative training signal. The result falls behind the
+mean-reduction baseline in FID (FID 33.25, CLIP 26.87), so
+the benefit is lost.
+6
+
+
+Table 1. Quantitative results on 512 × 512 resolution datasets. Best values per metric are highlighted in green. Each value is the mean over
+3 seeds. Models trained on MultiGen-20M are evaluated on the COCO 2017 validation set, and models trained on COCO on their own
+validation split.
+Model
+Method
+COCO (2017)
+MultiGen-20M
+Flickr8k
+CUB-200
+Oxford Flowers
+FID↓CLIP↑LPIPS↓FID↓CLIP↑LPIPS↓FID↓CLIP↑LPIPS↓FID↓CLIP↑LPIPS↓FID↓CLIP↑LPIPS↓
+SANA (1.6B)
+Base
+26.51
+26.43
+0.7414
+26.42
+26.24
+0.7540
+27.23
+28.47
+0.7338
+21.61
+26.00
+0.7751
+33.10
+26.35
+0.7896
+SpeeD
+25.38
+26.83
+0.7409
+26.12
+26.28
+0.7556
+26.88
+28.51
+0.7325
+21.51
+26.29
+0.7753
+32.06
+26.55
+0.7781
+Temporal Diff 26.38
+26.88
+0.7407
+26.30
+26.28
+0.7537
+26.87
+28.86
+0.7324
+20.73
+26.23
+0.7766
+33.12
+26.55
+0.7800
+SRA
+26.90
+26.33
+0.7460
+26.05
+25.90
+0.7553
+26.89
+28.80
+0.7342
+20.77
+26.21
+0.7721
+32.76
+26.38
+0.7780
+RPBT
+24.59
+26.93
+0.7396
+25.52
+26.35
+0.7523
+26.08
+28.94
+0.7316
+19.73
+26.57
+0.7709
+30.97
+26.67
+0.7732
+SANA (0.6B)
+Base
+31.61
+26.81
+0.7407
+31.90
+26.67
+0.7494
+28.81
+28.55
+0.7350
+26.07
+26.38
+0.7809
+30.63
+26.41
+0.7806
+SpeeD
+31.46
+27.05
+0.7410
+31.56
+26.69
+0.7487
+28.43
+28.50
+0.7311
+25.98
+26.58
+0.7612
+32.04
+26.53
+0.7752
+Temporal Diff 31.27
+27.03
+0.7425
+31.68
+26.66
+0.7500
+28.65
+28.53
+0.7331
+26.19
+26.53
+0.7772
+33.13
+26.61
+0.7737
+SRA
+31.25
+26.91
+0.7399
+31.61
+26.54
+0.7475
+28.87
+28.20
+0.7316
+24.93
+26.58
+0.7731
+29.71
+26.53
+0.7750
+RPBT
+30.55
+27.16
+0.7393
+30.11
+26.76
+0.7451
+27.59
+28.69
+0.7302
+23.53
+26.61
+0.7605
+27.04
+26.89
+0.7601
+SD 3 Medium
+Base
+26.40
+26.68
+0.7781
+28.69
+26.43
+0.7885
+28.97
+27.98
+0.7426
+21.53
+25.82
+0.7686
+33.41
+26.24
+0.7453
+SpeeD
+26.43
+26.77
+0.7765
+28.28
+26.43
+0.7881
+28.44
+28.09
+0.7403
+20.78
+25.84
+0.7653
+32.30
+26.28
+0.7448
+Temporal Diff 26.24
+26.78
+0.7775
+28.61
+26.45
+0.7878
+28.56
+28.00
+0.7397
+20.87
+25.88
+0.7649
+32.09
+26.34
+0.7445
+SRA
+26.70
+26.72
+0.7774
+28.45
+26.52
+0.7867
+28.67
+28.08
+0.7390
+20.81
+25.93
+0.7642
+32.57
+26.28
+0.7451
+RPBT
+25.68
+26.89
+0.7752
+28.04
+26.75
+0.7861
+27.72
+28.11
+0.7385
+19.61
+25.97
+0.7617
+31.29
+26.45
+0.7431
+A bird is white with brown
+on its wings and has a very
+short beak
+A flower has petals that
+are pink with yellow
+stamen on center
+canvas portrait in soft
+beige tones, "Beauty" by
+Varsha Kharatmal 
+A red stop sign in front of
+trees with orange and
+yellow leaves.
+A white ceramic mug
+placed on a wooden table
+near a window.
+CUB-200
+Oxford Flowers
+MultiGen-20M
+COCO
+Flickr8k
+Base
+Base
+RPBT
+RPBT
+SANA 1.6B
+Stable Diffusion 3
+Figure 3. Visual comparison of generated samples. Red boxes mark missing details or artifacts of the Base model. Green boxes mark
+details that RPBT generates correctly. All comparisons use the same seed. The prompt is shown below each dataset name.
+Normalization. Dividing the gap by sk makes the com-
+parison invariant to the overall loss scale. Using the raw
+gap instead degrades both metrics (FID 31.80, CLIP 26.95),
+since raw loss differences are not comparable across pairs of
+different magnitude.
+Comparison. We compare the logistic comparison against
+two alternatives. The Bradley–Terry style loss log(1 + e∆k)
+does not saturate. Its gradient grows as the gap widens, so
+it keeps pulling on widely separated pairs that the logistic
+comparison attenuates, and it is worse than the mean baseline
+in both metrics (FID 34.66, CLIP 26.54). Reversing the
+reference so the gradient goes to the lower loss does worse
+still (FID 39.64, CLIP 25.53), which confirms that the gain
+comes from focusing on the harder member of each pair. The
+logistic comparison is most sensitive when the two losses
+are close and saturates for large gaps, and it gives the best
+result.
+Reference. As discussed in §2.2, the stop-gradient on ℓ−
+k
+and sk makes the lower loss a fixed reference, so the relative
+loss can only shrink by lowering the higher loss. Without it,
+the model can reduce the gap by inflating ℓ−
+k , which gives
+no useful learning signal and falls below the mean-reduction
+baseline (FID 36.18, CLIP 26.33).
+Temperature τ. Since τ rescales the gap ∆k, it controls how
+7
+
+
+A small gray bird with a white underside, dark eyes, and short beak, perched on a weathered branch.
+A glass vase filled with fresh flowers placed on a table near a sunlit window.
+A fluffy white cat sitting on a wooden windowsill overlooking a green garden.
+Base
+Base
+RPBT
+RPBT
+SpeeD
+SpeeD
+SRA
+SRA
+Temporal Diff
+Temporal Diff
+SANA 1.6B
+Stable Diffusion 3
+CUB-200
+MultiGen
+COCO
+Figure 4. Visual comparison of generated samples. Red boxes mark missing details or artifacts of the baselines. Green boxes mark details
+that RPBT generates correctly. All comparisons use the same seed. Prompts are shown in blue.
+Table 2. Component-wise ablation of RPBT on COCO with SANA
+0.6B. Each row changes one component of the final setting, shown
+in the last row.
+Component
+Setting
+FID↓
+CLIP↑
+Objective
+Absolute objective Labs only (Base)
+31.61
+26.81
+Labs with matched learning rate
+33.45
+26.85
+Labs with loss proportional reweighting
+33.60
+26.82
+Pairing
+One timestep for the whole batch
+33.25
+26.87
+Normalization
+Raw gap, without sk
+31.80
+26.95
+Comparison
+Bradley–Terry style, log(1 + e∆k)
+34.66
+26.54
+Reversed reference, gradient to lower loss
+39.64
+25.53
+Reference
+Without sg on ℓ−
+k and sk
+36.18
+26.33
+Temperature
+τ = 0.01
+30.99
+26.43
+τ = 0.05
+30.87
+26.93
+τ = 0.5
+31.41
+26.88
+τ = 5.0
+32.99
+26.59
+Mixing
+λ = 0.1
+31.90
+26.90
+λ = 1, relative objective only
+34.20
+26.50
+Ours
+RPBT (τ=0.1, λ=0.5)
+30.55
+27.16
+many pairs saturate (§2.4). A small τ = 0.01 saturates nearly
+every pair and restricts the gradient to a narrow band of
+near-tied samples, which keeps a FID gain over the baseline
+but lowers CLIP (FID 30.99, CLIP 26.43). Raising τ to
+0.05 widens that band and recovers CLIP (FID 30.87, CLIP
+26.93), and τ = 0.5 stays close (FID 31.41, CLIP 26.88),
+so all 3 settings improve FID over the baseline. A large
+τ = 5.0 sets wk close to one for every pair, so the harder
+member gets the full gradient regardless of the gap, and the
+result falls below the baseline (FID 32.99, CLIP 26.59). Our
+default τ = 0.1 gives the best result between these extremes.
+Mixing coefficient λ. The coefficient λ balances the abso-
+lute anchor against the relative term. A small λ = 0.1 gives
+a small CLIP gain but no FID gain over the baseline (FID
+31.90, CLIP 26.90). The purely relative objective (λ = 1) is
+worse than the mean-reduction baseline (FID 34.20, CLIP
+26.50). Without the absolute term, the reference member of
+each pair receives no gradient and nothing ties the model to
+its regression target, consistent with the anchoring bound in
+Theorem 1, which loosens as λ →1. The balanced setting
+λ = 0.5 gives the best result (FID 30.55, CLIP 27.16).
+5. Related Work
+Loss weighting and timestep sampling.
+P2 [4], Min-
+SNR [14] and the ELBO view of [23] weight the loss by
+the signal to noise ratio, EDM [20] and EDM2 [21] normal-
+ize it across noise levels, and logit normal sampling [13]
+and SpeeD [47] change how timesteps are drawn. All of
+them treat instances at one timestep alike, and RPBT can be
+combined with any of them.
+Learning from hard examples. OHEM [43], focal loss [28],
+importance sampling [22], online batch selection [31] and
+curriculum or self-paced learning [1, 11, 25] score each
+sample by its own loss or gradient. In diffusion [6, 8, 9]
+this score also reflects the sampled noise level, so RPBT
+compares losses only within a timestep.
+Pairwise objectives. The Bradley–Terry model [2] and rank-
+ing losses such as RankNet [3] learn from comparisons, as
+do preference reward models [5, 7, 10, 12] and DPO [37].
+Diffusion-DPO [46] compares the denoising losses of a pre-
+ferred and a rejected image for one prompt against a frozen
+reference model, using human labels. RPBT needs no la-
+bels or reference model, pairs different training instances
+at a shared timestep, and directs the gradient to the harder
+instance of each pair.
+6. Conclusion
+In this work, we show that the absolute diffusion loss mixes
+the difficulty of a sample with that of its noise level. RPBT
+adds a relative loss between random pairs that share a
+timestep, takes the lower loss as a detached reference and
+directs the gradient to the harder member, while the abso-
+8
+
+
+lute term keeps the model tied to its regression target. Our
+analysis shows that the relative term attenuates widely sep-
+arated pairs and activates harder instances more often, and
+that the absolute term bounds how far the learned field can
+move. Across 3 models and 5 datasets, RPBT improves
+FID, CLIP score and LPIPS over mean reduction and recent
+training methods at O(n) cost. Extending relative difficulty
+to pretraining is a promising direction.
+LLM Usage Statement
+We used large language models only to refine the writing of
+this paper, such as grammar, wording and readability. They
+did not contribute to the research ideas, the method, the
+experiments or the analysis of the results. The authors take
+full responsibility for all content of this paper.
+References
+[1] Yoshua Bengio, J´erˆome Louradour, Ronan Collobert, and
+Jason Weston. Curriculum learning. In Proceedings of the
+26th International Conference on Machine Learning (ICML),
+pages 41–48, 2009. 8
+[2] Ralph Allan Bradley and Milton E. Terry. Rank analysis of in-
+complete block designs: I. The method of paired comparisons.
+Biometrika, 39(3/4):324–345, 1952. 2, 4, 8
+[3] Chris Burges, Tal Shaked, Erin Renshaw, Ari Lazier, Matt
+Deeds, Nicole Hamilton, and Greg Hullender. Learning to
+rank using gradient descent. In Proceedings of the 22nd In-
+ternational Conference on Machine Learning (ICML), pages
+89–96, 2005. 2, 4, 8
+[4] Jooyoung Choi, Jungbeom Lee, Chaehun Shin, Sungwon
+Kim, Hyunwoo Kim, and Sungroh Yoon. Perception pri-
+oritized training of diffusion models.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 11472–11481, 2022. 1, 8
+[5] Paul F. Christiano, Jan Leike, Tom B. Brown, Miljan Martic,
+Shane Legg, and Dario Amodei. Deep reinforcement learning
+from human preferences. In Advances in Neural Information
+Processing Systems (NeurIPS), 2017. 8
+[6] Aryan Das, Rajul Mahto, Wentao Wang, Ali Jamali, Praven-
+dra Singh, and Swalpa Kumar Roy. A generative framework
+for detection and classification of plant leaf disease using dif-
+fusion network. Applied Soft Computing, 177:113152, 2025.
+8
+[7] Aryan Das, Arnab Bhattacharya, and Vinay Kumar Verma.
+Function-space temporal self-distillation for policy optimiza-
+tion. arXiv preprint arXiv:2610.19687, 2026. 8
+[8] Aryan Das, Koushik Biswas, Moloud Abdar, and Vinay Ku-
+mar Verma. UNITY: Attention flow networks for adaptive
+conditioning in diffusion. arXiv preprint arXiv:2606.20971,
+2026. 8
+[9] Aryan
+Das,
+Koushik
+Biswas,
+Swalpa
+Kumar
+Roy,
+Badri Narayana Patro, and Vinay Kumar Verma. Efficient
+text-guided convolutional adapter for the diffusion model. In
+Proceedings of the IEEE/CVF Winter Conference on Applica-
+tions of Computer Vision (WACV), 2026. 8
+[10] Aryan Das, Surjo Dey, Koushik Biswas, Swalpa Kumar Roy,
+Moloud Abdar, Arnab Bhattacharya, and Vinay Kumar Verma.
+SALD: Self-referenced advantage learning for diffusion mod-
+els. arXiv preprint arXiv:2610.01496, 2026. 8
+[11] Aryan Das, Tanishq Rachamalla, Koushik Biswas, Swalpa Ku-
+mar Roy, and Vinay Kumar Verma. Uncertainty-aware vision-
+language segmentation for medical imaging. In Proceedings
+of the IEEE/CVF Winter Conference on Applications of Com-
+puter Vision (WACV), pages 8490–8499, 2026. 8
+[12] Aryan Das, Vinay Kumar Verma, and Aakansha Mishra.
+MUON-RT: Reusing the teacher’s trajectory for momentum-
+free Muon for LLM self-distillation.
+arXiv preprint
+arXiv:2610.41104, 2026. 8
+[13] Patrick Esser, Sumith Kulal, Andreas Blattmann, Rahim En-
+tezari, Jonas M¨uller, Harry Saini, Yam Levi, Dominik Lorenz,
+Axel Sauer, Frederic Boesel, Dustin Podell, Tim Dockhorn,
+Zion English, Kyle Lacey, Alex Goodwin, Yannik Marek,
+and Robin Rombach. Scaling rectified flow transformers
+for high-resolution image synthesis. In Proceedings of the
+41st International Conference on Machine Learning (ICML),
+pages 12606–12633, 2024. 1, 6, 8
+[14] Tiankai Hang, Shuyang Gu, Chen Li, Jianmin Bao, Dong
+Chen, Han Hu, Xin Geng, and Baining Guo. Efficient diffu-
+sion training via Min-SNR weighting strategy. In Proceedings
+of the IEEE/CVF International Conference on Computer Vi-
+sion (ICCV), pages 7441–7451, 2023. 1, 8, 15, 16
+[15] Jack Hessel, Ari Holtzman, Maxwell Forbes, Ronan Le Bras,
+and Yejin Choi. CLIPScore: A reference-free evaluation
+metric for image captioning. In Proceedings of the 2021
+Conference on Empirical Methods in Natural Language Pro-
+cessing (EMNLP), pages 7514–7528, 2021. 6
+[16] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner, Bern-
+hard Nessler, and Sepp Hochreiter.
+GANs trained by a
+two time-scale update rule converge to a local Nash equilib-
+rium. In Advances in Neural Information Processing Systems
+(NeurIPS), 2017. 6
+[17] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising diffu-
+sion probabilistic models. In Advances in Neural Information
+Processing Systems (NeurIPS), pages 6840–6851, 2020. 1
+[18] Micah Hodosh, Peter Young, and Julia Hockenmaier. Fram-
+ing image description as a ranking task: Data, models and
+evaluation metrics. Journal of Artificial Intelligence Research,
+47:853–899, 2013. 6
+[19] Dengyang Jiang, Mengmeng Wang, Liuzhuozheng Li, Lei
+Zhang, Haoyu Wang, Wei Wei, Guang Dai, Yanning Zhang,
+and Jingdong Wang. No other representation component is
+needed: Diffusion transformers can provide representation
+guidance by themselves. In International Conference on
+Learning Representations (ICLR), 2026. 6
+[20] Tero Karras, Miika Aittala, Timo Aila, and Samuli Laine.
+Elucidating the design space of diffusion-based generative
+models. In Advances in Neural Information Processing Sys-
+tems (NeurIPS), pages 26565–26577, 2022. 1, 8
+[21] Tero Karras, Miika Aittala, Jaakko Lehtinen, Janne Hellsten,
+Timo Aila, and Samuli Laine. Analyzing and improving the
+training dynamics of diffusion models. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 24174–24184, 2024. 8
+9
+
+
+[22] Angelos Katharopoulos and Franc¸ois Fleuret. Not all samples
+are created equal: Deep learning with importance sampling.
+In Proceedings of the 35th International Conference on Ma-
+chine Learning (ICML), pages 2525–2534, 2018. 8
+[23] Diederik P. Kingma and Ruiqi Gao. Understanding diffusion
+objectives as the ELBO with simple data augmentation. In Ad-
+vances in Neural Information Processing Systems (NeurIPS),
+pages 65484–65516, 2023. 8
+[24] Yuval Kirstain, Adam Polyak, Uriel Singer, Shahbuland Ma-
+tiana, Joe Penna, and Omer Levy. Pick-a-Pic: An open dataset
+of user preferences for text-to-image generation. In Advances
+in Neural Information Processing Systems (NeurIPS), pages
+36652–36663, 2023. 15
+[25] M. Pawan Kumar, Benjamin Packer, and Daphne Koller. Self-
+paced learning for latent variable models. In Advances in
+Neural Information Processing Systems (NeurIPS), pages
+1189–1197, 2010. 8
+[26] Tianhong Li and Kaiming He. Back to basics: Let denoising
+generative models denoise. arXiv preprint arXiv:2511.13720,
+2025. 1
+[27] Tsung-Yi Lin, Michael Maire, Serge Belongie, James Hays,
+Pietro Perona, Deva Ramanan, Piotr Doll´ar, and C. Lawrence
+Zitnick. Microsoft COCO: Common objects in context. In
+European Conference on Computer Vision (ECCV), pages
+740–755, 2014. 6
+[28] Tsung-Yi Lin, Priya Goyal, Ross Girshick, Kaiming He, and
+Piotr Doll´ar. Focal loss for dense object detection. In Pro-
+ceedings of the IEEE International Conference on Computer
+Vision (ICCV), pages 2980–2988, 2017. 1, 8
+[29] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxi-
+milian Nickel, and Matt Le. Flow matching for generative
+modeling. In International Conference on Learning Repre-
+sentations (ICLR), 2023. 1, 3
+[30] Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight
+and fast: Learning to generate and transfer data with rectified
+flow. In International Conference on Learning Representa-
+tions (ICLR), 2023. 1, 3
+[31] Ilya Loshchilov and Frank Hutter.
+Online batch selec-
+tion for faster training of neural networks. arXiv preprint
+arXiv:1511.06343, 2015. 8
+[32] Ilya Loshchilov and Frank Hutter. Decoupled weight de-
+cay regularization. In International Conference on Learning
+Representations (ICLR), 2019. 6
+[33] Alexander Quinn Nichol and Prafulla Dhariwal. Improved
+denoising diffusion probabilistic models. In Proceedings
+of the 38th International Conference on Machine Learning
+(ICML), pages 8162–8171, 2021. 1
+[34] Maria-Elena Nilsback and Andrew Zisserman. Automated
+flower classification over a large number of classes. In Sixth
+Indian Conference on Computer Vision, Graphics & Image
+Processing (ICVGIP), pages 722–729, 2008. 6
+[35] William Peebles and Saining Xie. Scalable diffusion mod-
+els with transformers. In Proceedings of the IEEE/CVF In-
+ternational Conference on Computer Vision (ICCV), pages
+4195–4205, 2023. 1
+[36] Can Qin, Shu Zhang, Ning Yu, Yihao Feng, Xinyi Yang,
+Yingbo Zhou, Huan Wang, Juan Carlos Niebles, Caiming
+Xiong, Silvio Savarese, Stefano Ermon, Yun Fu, and Ran Xu.
+UniControl: A unified diffusion model for controllable visual
+generation in the wild. In Advances in Neural Information
+Processing Systems (NeurIPS), 2023. 6
+[37] Rafael Rafailov, Archit Sharma, Eric Mitchell, Stefano Er-
+mon, Christopher D. Manning, and Chelsea Finn. Direct
+preference optimization: Your language model is secretly a
+reward model. In Advances in Neural Information Processing
+Systems (NeurIPS), 2023. 8
+[38] Scott Reed, Zeynep Akata, Honglak Lee, and Bernt Schiele.
+Learning deep representations of fine-grained visual descrip-
+tions. In Proceedings of the IEEE Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 49–58, 2016.
+6
+[39] Robin Rombach, Andreas Blattmann, Dominik Lorenz,
+Patrick Esser, and Bj¨orn Ommer. High-resolution image
+synthesis with latent diffusion models. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 10684–10695, 2022. 1
+[40] Shiori Sagawa, Pang Wei Koh, Tatsunori B. Hashimoto, and
+Percy Liang.
+Distributionally robust neural networks for
+group shifts: On the importance of regularization for worst-
+case generalization. In International Conference on Learning
+Representations (ICLR), 2020. arXiv:1911.08731. 15, 16
+[41] Tim Salimans and Jonathan Ho. Progressive distillation for
+fast sampling of diffusion models. In International Confer-
+ence on Learning Representations (ICLR), 2022. 1
+[42] Christoph Schuhmann, Romain Beaumont, Richard Vencu,
+Cade Gordon, Ross Wightman, Mehdi Cherti, Theo Coombes,
+Aarush Katta, Clayton Mullis, Mitchell Wortsman, Patrick
+Schramowski, Srivatsa Kundurthy, Katherine Crowson, Lud-
+wig Schmidt, Robert Kaczmarczyk, and Jenia Jitsev. LAION-
+5B: An open large-scale dataset for training next generation
+image-text models. In Advances in Neural Information Pro-
+cessing Systems (NeurIPS), Datasets and Benchmarks Track,
+pages 25278–25294, 2022. 15
+[43] Abhinav Shrivastava, Abhinav Gupta, and Ross Girshick.
+Training region-based object detectors with online hard ex-
+ample mining. In Proceedings of the IEEE Conference on
+Computer Vision and Pattern Recognition (CVPR), pages
+761–769, 2016. 1, 8
+[44] Yang Song, Jascha Sohl-Dickstein, Diederik P. Kingma, Ab-
+hishek Kumar, Stefano Ermon, and Ben Poole. Score-based
+generative modeling through stochastic differential equations.
+In International Conference on Learning Representations
+(ICLR), 2021. 1
+[45] Catherine Wah, Steve Branson, Peter Welinder, Pietro Perona,
+and Serge Belongie. The Caltech-UCSD Birds-200-2011
+dataset.
+Technical Report CNS-TR-2011-001, California
+Institute of Technology, 2011. 6
+[46] Bram Wallace, Meihua Dang, Rafael Rafailov, Linqi Zhou,
+Aaron Lou, Senthil Purushwalkam, Stefano Ermon, Caiming
+Xiong, Shafiq Joty, and Nikhil Naik. Diffusion model align-
+ment using direct preference optimization. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 8228–8238, 2024. 2, 8
+[47] Kai Wang, Mingjia Shi, Yukun Zhou, Zekai Li, Zhihang
+Yuan, Yuzhang Shang, Xiaojiang Peng, Hanwang Zhang, and
+10
+
+
+Yang You. A closer look at time steps is worthy of triple
+speed-up for diffusion model training. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 12934–12944, 2025. 6, 8, 15, 16
+[48] Enze Xie, Junsong Chen, Junyu Chen, Han Cai, Haotian
+Tang, Yujun Lin, Zhekai Zhang, Muyang Li, Ligeng Zhu, Yao
+Lu, and Song Han. SANA: Efficient high-resolution image
+synthesis with linear diffusion transformers. In International
+Conference on Learning Representations (ICLR), 2025. 6
+[49] Qizhen Ying, Yangchen Pan, Victor Adrian Prisacariu, and
+Junfeng Wen. Temporal difference learning for diffusion
+models. In International Conference on Machine Learning
+(ICML), 2026. 6, 15, 16
+[50] Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shecht-
+man, and Oliver Wang. The unreasonable effectiveness of
+deep features as a perceptual metric. In Proceedings of the
+IEEE Conference on Computer Vision and Pattern Recogni-
+tion (CVPR), pages 586–595, 2018. 6
+11
+
+
+Appendix
+A. Proofs of Theoretical Results
+This section proves the propositions and the theorem of §3,
+with the notation of §2 and §3. The batch size is n = 2m,
+with one disjoint partner per instance, and paired losses are
+assumed distinct almost surely. The stop gradient operator
+sg[·] prevents differentiation through the lower loss and the
+normalization scale in the relative loss.
+A.1. Proof of Proposition 1
+Gradient coefficients.
+For each pair k, define sk =
+max{sg[(ℓ+
+k + ℓ−
+k )/2], δ} and ∆k = (ℓ+
+k −sg[ℓ−
+k ])/(τsk)
+as in Eq. (4), and let rk = skφ(∆k) be the relative loss of
+Eq. (5). The assumption of distinct losses makes ℓ+
+k locally
+equal to one of the two differentiable absolute losses. Under
+the stop gradient convention,
+∇θ∆k = ∇θℓ+
+k
+τsk
+.
+(18)
+Since φ′(∆k) = φ(∆k)[1 −φ(∆k)] = wk/4, the relative
+objective contributes, for each pair,
+∇θ
+8λτ
+n rk
+
+= 8λτ
+n skφ′(∆k)∇θ∆k
+= 8λ
+n φ′(∆k)∇θℓ+
+k = 2λ
+n wk∇θℓ+
+k .
+(19)
+Adding the contribution of the absolute objective yields
+Eq. (9). Collecting coefficients gives
+β+
+k = 1 −λ + 2λwk
+n
+,
+β−
+k = 1 −λ
+n
+,
+(20)
+consistent with Eq. (10).
+Relative loss gap and pair sensitivity. Nonnegative losses
+give ℓ+
+k ≥ℓ−
+k ≥0. Since sk ≥(ℓ+
+k + ℓ−
+k )/2,
+0 ≤∆k ≤2
+τ .
+(21)
+For a positive sum of losses, this follows by dividing the
+nonnegative difference by their average. If both losses are
+zero, the numerator is zero and the same bound holds. The
+logistic identity
+wk = 4φ(∆k)[1 −φ(∆k)] = sech2(∆k/2)
+(22)
+and
+d
+dz sech2(z/2) = −sech2(z/2) tanh(z/2) < 0
+(z > 0)
+(23)
+show that the pair sensitivity is strictly decreasing for posi-
+tive gaps, with sech2(1/τ) ≤wk ≤1.
+Scale and total coefficient bounds. For a common rescaling
+ℓ±
+k 7→κℓ±
+k with κ > 0, provided both the original and
+rescaled averages exceed δ, one has sk 7→κsk, and hence
+∆k and wk are unchanged. By Eq. (20),
+β+
+k −β−
+k = 2λwk
+n
+,
+1 −λ
+n
+≤β−
+k ≤β+
+k ≤1 + λ
+n
+.
+(24)
+Summing over the m = n/2 pairs,
+n
+X
+i=1
+βi =
+m
+X
+k=1
+(β+
+k + β−
+k )
+= 1 −λ + λ
+m
+m
+X
+k=1
+wk.
+(25)
+The bounds on wk give Eq. (15), completing the proof.
+□
+A.2. Proof of Proposition 2
+Under a uniformly random disjoint pairing, the partner of
+any fixed instance i is uniform over the other n−1 instances.
+Let Pik = Pr(Li(T) > Lk(T)), where T ∼q is shared
+within the comparison and the noise draws are independent
+conditional on T. Then
+Pr(i is active) =
+1
+n −1
+X
+k̸=i
+Pik.
+(26)
+For almost every t under q, define ¯Fi,t(y) = Pr(Li(t) >
+y | t). By the assumed first order stochastic dominance,
+¯Fi,t(y) ≥¯Fj,t(y) for every y. For k /∈{i, j}, conditional
+independence gives
+Pr(Li(t) > Lk(t) | t) = E[ ¯Fi,t(Lk(t)) | t]
+≥E[ ¯Fj,t(Lk(t)) | t]
+= Pr(Lj(t) > Lk(t) | t).
+(27)
+Integrating over T yields Pik ≥Pjk.
+For the direct comparison between i and j, the same
+argument implies
+Pr(Li(t) > Lj(t) | t) ≥E[ ¯Fj,t(Lj(t)) | t] = 1
+2,
+(28)
+where the last equality follows from continuity of the con-
+ditional distribution of Lj(t).
+By continuity and condi-
+tional independence, ties have probability zero, and therefore
+Pji = 1 −Pij ≤1/2. Subtracting the probabilities that i
+and j are active,
+Pr(i is active) −Pr(j is active)
+=
+1
+n −1
+" X
+k/∈{i,j}
+(Pik −Pjk) + Pij −Pji
+#
+≥0.
+(29)
+This proves Eq. (16).
+□
+12
+
+
+A.3. Proof of Theorem 1
+Step 1.
+Exchangeable training terms.
+Let Zi
+=
+(x(i)
+ti , ti, ci) and Ui = u(i)
+ti . Write βi for the scalar coef-
+ficient multiplying ∇ℓi in Eq. (9). Because the clean in-
+stances are i.i.d., pairing is uniform, timesteps are assigned
+independently across pairs from q, and noise realizations are
+independent, the tuples (βi, Zi, Ui) are exchangeable across
+indices. Although the Zi are not independent within a pair,
+every Zi has the same marginal distribution p.
+Step 2. Stationarity of the expected stop gradient update.
+Consider a bounded measurable perturbation h of the pre-
+diction field. Applying the chain rule to LRPBT with only
+sk and ℓ−
+k detached gives Eq. (9). Its coefficients βi are
+evaluated at the current predictor f. For fη = f + ηh, the
+resulting first order directional update is
+Gf(h) = E
+" n
+X
+i=1
+βi
+2ω(ti)
+d
+
+f(Zi) −Ui, h(Zi)
+
+#
+= 2n
+d E
+
+ω(T)β
+
+f(Z) −U, h(Z)
+
+,
+(30)
+where (β, Z, U) has the distribution of a representative
+instance and Z = (xT , T, C). At a stationary field f ⋆,
+Gf ⋆(h) = 0 for all bounded measurable h. Since ω(T) > 0
+almost surely, the standard characterization of conditional
+expectation gives
+E
+
+β (f ⋆(Z) −U) | Z
+
+= 0
+almost surely.
+(31)
+The assumed integrability of the expected first variations
+justifies conditioning and the exchange of differentiation
+with expectation.
+Step 3. Weighted conditional mean. The coefficient bound
+in Proposition 1 implies β ≥(1 −λ)/n > 0 for λ <
+1. This lower bound is supplied by the absolute objective.
+Rearranging Eq. (31) yields
+f ⋆(Z) = E[βU | Z]
+E[β | Z] ,
+(32)
+with the coefficients evaluated at f ⋆. This identity charac-
+terizes stationarity of the stop gradient field, and it does
+not claim that f ⋆minimizes a fixed weighted least squares
+objective.
+Step 4. Deviation from the flow matching field. Let
+v(Z) = vFM(Z) = E[U | Z]. Subtracting this conditional
+mean from Eq. (32), and using E[U −v(Z) | Z] = 0, we
+get
+f ⋆(Z) −v(Z) = E[(β −1/n)(U −v(Z)) | Z]
+E[β | Z]
+.
+(33)
+Table 3. Training and evaluation configuration. LPIPS is computed
+against the ground-truth image of the same caption.
+Parameters
+Value
+Model-specific settings
+SANA
+Learning rate
+1 × 10−4
+Inference steps
+20
+Guidance scale
+5.0
+SD3 Medium
+Learning rate
+1 × 10−4
+Inference steps
+28
+Guidance scale
+7.0
+PixArt-Σ
+Learning rate
+2 × 10−5
+Inference steps
+20
+Guidance scale
+5.0
+Shared training settings
+Hardware
+NVIDIA A6000 GPU
+Image resolution
+512 × 512
+Training steps
+10,000
+Batch size
+8
+Mixed precision
+bfloat16
+Optimizer
+AdamW
+(β1, β2)
+(0.9, 0.999)
+Weight decay
+1 × 10−2
+ϵ
+1 × 10−8
+LR scheduler
+Constant with warmup
+Warmup steps
+500
+Shared evaluation settings
+Evaluation batch size
+32
+Seeds
+0, 42, 100
+FID
+Inception-V3, 2048-d pool
+CLIP Score
+CLIP ViT-L/14
+LPIPS
+VGG backbone
+Proposition 1 also gives |β −1/n| ≤λ/n and E[β | Z] ≥
+(1 −λ)/n. The conditional triangle inequality therefore
+implies
+∥f ⋆(Z) −v(Z)∥2 ≤(λ/n)E[∥U −v(Z)∥2 | Z]
+(1 −λ)/n
+=
+λ
+1 −λE[∥U −v(Z)∥2 | Z].
+(34)
+This is Eq. (17). If λ = 0, the right-hand side vanishes. It
+also vanishes wherever U is determined by Z, completing
+the proof.
+□
+B. Adapting RPBT to Noise Prediction
+§2 writes RPBT for velocity prediction, but the method uses
+only the scalar loss of each instance, so it carries over to
+models that predict the noise, such as DDPM and PixArt-Σ.
+13
+
+
+Table 4. Comparison of Base and RPBT on SANA 1.6B and SANA 0.6B, on Oxford Flowers and COCO, at different numbers of training
+steps. The better value of each pair is in bold.
+Oxford Flowers
+COCO
+Training Steps
+Model
+Variant
+Params (B)
+FID↓
+CLIP↑
+LPIPS↓
+FID↓
+CLIP↑
+LPIPS↓
+10k
+SANA
+Base
+1.6
+33.10
+26.35
+0.7896
+26.51
+26.43
+0.7414
+SANA
+RPBT
+1.6
+30.97
+26.67
+0.7732
+24.59
+26.93
+0.7396
+SANA
+Base
+0.6
+30.63
+26.41
+0.7806
+31.61
+26.81
+0.7407
+SANA
+RPBT
+0.6
+27.04
+26.89
+0.7601
+30.55
+27.16
+0.7393
+20k
+SANA
+Base
+1.6
+32.45
+26.29
+0.7841
+26.31
+26.53
+0.7410
+SANA
+RPBT
+1.6
+30.52
+26.72
+0.7729
+24.53
+26.98
+0.7388
+SANA
+Base
+0.6
+30.41
+26.38
+0.7761
+31.55
+26.93
+0.7402
+SANA
+RPBT
+0.6
+26.83
+26.91
+0.7559
+31.00
+27.19
+0.7385
+30k
+SANA
+Base
+1.6
+31.82
+26.26
+0.7790
+26.24
+26.89
+0.7395
+SANA
+RPBT
+1.6
+30.06
+26.78
+0.7726
+24.45
+27.07
+0.7370
+SANA
+Base
+0.6
+30.19
+26.32
+0.7719
+31.48
+26.88
+0.7398
+SANA
+RPBT
+0.6
+26.56
+26.98
+0.7585
+29.93
+27.28
+0.7375
+50k
+SANA
+Base
+1.6
+30.75
+26.12
+0.7698
+26.19
+26.94
+0.7385
+SANA
+RPBT
+1.6
+29.37
+26.98
+0.7623
+24.30
+27.15
+0.7355
+SANA
+Base
+0.6
+29.79
+26.20
+0.7643
+31.42
+26.90
+0.7394
+SANA
+RPBT
+0.6
+25.97
+27.29
+0.7462
+29.50
+27.36
+0.7365
+100k
+SANA
+Base
+1.6
+28.60
+25.83
+0.7378
+26.15
+26.99
+0.7380
+SANA
+RPBT
+1.6
+26.87
+27.48
+0.7320
+24.05
+27.21
+0.7345
+SANA
+Base
+0.6
+28.71
+25.84
+0.7373
+31.37
+26.92
+0.7391
+SANA
+RPBT
+0.6
+25.05
+27.73
+0.7289
+29.10
+27.43
+0.7357
+Table 5. Scores of the publicly released pretrained checkpoints
+without fine-tuning, at 512 × 512 resolution.
+Dataset
+Model
+Params (B)
+FID↓
+CLIP↑
+LPIPS↓
+CUB-200
+SANA
+1.6
+23.94
+25.38
+0.7980
+SANA
+0.6
+27.35
+25.01
+0.8083
+SD3 Medium
+2.0
+24.49
+24.45
+0.7836
+PixArt-Σ
+0.6
+24.12
+24.25
+0.7686
+COCO
+SANA
+1.6
+36.68
+26.13
+0.7615
+SANA
+0.6
+35.50
+26.44
+0.7649
+SD3 Medium
+2.0
+37.02
+26.00
+0.7973
+PixArt-Σ
+0.6
+36.40
+26.54
+0.7782
+MultiGen-20M
+SANA
+1.6
+28.66
+25.73
+0.7676
+SANA
+0.6
+34.05
+25.38
+0.7579
+SD3 Medium
+2.0
+29.61
+25.25
+0.7946
+PixArt-Σ
+0.6
+27.92
+25.39
+0.7482
+Such a model forms the noisy input xt = αtx0 + σtϵ from
+a noise schedule (αt, σt) and trains ϵθ(xt, t, c) to predict ϵ.
+The absolute loss of instance i in Eq. (2) becomes
+ℓi(θ) = ω(ti)
+d
+ϵθ(x(i)
+ti , ti, ci) −ϵ(i)2
+2.
+(35)
+All other steps of Algorithm 1 stay the same. The 2 members
+of a pair share the timestep tk and receive independent noise,
+the relative loss gap and the relative loss follow Eqs. (4)
+and (5), and λ mixes the absolute and relative objectives.
+Only the line that computes the target changes, from ut =
+ϵ −x0 to ϵ.
+Why does the comparison stay valid? The scale of the
+noise prediction loss changes strongly with the noise level,
+so a direct comparison of losses at different timesteps would
+again mix the difficulty of an instance with the sampled
+noise level. Because both members of a pair share tk, the
+comparison is made at one noise level, and the normalization
+by the pair average sk removes the remaining difference in
+loss scale between pairs. A timestep weight ω(t) > 0, for
+example the Min-SNR weight, multiplies both losses of a
+pair by the same factor and cancels from ∆k while the floor
+δ is inactive.
+Does the theory still hold? Propositions 1 and 2 involve
+only the scalar losses and hold without change. The proof of
+Theorem 1 in §A.3 uses only that ℓi is a weighted squared
+error to a target U. Setting U = ϵ gives the same bound
+with the flow matching field replaced by the minimum mean
+squared error noise predictor ϵ⋆(x, t, c) = E[ϵ | xt =
+x, t, c],
+f ⋆−ϵ⋆
+2 ≤
+λ
+1 −λ E
+
+∥ϵ −ϵ⋆∥2 | xt = x, t, c
+
+.
+(36)
+The same argument applies to any target trained with a
+weighted squared error, such as the clean image x0.
+14
+
+
+Table 6. Results on PixArt-Σ, a diffusion model trained with the DDPM objective, on 5 datasets. Best values per metric are in bold.
+Method
+COCO (2017)
+MultiGen-20M
+Flickr8k
+CUB-200
+Oxford Flowers
+FID↓
+CLIP↑
+LPIPS↓
+FID↓
+CLIP↑
+LPIPS↓
+FID↓
+CLIP↑
+LPIPS↓
+FID↓
+CLIP↑
+LPIPS↓
+FID↓
+CLIP↑
+LPIPS↓
+Base
+29.25
+25.85
+0.7652
+31.63
+25.82
+0.7304
+30.85
+28.45
+0.7176
+22.23
+25.46
+0.7492
+37.89
+25.40
+0.7688
+SpeeD
+29.26
+25.78
+0.7532
+31.41
+25.84
+0.7291
+30.75
+28.46
+0.7154
+22.16
+25.41
+0.7462
+37.18
+25.42
+0.7699
+Temporal Diff
+29.22
+25.84
+0.7593
+31.30
+25.43
+0.7307
+30.69
+28.37
+0.7172
+22.15
+25.41
+0.7450
+37.51
+25.42
+0.7682
+SRA
+29.22
+25.86
+0.7575
+31.30
+25.89
+0.7299
+30.73
+28.43
+0.7157
+22.14
+25.00
+0.7565
+37.68
+25.39
+0.7707
+RPBT
+28.27
+25.93
+0.7520
+29.87
+26.07
+0.7285
+29.22
+28.52
+0.7147
+20.82
+25.57
+0.7445
+35.25
+25.48
+0.7674
+Table 7. Comparison with loss weighting methods on COCO with
+SANA 0.6B. Best values are in bold and second best are underlined.
+Method
+FID↓
+CLIP↑
+LPIPS↓
+Base
+31.61
+26.81
+0.7407
+Min-SNR [14]
+31.50
+26.86
+0.7396
+DRO [40]
+31.82
+26.80
+0.7400
+SpeeD [47]
+31.46
+27.05
+0.7410
+Temporal Diff [49]
+31.27
+27.03
+0.7425
+RPBT
+30.55
+27.16
+0.7393
+Results. PixArt-Σ predicts the noise, and Table 6 trains it
+with RPBT under the loss of Eq. (35). RPBT improves over
+Base on all 5 datasets and all 3 metrics, which shows that
+the gains are not specific to flow matching.
+C. Detailed Experimental Procedure
+All methods share one training and evaluation setup, so the
+comparison between Base and RPBT differs only in the
+training objective. Training uses AdamW with a constant
+learning rate after warmup, weight decay and mixed preci-
+sion. The scores in Tables 1 and 2 are the mean over 3 seeds
+(0, 42 and 100). At evaluation, all models of one backbone
+use the same inference steps and guidance scale. We report
+Fr´echet Inception Distance (FID) for image quality and diver-
+sity, CLIP score for alignment between text and image, and
+LPIPS for perceptual similarity to the ground-truth image of
+the same caption. Table 3 lists the full configuration.
+D. Additional Results
+This section adds evidence on how RPBT behaves during
+and after training. All methods fine-tune the same pretrained
+checkpoint with the same data and step budget, so the dif-
+ference between RPBT and Base comes from the training
+objective alone.
+Pretrained checkpoints. Table 5 reports the publicly re-
+leased pretrained checkpoints without fine-tuning, on 3
+datasets (CUB-200, COCO and MultiGen-20M) and 4 back-
+bones. For SANA 1.6B, SANA 0.6B and Stable Diffusion 3
+Medium, the pretrained checkpoint is worse on every met-
+ric and dataset than both Base and RPBT after fine-tuning
+(Table 1). Base and RPBT start from the same checkpoint
+and both improve on it, and RPBT improves by a larger
+margin. For PixArt-Σ, fine-tuning improves every metric on
+CUB-200, while the pretrained checkpoint keeps a higher
+CLIP score on COCO and a lower FID on MultiGen-20M
+than both fine-tuned models (Table 6). This indicates that
+the gains of RPBT do not come from a weak starting point.
+Diffusion models trained with the DDPM objective. The
+main experiments use flow matching models (SANA and
+Stable Diffusion 3 Medium). To test whether RPBT also ap-
+plies to the DDPM objective, we train PixArt-Σ, a diffusion
+Transformer that predicts the noise, with RPBT as described
+in §B, keeping its training configuration. Table 6 shows that
+RPBT improves over Base on all 5 datasets and all 3 metrics,
+and is best among all methods on every metric. Since RPBT
+operates only on the scalar loss of each instance, it applies
+to the DDPM objective without change.
+Qualitative results. Figures 5 and 6 compare images on
+SANA 1.6B. Figure 5 uses the same seed for both models
+of a prompt, so differences come only from the training
+objective, and Figure 6 uses random seeds. Both figures
+show the PickScore [24] and Aesthetic Score [42] of each
+image. RPBT has a higher value of both scores on all 30
+prompts, and its images are sharper and follow the prompt
+more closely.
+D.1. What Happens If We Train 10× More?
+The main results fine-tune every model for 10k steps. A gain
+at a short budget could mean that RPBT only speeds up
+early training while Base catches up later, or that the relative
+loss eventually hurts the model. Table 4 tests both cases by
+training SANA 1.6B and SANA 0.6B for 20k, 30k, 50k and
+100k steps on Oxford Flowers and COCO.
+Does Base catch up? No. RPBT has a lower FID, a higher
+CLIP score and a lower LPIPS than Base in all 20 settings.
+The FID gap does not close with training. At 100k steps
+it is 1.73 and 2.10 for SANA 1.6B and 3.66 and 2.27 for
+SANA 0.6B, on Oxford Flowers and COCO respectively,
+and for SANA 0.6B on COCO it grows from 0.55 at 20k
+steps to 2.27 at 100k steps. In 3 of the 4 settings of model
+and dataset, RPBT at 10k steps already has a lower FID
+than Base at 100k steps, for example 24.59 against 26.15 for
+15
+
+
+SANA 1.6B on COCO.
+Does RPBT degrade with longer training? No. The FID
+of RPBT at 100k steps is lower than at 10k steps in all
+4 settings, from 30.97 to 26.87 and from 24.59 to 24.05
+for SANA 1.6B, and from 27.04 to 25.05 and from 30.55
+to 29.10 for SANA 0.6B, on Oxford Flowers and COCO
+respectively. It decreases at every step count except once, for
+SANA 0.6B on COCO between 10k and 20k steps (30.55
+to 31.00). The relative loss therefore does not overfit the
+hard instances or destabilize training at 10× the main budget.
+This indicates that the gains at 10k steps do not come from
+training Base too briefly, and that RPBT keeps its advantage
+when the budget grows.
+E. Comparison with Loss Weighting Methods
+Is uniform training optimal? The standard objective av-
+erages the absolute losses of a minibatch, so every instance
+receives the same coefficient 1/n (Eq. (3)). This is optimal
+only if every instance carries the same useful signal. At a
+fixed noise level, however, instances differ in difficulty, for
+example in the number of objects or in fine detail, and the
+uniform average lets the many easier instances dominate the
+gradient. Existing non-uniform methods change the weights
+along other axes. Timestep weighting and sampling, such
+as Min-SNR [14] and SpeeD [47], give the same weight
+to all instances at one noise level, so they cannot separate
+easy from hard instances. Loss based reweighting, such as
+DRO [40], raises the weight of the instances or groups with
+the largest loss, but in diffusion the size of a loss depends
+strongly on the sampled noise level, so these weights largely
+follow the timestep rather than the difficulty of the instance.
+RPBT makes the coefficients non-uniform only where the
+comparison is meaningful, between 2 instances at the same
+timestep, and normalizes their gap so that it does not depend
+on the loss scale. Its coefficients stay between (1−λ)/n and
+(1 + λ)/n (Proposition 1), so no instance is ignored, and the
+absolute objective keeps every stationary solution close to
+the flow matching field (Theorem 1).
+Comparison. Table 7 compares Min-SNR and DRO with
+Base, RPBT and the 2 strongest baselines of Table 1, SpeeD
+and Temporal Diff [49], on SANA 0.6B trained on COCO for
+10k steps under the main protocol. The rows of Base, SpeeD,
+Temporal Diff and RPBT are those of Table 1. Both loss
+weighting methods change FID by at most 0.21 from Base,
+with Min-SNR 0.11 lower and DRO 0.21 higher. SpeeD
+and Temporal Diff reach a lower FID and a higher CLIP
+score than both loss weighting methods, which is why Ta-
+ble 1 compares against them, although Min-SNR has a lower
+LPIPS. RPBT gives the best value on all 3 metrics and low-
+ers FID by 1.06 from Base and by 0.72 from Temporal Diff,
+the strongest baseline.
+F. Limitations
+RPBT compares instances only within a minibatch, so each
+instance meets 1 random partner per step, and the relative
+signal of a pair depends on which instances happen to share
+a batch. Larger batches or pairing by content, for example by
+caption similarity, could give more informative comparisons,
+and we leave this to future work. Our experiments fine-tune
+pretrained text to image models at 512 × 512 resolution,
+and training from scratch at larger scale, higher resolution
+or other modalities such as video was outside our compute
+budget. Finally, our theory describes the coefficients and the
+stationary solutions of the objective, and gives no conver-
+gence rate for the stochastic training process.
+16
+
+
+Base
+PickScore: 21.85
+Aesthetic Score: 5.27
+PickScore: 20.13
+Aesthetic Score: 5.39
+PickScore: 22.59
+Aesthetic Score: 4.91
+PickScore: 21.27
+Aesthetic Score: 5.30
+PickScore: 18.86
+Aesthetic Score: 5.62
+RPBT
+PickScore: 22.18
+Aesthetic Score: 5.31
+PickScore: 20.44
+Aesthetic Score: 5.54
+PickScore: 22.75
+Aesthetic Score: 5.10
+PickScore: 21.41
+Aesthetic Score: 5.46
+PickScore: 19.04
+Aesthetic Score: 5.73
+Base
+PickScore: 19.44
+Aesthetic Score: 5.65
+PickScore: 21.19
+Aesthetic Score: 5.57
+PickScore: 21.90
+Aesthetic Score: 5.34
+PickScore: 21.34
+Aesthetic Score: 4.91
+PickScore: 20.89
+Aesthetic Score: 5.82
+RPBT
+PickScore: 19.75
+Aesthetic Score: 5.81
+PickScore: 21.40
+Aesthetic Score: 5.68
+PickScore: 22.11
+Aesthetic Score: 5.45
+PickScore: 21.55
+Aesthetic Score: 5.00
+PickScore: 21.02
+Aesthetic Score: 5.92
+Base
+PickScore: 19.39
+Aesthetic Score: 5.42
+PickScore: 20.00
+Aesthetic Score: 5.41
+PickScore: 22.53
+Aesthetic Score: 5.38
+PickScore: 21.39
+Aesthetic Score: 5.78
+PickScore: 20.05
+Aesthetic Score: 5.59
+RPBT
+PickScore: 19.60
+Aesthetic Score: 5.63
+PickScore: 20.19
+Aesthetic Score: 5.54
+PickScore: 22.74
+Aesthetic Score: 5.51
+PickScore: 21.65
+Aesthetic Score: 5.90
+PickScore: 20.28
+Aesthetic Score: 5.78
+Figure 5. Images generated by Base and RPBT on SANA 1.6B with the same seed for each prompt, with the PickScore and Aesthetic Score
+of each image.
+17
+
+
+Base
+PickScore: 21.15
+Aesthetic Score: 5.08
+PickScore: 21.83
+Aesthetic Score: 5.28
+PickScore: 22.39
+Aesthetic Score: 5.27
+PickScore: 20.42
+Aesthetic Score: 5.45
+PickScore: 21.11
+Aesthetic Score: 5.50
+RPBT
+PickScore: 21.34
+Aesthetic Score: 5.31
+PickScore: 22.07
+Aesthetic Score: 5.59
+PickScore: 22.64
+Aesthetic Score: 5.51
+PickScore: 20.75
+Aesthetic Score: 5.68
+PickScore: 21.36
+Aesthetic Score: 5.86
+Base
+PickScore: 22.78
+Aesthetic Score: 5.63
+PickScore: 20.89
+Aesthetic Score: 5.31
+PickScore: 23.11
+Aesthetic Score: 5.46
+PickScore: 22.29
+Aesthetic Score: 5.22
+PickScore: 22.05
+Aesthetic Score: 5.45
+RPBT
+PickScore: 22.92
+Aesthetic Score: 5.90
+PickScore: 21.12
+Aesthetic Score: 5.48
+PickScore: 23.35
+Aesthetic Score: 5.74
+PickScore: 22.67
+Aesthetic Score: 5.45
+PickScore: 22.31
+Aesthetic Score: 5.67
+Base
+PickScore: 23.20
+Aesthetic Score: 5.38
+PickScore: 22.53
+Aesthetic Score: 5.51
+PickScore: 22.38
+Aesthetic Score: 6.17
+PickScore: 22.22
+Aesthetic Score: 5.67
+PickScore: 23.04
+Aesthetic Score: 5.53
+RPBT
+PickScore: 23.39
+Aesthetic Score: 5.69
+PickScore: 22.75
+Aesthetic Score: 5.86
+PickScore: 22.74
+Aesthetic Score: 6.29
+PickScore: 22.53
+Aesthetic Score: 5.88
+PickScore: 23.36
+Aesthetic Score: 5.78
+Figure 6. Images generated by Base and RPBT on SANA 1.6B with random seeds. RPBT has a higher PickScore and Aesthetic Score on
+all 15 prompts.
+18

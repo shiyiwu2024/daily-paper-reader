@@ -1,0 +1,1560 @@
+Title: Equilibrium Flow Maps
+
+URL Source: https://arxiv.org/pdf/2612.10110v1
+
+Published Time: Tue, 08 Dec 2026 04:31:39 GMT
+
+Number of Pages: 38
+
+Markdown Content:
+# Equilibrium Flow Maps 
+
+Justin Lin ∗, Martin Drieux ∗, Jerry Y. Huang ∗, Sanjit Dandapanthula Nicholas M. Boffi 
+
+Carnegie Mellon University 
+
+> ∗
+
+Equal contribution 
+
+Abstract. Equilibrium-based generative models such as Equilibrium Matching learn a time-independent vector field whose equilibrium points describe the data distribution. Because these dynamics evolve over an infinite time horizon, the model’s output can be iteratively refined by integrating over a longer horizon, providing a way to expend additional computation at inference. Despite this advantage, sampling still requires many network evaluations to integrate the field. To address this challenge, we introduce Equilibrium Flow Maps (EqFM), which learn the solution operator of this autonomous flow directly. For a time-independent field, we show that the flow map depends only on a single time denoting the duration of integration, rather than separate start and end times as in the standard formulation of flow maps. To learn an equilibrium flow map, we construct the corresponding autonomous flow through an infinite-horizon stochastic interpolant. We show that its infinite horizon can be compactified onto a bounded interval, which enables us to define a single flow map that predicts both short refinement steps and the direct jump to equilibrium. We derive Lagrangian, Eulerian, and semigroup characterizations of this map, and show that each yields objectives for direct training and for distillation from an autonomous teacher. Through numerical experiments on ImageNet-256, we show that EqFM improves from FID 2 .90 at 1 NFE to 1 .96 at 8 NFE, within 0 .1 of equilibrium-based models that integrate their field with 500 NFE. b           
+
+> equilibria b= 0: data EqM: many small steps
+> Φδ,Φδ, . . . Φ1
+> Φ1: 1 NFE
+> x∼ρ0
+> noise 50 NFE
+> 1 NFE 4 NFE 50 NFE
+
+Figure 1: Equilibrium Flow Maps (EqFM). Left: an autonomous field b is a time-independent velocity field learned from data, whose trajectories converge to equilibria ( b = 0, green). From noise x ∼ ρ0,Equilibrium Matching (EqM, orange) follows the field with many small steps x ← x + η b (x), which shrink near equilibrium. EqFM instead learns the flow map Φ σ, which jumps along the same trajectory by any duration σ ∈ [0 , 1]: short advances Φ δ compose and end with the terminal map Φ 1, and a single evaluation of Φ 1 (dashed) lands near equilibrium. Right: ImageNet-256 samples from the same EqFM model at 1, 4 and 50 NFE. 1arXiv:2612.10110v1 [cs.LG] 6 Dec 2026 1 Introduction 
+
+Equilibrium-based generative models learn an autonomous dynamics that transports noise toward data equilibria [1–3]. Unlike standard flow- and diffusion-based generative models [4–10], the resulting velocity field depends only on the sample’s current state and does not depend on time or the present noise level. By construction, its trajectories converge to data over an infinite horizon, allowing sampling to continue without a prescribed stopping time. This makes equilibrium models a compelling setting for iterative refinement, in which additional computation can be deployed at inference time to advance the sample further along the dynamics toward equilibrium. Moreover, recent works have argued that this time independence improves robustness, because the field does not rely on a sampling schedule whose prescribed noise level can drift from that of the sample [11–13]. As with standard flow and diffusion models, numerical integration of the autonomous flow requires many evaluations before a sample approaches equilibrium, leading to a significant computational cost at inference [1]. For these time-dependent models, recent efforts on flow maps [14–21], consistency models [22–25], and MeanFlow [26–29] systematically replace many integration steps with a model that jumps directly between two points in time, enabling one- or few-step generation. Despite this research effort, it remains unclear how to similarly amortize the inference cost of equilibrium-based generative models, whose dynamics evolve over an infinite horizon. Here, we introduce Equilibrium Flow Maps (EqFM), which learn the solution operator of the autonomous flow underlying an equilibrium-based generative model. For an autonomous field, the map takes a single duration corresponding to the time elapsed, rather than separate start and end times. Because this duration can be unbounded, we compactify the infinite horizon onto a finite time interval whose endpoint corresponds to the limiting equilibrium. We show that a single evaluation of the terminal map generates a sample, and that the same network continues to improve sample quality as finite advances are added before the terminal jump (Figure 1). Overall, our main contributions can be described as follows: 
+
+• We construct an autonomous flow using an infinite-horizon stochastic interpolant and a corresponding autonomous flow matching objective. We prove that, under a set of technical assumptions, the resulting dynamics transport the source distribution to the target in the infinite-time limit. 
+
+• We introduce a family of autonomous flow maps indexed by a single bounded duration and derive Lagrangian, Eulerian, and semigroup characterizations. Building on flow map self-distillation [15], these yield objectives for training directly from data or distilling from a pretrained autonomous field. 
+
+• We develop classifier-free guidance rules that preserve the conditional restoring component of autonomous fields, improving robustness across guidance strengths, and incorporate these guided dynamics into the learned equilibrium flow map. 
+
+• We evaluate EqFM on CIFAR-10 and ImageNet-256, demonstrating one-step generation and the capability for iterative refinement using the same model. On ImageNet-256, EqFM improves from an FID [30] of 2 .90 at 1 network function evaluation (NFE) to 1 .96 at 8 NFE, within 0 .1 of equilibrium-based models that integrate their field with 500 NFE [1, 3], and continues to improve to 1 .87 at 64 NFE, whereas MeanFlow degrades beyond two steps under the same evaluation protocol. 
+
+# 2 Background 
+
+In this section, we review the necessary background material for our main results. 2Stochastic interpolants and flow matching. Let ρ1 ∈ P (Rd) denote the data density, and let 
+
+ρ0 ∈ P (Rd) denote a simple prior density, such as a Gaussian. Given independent x0 ∼ ρ0 and x1 ∼ ρ1,we consider the stochastic interpolant [8, 9] 
+
+It = αtx0 + βtx1, t ∈ [0 , 1] , (1) where α, β : [0 , 1] → [0 , 1] are differentiable with α0 = β1 = 1 and α1 = β0 = 0. Its marginal density 
+
+ρt = Law( It) satisfies the continuity equation ∂tρt + ∇ · (ρtbt) = 0 with velocity 
+
+bt(x) = E[ ˙It | It = x] = E[ ˙ αtx0 + ˙βtx1 | It = x]. (2) This velocity can be learned by solving the regression problem 
+
+b = arg min 
+
+> ˆb
+
+LFM (ˆb), LFM (ˆb) = 
+
+Z 10
+
+E
+
+h
+
+∥ˆbt(It) − ˙It∥2i
+
+dt. (3) Samples are then generated by integrating the probability flow [7–10] ˙xt = bt(xt), x0 ∼ ρ0, (4) from t = 0 to t = 1, which gives x1 ∼ ρ1. Throughout, we use the linear choice αt = 1 − t and βt = t [7, 10], for which It = (1 − t)x0 + tx 1 and ˙It = x1 − x0.
+
+Flow maps. Sampling from (4) requires numerical integration over a temporal grid 0 = t0 < t 1 < · · · <tK = 1. Each integration step evaluates the learned velocity field to advance the sample from tk to tk+1 .Accurate integration can require a fine grid and therefore many network evaluations. To reduce this cost, flow map methods learn the solution operator X : [0 , 1] 2 × Rd → Rd, allowing a single network evaluation to replace multiple integration steps between a start time s and an end time t [14, 15]. By definition, the flow map satisfies the jump condition along trajectories of (4), 
+
+Xs,t (xs) = xt, (s, t ) ∈ [0 , 1] 2. (5) Given Xs,t , a sample from ρ1 can be generated in a single evaluation x1 = X0,1(x0). More generally, the semigroup property 
+
+Xs,t = Xu,t ◦ Xs,u , (s, u, t ) ∈ [0 , 1] 3, (6) enables multi-step sampling on an arbitrary temporal grid, trading additional evaluations for accuracy. Flow maps can be learned directly from data or distilled from a pretrained velocity field [14–21]. Related methods include consistency models, which learn maps to the terminal state [22–25], and MeanFlow, which learns average velocities over finite intervals [26–29]. For time-dependent dynamics, the evolution depends on both the starting time and the duration, so Xs,t takes separate start and end times. 
+
+Equilibrium matching. Equilibrium Matching (EqM) [1] instead learns a single time-independent field g : Rd → Rd. Intuitively, EqM drops the time input from flow matching and rescales the interpolant velocity ˙It = x1 − x0 by a factor c : [0 , 1] → [0 , ∞) with c(1) = 0, so that the target vanishes on the data. We take g to point along the sampling dynamics, reversing the sign convention of Wang & Du [1]. Its objective is 
+
+g = arg min 
+
+> ˆg
+
+LEqM (ˆ g), LEqM (ˆ g) = 
+
+Z 10
+
+E∥ˆg(It) − c(t)( x1 − x0)∥2 dt, (7) Samples are then generated by integrating the resulting autonomous flow ˙ xτ = g(xτ ) from x0 ∼ ρ0 until it settles near the data, where g vanishes. In Section 3, we show that this construction arises as a particular case of our framework: the rescaling c corresponds to a choice of clock for an infinite-horizon interpolant, which must also be taken into account as a temporal weighting in the loss. 33 Equilibrium flow maps 
+
+In this section, we introduce an infinite-horizon stochastic interpolant that defines an equilibrium-based generative model, and we show that its autonomous velocity field yields a valid transport from the source to the target in the infinite-time limit. We then prove that the induced dynamics define a one-parameter flow map. To make this infinite-time map learnable, we compactify it into a bounded family of solution operators that can be learned directly and efficiently. 
+
+3.1 Equilibrium flows on an infinite horizon 
+
+Throughout, we use t ∈ [0 , 1] to denote a bounded interpolation time and τ ∈ [0 , ∞) to denote the infinite-horizon autonomous time. We first extend the stochastic interpolant of Section 2 to an infinite horizon. To do so, we map autonomous time to interpolation time with a clock. 
+
+Definition 3.1 (Clock) . A clock is a continuously differentiable function r : [0 , ∞) → [0 , 1) satisfying 
+
+r0 = 0 , lim   
+
+> τ→∞
+
+rτ = 1 , ˙r0 = 1 , ˙rτ > 0.
+
+In particular, a clock is a bijection from [0 , ∞) onto [0 , 1). Given a clock r and independent x0 ∼ ρ0 and 
+
+x1 ∼ ρ1, we define the infinite-horizon interpolant and its velocity as 
+
+Iτ = x0 + rτ (x1 − x0), ˙Iτ = ˙ rτ (x1 − x0). (8) Thus I0 = x0 and Iτ → x1, while rτ determines how quickly the interpolant traverses the fixed segment between noise and data. A canonical example is the exponential clock rτ = 1 − e−τ , for which Iτ =
+
+e−τ x0 + (1 − e−τ )x1 and ˙Iτ = e−τ (x1 − x0), so the interpolant relaxes exponentially toward the data point 
+
+x1.We propose to learn an autonomous field by direct regression onto the velocity of this infinite-horizon interpolant. We call this approach autonomous flow matching (AFM), with objective 
+
+b = arg min 
+
+> ˆb
+
+LAFM (ˆb), LAFM (ˆb) = 
+
+Z ∞
+
+> 0
+
+E
+
+h
+
+∥ˆb(Iτ ) − ˙Iτ ∥2i
+
+dτ. (9) Because b plays the same role as the flow matching velocity bt in (4), we use the same notation without the time subscript. The field b defines the autonomous flow ˙xτ = b(xτ ), x0 ∼ ρ0, τ ∈ [0 , ∞), (10) in which the same vector field is used at every elapsed time. The following result shows that this flow transports ρ0 to ρ1 in the infinite-time limit. 
+
+Theorem 3.2 (Infinite-time transport) . Let ρ0 = N (0 , I d), and let ρ1 have a strictly positive C1 density on a compact embedded manifold M ⊂ Rd of codimension at least two. Suppose that the clock has finite energy, R ∞ 
+
+> 0
+
+˙r2 
+
+> τ
+
+dτ < ∞, and that the AFM field b is continuously differentiable with a forward-complete flow on Rd \ M . Then, under standard regularity conditions, the autonomous flow (10) converges almost surely as τ → ∞ to a limit x∞ ∈ M with x∞ ∼ ρ1.
+
+Theorem 3.2 shows that the autonomous flow (10) transports Gaussian noise to any data distribution supported on a sufficiently low-dimensional manifold. Because data in typical machine learning applications, such as natural images, are often assumed to concentrate on a low-dimensional manifold [31, 32], we can 4use such autonomous flows as a generative model. The proof builds on the autonomous transport results of Beckmann Transport Models (BTM) [3]: we establish regularity of the infinite-horizon AFM field and relate its trajectories, through a change of time, to a reference flow with the correct endpoint distribution. The full assumptions and proof are given in Appendix B.1. 
+
+Compactified time. Because τ ranges over the unbounded interval [0 , ∞), we do not minimize (9) directly. Instead, we change variables to interpolation time t = rτ and write c(t) = ˙ r r−1(t) for the clock speed , the rate at which interpolation time advances per unit of autonomous time. In interpolation time, the interpolant and its velocity become 
+
+It = (1 − t)x0 + tx 1, ˙Iτ = c(t)( x1 − x0), (11) so that It is the standard linear interpolant [7–10] for every clock. Since dt = c(t) dτ , the AFM objective (9) becomes 
+
+LAFM (ˆb) = 
+
+Z 10
+
+E
+
+h
+
+∥ˆb(It) − c(t)( x1 − x0)∥2i dt c(t) , (12) which is the form we use in practice (Section 4). For the exponential clock, ˙rτ = e−τ = 1 − rτ , so 
+
+c(t) = 1 − t. Equilibrium Matching [1] regresses onto the same target c(t)( x1 − x0) in (7), but uniformly over interpolation time, omitting the weight 1 /c (t). This weight arises here as a necessary factor in the change of variables from autonomous time to interpolation time. 
+
+3.2 Equilibrium flow maps 
+
+In this section, we characterize the flow map of the autonomous dynamics (10). Our key observation is that much of the flow map machinery from standard flow matching carries over to autonomous fields, with the additional simplification that the resulting map depends only on a single time. The flow map 
+
+X : [0 , ∞) × Rd → Rd of (10) sends an initial point x to the state Xτ (x) reached after evolving the dynamics for duration τ . It can be written explicitly as 
+
+Xτ (x) = x +
+
+Z τ
+
+> 0
+
+b(Xu(x)) du, X0(x) = x. (13) Analogous to the jump condition (5), along any trajectory of (10) the flow map satisfies 
+
+Xτ (xs) = xs+τ , (s, τ ) ∈ [0 , ∞)2. (14) Because the autonomous flow (10) reaches the data only in infinite time, learning this map directly would require estimation over the unbounded horizon τ ∈ [0 , ∞). To avoid this difficulty, we apply the same change of variables that made the AFM objective tractable in (12), now to the duration of the map. We define the compactified duration σ = rτ ∈ [0 , 1), which maps the infinite horizon onto a bounded interval and sends the terminal point τ = ∞ to σ = 1. We then define the compactified flow map Φ : [0 , 1) × Rd → Rd by Φσ = Xr−1(σ), Xτ = Φ rτ . (15) This gives an exact correspondence between infinite autonomous time and compactified time without changing the underlying flow. Just as for the flow map of a time-dependent field [14, 15], the compactified map satisfies three identities, each of which we show in Section 4 leads to an efficient learning algorithm. 5Theorem 3.3 (Compactified flow map) . Let r be a clock as in Definition 3.1 with clock speed 
+
+c(σ) = dσ/dτ along σ = rτ , and let Φ denote the compactified flow map (15) . If b is continuously differentiable on an open set Ω ⊆ Rd and its trajectories remain in Ω for all finite times, then: (i) The flow map Φ solves the Lagrangian equation 
+
+c(σ)∂σΦσ(x) = b(Φ σ(x)) , ∀ (σ, x ) ∈ [0 , 1) × Ω. (16) 
+
+(ii) The flow map Φ solves the Eulerian equation 
+
+c(σ)∂σΦσ(x) = ∇xΦσ(x)b(x), ∀ (σ, x ) ∈ [0 , 1) × Ω. (17) 
+
+(iii) The flow map Φ satisfies the semigroup property 
+
+Φrτ1+τ2 = Φ rτ2 ◦ Φrτ1 , ∀ (τ1, τ 2) ∈ [0 , ∞)2. (18) The proof is given in Appendix B.2. Here c is the clock speed of (12), now evaluated in compactified time. As the clock slows near σ = 1, a bounded interval of σ covers an unbounded stretch of τ .The Lagrangian condition characterizes the compactified map through an ODE along trajectories, and the Eulerian condition through a transport PDE, both written in compactified time. The semigroup condition states that any two jumps can be replaced by a single jump, and specifies how to do so in compactified time: add the two durations in autonomous time, then map the sum back through the clock. Conversely, each of these conditions uniquely determines Φ once its behavior at σ = 0 is fixed (Ap-pendix B.4). Each condition therefore yields both a distillation algorithm, given a pretrained teacher field, and a self-distillation algorithm for direct training, as we show in Section 4. The latter rests on the following tangent condition, obtained by evaluating the Lagrangian condition at σ = 0. 
+
+Corollary 3.4 (Tangent condition) . Under the assumptions of Theorem 3.3, for every x ∈ Ω,
+
+lim  
+
+> σ→0
+
+∂σΦσ(x) = b(x). (19) 
+
+In particular, writing the flow map in the form 
+
+Φσ(x) = x + σv σ(x) (20) 
+
+with v continuous at σ = 0 gives 
+
+v0(x) = b(x). (21) The proof is given in Appendix B.2. 
+
+Compactified sampling. The terminal map Φ 1(x) := lim τ →∞ Xτ (x) sends ρ0-almost every starting point directly to its equilibrium x∞, so under Theorem 3.2 a single evaluation Φ 1(x0) with x0 ∼ ρ0
+
+produces a sample from ρ1. More generally, for any durations σ1, . . . , σ K ∈ [0 , 1] with σK = 1, EqFM iterates 
+
+x(k) = Φ σk (x(k−1) ), k = 1 , . . . , K, x(0) ∼ ρ0. (22) By the semigroup condition (18), each intermediate step advances along the same autonomous trajectory, so additional steps refine a sample rather than restart it. In practice, we use K − 1 finite durations 6followed by the terminal map Φ 1, where K = 1 recovers one-step generation. For the exact map, the state after Φ 1 is already at equilibrium, so further evolution leaves it unchanged. 
+
+# 4 Method 
+
+In this section, we first derive objectives for learning the equilibrium flow map, both directly from data and by distillation from a pretrained field. We then adapt classifier-free guidance to autonomous fields. 
+
+4.1 Learning the flow map 
+
+The tangent condition (19) allows us to learn the autonomous field and its flow map within a single network. We parametrize the map as ˆΦσ(x) = x + σˆvσ(x), (23) which enforces ˆΦ0(x) = x. By Corollary 3.4, the exact map satisfies v0 = b, so the prediction at zero duration can be trained by autonomous flow matching. To learn finite advances, we additionally enforce one of the flow map characterizations from Theorem 3.3. Following Boffi et al. [15], this gives a self-distillation objective. Because we train the map over σ ∈ [0 , 1), we refer to the boundary σ = 0 as the origin and to durations 0 < σ < 1 as the interval , and name the corresponding objectives accordingly. 
+
+Proposition 4.1 (Self-distillation) . Suppose the assumptions of Theorem 3.2 hold, and consider the objective 
+
+L(ˆ v) = LAFM (ˆ v0) + α Linterval (ˆ v), α > 0, (24) 
+
+where LAFM is the autonomous flow matching objective (12) applied at the origin, and the interval objective can be taken to be any one of the following: (i) The Lagrangian loss, 
+
+LLag (ˆ v) = Ex0,x 1,t,σ 
+
+h
+
+∥c(σ)∂σ ˆΦσ(It) − ˆv0
+
+  ˆΦσ(It)∥2i
+
+. (25) 
+
+(ii) The Eulerian loss, 
+
+LEul (ˆ v) = Ex0,x 1,t,σ 
+
+h
+
+∥c(σ)∂σ ˆΦσ(It) − ∇ x ˆΦσ(It)ˆ v0(It)∥2i
+
+. (26) 
+
+(iii) The semigroup loss, 
+
+LSg (ˆ v) = Ex0,x 1,t,τ 1,τ 2
+
+h
+
+∥ ˆΦrτ1+τ2 (It) − ˆΦrτ2
+
+  ˆΦrτ1 (It)∥2i
+
+. (27) 
+
+Here It = (1 − t)x0 + tx 1 with independent x0 ∼ ρ0 and x1 ∼ ρ1, and the interpolation time t ∈ (0 , 1) , the duration σ ∈ (0 , 1) , and the autonomous durations τ1, τ 2 > 0 are all drawn from a distribution with positive density. Then the unique minimizer of (24) is ˆv = v, where Φσ(x) = x + σv σ(x) is the compactified flow map. In particular, ˆΦ = Φ .
+
+Intuitively, the autonomous flow matching term fixes ˆ v0 = b, and the interval loss then propagates this field to finite durations through the chosen characterization. The proof is given in Appendix B.5. 7Distillation from a pretrained field. If an autonomous teacher bteacher is available, we may replace the autonomous flow matching term in (24) with 
+
+Lteacher origin (ˆ v) = E∥ˆv0(It) − bteacher (It)∥2 . (28) In the Lagrangian and Eulerian losses, we likewise replace ˆ v0 with bteacher , while the semigroup loss remains unchanged because its target is constructed entirely from flow map predictions. It then follows by an identical argument that the minimizer is the compactified flow map of the teacher flow ˙ xτ = bteacher (xτ ). A separate autonomous teacher can itself be learned by minimizing the AFM objective with a field network, as summarized in Algorithm 1. 
+
+4.2 Practical considerations 
+
+The objectives above characterize the flow map exactly, but optimizing them efficiently and stably requires a few additional choices. In practice, we find two to be important: bounding the singular weight in the autonomous flow matching term, and using stop-gradient regression targets for the interval losses. 
+
+Regularizing the weight. For direct training, the autonomous flow matching term contains the weight 1/c (t), which is singular at t = 1 and can introduce numerical difficulties. To avoid this, for initial autonomous-field training, we truncate the interpolation time to t ∼ Unif[0 , 1 − ε], ε = 10 −3. For EqFM, we instead use the smoothed weight 1 /(c(t) + δ) with δ = 10 −2 (Appendix D); we found that this keeps training as stable as truncation while covering the full range of t and σ.
+
+Stop-gradient targets. When using the interval losses, we find it important to leverage stop-gradients to control the flow of learning signal. For the differential Lagrangian and Eulerian losses, we rearrange the defining equation to obtain a suitable regression target. In particular, writing g = ˆ v0 for direct training and g = bteacher for teacher distillation, the targets for the Lagrangian, Eulerian, and semigroup objectives are given by 
+
+T Lag  
+
+> σ
+
+(x) = g  ˆΦσ(x) + (1 − c(σ))ˆ vσ(x) − σc (σ)∂σ ˆvσ(x), (29) 
+
+T Eul  
+
+> σ
+
+(x) = ∇x ˆΦσ(x)g(x) + (1 − c(σ))ˆ vσ(x) − σc (σ)∂σ ˆvσ(x), (30) 
+
+T Sg  
+
+> σ
+
+(x) = σ1
+
+σ ˆvσ1 (x) + σ2
+
+σ ˆvσ2
+
+  ˆΦσ1 (x), σ = rτ1+τ2 , σi = rτi . (31) The semigroup target follows by substituting the parametrization (23) into both sides of the semigroup property (18). For any of these choices, we minimize 
+
+Linterval (ˆ v) = Ex0,x 1,t,σ 
+
+∥ˆvσ(It) − sg( Tσ(It)) ∥2 . (32) Regressing the Lagrangian or Eulerian residual directly would multiply the supervised prediction ˆ vσ by 
+
+c(σ), which vanishes as σ → 1, so the terminal map used for one-step generation would receive a vanishing learning signal. The rearrangements above instead regress ˆ vσ with unit weight onto a target with the same fixed point. Algorithm 2 summarizes direct training. We give further details, such as how we sample durations, normalize the loss, and make other dataset-specific choices, in Appendix D. 8bu
+
+bc
+
+ωb c  
+
+> −(ω−1) bu
+
+bnaive cfg 
+
+> reversed
+
+bu
+
+bc ωb c
+
+˜bu  
+
+> −(ω−1) ˜bu
+
+bnorm cfg 
+
+bu
+
+> b⊥
+> u
+> b‖
+> u
+
+bc  
+
+> −(ω−1) b⊥
+> u
+
+bperp cfg 
+
+(a) Naive CFG       
+
+> bnaive cfg =ωb c−(ω−1) bu
+
+(b) Norm-matched CFG       
+
+> bnorm cfg =ωb c−(ω−1) ˜bu
+
+(c) Perpendicular CFG       
+
+> bperp cfg =bc−(ω−1) b⊥
+> u
+> Reversed restoring component
+
+b> 
+
+> c
+
+bnaive cfg < 0
+
+> Restoring component not weakened
+
+b> 
+
+> c
+
+bnorm cfg ≥ ‖ bc‖2
+
+> Restoring component unchanged
+
+b> 
+
+> c
+
+bperp cfg = ‖bc‖2Figure 2: Guidance geometry. All panels use the same fields bc = b(x; c) and bu = b(x; ∅), with ω > 1. Naive CFG reverses the component along bc in the illustrated case. Norm matching uses ebu = ∥bc∥bu/∥bu∥
+
+to prevent weakening this component, while perpendicular guidance preserves it exactly. Copper arrows are unconditional corrections; dashed lines indicate projections. 
+
+Algorithm 1 Field training 
+
+Require: Field ˆb; clock speed c; cutoff ε
+
+while not converged do 
+
+Draw x0 ∼ ρ0 and x1 ∼ ρ1
+
+Draw t ∼ Unif[0 , 1 − ε]
+
+It ← (1 − t)x0 + tx 1
+
+L ← c(t)−1∥ˆb(It) − c(t)( x1 − x0)∥2
+
+Update ˆb by a gradient step on L
+
+end while Algorithm 2 EqFM self-distillation 
+
+Require: Map ˆΦσ (x) = x + σˆvσ (x); clock r with speed c; offset 
+
+δ; weight α; target T ∈ { T Lag , T Eul , T Sg }
+
+while not converged do 
+
+Draw x0 ∼ ρ0, x1 ∼ ρ1, and t ∼ Unif[0 , 1] 
+
+It ← (1 − t)x0 + tx 1
+
+LAFM ← (c(t) + δ)−1∥ˆv0(It) − c(t)( x1 − x0)∥2
+
+Draw σ ∈ (0 , 1) ▷ σ = rτ1+τ2 for T Sg 
+
+Lint ← ∥ ˆvσ (It) − sg( Tσ (It)) ∥2 with g = ˆ v0
+
+Update ˆ v by a gradient step on LAFM + αL int 
+
+end while 
+
+4.3 Classifier-free guidance 
+
+Let c denote a class label and ∅ a null token, so that b(x; c) and b(x; ∅) are the conditional and unconditional autonomous fields. Naive classifier-free guidance (CFG) [33] in the autonomous setting with scale ω is given by 
+
+bcfg (x; c) = ω b (x; c) − (ω − 1) b(x; ∅). (33) For autonomous fields, which have no time input, the conditional and unconditional fields can have very different magnitudes at the same state. In particular, even though the guided field (33) vanishes on the class-c data, the rates of decay of the two fields can differ significantly near the class-c manifold. Moreover, the subtraction in (33) can cancel or even reverse the attraction toward the conditional data as ω grows (Appendix C.1). 
+
+Preserving the attractive force. To avoid this, we propose to modify the unconditional term so that guidance never weakens the attractive force toward the conditional data. Writing ˆ e = b(x; c)/∥b(x; c)∥ for the conditional direction, we require the guided field bω to satisfy ˆe⊤bω(x; c) ≥ ∥ b(x; c)∥ for all ω ≥ 1, (34) so that its attractive force toward the conditional data is at least as strong as that of the conditional field alone. This requirement leads to two natural options. 9Norm matching. The first option rescales the unconditional field, which we call norm matching ,
+
+bnorm (x; c) = ω b (x; c) − (ω − 1) ∥b(x;c)∥∥b(x;∅)∥ b(x; ∅). (35) Since ˆ e⊤b(x; ∅) ≤ ∥ b(x; ∅)∥, norm matching satisfies (34), retaining at least the original attractive force toward the conditional data. 
+
+Perpendicular guidance. The second option removes the component of the unconditional field along the conditional one. Letting 
+
+b⊥(x; ∅) = b(x; ∅) −  ˆe⊤b(x; ∅) ˆe
+
+denote the part of the unconditional field orthogonal to ˆ e, we define perpendicular guidance ,
+
+bperp (x; c) = b(x; c) − (ω − 1) b⊥(x; ∅). (36) Perpendicular guidance satisfies (34) with equality, retaining the attractive force toward the conditional data exactly. It is related to projected CFG in diffusion models [34]. Figure 2 illustrates the three guidance rules. 
+
+Guided flow maps. Guiding each jump at sampling time would double its cost. Following iMF [28], we instead give the network the guidance weight ω as an input and train it by self-distillation to output the norm-matched guided field (35) directly, so each jump costs 1 NFE. Appendix D.4 gives the full objective. 
+
+# 5 Related work 
+
+Flow and diffusion-based generative models. Diffusion models [4–6] generate samples by progres-sively reversing a noise process, with deterministic sampling possible through probability-flow ODEs [6]. Flow matching [7], stochastic interpolants [8, 9], and rectified flows [10] instead provide objectives for learning velocity fields that transport noise to data. Both approaches define time-dependent dynamics over a finite horizon, whose numerical integration requires multiple network evaluations. EqFM instead considers autonomous dynamics that converge to the data distribution over an infinite horizon, and amortizes integration by learning the solution operator. 
+
+Equilibrium-based generative models. EqM [1] learns an autonomous field by regressing it against the rescaled velocity c(t)( x1 − x0) uniformly over interpolation time (7). For each t, EqM has the same target as AFM (12); however, it omits the 1 /c (t) weight that appears in the change of variables. This difference can bias the field, as independently observed by Lee et al. [3]; Section E.1 isolates this weighting in a controlled checkerboard experiment. Sampling from EqM relies on an integration or gradient descent scheme and requires calling the network many times. Beckmann Transport Models (BTM) [3] learn the terminal map of an autonomous flow directly, by enforcing a stationarity condition along the field. This condition follows from our semigroup property (Appendix A.3), so BTM amounts to consistency training [22] for the endpoint map Φ 1. EqFM keeps the 1 /c (t) weight that EqM drops, and amortizes integration over any duration into the flow map. Unlike BTM, which only learns the endpoint map, it natively supports continued refinement without re-noising. In our experiments, we observe that learning the full flow map leads to more stable training and that multistep sampling with the full flow map improves sample quality. This mirrors how, for time-dependent fields, learning the full flow map is more stable than the original consistency training objective of Song et al. [22] [14–16, 19, 23, 26]. Drifting models [35] use a different notion of equilibrium: an attraction–repulsion field depends on the current generated distribution during training and vanishes when it matches the target distribution. Drifting thus learns a one-step generator and relies on equilibrium during training, whereas EqFM reaches equilibrium at sampling time, with fixed weights. Appendix A.4 develops this analogy and its limitations. 10 Flow maps and consistency models. Consistency models [22–25] amortize the integration of finite-horizon generative dynamics by learning maps from intermediate states to the final sample, requiring re-noising for multistep refinement. Flow map and MeanFlow methods [14–21, 26–29] instead learn jumps between arbitrary times, enabling one- or few-step generation and multistep sampling without re-noising. Many of these methods can be understood through semigroup, Lagrangian, or Eulerian characterizations [15]. EqFM amortizes autonomous dynamics using these characterizations, but its dynamics evolve over an infinite horizon and its flow map depends only on a single compactified duration, so the same model can keep refining samples as they approach equilibrium. 
+
+Looped and recurrent architectures. Looped transformers and deep equilibrium models increase test-time computation by repeatedly applying a shared transformation [36–40]. Recent work has introduced fixed-point iterations within self-conditioned flow models [41] and recurrent states iterated separately from the flow integration [42, 43]. Lin et al. [44] instead iteratively refine predictions directly in data space. EqFM unifies these fixed point iterations with the generative transport as Φ δ defines a fixed point iterator: repeatedly applying it advances along an autonomous flow toward a data equilibrium. 
+
+# 6 Experiments 
+
+We first compare EqFM with time-dependent flow maps under controlled training conditions on CIFAR-10. We then evaluate generation quality, inference scaling, and sampling flexibility on ImageNet-256, including broader comparisons across methods with different training setups. We evaluate flow map generation on CIFAR-10 [45] and ImageNet-256 [46] using the Fr´ echet inception distance (FID) [30], as a function of the number of network function evaluations (NFE) at sampling time. CIFAR-10 models are unconditional and operate in pixel space. ImageNet-256 models are class-conditional and operate on 32 × 32 × 4 latents of the Stable Diffusion VAE. FID is computed from 50k samples. 
+
+6.1 CIFAR-10 training from scratch 
+
+We train EqFM from random initialization by self-distillation, without a teacher or guidance. We compare with the Lagrangian (LSD) and progressive (PSD) self-distillation methods of Boffi et al. [15], which learn a flow map with separate start and end times. LSD gives their lowest FID at each reported NFE. The LSD/PSD comparisons match the EDM2 U-Net [47], batch size, and number of training steps; we report their published FIDs (Appendix D). EqFM with the Eulerian loss has lower FID than LSD at every reported NFE (Table 1). Its FID decreases from 4 .83 at 1 NFE to 2 .93 at 16 NFE, compared with 8 .10 and 3 .57 for LSD. Appendix E.6 compares other interval losses. As an additional comparison, we train improved MeanFlow (iMF) [28] for the same 400k steps and batch size 512 as EqFM. We follow MeanFlow’s architecture and learning rate [26] to retain its tuned recipe, using a similarly sized backbone with an auxiliary training-only velocity head (Section D.5). At matched training steps and batch size, iMF performs better at 1–2 NFE, while EqFM improves steadily with NFE and reaches a lower best FID (2.93 versus 3.42 at 16 NFE). 
+
+6.2 ImageNet-256 generation 
+
+Training setup and comparison scope. We initialize the autonomous field from pretrained SiT-XL/2 [48] and train it for 480k steps, then initialize EqFM from this field and train for 400k self-distillation steps with the Eulerian loss. At batch size 256, these stages correspond to approximately 96 and 80 epochs, in addition to SiT pretraining (Appendix D). EqFM uses the same SiT-XL/2 backbone, and no external teacher is evaluated during EqFM training. The broader comparisons below are not compute matched: 11 K 1 2 4 8 16 LSD [15] 8.10 4.37 3.34 3.33 3.57 PSD-M [15] 12.81 8.43 5.96 5.07 4.64 PSD-U [15] 13.61 7.95 6.03 5.32 5.16 iMF [28] 3.88 4.07 6.87 4.88 3.42 EqFM 4.83 4.15 3.01 2.96 2.93 
+
+Table 1: CIFAR-10 training from scratch. FID-50k at K NFE. LSD, PSD-M, PSD-U: published FIDs of the two-time flow maps of Boffi et al. [15], trained from scratch with Lagrangian (LSD) or progressive (PSD) self-distillation; PSD-M and PSD-U place the interme-diate time of the progressive target at the midpoint or uniformly at random. EqFM: Eulerian loss, with one checkpoint for all K, with EMA rate, checkpoint, and jump sizes selected on FID (Appendix D). iMF is our rerun (Section D.5).             
+
+> ωNaive Norm Perp. 1.52.00 2.00 2.01 514 .69 12 .35 11 .44 10 43 .34 10 .77 11 .90
+
+Table 2: ImageNet-256 classifier-free guidance. FID-50k of the pretrained au-tonomous field for each guidance rule. All rules perform similarly at ω = 1 .5; stabiliza-tion reduces degradation at larger weights. methods differ in initialization, supervision, and training budgets. We use them to contextualize generation quality and inference cost. For reference, BTM trains its XL/2 map for 1,280 epochs [3, Appendix J.2]. 
+
+Sampling. Guidance enters as a network input ω (Appendix D.4), selected per NFE (Appendix E.3), so each jump costs 1 NFE. For K NFE, we use σk = 1 /(K − k + 1) for k = 1 , . . . , K in (22), ending with the terminal map σK = 1. Under the exponential clock, these durations are equal steps in the interpolation time. 
+
+Inference scaling. With the fixed schedule above, EqFM improves from FID 2 .90 at 1 NFE to 1 .96 at 8 NFE and 1 .87 at 64 NFE. Under the same FID evaluation protocol, the released MeanFlow-XL/2 checkpoint has higher FID at every evaluated NFE and degrades beyond two steps (Figure 3). 
+
+Broader comparisons. EqFM’s 64-NFE FID is comparable to the published autonomous-field results of EqM [1] (1 .90) and BTM [3] (1 .87), both using 500 NFE. Without guidance ( ω = 1), EqFM also achieves lower FID than BTM’s terminal map at 1 NFE (9 .79 versus 17 .58) and 5 NFE (5 .34 versus 16 .53). Table 3 reports these comparisons across the different training setups. 
+
+Sampler tuning. Tuning jump sizes and guidance on the same checkpoint further improves FID to 1.67 at 8 NFE and 1 .57 at 64 NFE (Table 4; Appendix E.4). 
+
+Starting-time mismatch. Time-conditioned maps must supply a starting time at every step. Saied & Fleuret [11] show that sampled states can lag behind their prescribed model time and that correcting this input improves flow matching generation. We test a related, per-sample correction for MeanFlow: a separately trained network estimates the current state’s noise level and supplies it as the starting-time input. This alleviates MeanFlow’s degradation with more sampling steps, reducing FID from 2 .97 to 2 .67 at 32 NFE (Appendix E.8). EqFM needs no prescribed starting time and continues to improve with more steps (Figure 3). Appendix E.7 reports a complementary test with unannounced sampling perturbations (Figure 6). 
+
+Fixed-point sampling. Because data points are equilibria, they are fixed points of every finite-duration map Φ σ. EqFM can therefore also sample by iterating a single jump, x(k) = Φ σ(x(k−1) ) for a fixed σ,12 Method Training FID ↓ (NFE) Drifting, latent-L/2 [35] Direct 1.54 (1) BTM map [3] Direct map 17.58 (1), 17.04 (2), 16.53 (5) BTM field [3] Field 1.87 (500) EqM [1] Field 68.19 (8), 1.90 (500) iMF-XL/2 [28] Direct 1.72 (1), 1.54 (2)               
+
+> α-Flow-XL/2+ [27] Direct 2.58 (1), 2.15 (2) IMM-XL/2 [18] Direct 8.05 (2), 1.99 (16) FreeFlow-XL/2, SiT teacher [20] Distillation 1.69 (1)
+> π-Flow, flow matching teacher [49] Distillation 3.34 (1)
+> EqFM (ours) Field-init. SD 2.90 (1), 2.28 (2), 1.96 (8), 1.87 (64)
+> EqFM, tuned sampler Field-init. SD 2.90 (1), 1.85 (2), 1.67 (8), 1.57 (64)
+> EqFM, no guidance Field-init. SD 9.79 (1), 6.80 (2), 5.34 (5)
+
+Table 3: Comparison with autonomous, drifting, and few-step models on class-conditional ImageNet-256. FID-50k in latent space, with NFE in parentheses. Baseline values are published results; the 8-NFE EqM value is our evaluation. NFE includes CFG evaluations. The BTM map and EqFM without guidance use no guidance. Direct denotes no separately pretrained generative teacher as a loss target; SD denotes self-distillation. EqFM uses field initialization, and Drifting uses pretrained features. Distillation uses a pretrained teacher. For the few-step baselines, we exclude variants trained with REPA or learned perceptual features; IMM uses guidance weight 1 .5, so its 8 guided steps count as 16 NFE. Training budgets, architectures, and evaluation implementations vary. EqFM sampler settings are given in Table 4. without a schedule or the terminal map, stopping each sample once it stops changing. Taking σ = 0 .2, this reaches FID 1 .99 with 19 .7 NFE on average (Appendix E.5). Table 3 compares these results with autonomous and drifting models on ImageNet-256, separating training setups and counting guidance evaluations in NFE. 
+
+Classifier-free guidance. We evaluate classifier-free guidance rules on the pretrained autonomous field (250 Euler steps) on ImageNet-256 at several weights. Although at ω = 1 .5, which gives the lowest FID, the three rules perform similarly, naive CFG degrades while norm matching and perpendicular guidance retain lower FID (Table 2) and coherent samples (Figure 5) at higher CFG scales, which are often preferred by humans [50]. 
+
+# 7 Conclusion 
+
+In this work, we introduced equilibrium flow maps, a method for amortizing the generative dynamics of autonomous flow-based generative models, such as those trained via Equilibrium Matching. We showed that the autonomous flow map depends only on a single time, the duration of advancement. Because autonomous flows converge only in infinite time, we showed how to compactify this duration, making it practical to learn the map over a finite interval. On ImageNet-256, a single EqFM model improves from FID 2 .90 at 1 NFE to 1 .96 at 8 NFE and continues to improve with additional steps, and on CIFAR-10 it outperforms architecture- and step-matched two-time flow maps. 13 1 2 3 4 8 16 32 64 128   
+
+> NFE (log scale)
+> 1.50 1.75 2.00 2.25 2.50 2.75 3.00 3.25 3.50
+> FID-50k (  # )
+> EqFM EqFM, tuned MeanFlow (evaluated)
+
+Figure 3: FID versus NFE on ImageNet-256. EqFM and the released MeanFlow-XL/2 checkpoint, evaluated with the same FID protocol. EqFM keeps improving with more NFE, and tuning its sampler improves it further, whereas MeanFlow is best at 2 NFE and degrades with more NFE. Published few-step baselines are compared in Table 3. 
+
+NFE 1 2 4 8 64 EqFM 2.90 2.28 2.07 1.96 1.87 EqFM, tuned sampler 2.90 1.85 1.76 1.67 1.57 
+
+Table 4: ImageNet-256 with a tuned sampler. FID-50k of the EqFM model in Table 3. Tuned sampler: for 2, 4, and 8 NFE, we sweep the jump sizes and the guidance weight of each jump on this checkpoint and keep the setting with the lowest FID on 10k samples; for 64 NFE, each of the first seven jumps of the tuned 8-NFE schedule is split into equal smaller jumps. The 1-NFE sampler is untuned (Appendix E.4). 
+
+# References 
+
+[1] Runqian Wang and Yilun Du. Equilibrium matching: Generative modeling with implicit energy-based models. arXiv preprint arXiv:2510.02300 , 2025. (pages 2, 3, 5, 10, 12, 13, and 32) [2] Qiao Sun, Zhicheng Jiang, Hanhong Zhao, and Kaiming He. Is noise conditioning necessary for denoising generative models? In International Conference on Machine Learning , 2025. (page 2) [3] Cheuk-Kit Lee, Florentin Coeurdoux, Yuyuan Chen, Sophia Tang, Peter Potaptchik, Yilun Du, Michael Samuel Albergo, and Eric Vanden-Eijnden. Beckmann transport models: From autonomous flows to one-step maps. arXiv preprint arXiv:2608.01692 , 2026. (pages 2, 5, 10, 12, 13, 20, and 21) [4] Jascha Sohl-Dickstein, Eric Weiss, Niru Maheswaranathan, and Surya Ganguli. Deep unsupervised learning using nonequilibrium thermodynamics. In International Conference on Machine Learning ,2015. (pages 2 and 10) [5] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising diffusion probabilistic models. In Advances in Neural Information Processing Systems , 2020. (pages 2 and 10) [6] Yang Song, Jascha Sohl-Dickstein, Diederik P. Kingma, Abhishek Kumar, Stefano Ermon, and Ben Poole. Score-based generative modeling through stochastic differential equations. In International Conference on Learning Representations , 2021. (pages 2 and 10) 14 [7] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching for generative modeling. In International Conference on Learning Representations , 2023. (pages 2, 3, 5, and 10) [8] Michael S. Albergo and Eric Vanden-Eijnden. Building normalizing flows with stochastic interpolants. In International Conference on Learning Representations , 2023. URL https://openreview.net/ forum?id=li7qeBbCR1t . (pages 2, 3, 5, 10, and 19) [9] Michael S. Albergo, Nicholas M. Boffi, and Eric Vanden-Eijnden. Stochastic interpolants: A unifying framework for flows and diffusions. Journal of Machine Learning Research , 26(209):1–80, 2025. (pages 2, 3, 5, 10, and 19) [10] Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate and transfer data with rectified flow. In International Conference on Learning Representations , 2023. URL https://openreview.net/forum?id=XVjTT1nw5z . (pages 2, 3, 5, and 10) [11] Youssef Saied and Fran¸ cois Fleuret. Velocity scaling in flow matching. arXiv preprint arXiv:2610.10823 ,2026. URL https://arxiv.org/abs/2610.10823 . (pages 2 and 12) [12] Zahra Kadkhodaie, Aram-Alexandre Pooladian, Sinho Chewi, and Eero P. Simoncelli. Blind denoising diffusion models and the blessings of dimensionality. arXiv preprint arXiv:2602.09639 , 2026. (page 2) [13] Mojtaba Sahraee-Ardakan, Mauricio Delbracio, and Peyman Milanfar. The geometry of noise: Why diffusion models don’t need noise conditioning. arXiv preprint arXiv:2602.18428 , 2026. (page 2) [14] Nicholas M. Boffi, Michael S. Albergo, and Eric Vanden-Eijnden. Flow map matching with stochastic interpolants: A mathematical framework for consistency models. Transactions on Machine Learning Research , 2025. (pages 2, 3, 5, 10, 11, and 19) [15] Nicholas M. Boffi, Michael S. Albergo, and Eric Vanden-Eijnden. How to build a consistency model: Learning flow maps via self-distillation. In Advances in Neural Information Processing Systems , 2025. (pages 2, 3, 5, 7, 10, 11, 12, and 19) [16] Dongjun Kim, Chieh-Hsin Lai, Wei-Hsiang Liao, Naoki Murata, Yuhta Takida, Toshimitsu Uesaka, Yutong He, Yuki Mitsufuji, and Stefano Ermon. Consistency trajectory models: Learning probability flow ODE trajectory of diffusion. In International Conference on Learning Representations , 2024. (pages 2, 3, 10, and 11) [17] Kevin Frans, Danijar Hafner, Sergey Levine, and Pieter Abbeel. One step diffusion via shortcut models. In International Conference on Learning Representations , 2025. (pages 2, 3, and 11) [18] Linqi Zhou, Stefano Ermon, and Jiaming Song. Inductive moment matching. In International Conference on Machine Learning , 2025. URL https://arxiv.org/abs/2503.07565 . (pages 2, 3, 11, and 13) [19] Amirmojtaba Sabour, Sanja Fidler, and Karsten Kreis. Align your flow: Scaling continuous-time flow map distillation. arXiv preprint arXiv:2506.14603 , 2025. (pages 2, 3, 10, and 11) [20] Shangyuan Tong, Nanye Ma, Saining Xie, and Tommi Jaakkola. Flow map distillation without data. 
+
+arXiv preprint arXiv:2511.19428 , 2025. URL https://arxiv.org/abs/2511.19428 . (pages 2, 3, 11, and 13) [21] Linqi Zhou, Mathias Parger, Ayaan Haque, and Jiaming Song. Terminal velocity matching. arXiv preprint arXiv:2511.19797 , 2025. (pages 2, 3, and 11) 15 [22] Yang Song, Prafulla Dhariwal, Mark Chen, and Ilya Sutskever. Consistency models. In International Conference on Machine Learning , 2023. (pages 2, 3, 10, and 11) [23] Yang Song and Prafulla Dhariwal. Improved techniques for training consistency models. In Interna-tional Conference on Learning Representations , 2024. (pages 2, 3, 10, and 11) [24] Zhengyang Geng, Ashwini Pokle, William Luo, Justin Lin, and J. Zico Kolter. Consistency models made easy. In International Conference on Learning Representations , 2025. (pages 2, 3, and 11) [25] Cheng Lu and Yang Song. Simplifying, stabilizing and scaling continuous-time consistency models. In 
+
+International Conference on Learning Representations , 2025. URL https://arxiv.org/abs/2410. 11081 . (pages 2, 3, and 11) [26] Zhengyang Geng, Mingyang Deng, Xingjian Bai, J. Zico Kolter, and Kaiming He. Mean flows for one-step generative modeling. In Advances in Neural Information Processing Systems , 2025. (pages 2, 3, 10, 11, and 31) [27] Huijie Zhang, Aliaksandr Siarohin, Willi Menapace, Michael Vasilkovsky, Sergey Tulyakov, Qing Qu, and Ivan Skorokhodov. AlphaFlow: Understanding and improving MeanFlow models. arXiv preprint arXiv:2510.20771 , 2025. (pages 2, 3, 11, 13, and 29) [28] Zhengyang Geng, Yiyang Lu, Zongze Wu, Eli Shechtman, J. Zico Kolter, and Kaiming He. Improved mean flows: On the challenges of fastforward generative models. arXiv preprint arXiv:2512.02012 ,2025. (pages 2, 3, 10, 11, 12, 13, 29, 30, 31, and 32) [29] Yiyang Lu, Susie Lu, Qiao Sun, Hanhong Zhao, Zhicheng Jiang, Xianbang Wang, Tianhong Li, Zhengyang Geng, and Kaiming He. One-step latent-free image generation with pixel mean flows. 
+
+arXiv preprint arXiv:2601.22158 , 2026. (pages 2, 3, and 11) [30] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner, Bernhard Nessler, and Sepp Hochreiter. GANs trained by a two time-scale update rule converge to a local Nash equilibrium. In Advances in Neural Information Processing Systems , 2017. (pages 2 and 11) [31] Charles Fefferman, Sanjoy Mitter, and Hariharan Narayanan. Testing the manifold hypothesis. 
+
+Journal of the American Mathematical Society , 29(4):983–1049, 2016. (page 4) [32] Phillip Pope, Chen Zhu, Ahmed Abdelkader, Micah Goldblum, and Tom Goldstein. The intrinsic dimension of images and its impact on learning. In International Conference on Learning Representa-tions , 2021. (page 4) [33] Jonathan Ho and Tim Salimans. Classifier-free diffusion guidance. arXiv preprint arXiv:2207.12598 ,2022. (page 9) [34] Seyedmorteza Sadat, Otmar Hilliges, and Romann M. Weber. Eliminating oversaturation and artifacts of high guidance scales in diffusion models. In International Conference on Learning Representations ,2025. (pages 10 and 29) [35] Mingyang Deng, He Li, Tianhong Li, Yilun Du, and Kaiming He. Generative modeling via drifting. 
+
+arXiv preprint arXiv:2602.04770 , 2026. URL https://arxiv.org/abs/2602.04770 . (pages 10, 13, and 20) [36] Mostafa Dehghani, Stephan Gouws, Oriol Vinyals, Jakob Uszkoreit, and Lukasz Kaiser. Universal transformers. In International Conference on Learning Representations , 2019. (page 11) [37] Shaojie Bai, J. Zico Kolter, and Vladlen Koltun. Deep equilibrium models. In Advances in Neural Information Processing Systems , 2019. (page 11) 16 [38] Angeliki Giannou, Shashank Rajput, Jy-Yong Sohn, Kangwook Lee, Jason D. Lee, and Dimitris Papailiopoulos. Looped transformers as programmable computers. In International Conference on Machine Learning , 2023. (page 11) [39] Liu Yang, Kangwook Lee, Robert D. Nowak, and Dimitris Papailiopoulos. Looped transformers are better at learning learning algorithms. In International Conference on Learning Representations ,2024. (page 11) [40] Jonas Geiping, Sean McLeish, Neel Jain, John Kirchenbauer, Siddharth Singh, Brian R. Bartoldson, Bhavya Kailkhura, Abhinav Bhatele, and Tom Goldstein. Scaling up test-time compute with latent reasoning: A recurrent depth approach. In Advances in Neural Information Processing Systems , 2025. (page 11) [41] Jaehoon Yoo, Wonjung Kim, Floor Eijkelboom, Chanhyuk Lee, Nicholas M. Boffi, Seunghoon Hong, and Jinwoo Kim. Self-conditioned flow map language models via fixed-point flows. arXiv preprint arXiv:2607.00714 , 2026. (page 11) [42] Alec Helbling, Andrey Bryutkin, Mauro Martino, Duen Horng Chau, Nima Dehmamy, and Hendrik Strobelt. Flow reasoning models: Turning flows into efficient recurrent reasoners. arXiv preprint arXiv:2606.29150 , 2026. (page 11) [43] Ayhan Suleymanzade, Chanhyuk Lee, Floor Eijkelboom, Nicholas M. Boffi, ˙Ismail ˙Ilkan Ceylan, and Jinwoo Kim. Thinking with looped flows. arXiv preprint arXiv:2609.11801 , 2026. (page 11) [44] Shanchuan Lin, Yansong Peng, Fu-Yun Wang, and Haoqi Fan. Few-step generation via data-space iteration. arXiv preprint arXiv:2610.12102 , 2026. (page 11) [45] Alex Krizhevsky. Learning multiple layers of features from tiny images. Technical report, University of Toronto, 2009. (page 11) [46] Jia Deng, Wei Dong, Richard Socher, Li-Jia Li, Kai Li, and Li Fei-Fei. ImageNet: A large-scale hierarchical image database. In IEEE/CVF Conference on Computer Vision and Pattern Recognition ,2009. (page 11) [47] Tero Karras, Miika Aittala, Jaakko Lehtinen, Janne Hellsten, Timo Aila, and Samuli Laine. Analyzing and improving the training dynamics of diffusion models. In IEEE/CVF Conference on Computer Vision and Pattern Recognition , 2024. (page 11) [48] Nanye Ma, Mark Goldstein, Michael S. Albergo, Nicholas M. Boffi, Eric Vanden-Eijnden, and Saining Xie. SiT: Exploring flow and diffusion-based generative models with scalable interpolant transformers. In European Conference on Computer Vision , 2024. (pages 11 and 31) [49] Hansheng Chen, Kai Zhang, Hao Tan, Leonidas Guibas, Gordon Wetzstein, and Sai Bi. pi-Flow: Policy-based few-step generation via imitation distillation. In International Conference on Learning Representations , 2026. URL https://arxiv.org/abs/2510.14974 . (page 13) [50] Alexander Quinn Nichol, Prafulla Dhariwal, Aditya Ramesh, Pranav Shyam, Pamela Mishkin, Bob McGrew, Ilya Sutskever, and Mark Chen. GLIDE: Towards photorealistic image generation and editing with text-guided diffusion models. In Proceedings of the 39th International Conference on Machine Learning , volume 162 of Proceedings of Machine Learning Research , pp. 16784–16804. PMLR, 2022. URL https://proceedings.mlr.press/v162/nichol22a.html . (page 13) [51] Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. In International Conference on Learning Representations , 2019. (page 31) 17 [52] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Deep residual learning for image recognition. In IEEE/CVF Conference on Computer Vision and Pattern Recognition , 2016. (page 37) 18 A Background on stochastic interpolants and flow maps 
+
+We recall the usual formulation of stochastic interpolants and the flow maps associated with time-dependent velocity fields [9, 14, 15]. These results provide the finite-time counterparts of the autonomous flow and compactified flow map introduced in Section 3. 
+
+A.1 Stochastic interpolants and probability flows 
+
+Let x0 ∼ ρ0 and x1 ∼ ρ1 be independent. A stochastic interpolant [8, 9] takes the form 
+
+It = αtx0 + βtx1, t ∈ [0 , 1] , (37) where α, β are differentiable and satisfy α0 = β1 = 1 and α1 = β0 = 0. Its marginals ρt = Law( It)interpolate between the source and target, and the corresponding conditional velocity is 
+
+bt(x) = E[ ˙It | It = x]. (38) This velocity verifies ∂tρt + ∇ · (ρtbt) = 0 in the weak sense. Consequently, when the associated ODE ˙xt = bt(xt) is well posed, its solution initialized from ρ0 has law ρt at time t. The stochastic interpolant therefore has the same distribution as the deterministic probability flow, even though individual interpolant paths need not coincide with ODE trajectories. We use the linear interpolant throughout the paper: 
+
+It := (1 − t)x0 + tx 1, bt(x) = E[x1 − x0 | It = x]. (39) In contrast, the infinite-horizon interpolant of (8) follows the same line segment with t = rτ and uses the unbounded autonomous time τ ≥ 0. 
+
+A.2 Flow maps 
+
+For the velocity field bt, let Xs,t (x) be the solution at time t of ˙ xu = bu(xu) that starts from x at time s.Thus Xs,s = Id and, under the probability-flow property above, ( X0,1)#ρ0 = ρ1. Rather than resolving the ODE numerically over many small steps, flow map methods approximate this solution operator directly. Assuming sufficient regularity and well-posedness, it satisfies 
+
+∂tXs,t (x) = bt(Xs,t (x)) , (40) 
+
+∂sXs,t (x) = −∇ xXs,t (x)bs(x), (41) 
+
+Xs,t = Xu,t ◦ Xs,u , s ≤ u ≤ t. (42) The first two equations are the Lagrangian and Eulerian identities; the last states that consecutive flow map evaluations compose. The Lagrangian identity also yields lim  
+
+> t↓s
+
+∂tXs,t (x) = bs(x), (43) so the derivative of a vanishing jump recovers the local velocity. The sign in the Eulerian identity deserves attention: it measures the change in Xs,t when the starting time ss varies while t remains fixed. For an autonomous field, the flow map instead depends only on the elapsed duration t − s. Differentiating with respect to that duration gives the positive-sign Eulerian identity of Theorem 3.3. Compactifying the duration changes its derivative by the clock-speed factor c(σ), but does not change the underlying trajectories. 19 A.3 Relation to Beckmann Transport Models 
+
+Beckmann Transport Models (BTM) [3] learn the terminal map of an autonomous flow directly, by enforcing a stationarity condition along the field. In our framework, the semigroup property implies that the terminal map is constant along trajectories. Indeed, for any x for which Φ 1(x) = lim τ →∞ Xτ (x) exists and for every s ≥ 0, Φ1(Xs(x)) = lim   
+
+> τ→∞
+
+Xτ (Xs(x)) = lim   
+
+> τ→∞
+
+Xτ +s(x) = Φ 1(x).
+
+At any such x where Φ 1 is differentiable, differentiating this identity with respect to s at s = 0 gives 
+
+∇xΦ1(x)b(x) = 0 , (44) which is exactly the BTM condition. 
+
+A.4 Relation to Drifting Models 
+
+Drifting Models [35] learn a generator using a field that attracts generated samples toward data and repels them from one another. An analogy with autonomous transport can be drawn through source–sink equations. Beckmann Transport Models [3] establish this structure for autonomous flow matching and derive a weighted-Poisson formulation if the field is constrained to be conservative. In our infinite-horizon formulation, the AFM current j = μb satisfies 
+
+−∇ · j = ρ1 − ρ0, (45) where μ is the occupation density defined in Section B.1. For b = ∇ϕ, this gives 
+
+−∇ · (μ∇ϕ) = ρ1 − ρ0. (46) Building on this source–sink viewpoint, we can draw an analogy with a generator-dependent kernel field by replacing the fixed prior with the current generated distribution qθ = ( fθ)#ρ0. If K is a Green’s function of −∆, then 
+
+ψθ = K ∗ (ρ1 − qθ), VK = ∇ψθ
+
+satisfies 
+
+−∆ψθ = ρ1 − qθ. (47) The source–sink and Poisson constructions follow the framework of Lee et al. [3]; replacing the source with qθ provides the analogy considered here. This special-kernel construction does not characterize the normalized attraction–repulsion field used by Deng et al. [35]. However, the equilibrium notions differ fundamentally. In Drifting, equilibrium is distributional and obtained across training iterations: the field vanishes when the generated distribution matches the data distribution. In EqFM, equilibrium concerns an individual sample’s inference trajectory under a fixed autonomous field. 
+
+# B Proofs 
+
+We prove the infinite-time transport theorem in Appendix B.1 and the compactified flow map identities and learning guarantees in the following subsections. The first result uses assumptions on the source, target, and clock; the flow map identities rely only on regularity of the autonomous ODE. 
+
+Assumption 1 (Source and target) . The source is ρ0 = N (0 , I d) and the target is ρ1 = p1 dvol M, where 
+
+M ⊂ Rd is a compact embedded C3 manifold without boundary of dimension k, with d − k ≥ 2, and 
+
+p1 ∈ C1(M) is strictly positive. 
+
+20 Assumption 2 (Clock) . The clock of Definition 3.1 has finite energy, 
+
+Z ∞
+
+> 0
+
+˙r2 
+
+> τ
+
+dτ < ∞, (48) 
+
+and there exist constants C > 0 and m ≥ 0 such that ˙rτ ≥ C−1(1 − rτ )m for every τ ≥ 0.
+
+Assumption 3 (Well-posed autonomous flow) . On an open set Ω ⊆ Rd, the field satisfies b ∈ C1(Ω; Rd)
+
+and its flow is forward complete in Ω: for every x ∈ Ω, the solution of (10) exists in Ω at all finite times. 
+
+The first assumption provides the geometry needed for the reference transport result of Lee et al. [3]. The clock assumption ensures finite regression energy and enough control of the occupation density near the target manifold. The final assumption concerns the ODE: in particular, for the transport theorem it prevents the AFM trajectory from reaching M in finite autonomous time. 
+
+B.1 Proof of Theorem 3.2 
+
+Theorem 3.2 (Infinite-time transport) . Under Assumptions 1, 2, and 3, with Ω = Rd \M , the autonomous flow (10) converges almost surely as τ → ∞ to a limit x∞ ∈ M with x∞ ∼ ρ1.
+
+The AFM objective fixes a time-independent field, but unlike ordinary flow matching it does not prescribe the time-dependent marginals of its flow. To establish terminal transport, we compare this field with a reference autonomous field whose transport to ρ1 is known. The two fields will differ only by a positive change in speed along the same trajectories. 
+
+A reference field from the bounded-time interpolant. For the linear interpolant It = (1 −t)x0 +tx 1
+
+of Appendix A.1, let ρt = Law( It) and bt(x) = E[x1 − x0 | It = x]. For every smooth compactly supported 
+
+φ, ddt E[φ(It)] = E[∇φ(It) · ˙It] = E[∇φ(It) · bt(It)] . (49) Consequently, ρt satisfies 
+
+∂tρt + ∇ · (ρtbt) = 0 (50) in the weak sense. Define 
+
+ν(x) = 
+
+Z 10
+
+ρt(x) dt, j(x) = 
+
+Z 10
+
+ρt(x)bt(x) dt. (51) Integrating the continuity equation (50) in t gives 
+
+−∇ · j = ρ1 − ρ0 (52) in the weak sense. Where {ν > 0}, define the reference autonomous field ¯b(x) = j(x)
+
+ν(x) . (53) 
+
+Proposition B.1 (Reference transport; Lee et al. [3]) . Under Assumption 1, 
+
+ν > 0, j, ν, ¯b ∈ C1(Rd \ M ). (54) 
+
+For ρ0-almost every x, the solution of 
+
+dY s
+
+ds = ¯b(Ys), Y0 = x, (55) 
+
+remains in Rd \ M until a finite time S(x) > 0 and has an endpoint ¯T (x) = lim s↑S(x) Ys ∈ M . Moreover, 
+
+( ¯T )#ρ0 = ρ1. (56) 21 The clock and occupation density. We now determine the field selected by the AFM regression. The clock changes how much weight that regression assigns to each spatial location, while leaving the integrated current j unchanged. Set t = rτ , and define the clock speed in bounded time by 
+
+c(t) := ˙ rr−1(t), dτ dt = 1
+
+c(t) , r−1(t) = 
+
+Z t
+
+> 0
+
+du c(u) . (57) The infinite-horizon interpolant at autonomous time τ coincides with the linear interpolant at t = rτ , so 
+
+ρτ (x) = ρrτ (x), E[ ˙Iτ | Iτ = x] = c(rτ )brτ (x). (58) Its occupation density is 
+
+μ(x) := 
+
+Z ∞
+
+> 0
+
+ρτ (x) dτ =
+
+Z 10
+
+ρt(x)
+
+c(t) dt. (59) With the same substitution the AFM objective becomes 
+
+LAFM (ˆb) = 
+
+Z ∞
+
+> 0
+
+E∥ˆb(Iτ ) − ˙Iτ ∥2dτ 
+
+=
+
+Z 10
+
+E∥ˆb(It) − c(t)( x1 − x0)∥2 dt c(t) . (60) Notice that the change-of-variables weight 1 /c (t) follows from infinite-time regression; it is not an implementation regularizer. The integrated conditional current is independent of the clock: 
+
+Z ∞
+
+> 0
+
+ρτ (x)E[ ˙Iτ | Iτ = x]dτ =
+
+Z ∞
+
+> 0
+
+ρrτ (x) ˙ rτ brτ (x)dτ 
+
+=
+
+Z 10
+
+ρt(x)bt(x)dt = j(x). (61) Finally, R ∞ 
+
+> 0
+
+˙r2 
+
+> τ
+
+dτ = R 10 c(t)dt .
+
+Lemma B.2 (Occupation density) . Under Assumptions 1 and 2, 
+
+0 < μ (x) < ∞ (x / ∈ M ), μ ∈ C1(Rd \ M ). (62) 
+
+Proof. Conditioned on x1, the Gaussian source gives Iτ | x1 ∼ N (rτ x1, (1 − rτ )2Id). Its density is strictly positive for finite τ , so μ > 0. For finiteness, fix x / ∈ M and put δ = dist( x, M) > 0 and R = max y∈M ∥y∥.With st = 1 − t,
+
+ρt(x) = Ex1
+
+
+
+(2 πs 2 
+
+> t
+
+)−d/ 2 exp 
+
+
+
+− ∥x − tx 1∥2
+
+2s2
+
+> t
+
+ 
+
+. (63) Choose s∗ = δ/ [2( R + δ)] and t∗ = 1 − s∗. For t ≤ t∗, the density obeys ρt(x) ≤ (2 π)−d/ 2s−d 
+
+> ∗
+
+, while R t∗ 
+
+> 0
+
+dt/c (t) = r−1(t∗) < ∞. For t ≥ t∗ and x1 ∈ M , ∥x − tx 1∥ ≥ δ − stR ≥ δ/ 2. Thus ρt(x) ≤
+
+(2 π)−d/ 2s−dt exp[ −δ2/(8 s2 
+
+> t
+
+)]. By Assumption 2, 1 /c (t) ≤ Cs −mt , and s−d−m exp[ −δ2/(8 s2)] is bounded near s = 0. The integral defining μ(x) is therefore finite. For regularity, fix the ball B(x, δ/ 2). The same Gaussian bounds hold uniformly for points in this ball, with δ replaced by δ/ 2. Differentiating the density gives 
+
+∇yρt(y) = −Ex1
+
+ y − tx 1
+
+s2
+
+> t
+
+(2 πs 2 
+
+> t
+
+)−d/ 2 exp 
+
+
+
+− ∥y − tx 1∥2
+
+2s2
+
+> t
+
+ 
+
+.
+
+Since ∥y − tx 1∥ ≤ ∥ x∥ + δ + R on that ball, these derivatives satisfy integrable bounds of the same form, with an additional factor s−2 
+
+> t
+
+. Dominated differentiation under μ(y) = R 10 ρt(y)dt/c (t) gives 
+
+μ ∈ C1(B(x, δ/ 2)). 22 Lemma B.3 (Population AFM field) . Under Assumptions 1 and 2, the ideal infinite-horizon AFM objective has a unique minimizer in L2(μ), up to μ(x) dx -almost-everywhere equality, given on Ω = Rd \ M 
+
+by 
+
+b(x) := j(x)
+
+μ(x) , x ∈ Ω. (64) 
+
+Proof. Because ˙Iτ = ˙ rτ (x1 − x0), its total target energy is 
+
+A := 
+
+Z ∞
+
+> 0
+
+E∥ ˙Iτ ∥2 dτ 
+
+= E∥x1 − x0∥2
+
+Z ∞
+
+> 0
+
+˙r2 
+
+> τ
+
+dτ < ∞. (65) The first factor is finite because x0 is Gaussian and x1 is supported on the compact set M; the second is finite by (48). The integrated conditional current is j by (61). We next check that b belongs to the natural regression space L2(μ). For fixed x, the Cauchy–Schwarz inequality gives 
+
+∥j(x)∥2 =
+
+Z ∞
+
+> 0
+
+ρτ (x)E[ ˙Iτ | Iτ = x] dτ 
+
+> 2
+
+≤
+
+Z ∞
+
+> 0
+
+ρτ (x) dτ 
+
+ Z ∞
+
+> 0
+
+ρτ (x) E[ ˙Iτ | Iτ = x] 2
+
+dτ 
+
+
+
+= μ(x)
+
+Z ∞
+
+> 0
+
+ρτ (x) E[ ˙Iτ | Iτ = x] 2
+
+dτ. (66) The conditional Jensen inequality gives 
+
+E[ ˙Iτ | Iτ = x] 2
+
+≤ E[∥ ˙Iτ ∥2 | Iτ = x].
+
+Therefore Z
+
+> Rd
+
+∥j(x)∥2
+
+μ(x) dx ≤
+
+Z ∞
+
+> 0
+
+Z
+
+> Rd
+
+ρτ (x)E[∥ ˙Iτ ∥2 | Iτ = x] dx dτ 
+
+=
+
+Z ∞
+
+> 0
+
+E∥ ˙Iτ ∥2 dτ 
+
+= A < ∞. (67) Since b = j/μ , Z
+
+> Rd
+
+μ(x)∥b(x)∥2 dx =
+
+Z
+
+> Rd
+
+∥j(x)∥2
+
+μ(x) dx < ∞.
+
+Now let ˆb ∈ L2(μ). The cross term is integrable because 
+
+Z ∞
+
+> 0
+
+E
+
+h
+
+|ˆb(Iτ ) · ˙Iτ |
+
+i
+
+dτ 
+
+≤
+
+Z 
+
+> Rd
+
+μ(x)∥ˆb(x)∥2 dx 
+
+1/2
+
+A1/2 < ∞. (68) Conditioning on Iτ = x and using (61), 
+
+Z ∞
+
+> 0
+
+E[ˆb(Iτ ) · ˙Iτ ] dτ =
+
+Z
+
+> Rd
+
+ˆb(x) · j(x) dx 
+
+=
+
+Z
+
+> Rd
+
+μ(x)ˆb(x) · b(x) dx. (69) 23 Similarly, Z ∞
+
+> 0
+
+E∥ˆb(Iτ )∥2 dτ =
+
+Z
+
+> Rd
+
+μ(x)∥ˆb(x)∥2 dx. 
+
+Expanding the regression objective therefore gives 
+
+LAFM (ˆb) = A +
+
+Z
+
+μ(x)∥ˆb(x)∥2 dx − 2
+
+Z
+
+μ(x)ˆb(x) · b(x) dx 
+
+= LAFM (b) + 
+
+Z
+
+> Rd
+
+μ(x)∥ˆb(x) − b(x)∥2 dx. (70) Hence b = j/μ is the unique minimizer in L2(μ), up to μ(x) dx -almost-everywhere equality. The current j fixes the direction of both fields, while their respective densities ν and μ determine the speed along that direction. In particular, b = ( ν/μ )¯b, and the positivity of the multiplier lets us transfer the reference endpoint statement to the AFM flow. 
+
+Lemma B.4 (Positive time reparameterization) . Let Ω ⊂ Rd be open, f ∈ C1(Ω; Rd), and a ∈
+
+C1(Ω; (0 , ∞)) . Set g = af. Suppose dY s 
+
+> ds
+
+= f (Ys), Y0 = x, is defined on [0 , S ) and Ys → p ∈
+
+∂Ω as s ↑ S. Then the g-trajectory from x follows the same oriented curve and has the same endpoint 
+
+p, possibly under a different time parametrization. Proof. Define τ (s) := R s 
+
+> 0
+> du a(Yu)
+
+. Since a(Yu) > 0, τ (s) is strictly increasing. Let τ ⋆ := lim s↑S τ (s) ∈ (0 , ∞]and let s = η(τ ) denote the inverse map from [0 , τ ⋆) to [0 , S ). Differentiating τ (η(τ )) = τ gives 
+
+η′(τ ) = a(Yη(τ )). Define Xτ := Yη(τ ). Then 
+
+dX τ
+
+dτ = dY s
+
+ds s=η(τ )
+
+η′(τ )= f (Yη(τ ))a(Yη(τ ))= g(Xτ ). (71) Thus X is a g-trajectory from the same initial point. Since g ∈ C1, the ODE is locally unique, so this is the g-trajectory from x.Because η is increasing and maps [0 , τ ⋆) onto [0 , S ), X and Y visit exactly the same points in the same order. Finally, η(τ ) ↑ S as τ ↑ τ ⋆, and therefore lim    
+
+> τ↑τ⋆
+
+Xτ = lim    
+
+> τ↑τ⋆
+
+Yη(τ ) = lim  
+
+> s↑S
+
+Ys = p. 
+
+Proof of Theorem 3.2. Equations (53) and (64) give 
+
+b(x) = ν(x)
+
+μ(x)¯b(x). (72) Set 
+
+a(x) := ν(x)
+
+μ(x) . (73) By Lemma B.2 and (54), 
+
+a ∈ C1(Rd \ M ; (0 , ∞)) . (74) 24 Fix x outside the ρ0-null exceptional set of Proposition B.1. The reference trajectory satisfies 
+
+Ys −→ ¯T (x) ∈ M as s ↑ S(x).
+
+On Ω = Rd \ M , the relation b = a¯b, with a > 0 and a ∈ C1(Ω), allows us to apply Lemma B.4. Thus the AFM trajectory follows the same oriented curve and has the same terminal point T (x). By (56), 
+
+T#ρ0 = ( ¯T )#ρ0 = ρ1. (75) It remains to show that this endpoint is reached at infinite, rather than finite, autonomous time. For the same initial point, the time reparameterization in Lemma B.4 has terminal time 
+
+τ ⋆ =
+
+Z S(x)0
+
+ds a(Ys) =
+
+Z S(x)0
+
+μ(Ys)
+
+ν(Ys) ds. 
+
+If τ ⋆ < ∞, the AFM trajectory would approach M at the finite time τ ⋆, contradicting forward completeness in Ω (Assumption 3). Hence τ ⋆ = ∞. Consequently, lim   
+
+> τ→∞
+
+Xτ (x) = T (x) ∈ M for ρ0-almost every x, T#ρ0 = ρ1. (76) 
+
+B.2 Proof of Theorem 3.3 
+
+The transport proof used the particular field obtained by AFM. The flow map identities, by contrast, are consequences of autonomy and ODE regularity, regardless of how the field was learned. The statement below holds on any open set where the autonomous flow is forward complete. 
+
+Theorem 3.3 (Compactified flow map) . Let r be a clock as in Definition 3.1 with clock speed c(σ) = dσ/dτ 
+
+along σ = rτ , and let Φ denote the compactified flow map (15) . If b is continuously differentiable on an open set Ω ⊆ Rd and its trajectories remain in Ω for all finite times, then: (i) The flow map Φ solves the Lagrangian equation 
+
+c(σ)∂σΦσ(x) = b(Φ σ(x)) , ∀ (σ, x ) ∈ [0 , 1) × Ω. (16) 
+
+(ii) The flow map Φ solves the Eulerian equation 
+
+c(σ)∂σΦσ(x) = ∇xΦσ(x)b(x), ∀ (σ, x ) ∈ [0 , 1) × Ω. (17) 
+
+(iii) The flow map Φ satisfies the semigroup property 
+
+Φrτ1+τ2 = Φ rτ2 ◦ Φrτ1 , ∀ (τ1, τ 2) ∈ [0 , ∞)2. (18) 
+
+Proof. By Assumption 3, the autonomous ODE has a locally unique flow, jointly C1 in elapsed time and initial condition. ODE uniqueness and autonomy give 
+
+Xτ +s(x) = Xs(Xτ (x)) = Xτ (Xs(x)) . (77) The defining ODE is 
+
+∂τ Xτ (x) = b(Xτ (x)) . (78) Differentiating the second composition in (77) with respect to s at s = 0 yields 
+
+∂τ Xτ (x) = ∇xXτ (x)b(x). (79) 25 Since Φ σ = Xr−1(σ) and ddσ r−1(σ) = 1 /c (σ), the chain rule in (78) and (79) gives the Lagrangian and Eulerian conditions: 
+
+c(σ)∂σΦσ(x) = b(Φ σ(x)) , (80) 
+
+c(σ)∂σΦσ(x) = ∇xΦσ(x)b(x). (81) Finally, the autonomous semigroup gives Φrτ1+τ2 = Xτ1+τ2 = Xτ2 ◦ Xτ1 = Φ rτ2 ◦ Φrτ1 . (82) 
+
+B.3 Proof of Corollary 3.4 
+
+The behavior of the map at zero duration follows directly from the Lagrangian identity. It identifies the field recovered by the map’s parametrization Φ σ(x) = x + σv σ(x), and is used in the origin loss of Section 4. 
+
+Corollary 3.4 (Tangent condition) . Under the assumptions of Theorem 3.3, for every x ∈ Ω,
+
+lim  
+
+> σ→0
+
+∂σΦσ(x) = b(x). (19) 
+
+In particular, writing the flow map in the form 
+
+Φσ(x) = x + σv σ(x) (20) 
+
+with v continuous at σ = 0 gives 
+
+v0(x) = b(x). (21) 
+
+Proof. Evaluating the Lagrangian condition (16) at σ = 0 gives 
+
+c(0) ∂σΦσ(x)|σ=0 = b(Φ 0(x)) .
+
+By Definition 3.1, r0 = 0 and ˙ r0 = 1, so r−1(0) = 0 and c(0) = ˙ rr−1(0) = ˙ r0 = 1. Moreover, by (15) and (13), Φ 0(x) = Xr−1(0) (x) = X0(x) = x. Therefore lim σ→0 ∂σΦσ(x) = b(x) by continuity of ∂σΦ. If Φσ(x) = x + σv σ(x) and vσ(x) is continuous at σ = 0, then for σ > 0, 
+
+vσ(x) = Φσ(x) − Φ0(x)
+
+σ .
+
+Taking σ ↓ 0 gives v0(x) = lim σ→0 ∂σΦσ(x) = b(x). 
+
+B.4 Uniqueness of the flow map characterizations 
+
+The identities of Theorem 3.3 are necessary properties of the exact flow. For learning, they must also identify that flow among candidate maps. The following proposition shows that each identity, together with the identity map and the correct tangent at zero duration, is sufficient. 
+
+Proposition B.5 (Uniqueness) . Let b satisfy Assumption 3 on an open set Ω, and let Y : [0 , 1) × Ω → Ω
+
+be jointly C1 and satisfy 
+
+Y0(x) = x, lim  
+
+> σ→0
+
+∂σYσ(x) = b(x).
+
+If Y satisfies any one of the following conditions, 
+
+c(σ)∂σYσ(x) = b(Yσ(x)) , (83) 
+
+c(σ)∂σYσ(x) = ∇xYσ(x)b(x), (84) 
+
+Yrτ1+τ2 = Yrτ2 ◦ Yrτ1 , (85) 
+
+then Yσ = Φ σ for all σ ∈ [0 , 1) .
+
+26 Proof. Define Fτ (x) := Yrτ (x). Since r0 = 0, we have F0(x) = Y0(x) = x.If Y satisfies the Lagrangian condition (83), then 
+
+∂τ Fτ (x) = ˙ rτ ∂σYσ(x)|σ=rτ
+
+= c(rτ )∂σYrτ (x) = b(Yrτ (x)) = b(Fτ (x)) .
+
+Thus Fτ solves the same autonomous ODE as Xτ with the same initial condition, so ODE uniqueness gives Fτ = Xτ .If Y satisfies the Eulerian condition (84), then ∂τ Fτ (x) = ∇xFτ (x)b(x). Fix T ≥ 0 and x ∈ Ω, and set 
+
+zs := XT −s(x) for 0 ≤ s ≤ T . Then ˙ zs = −b(zs), and hence 
+
+dds Fs(zs) = ∂sFs(zs) + ∇xFs(zs) ˙ zs
+
+= ∇xFs(zs)b(zs) − ∇ xFs(zs)b(zs) = 0 .
+
+Evaluating this constant at s = 0 and s = T yields FT (x) = F0(XT (x)) = XT (x). Finally, if Y satisfies the semigroup condition (85), then Fτ +h = Fh ◦ Fτ . Differentiating in h at zero gives 
+
+∂τ Fτ (x) = ∂hFh(y)|h=0 , y =Fτ (x) .
+
+Because Fh(y) = Yrh (y), the clock satisfies ˙ r0 = 1, and the assumed tangent condition gives ∂hFh(y)|h=0 =˙r0 lim σ→0 ∂σYσ(y) = b(y). Thus ∂τ Fτ (x) = b(Fτ (x)); together with F0(x) = x, ODE uniqueness again yields Fτ = Xτ . In every case, Yσ = Fr−1(σ) = Xr−1(σ) = Φ σ.
+
+B.5 Proof of Proposition 4.1 
+
+The origin loss identifies the autonomous field bv0 = b. The interval loss then enforces a flow map identity at positive durations. Their combination identifies the entire map by Proposition B.5. 
+
+Proposition 4.1 (Self-distillation) . Suppose the assumptions of Theorem 3.2 hold, and consider the objective 
+
+L(ˆ v) = LAFM (ˆ v0) + α Linterval (ˆ v), α > 0, (24) 
+
+where LAFM is the autonomous flow matching objective (12) applied at the origin, and the interval objective can be taken to be any one of the following: (i) The Lagrangian loss, 
+
+LLag (ˆ v) = Ex0,x 1,t,σ 
+
+h
+
+∥c(σ)∂σ ˆΦσ(It) − ˆv0
+
+  ˆΦσ(It)∥2i
+
+. (25) 
+
+(ii) The Eulerian loss, 
+
+LEul (ˆ v) = Ex0,x 1,t,σ 
+
+h
+
+∥c(σ)∂σ ˆΦσ(It) − ∇ x ˆΦσ(It)ˆ v0(It)∥2i
+
+. (26) 
+
+(iii) The semigroup loss, 
+
+LSg (ˆ v) = Ex0,x 1,t,τ 1,τ 2
+
+h
+
+∥ ˆΦrτ1+τ2 (It) − ˆΦrτ2
+
+  ˆΦrτ1 (It)∥2i
+
+. (27) 
+
+Here It = (1 − t)x0 + tx 1 with independent x0 ∼ ρ0 and x1 ∼ ρ1, and the interpolation time t ∈ (0 , 1) , the duration σ ∈ (0 , 1) , and the autonomous durations τ1, τ 2 > 0 are all drawn from a distribution with positive density. Then the unique minimizer of (24) is ˆv = v, where Φσ(x) = x + σv σ(x) is the compactified flow map. In particular, ˆΦ = Φ .
+
+27 Uniqueness holds up to sets of measure zero among candidates for which ˆΦ is jointly C1 on [0 , 1) × Ω and ˆv is continuous at σ = 0, where Ω = Rd \ M .
+
+Proof. The population regression identity (70), written in interpolation time using (12), gives 
+
+LAFM (ˆ v0) = LAFM (b) + 
+
+Z
+
+> Rd
+
+μ(x)∥ˆv0(x) − b(x)∥2 dx. 
+
+Consequently, the origin loss is bounded below by LAFM (b), with equality precisely when ˆ v0 = b almost everywhere with respect to the occupation measure. The exact flow map attains this bound by (21), and its interval loss vanishes since it satisfies the flow-map identities (80)–(82). It therefore minimizes the combined objective for every α > 0. Conversely, a minimizer must attain the origin lower bound and have zero interval loss. The Gaussian source gives positive interpolant densities away from the data manifold, and the sampling densities are positive throughout their stated domains. For the candidates in the proposition, zero interval loss therefore enforces the corresponding identity in (83)–(85) on the flow domain. Together with ˆΦ0 = Id and ˆ v0 = b,Proposition B.5 yields ˆΦσ = Φ σ for σ < 1. The parametrization then determines ˆ vσ for σ > 0, while the origin objective determines ˆ v0. This proves uniqueness up to sets of measure zero. 
+
+# C Classifier-free guidance 
+
+C.1 High-guidance instability 
+
+Let bc(x) = b(x; c) and bu(x) = b(x; ∅) denote the conditional and unconditional autonomous fields, and let bω 
+
+> naive
+
+= ωb c − (ω − 1) bu be the naive guided field (33). To understand its failure at large ω, at states with bc̸ = 0 decompose the unconditional field relative to the conditional field as 
+
+bu = αb c + b⊥ 
+
+> u
+
+, α = b⊤ 
+
+> u
+
+bc
+
+∥bc∥2 , (b⊥ 
+
+> u
+
+)⊤bc = 0 .
+
+Then naive CFG becomes 
+
+bω 
+
+> naive
+
+= ωb c − (ω − 1) bu
+
+= 1 − (ω − 1)( α − 1) | {z }
+
+> γ(x)
+
+bc − (ω − 1) b⊥ 
+
+> u
+
+.
+
+Thus guidance has two effects: the orthogonal term steers the trajectory perpendicular to the conditional direction, while γ(x) rescales the conditional autonomous field itself. Since repeated autonomous evolution relies on bc to move the state toward equilibrium, γ < 1 weakens this restoring component and γ < 0reverses it. 
+
+C.2 Norm matching and perpendicular guidance 
+
+Norm-matched guidance. We remove the relative scale mismatch before extrapolation by defining 
+
+ebu = ∥bc∥∥bu∥ bu, bnorm = ωb c − (ω − 1) ebu.
+
+Writing cos θ = b⊤ 
+
+> u
+
+bc
+
+∥bu∥ ∥ bc∥ ,
+
+28 the component of the guided field along bc satisfies, for ω ≥ 1, 
+
+b⊤ 
+
+> c
+
+bnorm 
+
+∥bc∥2 = ω − (ω − 1) cos θ ≥ 1.
+
+Norm matching therefore prevents a difference in conditional and unconditional field magnitudes from reversing the conditional component of the field. 
+
+Perpendicular guidance. Alternatively, we discard the parallel part of the unconditional correction and retain only its orthogonal component, 
+
+bperp = bc − (ω − 1) b⊥ 
+
+> u
+
+.
+
+By construction, 
+
+b⊤ 
+
+> c
+
+bperp 
+
+∥bc∥2 = 1 ,
+
+so the conditional restoring component is left exactly unchanged. This is closely related to projected CFG rules used for diffusion models [34]. 
+
+# D Implementation details 
+
+Tables 5 and 6 give the ImageNet-256 and CIFAR-10 training configuration. 
+
+D.1 Time sampling 
+
+For the origin loss, we sample the interpolant time t ∼ Unif[0 , 1] and evaluate the student at the origin 
+
+σ = 0, with weight W (t) ∝ 1/(c(t) + δ), δ = 10 −2, normalized to mean one. This inverse-clock weight applies to the data-regression losses at the origin, not to the interval loss. Initial field training instead uses t ∼ Unif[0 , 1 − ε], ε = 10 −3, with weight 1−ε 
+
+> log(1 /ε )11−t
+
+, which is 1 /c (t) normalized to mean one. For the Eulerian loss, we reuse the same interpolant sample and independently draw a compactified duration 
+
+σ ∼ Unif[10 −4, 1); the corresponding autonomous time is then determined by the clock, τ = r−1(σ)(equal to − log(1 − σ) for the exponential clock), rather than sampled separately. For the semigroup loss, we first sample the total compactified duration σ with density proportional to σ on [0 , 1), then sample 
+
+σ′ ∼ Unif[0 , σ ]. For any clock, we set 
+
+σ− = r r−1(σ) − r−1(σ′),
+
+so that Φ σ = Φ σ− ◦ Φσ′ by (18). Only for the exponential clock rτ = 1 − e−τ does this reduce to 
+
+σ− = ( σ − σ′)/(1 − σ′). CIFAR-10 uses the clock below. 
+
+D.2 Baselines 
+
+The MeanFlow-XL/2 results use the checkpoint released in the AlphaFlow repository [27]. 
+
+D.3 Self-distillation 
+
+Neither CIFAR-10 nor ImageNet EqFM training evaluates an external teacher. CIFAR-10 starts from random initialization; ImageNet starts from a pretrained autonomous field. Initial field training minimizes 
+
+LAFM + 0.5 
+
+> d
+
+Ex1∼ρ1 ∥ˆb(x1)∥2, where d is the latent dimension. Following improved MeanFlow (iMF) [28], we duplicate the last eight transformer blocks and the output layer into a field head b = v0 beside the map head vσ, and condition the network on the guidance weight ω ∼ log U[1 , 4]. The field head is regressed onto the self-guided target sg[ q + U − G−1(q, h ; ω)], whose fixed point is the norm-matched guided field; the map head is trained with the Eulerian loss, using the field head’s prediction as the tangent. 29 D.4 Guided self-distillation objective 
+
+Guiding each jump at sampling time would double its cost. Following iMF [28], we instead give the network the guidance weight ω as an input and train it by self-distillation to output the norm-matched guided field (35) directly, so each jump costs 1 NFE. The inverse G−1 
+
+> ω
+
+below turns the guided prediction back into an estimate of the unguided conditional field, and the target replaces that estimate with the training velocity. We write out the full objective below. The network has two heads that share a trunk: a field head ˆb(x; c, ω ), which predicts the field at zero duration, and a map head ˆ vσ(x; c, ω ), which gives the flow map ˆΦσ(x; c, ω ) = x + σˆvσ(x; c, ω ). Both take the class label c ∈ { 1, . . . , 1000 } or the null label ∅,and the guidance weight ω ≥ 1. 
+
+Sampling. Each example draws x0 ∼ N (0 , I ), a data latent x1 with its label c, t ∼ Unif[0 , 1), σ ∼
+
+Unif[10 −4, 1], and ω = eu log 4 with u ∼ Unif[0 , 1], so that ω ∼ log U[1 , 4]. With probability 0 .1 the label is replaced by ∅. We set x = It = (1 − t)x0 + tx 1 and U = c(t)( x1 − x0) with c(t) = 1 − t.
+
+Guidance map and its inverse. For a conditional field C and an unconditional field h, define 
+
+z = ωC − (ω − 1) ∥C∥ h
+
+∥h∥ , Gω(C, h ) = ∥C∥ z
+
+∥z∥ ,
+
+that is, norm-matched guidance (35), rescaled to the norm of C. The rescaled field keeps the zeros of C
+
+and a positive component along it. Given q = Gω(C, h ), the norm and direction of q determine C uniquely. With ˆ q = q/ ∥q∥, ˆh = h/ ∥h∥ and d = ˆ q⊤ˆh,
+
+G−1 
+
+> ω
+
+(q, h ) = ∥q∥
+
+ω
+
+ β ˆq + ( ω − 1) ˆh, β = −(ω − 1) d + pω2 − (ω − 1) 2(1 − d2) ≥ 1.
+
+This follows from writing C = ∥C∥ ˆC with ∥C∥ = ∥q∥ and solving ω ˆC = β ˆq + ( ω − 1) ˆh for ∥ ˆC∥ = 1. The other root is negative. At ω = 1, G−11 (q, h ) = q.
+
+Self-guided targets. At each step, the field head is evaluated without gradient on the same x and ω
+
+with both labels, q = ˆb(x; c, ω ) and h = ˆb(x; ∅, ω ). The target and the tangent are 
+
+S =
+
+(
+
+U + q − G−1 
+
+> ω
+
+(q, h ) conditional example, 
+
+U null example, g =
+
+(
+
+q conditional example, 
+
+h null example. Both are treated as constants (stop-gradient). During the first 5k steps, S is replaced by (1 − λ)g + λS ,with λ increasing linearly from 0 to 1. 
+
+Losses. With ℓ the per-example mean squared error, the three terms are 
+
+Lfield = E W (t) ℓ ˆb(x; c, ω ), S ,
+
+Lmap-origin = E W (t) ℓ ˆv0(x; c, ω ), S ,
+
+Linterval = E ℓ ˆvσ(x; c, ω ), sg( T ), T = S + σ ∇x ˆvσ(x; c, ω ) g + σ ˆvσ(x; c, ω ) − σ(1 − σ) ∂σ ˆvσ(x; c, ω ).T is the Eulerian target (30) with clock speed c(σ) = 1 − σ, with the guided target S in place of g outside the Jacobian. Both derivative terms are computed with one Jacobian–vector product of the map head along ( σg, −σ(1 − σ)). Each term is averaged with adaptive weights 1 / sg[ ℓ + 10 −3], and the total loss is 2 Lfield + Lmap-origin + Linterval . The field and map-origin losses use the normalized inverse-clock weight 
+
+W (t) defined above; the interval loss has no additional inverse-clock weight. 30 Setting Autonomous field EqFM (self-distilled) Model SiT-XL/2, 256 2 SiT-XL/2, 256 2, separate field head Parameters 675M 871M (field head: 8 blocks + output layer) Initialization SiT-XL/2 [48] Autonomous field (EMA); no teacher evaluations Trainable parameters Full network Full network Objective AFM field Eulerian EqFM, self-guided Active losses LAFM + 0.5                                             
+
+> dE∥ˆb(x1)∥2Field origin, 2; map origin, 1; Eulerian, 1 Time sampling Uniform-weighted sampler Uniform interpolant and σσrange —[10 −4,1] Guidance —Norm-matched, ω∼log U[1 ,4] as input Label dropout —0.1Optimizer AdamW [51] (0 .9,0.999) AdamW (0 .9,0.95) Weight decay 00Learning rate 1×10 −41×10 −4
+> Learning-rate schedule None Constant (500 warm-up steps) Global batch size 256 256 (8 ×32) EMA decay μ0.9999 0.9999 Gradient clipping None 1Precision FP32 FP32 (TF32 matrix multiplies) Training steps 480k 400k
+
+Table 5: ImageNet-256 training configuration of the autonomous field and the self-distilled EqFM model. The field-origin weight was 6 for the first 153k steps and 2 afterwards. 
+
+Fixed point. For the population squared-error field loss before adaptive reweighting, write mu(x) = 
+
+E[W (t)U | x]/E[W (t) | x] and mc(x) = E[W (t)U | x, c ]/E[W (t) | x, c ]. With q, h held fixed in S, the fixed-point relations are h = mu and G−1 
+
+> ω
+
+(q, h ) = mc, hence q = Gω(mc, m u). The interval loss trains the map along this self-predicted field; no external teacher is evaluated. 
+
+D.5 CIFAR-10 
+
+The three EqFM runs use the losses of Section 4 with the model’s own stopped field, b = sg[ˆ v0(It)], with no external teacher, and use the same backbone and core training settings. 
+
+Truncated clock. CIFAR-10 uses c(s) = min {1, (1 − s)/a } with a = 0 .1, whose inverse clock is 
+
+r−1(s) = 
+
+
+
+s, 0 ≤ s ≤ 1 − a, 
+
+1 − a + a log a
+
+1 − s , 1 − a < s < 1.
+
+Thus the clock advances linearly up to s = 0 .9, then approaches 1 exponentially. Here “truncated” means capping the clock speed at 1, not cutting off interpolation times; the horizon remains infinite. The semigroup split uses this clock in the general formula above. Table 6 lists the interval loss and the other settings that differ between runs. Instead of truncating t, the origin loss uses the weight 1 /(c(t) + δ) with 
+
+δ = 10 −2, normalized to mean one. The Eulerian and semigroup losses are divided by their stop-gradient value plus 3 .3 × 10 −7, the Lagrangian loss is not, and the total loss is 768 Lorigin + Linterval . All numbers come from one training and one evaluation seed. 
+
+Improved MeanFlow baseline. We use the official MeanFlow cifar10 v1 architecture and learning-rate recipe [26], with the iMF objective [28]. The 55.9M-parameter SongUNet has a 15.6M-parameter auxiliary velocity head, copied from its last eight residual blocks and output layer and used only during training. We train for 400k steps at batch size 512, matching EqFM, using Adam and a learning rate 31 Setting Eulerian Semigroup Lagrangian Data CIFAR-10 train, horizontal flips, unconditional Network EDM2 U-Net, 54.7M parameters, 128 channels, multipliers (2 , 2, 2) 4 blocks per level, attention at 16 2, dropout 0 .13, forced weight norm. Initialization random, no teacher Clock truncated, c(σ) = min(1 , (1 − σ)/0.1) Batch 512, 75% origin rows (100% for the first 2k steps), t ∼ Unif[0 , 1] Durations uniform on [10 −4, 1] density ∝ σ, split uniformly as Eulerian Interval loss Eulerian semigroup (no teacher) Lagrangian Loss normalization yes yes no Optimizer AdamW (0 .9, 0.999), no weight decay, no gradient clipping Learning rate 1k warm-up to 4 × 10 −3, then 2 .8 × 10 −3, cosine decay to 10 −4 at 400k EMA decay 0.9995, 0.9999, and 0.99997 tracked, with warm-up Checkpoint 300k, EMA 0 .99997 125k, EMA 0 .9999 150k, EMA 0 .9999 Jumps, 1 NFE 1Jumps, 2 NFE 0.35, 1 0.5, 1 Jumps, 4 NFE 0.55, 0.2375, 0.2375, 1 0.25, 0.333, 0.5, 1 0.2, 0.35, 0.45, 1 Jumps, 8 NFE 0.55, 6 × 0.0792, 1 0.1, 0.1, 0.15, 0.15, 0.167, 0.167, 0.167, 1 Jumps, 16 NFE 0.55, 14 × 0.0339, 1 4 × 0.05, 4 × 0.0875, 4 × 0.075, 3 × 0.05, 1 
+
+Table 6: CIFAR-10 configuration. n × x denotes n jumps of size x.warmed up to 6 × 10 −4 over 19,531 steps, then held constant. Time sampling, augmentation, and adaptive loss weighting follow iMF [28]. Sampling uses the uniform grid ti = 1 − i/K and z ← z − (ti − ti+1 )uθ(z, t i+1 , t i). We select the checkpoint–EMA pair minimizing mean FID-10k over K ∈ { 1, 2, 4, 8, 16 }, checking snapshots every 12.5k steps from 200k to 400k with EMA decays 0 .9999, 0 .99995, and 0 .9996. Final FID-50k uses clean-fid’s 
+
+legacy tensorflow mode and CIFAR-10 training-set statistics. 
+
+# E Additional experiments 
+
+E.1 Effect of inverse-clock weighting 
+
+We compare uniform-time EqM [1] with clock-weighted AFM on a checkerboard distribution embedded in R4. Both use the same MLP, clock c(t) = 1 − t, and 1,000-step Euler sampler, differing only in the regression weight 1 /c (t). Clock weighting substantially reduces the transport error (Figure 4). This comparison isolates the autonomous field objective; it does not use a learned flow map. 32 D = D = 4   
+
+> E = −0.10 ± 0.04 E = 11.1 ± 0.7 E = 0.12 ± 0.02
+
+Figure 4: Effect of inverse-clock weighting. Left to right: Flow Matching, uniform-time EqM, and clock-weighted AFM. The two-dimensional checkerboard is embedded as Qx ∈ R4, with Q⊤Q = I2, and samples are projected back by Q⊤. Annotations report unbiased energy-distance estimates in units of 10 −4, mean ± standard deviation over three seeds with 50,000 samples per seed. 
+
+E.2 High-guidance behavior 
+
+A targeted ImageNet-256 intervention supports the interpretation of Appendix C.1. At ω = 10, naive guidance gives FID-50k 43 .3. Preventing only reversal, γ ← max( γ, 0), improves FID to 27 .0, whereas preserving at least the original restoring strength, γ ← max( γ, 1), gives 10 .5, comparable to norm matching (10 .8) and perpendicular guidance (11 .9): rule naive γ ≥ 0 γ ≥ 1 norm perp FID-50k 43 .3 27 .0 10 .5 10 .8 11 .9At the standard ω = 1 .5, the guidance rules are essentially indistinguishable, indicating that the stabilization primarily matters in the high-guidance regime. 33 ω = 1 .5 ω = 5 ω = 10 ω = 1 .5 ω = 5 ω = 10 
+
+Figure 5: High-guidance ImageNet-256 examples. Balloon and cheeseburger samples at three guidance strengths, with the same initial noise across methods in each column. Naive CFG degrades at 
+
+ω = 10; norm matching and perpendicular guidance retain coherent samples. The FID-2k values shown in the panel use 2,000 samples. 
+
+E.3 Guidance input per NFE 
+
+Table 7 reports FID-50k with the untuned schedule for each guidance weight ω and NFE; Table 3 and Figure 3 use the best value in each row. 
+
+NFE ω = 1 .25 ω = 1 .3 ω = 1 .35 ω = 1 .4 ω = 1 .45 ω = 1 .5 ω = 1 .6 ω = 1 .75 ω = 1 .91 – – – – – 3.46 3.10 2.90 3.03 2 – – – 2.42 – 2.28 2.36 – –3 – – – 2.18 2.17 2.20 – – –4 – 2.28 – 2.07 – 2.18 – – –8 – – 1.99 1.96 2.02 2.14 – – –16 2.21 – 1.92 1.92 1.98 2.10 – – –32 2.10 – 1.88 1.89 1.96 2.11 – – –64 2.07 1.93 1.87 1.89 – 2.14 – – –128 2.07 1.93 1.88 1.91 – 2.17 – – –
+
+Table 7: ImageNet-256 FID-50k by NFE and guidance weight ω, with the untuned schedule. Bold: best in each row. 
+
+E.4 Tuned sampling schedules 
+
+Section 6 uses the jump sizes σk = 1 /(K − k + 1), which split the noise level into equal steps and work well for any NFE. At 8 NFE, tuning the jump sizes reduces FID from 1 .96 to 1 .81 with guidance held constant across jumps. Letting guidance vary between jumps reduces it further to 1 .67 (Table 8). We found these schedules by sweeping FID on 10k samples, an efficient way to improve a trained checkpoint 34 with limited compute. For 16, 32, and 64 NFE, each of the first seven jumps of the tuned 8-NFE schedule is split into equal jumps that compose to it under the exponential clock (Table 11).                 
+
+> NFE Fixed guidance Guidance per jump 12.83 –22.15 1.85 41.90 1.76 81.81 1.67 16 1.80 1.63 32 1.79 1.62 64 1.73 1.57
+
+Table 8: ImageNet-256 FID-50k with tuned schedules.                      
+
+> NFE ωJump sizes 11.81 121.52 0.48 141.56 0.26 0.26 0.31 181.43 0.12 0.13 0.16 0.12 0.13 0.09 0.23 1
+
+Table 9: Tuned schedules with a fixed guidance scale.                                 
+
+> NFE Jumps 2Size 0.44 1
+> ω1.03 3.51 4Size 0.27 0.27 0.35 1
+> ω1.10 1.66 1.77 2.11 8Size 0.10 0.16 0.14 0.08 0.10 0.19 0.24 1
+> ω1.00 1.00 1.42 1.39 1.60 1.87 2.11 2.40
+
+Table 10: Tuned schedules with a guidance scale per jump. 
+
+E.5 Fixed-point sampling 
+
+By the semigroup condition (18), repeating one jump keeps advancing the sample along the same autonomous trajectory toward equilibrium. We therefore start from x(0) ∼ N (0 , I ) and repeat one jump of length σ = 0 .2, 
+
+x(k) = Φ 0.2(x(k−1) ),
+
+either for a fixed number of calls or, per image, until RMS( x(k) − x(k−1) ) < δ (at most 28 calls). Table 12 uses guidance input ω = 1 .4 and the same noises and labels in every row. Stopping per image matches or improves on a fixed budget with the same mean NFE and reaches 1 .99. At δ = 0 .003, images stop after 18, 20, and 21 calls at the 10th, 50th, and 90th percentiles, and none reaches the cap. 
+
+E.6 Interval losses on CIFAR-10 
+
+Table 13 compares the interval losses on CIFAR-10, with the rest of the recipe fixed (Table 6). The semigroup and Lagrangian losses are markedly worse than the Eulerian loss at 1 NFE (22 .91 and 220 .39 against 4 .83) and remain behind with more NFE. 35 Fixed guidance ( ω = 1 .43) Guidance per jump Jumps Jumps ω
+
+15 × 0.0082 8 × 0.0131 1.00 13 × 0.0107 10 × 0.0173 1.00 11 × 0.0155 9 × 0.0161 1.42 9 × 0.0146 7 × 0.0114 1.39 7 × 0.0192 8 × 0.0129 1.60 5 × 0.0197 10 × 0.0204 1.87 3 × 0.0843 11 × 0.0245 2.11 1 1 2.40 
+
+Table 11: Tuned schedules for 64 NFE, in order; n × x denotes n jumps of size x.
+
+Stopping rule NFE FID-50k ↓
+
+Fixed number of calls 14 2.23 RMS( x(k) − x(k−1) ) < 0.01 14.3 (mean) 2.19 Fixed number of calls 20 1.99 RMS( x(k) − x(k−1) ) < 0.003 19.7 (mean) 1.99 
+
+Table 12: Fixed-point sampling on ImageNet-256 with x(k) = Φ 0.2(x(k−1) ). 
+
+E.7 Robustness to perturbations 
+
+Before evaluations K/ 4, K/ 2, and 3 K/ 4 of the K = 8-NFE sampler, we replace x by x + d∥x∥v for a random unit direction v, without changing either sampler’s schedule. We pair noises, labels, and perturbation directions across models. At d = 0 .3, FID rises by 3 .31 for EqFM versus 23 .40 for MeanFlow; at d = 0 .5, top-1 accuracy is 53 .7% versus 3 .9% (Figure 6c,d). This is consistent with restoring equilibrium dynamics: EqFM advances from its perturbed state without a time input, whereas MeanFlow uses the nominal time even after the state leaves its expected path, allowing errors to compound. 36 K 1 2 4 8 16 Eulerian 4.83 4.15 3.01 2.96 2.93 
+
+Semigroup 22.91 13.22 10.43 7.32 6.03 Lagrangian 220.39 62.53 32.46 9.48 5.74 
+
+Table 13: CIFAR-10 interval losses. FID-50k at K NFE for EqFM trained from scratch with each interval loss. 
+
+(a) EqFM (b) MeanFlow 0 0.2 0.3 0.5  
+
+> Perturbation size d
+> 2520 100 200
+> FID-50k
+> EqFM
+> MeanFlow
+
+(c) FID-50k 0 0.2 0.3 0.5   
+
+> Perturbation size d
+> 025 50 75 100
+> Top-1 accuracy (%)
+> EqFM
+> MeanFlow
+
+(d) Top-1 accuracy 
+
+Figure 6: Robustness to perturbations during ImageNet-256 sampling. (a,b) Schematic responses to unannounced perturbations; two are drawn, while the experiment applies three. (c,d) FID-50k (log scale) and ResNet-50 [52] top-1 accuracy as perturbation size d increases. 
+
+E.8 Estimated time input for MeanFlow 
+
+MeanFlow takes the scheduled time as input even when the state has drifted from it. To test whether this explains its degradation with NFE (Figure 3), we train a small network h to read the noise level of a state, minimizing E h((1 − n)x + nϵ ) − n2 with n ∼ Unif[0 , 1]; its held-out root-mean-square error is 0 .0168. At each step of the released MeanFlow-XL/2 sampler, we then give the network ˆ n = h(x) as its time input and jump from ˆ n to the next scheduled level. With the same noises and labels, this lowers FID at every NFE, from 2 .97 to 2 .67 at 32 NFE, but FID still rises with NFE and stays above EqFM (Figure 7a). Figure 7b shows the gap between the scheduled level nk and the level h(x) read from the state. Without the correction, the gap grows from about 0 .009 to 0 .021 along sampling; this is of the order of the error of 
+
+h itself, so it does not separate drift of the states from estimation error. With the correction, the gap stays near 0 .002, which measures consistency with h rather than accuracy. 
+
+E.9 Qualitative samples across evaluation budgets 
+
+37 1 2 4 8 16 32 
+
+NFE (log scale) 
+
+> 2.00 2.25 2.50 2.75 3.00 3.25 3.50
+> FID-50k (  # )
+> (a) Sample quality
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+Scheduled noise level nk    
+
+> 0510 15 20
+> Gap ( £10 ¡3)
+> (b) Noise-level gap, 32 NFE
+> EqFM (untuned schedule) MeanFlow, scheduled time MeanFlow, estimated noise level h(x)
+
+Figure 7: MeanFlow-XL/2 with the scheduled time or the estimated noise level h(x) as time input. (a) FID-50k on ImageNet-256 with ±1 bootstrap standard deviation; the 1-NFE point comes from an earlier run without error bar. EqFM uses the fixed schedule σk = 1 /(K − k + 1) of Section 6. (b) Gap 
+
+> 1
+> N
+
+PNi=1 |h(x(i)) − nk| over N = 50 ,000 samples for the 32-NFE samplers, where x(i) is the state before call k and nk = 1 − k/ 32. 
+
+Figure 8: EqFM samples on ImageNet-256 with 1, 2, 4, and 50 NFE. Each column uses the same initial noise. The guidance weight is fixed for each NFE and shared by all columns. The examples were selected to show the change with the NFE. 38

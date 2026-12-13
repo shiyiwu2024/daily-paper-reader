@@ -1,0 +1,2252 @@
+Perturbing the Path: Hard-Clock Flow Matching as a Limited-Data Regularizer
+Hyun-Tae Choi1, Kensuke Nakamura1, Xiahai Zhuang2, Byung-Woo Hong1∗
+1Chung-Ang University
+2Fudan University
+{hyuntae, kensuke}@image.cau.ac.kr, zxh@fudan.edu.cn, hong@cau.ac.kr
+Abstract
+In flow matching (FM) with a shared linear interpolation
+schedule across spatial locations, the source latent, current
+state, and time uniquely determine the target velocity. When
+training data are scarce, this relationship may encourage the
+model to memorize individual training examples. Common
+limited-data remedies modify the data pipeline, model ar-
+chitecture, or optimization, but do not directly address this
+path-induced shortcut. We instead perturb the training path
+with an endpoint-preserving hard clock: each spatial position
+starts transport at a random hidden time, leaving the target
+uncertain even when the source is recognized. The method
+preserves the endpoints, per-location interpolation directions,
+squared-error loss form, architecture, and sampler. For the
+hard-clock path, minimizing the expected squared-error FM
+loss yields a velocity field that satisfies the weak continuity
+equation for the prescribed intermediate distributions. For the
+same pair of endpoints, different clock draws produce different
+training states and velocity targets. We hypothesize that this
+variation helps limit overfitting to individual examples when
+data are scarce, but that its benefit may shrink or reverse as the
+dataset grows. Across all six limited-data settings, hard-clock
+FM achieves lower FID and higher recall than base FM. These
+results show that our hard clock can improve sample quality
+and broaden coverage of the target distribution when training
+data are scarce.
+1
+Introduction
+Flow Matching (FM) (Lipman et al. 2022), building on con-
+tinuous normalizing flows (Chen et al. 2018; Papamakarios
+et al. 2021), learns to transport samples between a base distri-
+bution and the data distribution by regressing a velocity field.
+A common choice is to linearly interpolate between paired
+data and noise samples during training. This construction
+gives a simple velocity target and can support generation with
+few ordinary differential equation (ODE) solver steps (Liu,
+Gong, and Liu 2022). Probability paths and noise schedules
+also play a central role in diffusion and score-based mod-
+els (Ho, Jain, and Abbeel 2020; Song et al. 2020; Karras
+et al. 2022). Latent-space training has scaled these models
+and FM to high-resolution images (Rombach et al. 2022; Dao
+∗Corresponding author.
+Copyright © 2027, Association for the Advancement of Artificial
+Intelligence (www.aaai.org). All rights reserved.
+et al. 2023), but the effect of the FM training path when data
+are scarce remains less understood.
+Consider a data latent x0 paired with Gaussian noise x1.
+Under shared linear interpolation, a model that recognizes
+x0 can recover the target velocity by dividing the displace-
+ment xt −x0 by the elapsed time t > 0. With few training
+examples, this shortcut may encourage memorization. Prior
+work on limited-data generation has explored data augmen-
+tation and discriminator design in GANs (Karras et al. 2020;
+Zhao et al. 2020; Sauer et al. 2021), as well as shifted data
+augmentation in diffusion models (Nakamura et al. 2025).
+We investigate whether changing the training path itself can
+regularize FM.
+Our hard-clock path assigns each latent spatial location a
+random unlock time (Figure 1). Each location keeps its value
+in x0 until it unlocks, then moves at constant velocity to its
+paired noise value by t = 1. The network sees only xt and t.
+Recognizing x0 reveals how much a moving location’s value
+has changed. To recover its velocity from that change, the
+network would also need to know when it started moving.
+For fixed endpoints, a later start leaves less time to reach
+the same noise value and thus requires faster motion. Resam-
+pling the clock can therefore change both the state and target
+at the same t. Section 4.3 analyzes how these changes affect
+the loss. We hypothesize that hiding the start times discour-
+ages example-wise fitting when data are scarce. With more
+data, this benefit may diminish, and asynchronous motion
+may hinder learning spatial patterns shared across examples.
+Across all six evaluated limited-data settings, hard-clock
+FM achieves lower Fréchet Inception Distance (FID) (Heusel
+et al. 2017) and higher recall (Kynkäänniemi et al. 2019) than
+base FM. Sweeps over nested training subsets show that base
+FM regains the FID lead on FFHQ and LSUN-Church as the
+training set grows.
+We contribute (i) an endpoint-preserving, spatially asyn-
+chronous training path that retains the standard FM loss form,
+architecture, and sampler, (ii) a characterization of the pop-
+ulation velocity field and an analysis of how hidden unlock
+times affect the velocity target and the training loss, and (iii)
+an empirical study of when hard-clock FM helps and when its
+advantage reverses, supported by data-quantity sweeps, reg-
+ularization controls, training dynamics, and memorization
+diagnostics.
+arXiv:2612.16330v1  [cs.LG]  10 Dec 2026
+
+
+x0
+x1
+Base FM
+Ours
+t = 0.25
+t = 0.5
+t = 0.75
+Figure 1: Hard-clock training path. Base FM (top) moves all spatial locations synchronously from the data latent x0 to the
+noise sample x1. Hard-clock FM (bottom) holds each location at its initial data value until a hidden random unlock time, then
+moves it linearly to its paired noise value by t = 1.
+2
+Related Work
+Probability paths, schedules, and objectives.
+FM work
+studies the Stochastic Interpolants (SI) framework and inter-
+polant design (Albergo and Vanden-Eijnden 2022; Albergo,
+Boffi, and Vanden-Eijnden 2025; Ma et al. 2024), endpoint
+couplings (Tong et al. 2023; Pooladian et al. 2023), cur-
+vature and rectified-flow scaling (Lee, Kim, and Ye 2023;
+Esser et al. 2024), task-adapted paths (Lim et al. 2024), inter-
+polation schedules (Chen, Vanden-Eijnden, and Xu 2025),
+and density-weighted regression objectives (Eguchi 2025),
+chiefly for geometry, efficiency, or robustness. Latent-noise
+SI leaves the target underdetermined by moving intermediate
+states off the endpoint segment, although it was not intro-
+duced as a limited-data regularizer. Our hard clock instead
+keeps each spatial location on the segment between its paired
+data and noise values, randomizes when its motion begins,
+and keeps that start time latent to the network. Recent Carré
+du champ flow matching (CDC-FM) (Bamberger et al. 2025)
+estimates data-dependent anisotropic conditionals from local
+latent geometry and smooths empirical endpoints, while our
+data-independent clock preserves local endpoint displace-
+ments.
+Asynchronous generative time.
+Component-wise asyn-
+chronous models assign different times or noise levels to
+tokens, windows, dimensions, pixels, or action components
+and typically expose those times for controllability or align-
+ment (Chen et al. 2024; Ruhe et al. 2024; Xu et al. 2024; Jiang
+et al. 2025); AsynDM instead modifies pixel-wise schedules
+at inference using a pretrained diffusion model (Hu et al.
+2025). Blurring and inverse-heat processes induce scale-
+dependent evolution (Rissanen, Heinonen, and Solin 2022;
+Hoogeboom and Salimans 2022), whereas Falck et al. (Falck
+et al. 2025) analyze the frequency hierarchy of standard
+DDPM and study a frequency-uniform alternative. We hide
+and marginalize the unlock field, using it only during training
+while leaving the model and sampler unchanged.
+Limited-data generative modeling.
+Limited-data gener-
+ation has been addressed through augmentation (Karras
+et al. 2020; Zhao et al. 2020), loss regularization (Tseng
+et al. 2021), self-supervised or projected discriminator de-
+signs (Liu et al. 2020; Sauer et al. 2021), pretrained trans-
+fer (Zhao, Cong, and Carin 2020), regularization by non-
+transferable pre-trained models (Zhong et al. 2022), and
+constrained diffusion denoisers with compressed represen-
+tations and mixed augmentation (Zhang et al. 2025). WILD-
+Diffusion (Wang, Zhang, and Ding 2026) expands training
+support with synthetic samples inside a Wasserstein uncer-
+tainty set, while shifted data augmentation (SDA) (Naka-
+mura et al. 2025) uses a noise-shifted auxiliary diffusion
+path to suppress augmentation leakage. We regularize each
+fixed endpoint pair solely through its temporal progress. Sec-
+tion 5.5 retrains SI and CDC-FM under our FM protocol and
+evaluates SDA within a matched DDPM pipeline.
+Memorization and data copying.
+Memorization and data
+copying have been formalized across deep generative mod-
+els (Meehan, Chaudhuri, and Dasgupta 2020; Bhattacharjee,
+Dasgupta, and Chaudhuri 2023; van den Burg and Williams
+2021), and diffusion models can replicate training examples,
+motivating diffusion-specific detection, measurement, and
+mitigation (Somepalli et al. 2023; Carlini et al. 2023; Wen
+et al. 2024; Chen, Liu, and Xu 2024; Ma et al. 2025; Di et al.
+2026). Our mechanism targets example-wise velocity fitting
+rather than copying itself, so we evaluate near-replication as
+a separate empirical diagnostic.
+3
+Preliminaries
+Let p0 be the empirical distribution of data latents from a
+pretrained autoencoder (Rombach et al. 2022; Dao et al.
+2023), p1 a standard Gaussian, and t = 0 and t = 1 denote
+data and base. For independent x0 ∼p0 and x1 ∼p1, we call
+x0 the data source and x1 the noise endpoint. FM constructs
+the straight training path and its velocity target as
+xt = (1 −t) x0 + t x1,
+t ∈[0, 1],
+(1)
+dxt
+dt = ut = x1 −x0.
+(2)
+When t ∼Uniform(0, 1), a neural velocity field vθ, param-
+eterized by θ, regresses the straight-path target with
+LFM(θ) = Ex0,x1,t
+[︁
+∥vθ(xt, t) −ut∥2
+2
+]︁
+.
+(3)
+At inference, sampling integrates the following ODE from
+t = 1 to 0:
+dxt
+dt = vθ(xt, t).
+(4)
+
+
+4
+Method
+4.1
+Endpoint-Preserving Hard-Clock Path
+For the independent endpoints x0, x1 ∈RC×H×W of Sec-
+tion 3, we replace scalar progress in Eq. (1) with a spatial
+field αt ∈[0, 1]H×W and write the resulting state as
+xt =
+(︁
+1 −αt
+)︁
+⊙x0 + αt ⊙x1,
+(5)
+where ⊙denotes elementwise multiplication, and every H ×
+W field is broadcast across channels. At each spatial location,
+αt is a scalar shared across channels, so that location remains
+on the segment between its paired values in x0 and x1. If
+all locations shared one progress coefficient, Eq. (5) would
+reduce to a scalar interpolation on the global straight path;
+because the coefficients differ by location, the complete state
+generally does not lie on that path.
+For
+each
+training
+tuple,
+we
+draw
+the
+entries
+of
+M ∈[0, 1]H×W independently from Uniform[0, 1] and
+define the unlock-time field
+S = τmaxM ⊙κ ∈[0, τmax]H×W .
+(6)
+Here τmax
+∈
+(0, 1) sets the latest unlock time and
+the elementwise exponent κ > 0 shapes its distribu-
+tion. Appendix B compares alternative unlock fields. The
+gate and progress fields are
+Bt = 1[t ≥S] ∈{0, 1}H×W ,
+αt = Bt ⊙t −S
+1 −S ,
+(7)
+where αt ∈[0, 1]H×W is the resulting pixel-wise progress
+field. At a location with unlock time s, progress stays at zero
+until t = s and then increases linearly as (t −s)/(1 −s).
+Regardless of the sampled unlock times, every location is at
+its data value at t = 0 (α0 = 0) and reaches its paired noise
+value at t = 1 (α1 = 1). The total change in progress at
+each location is therefore
+∫︁1
+0 ∂tαt dt = α1 −α0 = 1. If all
+locations unlock at t = 0 (S ≡0), then αt = t everywhere,
+recovering the linear interpolation used in base FM.
+We set both clock parameters before training. We use
+κ > 1 so that most locations begin moving early while
+some remain at their data values until later. To choose
+a specific κ, we measure how much the start times vary
+across locations. For fixed τmax, the variance of the unlock
+times is τ 2
+max
+[︂
+1
+2κ+1 −
+1
+(κ+1)2
+]︂
+. This variance is largest at
+κ = (1 +
+√
+5)/2. We use κ = 2, which retains 98.6%
+of the maximum variance.
+We want locations to progress more slowly on average
+than in base FM early in the path and faster later. We use
+the midpoint t = 0.5 as the intended transition. At that time,
+a location that is still locked makes no progress, while one
+that has unlocked moves faster than in base FM. We choose
+τmax so that the average speed across locations in hard-clock
+FM matches that of base FM at t = 0.5. With κ = 2, this
+gives τmax ≃0.777. We round to τmax = 0.8, shifting the
+transition slightly later, to t ≃0.51.
+On CelebA-HQ 5k, κ = 1 and κ = 2 give nearly iden-
+tical FID at τmax = 0.8, while κ = 2 gives higher recall.
+Increasing τmax to 0.9 improves both metrics on this subset
+(Appendix A.7, Table S3).
+4.2
+Path-Induced Velocity and Objective
+Away from the unlock instants, the pixel-wise rate is ρt :=
+∂tαt = Bt/(1 −S), so differentiating Eq. (5) gives
+ut = ∂xt
+∂t = ρt ⊙(x1 −x0).
+(8)
+The supervised velocity is the time derivative of the path
+that produced the training state. The usual target x1 −x0 is
+the derivative of Eq. (1). At location i, Eq. (8) gives zero
+before unlocking and (x1,i −x0,i)/(1 −Si) afterward. Set-
+ting S ≡0 recovers the straight-path target. The path is
+continuous at each unlock instant. We take the post-unlock
+velocity there, which leaves the expected loss unchanged be-
+cause t is sampled independently and continuously. Since
+ρt ≤(1 −τmax)−1, finite endpoint second moments give
+E∥ut∥2
+2 ≤(1 −τmax)−2E∥x1 −x0∥2
+2 < ∞.
+The standard FM loss on hard-clock state–target pairs is
+L(θ) = Ex0, x1, t, M
+[︂
+∥vθ(xt, t) −ut∥2
+2
+]︂
+.
+(9)
+During training, we use the sampled unlock field S and time
+t to compute the progress αt and rate ρt, which determine
+the state xt and target velocity ut for a given endpoint pair.
+The network receives only (xt, t), and the loss retains the
+squared-error form of Eq. (3).
+At a fixed time t, different endpoint pairs and unlock fields
+can produce the same state xt with different target velocities,
+yet the network receives the same input (xt, t) and must pre-
+dict a single velocity. Proposition 1 shows what this velocity
+is and why it remains a valid FM velocity field.
+Proposition 1 (Marginal consistency). Assume that x0 and
+x1 are independent with finite second moments, and that M
+and t ∼Uniform(0, 1) are drawn independently of (x0, x1)
+and of each other. Let xt and ut be defined by Eqs. (5) and (8),
+and let ¯v(x, t) = E[ut | xt = x]. Then the minimizer of
+Eq. (9) is a velocity field that moves the distribution of xt
+from the data distribution to the Gaussian. Specifically: (i)
+among all functions v used in place of vθ in Eq. (9), the
+expected squared error is minimized by ¯v; (ii) xt follows the
+data distribution at t = 0 and the Gaussian at t = 1; (iii) the
+distribution of xt and ¯v satisfy the weak continuity equation:
+for every t ∈(0, 1) and every smooth test function ϕ that is
+zero outside a bounded set,
+d
+dtE[ϕ(xt)] = E
+[︁
+∇ϕ(xt)⊤¯v(xt, t)
+]︁
+.
+(10)
+At inference, we draw x1 ∼N(0, I) and integrate the
+learned velocity field from t = 1 to t = 0 using the standard
+ODE in Eq. (4), without sampling an unlock field.
+4.3
+Why Perturbation Should Regularize
+Training-time noise is a classical regularizer (Bishop 1995).
+Here each sampled clock defines both the state and its veloc-
+ity target. Under scarce data, a high-capacity network may
+recognize the training source x0 underlying an intermediate
+state. During training, the network receives only (xt, t). Even
+with x0 known, the target ut can remain ambiguous.
+For our hard-clock path, the progress field that produced xt
+is hidden. For 0 < t < 1 and at an unlocked spatial location,
+
+
+Eq. (5) gives x1 = x0 + (xt −x0)/αt, while Eq. (7) gives
+ρt = (1 −αt)/(1 −t). These relations apply pixel-wise and
+are broadcast across channels; substituting into Eq. (8) gives
+ut =
+1 −αt
+αt (1 −t) ⊙
+(︁
+xt −x0
+)︁
+= xt −x0
+t −S .
+(11)
+Once xt, x0, and t are given, the only unknown in Eq. (11)
+is the hidden unlock field S.
+It remains to check whether S can be inferred. Consider
+one unlocked location, and write x0 and y for its source value
+and its observed value at time t, with y̸ = x0. By Eq. (11),
+its target is (y −x0)/(t −s), where s is its unlock time. The
+observed value satisfies y = x0 + (t −s)(x1 −x0)/(1 −s),
+in which both the unlock time s and the noise endpoint x1
+are unknown. On the straight path, s = 0, so this relation has
+only one unknown and the target (y −x0)/t is determined,
+which permits example-wise fitting. On the hard-clock path,
+this one relation cannot fix both unknowns: different pairs
+of s and x1 produce the same y. These unlock times give
+different targets, since a later unlock must cover the same
+displacement y −x0 in less time. Thus, even knowing x0, y,
+and t does not determine the target velocity.
+Target-only noise versus the hard clock.
+Fix the source
+x0, the noise x1, and the time t, and vary only the clock S.
+For a clock S, write xt(S) for the input, uS for the target
+velocity, and vS = vθ(xt(S), t) for the predicted velocity.
+Let rS = vS −uS be the prediction error and m = ES[rS]
+its mean. Here ⟨·, ·⟩denotes the inner product and ∥a∥2
+2 =
+⟨a, a⟩. Squaring rS = m + (rS −m) gives
+∥rS∥2
+2 = ∥m∥2
+2 + 2⟨m, rS −m⟩+ ∥rS −m∥2
+2.
+(12)
+Since m = ES[rS], we have ES[rS −m] = ES[rS]−m = 0.
+Because m does not depend on S, the cross term averages to
+⟨m, ES[rS −m]⟩= 0, and averaging Eq. (12) over S yields
+ES∥rS∥2
+2 = ∥m∥2
+2 + ES∥rS −m∥2
+2.
+(13)
+The second term measures the error variance across clocks.
+To express this variance as a comparison between two
+clocks, draw a second clock S′ independently of S from
+the same distribution. Squaring the difference rS −rS′ =
+(rS −m) −(rS′ −m) gives
+∥rS −rS′∥2
+2 = ∥rS −m∥2
+2 −2⟨rS −m, rS′ −m⟩
++ ∥rS′ −m∥2
+2.
+(14)
+Because S and S′ have the same distribution, the first and
+last terms both average to ES∥rS −m∥2
+2. Because they are
+independent and, as above, rS−m and rS′−m each have zero
+mean, the middle term averages to ⟨ES[rS −m], ES′[rS′ −
+m]⟩= 0. Averaging Eq. (14) over S and S′ therefore gives
+ES∥rS −m∥2
+2 = 1
+2 ES,S′∥rS −rS′∥2
+2.
+(15)
+Substituting Eq. (15) into Eq. (13) and using rS −rS′ =
+(vS −vS′) −(uS −uS′), we obtain
+ES∥vS −uS∥2
+2 =⃦⃦
+ES[vS −uS]⃦⃦
+2
+2
++ 1
+2 ES,S′⃦⃦(vS −vS′) −(uS −uS′)⃦⃦
+2
+2.
+(16)
+Averaging over (x0, x1, t) gives the training loss L(θ). The
+first term measures how far the prediction, averaged over
+clocks, deviates from the target. The second term measures
+the difference between the change in prediction vS −vS′ and
+the change in target uS −uS′ when the clock changes.
+Comparing with noise added only to the target clarifies
+the second term. If the input is kept fixed and only the tar-
+get is randomized, the network receives the same input ev-
+ery time, so vS = vS′. The second term then reduces to
+1
+2 ES,S′∥uS −uS′∥2
+2, which does not depend on θ. Target-
+only noise therefore makes training noisier without changing
+the minimizer, and it places no constraint on how the predic-
+tion should change with the input.
+Under the hard clock, two clocks give two different inputs,
+xt(S)̸ = xt(S′). The change in prediction vθ(xt(S), t) −
+vθ(xt(S′), t) is then the difference between the network’s
+outputs at these two inputs, which depends on θ. The second
+term therefore depends on θ and does change the minimizer.
+We call this term the response constraint. When the clock
+changes the input, the predicted velocity should change by
+the same vector as the target velocity.
+The training-loss analysis suggests two predictions about
+generalization under limited data. We test both empirically.
+(P1)
+Under scarce data, if overfitting dominates, we expect
+gains in fidelity and coverage against the full-data reference.
+(P2)
+As data increase, the variance reduction from limiting
+example-wise fitting may shrink. The resulting gain may then
+be outweighed by bias from the response constraint and noise
+in the stochastic gradients (Section 5.3).
+Section 5.4 tests this mechanism by removing the clock-
+induced variation, by drawing the clock once and reusing it,
+and by sharing one clock across all locations.
+5
+Experiments
+5.1
+Experimental Setup
+Datasets.
+We use 2562 FFHQ (Karras, Laine, and Aila
+2019), CelebA-HQ (Karras et al. 2017), LSUN-Church (Yu
+et al. 2015), and the complete AFHQv2 Cat, Dog, and Wild
+training splits (Choi et al. 2020; Karras et al. 2021) (sizes
+in Table 1). We keep the 63k/7k FFHQ train–validation
+split fixed throughout, following the NVAE protocol used
+by LFM (Vahdat and Kautz 2020; Dao et al. 2023). For
+FFHQ, CelebA-HQ, and LSUN-Church, all methods use the
+same nested subsets. AFHQv2 supplies three naturally scarce
+datasets. Horizontal flips are our only augmentation.
+Training and evaluation.
+We train an unconditional DiT-
+L/2 (Peebles and Xie 2023) in latent space (Appendix A.1).
+A frozen pretrained Stable Diffusion VAE (Rombach et al.
+2022; Dao et al. 2023) maps each image to a 4×32×32 latent
+and decodes generated latents for evaluation. All methods
+share AdamW (constant learning rate 2 × 10−4, zero weight
+decay, batch 32, clipping 1.0, EMA 0.9999) unless otherwise
+specified. We use seed 42 by default and fix (τmax, κ) =
+(0.8, 2) across datasets. Every 10k updates, we evaluate 5k
+samples against the full-data FID reference and select the
+lowest proxy FID. Final evaluation uses 50k fresh samples.
+For flow models (Appendix A.4), we select checkpoints with
+
+
+FID ↓
+Recall ↑
+Dataset
+N
+FM
+Ours
+FM
+Ours
+Limited data
+FFHQ
+5,000
+18.06
+12.79
+0.236
+0.307
+CelebA-HQ
+5,000
+17.50
+10.42
+0.153
+0.281
+LSUN-Church
+5,000
+18.34
+14.27
+0.199
+0.264
+AFHQ-Cat
+5,065
+7.94
+6.28
+0.198
+0.276
+AFHQ-Dog
+4,678
+12.95
+11.89
+0.397
+0.506
+AFHQ-Wild
+4,593
+4.80
+4.07
+0.170
+0.230
+Full datasets
+FFHQ
+63,000
+4.80
+5.67
+0.508
+0.484
+CelebA-HQ
+30,000
+5.27
+4.91
+0.423
+0.439
+LSUN-Church
+126,227
+5.17
+6.37
+0.509
+0.469
+Table 1: Generation at 2562 with limited or full data. Bold
+marks better scores. AFHQv2 uses full training splits.
+50-step Euler, then set the absolute and relative tolerances to
+10−5 when evaluating with adaptive Dopri5.
+5.2
+Limited-Data Image Generation
+Table 1 tests (P1) on constructed 5k subsets and the full
+AFHQv2 training splits: without per-dataset tuning, ours
+improves FID and recall in all six scarce settings across
+faces, scenes, and animals. At full scale, the advantage shifts
+to base FM on FFHQ and LSUN-Church. On CelebA-HQ,
+hard-clock FM still has lower FID and higher recall.
+5.3
+Data-Quantity Cross-over
+We sweep the three datasets because nested subsets vary N
+while fixing the domain, architecture, and evaluation refer-
+ence; the AFHQv2 training splits are too small to expose
+an upper cross-over. Figure 2 supports both predictions of
+Section 4.3: ours leads at small N, but base FM performs
+better at larger N on FFHQ and LSUN-Church. On LSUN-
+Church, hard-clock FM has lower FID at 5k training images,
+but base FM has lower FID at 10k. On FFHQ, base FM
+takes the lead between 10k and 14k images. On CelebA-HQ,
+hard-clock FM still has lower FID at 30k images. Table S2
+in Appendix A.5 reports the FID and recall at each size. This
+pattern is consistent with the trade-off in Section 4.3. As
+N grows, limiting example-wise fitting may yield a smaller
+reduction in estimation variance, while the clock constrains
+how predicted velocity changes with the state.
+Metrics can reverse separately: FFHQ recall reverses after
+FID, while the LSUN reversals coincide after treating the
+10k recall lead of 0.0007 as a tie. Only CelebA-HQ shows
+a lower boundary, where base FM has better FID but worse
+recall at 2.5k before the ordering reverses by 5k; Section 5.6
+links this disagreement to replication.
+5.4
+Regularization Controls
+Mean-schedule control.
+At time t, our path gives pixels
+different random progress and rate coefficients. Because the
+clock entries are identically distributed, averaging over clock
+draws gives every location the same scalar mean progress
+¯α(t) and mean rate ¯ρ(t): EM[αt] = ¯α(t)1 and EM[ρt] =
+FFHQ 5k
+FFHQ 20k
+CelebA-HQ 5k
+Method
+FID ↓Rec. ↑FID ↓Rec. ↑FID ↓
+Rec. ↑
+Base FM
+18.06
+0.236
+6.47
+0.430 17.50
+0.153
+Mean-schedule 16.92
+0.250
+6.73
+0.451 14.90
+0.201
+Ours
+12.79
+0.307
+6.99
+0.441 10.42
+0.281
+AFHQ-Cat
+Seed 40
+Seed 41
+Seed 42
+Method
+FID ↓Rec. ↑FID ↓Rec. ↑FID ↓
+Rec. ↑
+Base FM
+8.14
+0.168
+8.80
+0.148
+7.94
+0.198
+Mean-schedule
+9.09
+0.153
+7.19
+0.218
+8.23
+0.186
+Ours
+6.08
+0.299
+6.05
+0.290
+6.28
+0.276
+Table 2: Mean-schedule control. The upper block uses
+seed 42; the lower block reports the AFHQ-Cat seed check.
+Bold marks the best result in each setting.
+¯ρ(t)1, with ¯ρ(t) = d
+dt ¯α(t). As in a scalar noise schedule, the
+control uses the same coefficients for all samples and pixels.
+Each pixel retains its own endpoint displacement.
+The control path, whose endpoints are fixed by ¯α(0) = 0
+and ¯α(1) = 1, is
+xctrl
+t
+=
+(︁
+1 −¯α(t)
+)︁
+x0 + ¯α(t) x1,
+uctrl
+t
+= ¯ρ(t) (x1 −x0).
+(17)
+These are the averages of xt and ut over clock draws. The
+control therefore preserves average timing but removes pixel-
+wise and sample-wise randomness, so when Eq. (16) is ap-
+plied to the control, its second term is zero: the control
+trains without the response constraint. The control is base
+FM with its time rescheduled from t to ¯α(t): it follows the
+same straight path between x0 and x1. The control’s dif-
+ference from base FM therefore comes from its nonlinear
+time schedule, which changes how training and sampling are
+spread over time but not the ideal transport path.
+Mean-schedule results.
+The mean schedule recovers 22%
+and 37% of the hard clock’s FID gains on FFHQ 5k and
+CelebA-HQ 5k, respectively (Table 2, Figure 2). On AFHQ-
+Cat it improves both metrics over base FM at seed 41 and
+worsens both at seeds 40 and 42. Even its least favorable
+seed gives the hard clock lower FID and higher recall than
+the best tested values for either comparator. On FFHQ 20k,
+the control gives the best recall and falls between base FM
+and the hard clock in FID.
+Fixed spatial and scalar clocks.
+Hard-clock FM samples
+a fresh unlock time for each spatial location in each training
+example. We use two controls to test the effects of resampling
+and spatial variation separately (Appendix A.9, Table S4).
+The fixed spatial clock draws one pattern of unlock times
+and reuses it throughout training. Locations can still unlock at
+different times, but the pattern stays the same for every train-
+ing example. At each method’s selected checkpoint, hard-
+clock FM achieves lower FID-50k and higher recall than the
+fixed spatial clock in all four settings.
+The scalar clock draws a fresh unlock time for each train-
+ing example and shares it across all locations. At the same
+
+
+5k
+10k
+14k
+20k
+35k
+63k
+4
+6
+8
+10
+12
+14
+16
+18
+20
+FID ↓
+N *
+FID
+FFHQ
+2.5k
+5k
+10k
+20k
+30k
+4
+6
+8
+10
+12
+14
+16
+18
+20
+FID ↓
+Nlow
+CelebA-HQ
+5k
+10k
+20k
+50k
+126k
+4
+6
+8
+10
+12
+14
+16
+18
+20
+FID ↓
+N *
+FID
+LSUN-Church
+5k
+10k
+14k
+20k
+35k
+63k
+0.1
+0.2
+0.3
+0.4
+0.5
+Recall ↑
+N *
+rec
+FFHQ
+2.5k
+5k
+10k
+20k
+30k
+0.1
+0.2
+0.3
+0.4
+0.5
+Recall ↑
+CelebA-HQ
+5k
+10k
+20k
+50k
+126k
+0.1
+0.2
+0.3
+0.4
+0.5
+Recall ↑
+N *
+rec
+LSUN-Church
+20k
+6.5
+7.0
+20k
+0.43
+0.45
+training-set size N (log scale)
+Base FM
+Ours
+Mean-schedule control
+sign-flip interval
+Figure 2: FID and recall on nested training subsets (training-set size N on a log scale). Shading marks intervals where the lead
+changes. On CelebA-HQ, Nlow marks the 2.5k–5k interval where hard-clock FM takes the lead in FID while retaining higher
+recall. Green triangles show the mean-schedule control. Insets zoom in on FFHQ at 20k.
+CelebA-HQ 5k
+AFHQ-Wild
+FID ↓
+Rec. ↑
+FID ↓Rec. ↑
+(a) Base-FM weight-decay sweep
+λ = 0
+17.50
+0.153
+4.80
+0.170
+λ = 0.01
+18.03
+0.146
+5.05
+0.144
+λ = 0.05
+15.97
+0.169
+4.76
+0.183
+λ = 0.1
+14.99
+0.195
+4.72
+0.199
+λ = 0.2
+14.48
+0.260
+5.60
+0.166
+λ = 0.3
+14.69
+0.247
+5.18
+0.258
+Transfer of λ⋆to our path
+Ours, λ=0
+10.42
+0.281
+4.07
+0.230
+Ours, λ=λ⋆
+12.76
+0.284
+3.90
+0.284
+Table 3: Weight-decay control. The base-FM sweep selects
+λ⋆by FID (underlined), then transfers it to ours without
+retuning. Bold marks the best result per metric and dataset.
+number of training updates, hard-clock FM achieves lower
+FID-5k than the scalar clock in all four settings. The scalar
+clock reaches its selected checkpoints after 2–3.9 times as
+many updates. At those checkpoints, scalar-clock FID-50k is
+lower on FFHQ 5k and AFHQ-Cat than with the spatial hard
+clock. On FFHQ 20k, the spatial clock gives the lower FID.
+Together, these results show that resampling the spatial
+pattern improves both FID and recall over reusing one pat-
+tern, and that allowing locations to unlock at different times
+improves FID at a matched training budget.
+Weight-decay comparison.
+Because the hard clock is pro-
+posed as a regularizer, we test whether a standard capacity
+penalty can replace or complement it by comparing weight
+decay (Krogh and Hertz 1991) on CelebA-HQ 5k and the
+full AFHQ-Wild training split. For each dataset, λ⋆mini-
+mizes base-FM FID over {0, 0.01, 0.05, 0.1, 0.2, 0.3} and is
+transferred to ours without retuning (Table 3); Table 1 retains
+0.0
+0.2
+0.4
+0.6
+0.8
+0
+2
+4
+6
+density
+mass <0.2
+Base FM 19.84%
+Ours 0.06%
+CelebA-HQ 2.5k
+Base FM
+Ours
+0.0
+0.2
+0.4
+0.6
+0.8
+mass <0.2
+Base FM 0.28%
+Ours 0.00%
+CelebA-HQ 5k
+0.0
+0.2
+0.4
+0.6
+0.8
+mass <0.2
+Base FM 0.1%
+Ours 0.04%
+CelebA-HQ full (control)
+LPIPS to nearest training image
+Figure 3: LPIPS distance to the nearest retrieved training
+image on CelebA-HQ. A pronounced near-replica mode ap-
+pears only for base FM on the 2.5k subset.
+λ = 0. Under this transfer protocol, the hard clock at λ = 0
+outperforms the FID-selected base-FM setting on both met-
+rics in both datasets. The benefit of transferring λ⋆depends
+on the metric and dataset. It worsens CelebA-HQ FID but
+improves both FID and recall on AFHQ-Wild.
+5.5
+Comparison with Related Methods
+Latent-noise SI (Albergo, Boffi, and Vanden-Eijnden 2025)
+adds Gaussian noise to intermediate states, which can move
+them off the segment between paired endpoints. CDC-
+FM (Bamberger et al. 2025) smooths empirical data end-
+points using local latent covariance. Our hard clock preserves
+each location’s endpoint segment and randomizes when mo-
+tion begins. We retrain all flow models under the same train-
+ing and evaluation protocol (Table 4).
+On CelebA-HQ 5k, hard-clock FM achieves the lowest
+FID among the flow models (10.42, versus 10.74 for SI at
+scale 0.5 and 15.47 for CDC-FM). Its recall is 0.281, close
+to the highest value of 0.282 for SI at scale 1.0. On AFHQ-
+Cat, hard-clock FM improves on CDC-FM in both FID (6.28
+versus 9.11) and recall (0.276 versus 0.159). SI at scale 1.0
+leads there with FID 6.22 and recall 0.285. In a separate
+matched DDPM comparison, SDA’s shifted auxiliary diffu-
+sion path (Nakamura et al. 2025) improves both metrics.
+
+
+CelebA-HQ 5k
+AFHQ-Cat
+Method
+FID Rec. NR
+FID Rec. NR
+Base FM
+17.50 .153
+.28 7.94 .198
+.02
+SI 0.5
+10.74 .269
+.06 6.64 .273
+.00
+SI 1.0
+11.23 .282
+.02 6.22 .285
+.01
+CDC-FM 15.47 .189
+.07 9.11 .159
+.00
+Ours
+10.42 .281
+.00 6.28 .276
+.00
+DDPM
+25.45 .310
+.07
++ SDA
+24.98 .390
+.02
+Table 4: Matched retraining within each framework. NR is the
+percentage of 50k generated samples whose LPIPS distance
+to the nearest training image falls below 0.2.
+Generated
+Nearest training
+Base FM
+Ours
+(a) Generated sample →nearest training image.
+Training image
+Nearest gen.
+(Base FM)
+Nearest gen.
+(Ours)
+(b) Training image →nearest generated sample.
+Figure 4: Bidirectional retrieval on CelebA-HQ 2.5k. Base
+FM matches are nearly identical in identity and composition
+in both directions. Hard-clock matches are visibly distinct.
+5.6
+Memorization Analysis
+We focus on CelebA-HQ 2.5k, the only point where base FM
+has better FID but worse recall, and retrieve the 16 nearest
+training candidates to each of 50,000 generations in VGG-16
+space before reranking them with LPIPS (Zhang et al. 2018).
+This retrieval-based diagnostic follows diffusion-replication
+analyses (Somepalli et al. 2023; Carlini et al. 2023) and serves
+as a targeted empirical analysis rather than the exhaustive or
+formal copying tests of (Meehan, Chaudhuri, and Dasgupta
+2020; Bhattacharjee, Dasgupta, and Chaudhuri 2023). We
+count a generation as a near-replica if its LPIPS distance to
+the nearest retrieved training image is below 0.2.
+At 2.5k, base FM has a bimodal distance distribution with
+19.84% below LPIPS 0.2, versus 0.06% for ours (Figure 3).
+At the stricter cutoff of 0.1, the rates are 11.5% for base FM
+and 0% for ours. At 0.3, they rise to 45.7% and 22.5%, respec-
+tively (Appendix C.3, Table S7). Figure 4a starts from gener-
+ated samples and retrieves the nearest training image, testing
+whether individual outputs reproduce training instances. Fig-
+ure 4b reverses the retrieval: it starts from training images and
+20
+60
+100
+10
+30
+100
+300
+FID ↓
+20
+60
+100
+0.0
+0.1
+0.2
+0.3
+Recall ↑
+training step (k)
+Base FM
+Ours
+Figure 5: CelebA-HQ 5k training dynamics. We evaluate
+each displayed checkpoint on 50,000 samples and select
+checkpoints separately by proxy FID on 5,000 samples.
+finds the nearest generated sample, testing whether particu-
+lar training instances reappear in the generated set. Base FM
+produces near-identical matches in identity and composition
+in both tests, while ours produces visibly distinct matches.
+At the default cutoff of 0.2, all rates at 5k and full scale are at
+most 0.28%, so only the 2.5k mode matches the FID–recall
+disagreement. Thus the 2.5k lower boundary has a metric
+explanation: base FM’s near-replicas can lower FID while
+covering little of the full distribution, whereas ours avoids
+this mode and attains higher recall.
+5.7
+Training Dynamics and Overfitting
+Memorization is distinct from overfitting and may evade sim-
+ple nearest-neighbor tests (van den Burg and Williams 2021).
+We use distributional overfitting to describe full-distribution
+FID or recall degradation alongside near-replica rates at the
+detection floor; CelebA-HQ 5k exhibits this pattern. Figure 5
+shows that base FM’s FID and recall deteriorate after its op-
+timum. Hard-clock FM improves for longer and stays near
+its best FID and recall across a wider range of checkpoints.
+6
+Conclusion
+We introduced hard-clock FM, which perturbs the training
+path with hidden, spatially asynchronous unlock times while
+keeping the endpoints, the squared-error loss form, the archi-
+tecture, and the sampler. The resulting path remains a valid
+FM path, its target stays ambiguous even when the source is
+known, and its training loss contains a response constraint
+that ties changes in the predicted velocity to changes in the
+target. Empirically, hard-clock FM improves FID and recall
+in all six limited-data settings and is competitive with latent-
+noise SI; the controls indicate that the gain does not come
+from the average schedule alone and depends on resampling
+the clock. The advantage shrinks or reverses as the train-
+ing set grows. Our analysis concerns the training loss, so its
+link to generalization rests on experiments; the cross-over
+points come from a single-seed sweep, and near-replication
+complicates FID on the smallest CelebA-HQ subset.
+Acknowledgments
+This
+work
+was
+supported
+by
+the
+Korea
+govern-
+ment(MSIT): IITP-RS-2021-II211341 and NRF-RS-2025-
+14832999(FY2025).
+
+
+References
+Albergo, M.; Boffi, N. M.; and Vanden-Eijnden, E. 2025. Stochas-
+tic interpolants: A unifying framework for flows and diffusions.
+Journal of Machine Learning Research, 26(209): 1–80.
+Albergo, M. S.; and Vanden-Eijnden, E. 2022.
+Building nor-
+malizing flows with stochastic interpolants.
+arXiv preprint
+arXiv:2209.15571.
+Bamberger, J.; Jones, I.; Duncan, D.; Bronstein, M. M.; Van-
+dergheynst, P.; and Gosztolai, A. 2025. Carr\’e du champ flow
+matching: better quality-generalisation tradeoff in generative mod-
+els. arXiv preprint arXiv:2510.05930.
+Bhattacharjee, R.; Dasgupta, S.; and Chaudhuri, K. 2023. Data-
+copying in generative models: a formal framework. In International
+Conference on Machine Learning, 2364–2396. PMLR.
+Bishop, C. M. 1995. Training with noise is equivalent to Tikhonov
+regularization. Neural computation, 7(1): 108–116.
+Carlini, N.; Hayes, J.; Nasr, M.; Jagielski, M.; Sehwag, V.; Tramer,
+F.; Balle, B.; Ippolito, D.; and Wallace, E. 2023. Extracting training
+data from diffusion models. In 32nd USENIX security symposium
+(USENIX Security 23), 5253–5270.
+Chen, B.; Martí Monsó, D.; Du, Y.; Simchowitz, M.; Tedrake, R.;
+and Sitzmann, V. 2024. Diffusion forcing: Next-token prediction
+meets full-sequence diffusion.
+Advances in Neural Information
+Processing Systems, 37: 24081–24125.
+Chen, C.; Liu, D.; and Xu, C. 2024. Towards memorization-free
+diffusion models. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 8425–8434.
+Chen, R. T.; Rubanova, Y.; Bettencourt, J.; and Duvenaud, D. K.
+2018. Neural ordinary differential equations. Advances in neural
+information processing systems, 31.
+Chen, Y.; Vanden-Eijnden, E.; and Xu, J. 2025. Lipschitz-guided de-
+sign of interpolation schedules in generative models. arXiv preprint
+arXiv:2509.01629.
+Choi, Y.; Uh, Y.; Yoo, J.; and Ha, J.-W. 2020. Stargan v2: Di-
+verse image synthesis for multiple domains. In Proceedings of the
+IEEE/CVF conference on computer vision and pattern recognition,
+8188–8197.
+Dao, Q.; Phung, H.; Nguyen, B.; and Tran, A. 2023. Flow matching
+in latent space. arXiv preprint arXiv:2307.08698.
+Di, J. Z.; Lu, Y.; Yu, Y.; Kamath, G.; Dziedzic, A.; and Boenisch, F.
+2026. Demystifying foreground-background memorization in dif-
+fusion models. In Proceedings of the AAAI Conference on Artificial
+Intelligence, volume 40, 20763–20771.
+Eguchi, S. 2025.
+Implicit geometric regularization in flow
+matching via density weighted Stein operators.
+arXiv preprint
+arXiv:2512.23956.
+Esser, P.; Kulal, S.; Blattmann, A.; Entezari, R.; Müller, J.; Saini,
+H.; Levi, Y.; Lorenz, D.; Sauer, A.; Boesel, F.; et al. 2024. Scaling
+rectified flow transformers for high-resolution image synthesis. In
+Forty-first international conference on machine learning.
+Falck, F.; Pandeva, T.; Zahirnia, K.; Lawrence, R.; Turner, R.;
+Meeds, E.; Zazo, J.; and Karmalkar, S. 2025.
+A fourier space
+perspective on diffusion models. arXiv preprint arXiv:2505.11278.
+Heusel, M.; Ramsauer, H.; Unterthiner, T.; Nessler, B.; and Hochre-
+iter, S. 2017. Gans trained by a two time-scale update rule converge
+to a local nash equilibrium. Advances in neural information pro-
+cessing systems, 30.
+Ho, J.; Jain, A.; and Abbeel, P. 2020. Denoising diffusion proba-
+bilistic models. Advances in neural information processing systems,
+33: 6840–6851.
+Hoogeboom, E.; and Salimans, T. 2022. Blurring diffusion models.
+arXiv preprint arXiv:2209.05557.
+Hu, Z.; Tong, Y.; Zhang, F.; Yuan, J.; Xiao, J.; and Kuang, K. 2025.
+Asynchronous Denoising Diffusion Models for Aligning Text-to-
+Image Generation. arXiv preprint arXiv:2510.04504.
+Jiang, Y.; Cheng, S.; Ding, Y.; Gao, F.; and Qi, B. 2025. AsyncVLA:
+Asynchronous Flow Matching for Vision-Language-Action Mod-
+els. arXiv preprint arXiv:2511.14148.
+Karras, T.; Aila, T.; Laine, S.; and Lehtinen, J. 2017. Progressive
+growing of gans for improved quality, stability, and variation. arXiv
+preprint arXiv:1710.10196.
+Karras, T.; Aittala, M.; Aila, T.; and Laine, S. 2022. Elucidating
+the design space of diffusion-based generative models. Advances
+in neural information processing systems, 35: 26565–26577.
+Karras, T.; Aittala, M.; Hellsten, J.; Laine, S.; Lehtinen, J.; and Aila,
+T. 2020. Training generative adversarial networks with limited data.
+Advances in neural information processing systems, 33: 12104–
+12114.
+Karras, T.; Aittala, M.; Laine, S.; Härkönen, E.; Hellsten, J.; Lehti-
+nen, J.; and Aila, T. 2021. Alias-free generative adversarial net-
+works. Advances in neural information processing systems, 34:
+852–863.
+Karras, T.; Laine, S.; and Aila, T. 2019. A style-based generator ar-
+chitecture for generative adversarial networks. In Proceedings of the
+IEEE/CVF conference on computer vision and pattern recognition,
+4401–4410.
+Krogh, A.; and Hertz, J. 1991. A simple weight decay can improve
+generalization. Advances in neural information processing systems,
+4.
+Kynkäänniemi, T.; Karras, T.; Laine, S.; Lehtinen, J.; and Aila, T.
+2019. Improved precision and recall metric for assessing generative
+models. Advances in neural information processing systems, 32.
+Lee, S.; Kim, B.; and Ye, J. C. 2023. Minimizing trajectory curva-
+ture of ode-based generative models. In International Conference
+on Machine Learning, 18957–18973. PMLR.
+Lim, S. H.; Wang, Y.; Yu, A.; Hart, E.; Mahoney, M. W.; Li,
+X. S.; and Erichson, N. B. 2024. Elucidating the design choice of
+probability paths in flow matching for forecasting. arXiv preprint
+arXiv:2410.03229.
+Lipman, Y.; Chen, R. T.; Ben-Hamu, H.; Nickel, M.; and Le, M.
+2022.
+Flow matching for generative modeling.
+arXiv preprint
+arXiv:2210.02747.
+Liu, B.; Zhu, Y.; Song, K.; and Elgammal, A. 2020.
+Towards
+faster and stabilized gan training for high-fidelity few-shot image
+synthesis. In International conference on learning representations.
+Liu, X.; Gong, C.; and Liu, Q. 2022. Flow straight and fast: Learning
+to generate and transfer data with rectified flow. arXiv preprint
+arXiv:2209.03003.
+Ma, N.; Goldstein, M.; Albergo, M. S.; Boffi, N. M.; Vanden-
+Eijnden, E.; and Xie, S. 2024. Sit: Exploring flow and diffusion-
+based generative models with scalable interpolant transformers. In
+European Conference on Computer Vision, 23–40. Springer.
+Ma, Z.; Li, Q.; Zhang, X.; Du, T.; Lin, R.; Wang, Z.; Ji, S.; and
+Chen, W. 2025. An Inversion-based Measure of Memorization for
+Diffusion Models. In Proceedings of the IEEE/CVF International
+Conference on Computer Vision, 16959–16969.
+Meehan, C.; Chaudhuri, K.; and Dasgupta, S. 2020. A three sample
+hypothesis test for evaluating generative models. In International
+Conference on Artificial Intelligence and Statistics, 3546–3556.
+PMLR.
+
+
+Nakamura, K.; Sohn, B.-S.; Korman, S.; and Hong, B.-W. 2025.
+Regularization for Unconditional Image Diffusion Models via
+Shifted Data Augmentation. IEEE Access.
+Papamakarios, G.; Nalisnick, E.; Rezende, D. J.; Mohamed, S.; and
+Lakshminarayanan, B. 2021. Normalizing flows for probabilistic
+modeling and inference. Journal of Machine Learning Research,
+22(57): 1–64.
+Peebles, W.; and Xie, S. 2023. Scalable diffusion models with trans-
+formers. In Proceedings of the IEEE/CVF international conference
+on computer vision, 4195–4205.
+Pooladian, A.-A.; Ben-Hamu, H.; Domingo-Enrich, C.; Amos, B.;
+Lipman, Y.; and Chen, R. T. 2023.
+Multisample flow match-
+ing: Straightening flows with minibatch couplings. arXiv preprint
+arXiv:2304.14772.
+Rissanen, S.; Heinonen, M.; and Solin, A. 2022.
+Genera-
+tive modelling with inverse heat dissipation.
+arXiv preprint
+arXiv:2206.13397.
+Rombach, R.; Blattmann, A.; Lorenz, D.; Esser, P.; and Ommer, B.
+2022. High-resolution image synthesis with latent diffusion models.
+In Proceedings of the IEEE/CVF conference on computer vision and
+pattern recognition, 10684–10695.
+Ruhe, D.; Heek, J.; Salimans, T.; and Hoogeboom, E. 2024. Rolling
+diffusion models. arXiv preprint arXiv:2402.09470.
+Sauer, A.; Chitta, K.; Müller, J.; and Geiger, A. 2021. Projected
+gans converge faster. Advances in Neural Information Processing
+Systems, 34: 17480–17492.
+Somepalli, G.; Singla, V.; Goldblum, M.; Geiping, J.; and Gold-
+stein, T. 2023. Diffusion art or digital forgery? investigating data
+replication in diffusion models. In Proceedings of the IEEE/CVF
+conference on computer vision and pattern recognition, 6048–6058.
+Song, Y.; Sohl-Dickstein, J.; Kingma, D. P.; Kumar, A.; Ermon,
+S.; and Poole, B. 2020. Score-based generative modeling through
+stochastic differential equations. arXiv preprint arXiv:2011.13456.
+Tong, A.; Fatras, K.; Malkin, N.; Huguet, G.; Zhang, Y.; Rector-
+Brooks, J.; Wolf, G.; and Bengio, Y. 2023. Improving and generaliz-
+ing flow-based generative models with minibatch optimal transport.
+arXiv preprint arXiv:2302.00482.
+Tseng, H.-Y.; Jiang, L.; Liu, C.; Yang, M.-H.; and Yang, W. 2021.
+Regularizing generative adversarial networks under limited data. In
+Proceedings of the IEEE/CVF conference on computer vision and
+pattern recognition, 7921–7931.
+Vahdat, A.; and Kautz, J. 2020. NVAE: A deep hierarchical vari-
+ational autoencoder. Advances in neural information processing
+systems, 33: 19667–19679.
+van den Burg, G.; and Williams, C. 2021. On memorization in prob-
+abilistic deep generative models. Advances in neural information
+processing systems, 34: 27916–27928.
+Wang, X.; Zhang, W.; and Ding, H. 2026. WILD-Diffusion: A
+WDRO Inspired Training Method for Diffusion Models under Lim-
+ited Data. In The Fourteenth International Conference on Learning
+Representations.
+Wen, Y.; Liu, Y.; Chen, C.; and Lyu, L. 2024. Detecting, explaining,
+and mitigating memorization in diffusion models. In The Twelfth
+International Conference on Learning Representations.
+Xu, R.; Wang, J.; Pan, H.; Liu, Y.; Tong, X.; Xin, S.; Tu, C.; Komura,
+T.; and Wang, W. 2024. Combostoc: Combinatorial stochasticity
+for diffusion generative models. arXiv preprint arXiv:2405.13729.
+Yu, F.; Seff, A.; Zhang, Y.; Song, S.; Funkhouser, T.; and Xiao, J.
+2015. Lsun: Construction of a large-scale image dataset using deep
+learning with humans in the loop. arXiv preprint arXiv:1506.03365.
+Zhang, R.; Isola, P.; Efros, A. A.; Shechtman, E.; and Wang, O.
+2018. The unreasonable effectiveness of deep features as a percep-
+tual metric. In Proceedings of the IEEE conference on computer
+vision and pattern recognition, 586–595.
+Zhang, Z.; Hua, Y.; Sun, G.; Wang, H.; and McLoone, S. 2025.
+Training diffusion-based generative models with limited data. In
+Forty-second International Conference on Machine Learning.
+Zhao, M.; Cong, Y.; and Carin, L. 2020. On leveraging pretrained
+GANs for generation with limited data. In International Conference
+on Machine Learning, 11340–11351. PMLR.
+Zhao, S.; Liu, Z.; Lin, J.; Zhu, J.-Y.; and Han, S. 2020. Differentiable
+augmentation for data-efficient gan training. Advances in neural
+information processing systems, 33: 7559–7570.
+Zhong, Y.; Liu, H.; Liu, X.; Bao, F.; Shen, W.; and Li, C. 2022. Deep
+generative modeling on limited data with regularization by non-
+transferable pre-trained models. arXiv preprint arXiv:2208.14133.
+
+
+Supplementary Material for
+Perturbing the Path: Hard-Clock Flow Matching as a Limited-Data Regularizer
+Hyun-Tae Choi1, Kensuke Nakamura1, Xiahai Zhuang2, Byung-Woo Hong1∗
+1Chung-Ang University
+2Fudan University
+{hyuntae, kensuke}@image.cau.ac.kr, zxh@fudan.edu.cn, hong@cau.ac.kr
+Overview
+Appendix A gives the training and evaluation protocols,
+the data-quantity and clock-parameter sweeps, the learning
+curves, and the clock controls. Appendix B compares unlock
+fields. Appendix C gives the retrieval validation, examples
+in both retrieval directions, and the LPIPS-cutoff results.
+A
+Experiments and Additional Results
+A.1
+Data, Latents, and Model
+Experiments use unconditional 256 × 256 FFHQ, CelebA-
+HQ, LSUN-Church, and AFHQv2 Cat, Dog, and Wild
+datasets (Karras, Laine, and Aila 2019; Karras et al. 2017;
+Yu et al. 2015; Choi et al. 2020; Karras et al. 2021). AFHQ
+uses all 5,065, 4,678, and 4,593 training images in the re-
+spective domains. FFHQ follows the fixed NVAE split used
+by LFM (Vahdat and Kautz 2020; Dao et al. 2023): 63,000
+training and 7,000 validation images.
+For FFHQ, CelebA-HQ, and LSUN-Church, one seed-42
+permutation defines nested subsets by prefixes. The tested
+sizes are summarized below.
+FFHQ
+5k, 10k, 14k, 20k, 35k, 63k
+CelebA-HQ
+2.5k, 5k, 10k, 20k, 30k
+LSUN-Church
+5k, 10k, 20k, 50k, 126,227
+All methods use identical subsets, while evaluation uses the
+full target dataset.
+We use the frozen Stable Diffusion VAE stabilityai/
+sd-vae-ft-mse (Rombach et al. 2022; Dao et al. 2023).
+It encodes images into 4×32×32 latents with scale 0.18215.
+Images are resized and cropped to 256 × 256. Horizontal
+flipping is the only augmentation shared by all methods. The
+additional rotations used by the SDA baseline are described
+in Appendix A.3. The velocity network is an unconditional
+DiT-L/2 (Peebles and Xie 2023) with 457 million parameters,
+depth 24, width 1024, patch size 2, 16 heads, and MLP ratio
+4. It receives only (xt, t); the unlock field is hidden.
+∗Corresponding author.
+Copyright © 2027, Association for the Advancement of Artificial
+Intelligence (www.aaai.org). All rights reserved.
+A.2
+Path and Optimization
+Every update draws x1 ∼N(0, I) and t ∼Uniform[0, 1].
+Base FM uses
+xt = (1 −t)x0 + tx1,
+ut = x1 −x0.
+Hard-clock FM uses Eqs. (5)–(8) of the main paper with
+S = τmaxM ⊙κ,
+(τmax, κ) = (0.8, 2).
+Figure S1 shows how the tested clock parameters affect
+the unlock-time density, mean progress, and mean rate.
+All principal runs use seed 42, batch size 32, and AdamW
+with constant learning rate 2×10−4, (β1, β2) = (0.9, 0.999),
+ϵ = 10−8, zero weight decay, gradient-norm clipping at 1.0,
+and EMA decay 0.9999.
+A.3
+CDC-FM and Shifted Data-Augmentation
+Baselines
+Carré du Champ Flow Matching (CDC-FM) (Bamberger
+et al. 2025) is evaluated on the fixed CelebA-HQ 5k
+subset and the full AFHQ-Cat training set. The matched
+Base DDPM and DDPM+SDA comparison is evaluated on
+CelebA-HQ 5k. Within every comparison, all methods use
+the same source indices and full-data evaluation reference
+(Table S1).
+CDC-FM path.
+We adapt CDC-FM to the same latent
+DiT-L/2 pipeline. Training endpoints are sampled from the
+VAE posterior,
+x0 = 0.18215 (µ + σ ⊙ξ) ,
+ξ ∼N(0, I),
+(S1)
+while CDC geometry is estimated from the deterministic
+scaled posterior mean mi = 0.18215µi. Original and hor-
+izontally flipped images are treated as separate augmented
+examples.
+Let Γi be the low-rank CDC covariance for the selected
+example and Gi = Γ1/2
+i
+. Using the same Gaussian endpoint
+x1 in the isotropic and geometric terms, our data-to-noise
+convention is
+xCDC
+t
+= (1 −t)x0 + tx1 + (1 −t)Gix1,
+uCDC
+t
+= x1 −x0 −Gix1.
+(S2)
+This is the reverse-time form of the Gaussian-to-data CDC
+path with σmin = 0. The network is not given Γi; geometry
+changes only the sampled state and velocity target.
+
+
+0.0
+0.2
+0.4
+0.6
+0.8
+unlock time s
+0
+2
+4
+6
+density p(s)
+(a)
+unlock density p(s)
+κ=1
+κ=2 (default)
+κ=4
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+time t
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0̄
+α(t)
+(b)
+straight path
+mean progress ̄α(t)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+time t
+0
+1
+2
+3̄
+ρ(t)
+(c)
+straight path
+mean rate ̄ρ(t)
+0.0
+0.2
+0.4
+0.6
+0.8
+unlock time s
+0
+2
+4
+6
+density p(s)
+(d)
+τmax =0.6
+τmax =0.8 (default)
+τmax =0.9
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+time t
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0̄
+α(t)
+(e)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+time t
+0
+1
+2
+3̄
+ρ(t)
+(f)
+vary κ
+vary τmax
+Figure S1: Unlock density, mean progress, and mean rate. The top row varies κ at τmax = 0.8; the bottom row varies τmax at
+κ = 2. The default (0.8, 2) is blue.
+Component
+Flow methods / CDC-FM
+Base latent DDPM
+DDPM+SDA
+Training data
+posterior sample
+posterior sample
+posterior sample; rotated poste-
+rior on auxiliary branch
+Backbone
+DiT-L/2
+DiT-L/2
+DiT-L/2
+Effective batch
+32
+32
+32
+Optimizer
+AdamW, 2 × 10−4, wd 0
+AdamW, 2 × 10−4, wd 0
+AdamW, 2 × 10−4, wd 0
+EMA / clipping
+0.9999 / grad-norm 1
+0.9999 / grad-norm 1
+0.9999 / grad-norm 1
+Proxy sampler
+Euler, 50 steps
+DDIM, 50 steps, η = 0
+DDIM, 50 steps, η = 0
+Final sampler
+adaptive Dopri5
+native DDPM, 1,000 steps
+native DDPM, 1,000 steps
+Table S1: Shared and method-specific settings for the additional limited-data baselines. Within each comparison, methods share
+a fixed subset, VAE, seed 42, and horizontal flipping.
+CDC geometry estimator.
+The vectors mi ∈R4096 are
+queried against their K = 256 Euclidean nearest neighbors,
+including the query. If hi is the distance to the eighth non-self
+neighbor, the adaptive diffusion weights are
+εij = max{10−10, βhihj},
+β = 1,
+wij =
+exp(−∥mi −mj∥2
+2/εij)
+max{∑︁
+ℓ∈Ni exp(−∥mi −mℓ∥2
+2/εiℓ), 10−20}.
+(S3)
+Writing ci = ∑︁
+j wijmj, the local CDC matrix is
+Ci = 1
+2
+∑︂
+j∈Ni
+wij(ci −mj)(ci −mj)⊤.
+(S4)
+We retain the largest dCDC = 4 eigenpairs (λir, vir). Let
+ri denote the nearest non-self distance and γ = 0.5. The
+covariance rescaling is
+Li = (γri)2
+9
+,
+ˆ︁Li = min{Li, Q0.9({Lj})},
+ρi = clip
+(︄
+ˆ︁Li
+max{λi1, 10−20}, 10−7, 1
+)︄
+,
+˜︁λir = γρiλir.
+(S5)
+The resulting covariance is Γi = ∑︁4
+r=1 ˜︁λirvirv⊤
+ir. The fixed
+CDC configuration is (K, kbw, dCDC, γ) = (256, 8, 4, 0.5).
+Base latent DDPM.
+The matched Base DDPM uses dis-
+crete time n ∈{0, . . . , 999}, a linear variance schedule from
+β0 = 10−4 to β999 = 2 × 10−2, epsilon prediction, and
+fixed-small reverse variance:
+xn = √¯αnx0 +
+√
+1 −¯αnϵ,
+yn = ϵ,
+ϵ ∼N(0, I).
+(S6)
+
+
+Predicted x0 clipping and dynamic thresholding are disabled
+because the scaled VAE latents are not bounded to [−1, 1].
+Shifted data augmentation.
+SDA (Nakamura et al. 2025)
+adds a shifted auxiliary diffusion path based on ShiftD-
+DPMs (Zhang et al. 2023). The augmented endpoint is sam-
+pled from VAE posterior parameters obtained after rotating
+the RGB image by R ∈{90◦, 180◦, 270◦}; rotation precedes
+VAE encoding.
+At timestep n, draw
+Bn ∼Bernoulli(√¯αn),
+kn =
+(︂
+n
+1000
+)︂2
+,
+sn = Bnknµ1,
+µ = 10.
+(S7)
+When Bn = 1, ˜︁x0 is a uniformly selected non-identity ro-
+tation; when Bn = 0, it is the Base-DDPM endpoint. The
+training pair is
+xSDA
+n
+= √¯αn˜︁x0 + sn +
+√
+1 −¯αnϵ,
+ySDA
+n
+= ϵ +
+sn
+√1 −¯αn
+.
+(S8)
+The standard branch uses the Base-DDPM target, while the
+rotated auxiliary branch receives the parabolic µ = 10 shift.
+Both branches minimize epsilon-prediction MSE. Sampling
+uses only the standard zero-shift reverse process. We report
+this as an SDA adaptation to latent DiT-L/2 rather than a
+direct reproduction of the original pixel-space experiment.
+A.4
+Stopping, Sampling, and Metrics
+Every 10,000 iterations, 5,000 samples are generated for
+proxy FID against the full-data reference, and the iterate
+with the lowest observed proxy FID is retained. At the se-
+lected checkpoint, final FID and recall are recomputed from
+50,000 newly generated samples. The matched-step clock
+comparison in Appendix A.9 uses a separate draw of 5,000
+Dopri5 samples. Flow-based proxy evaluation uses the EMA
+field with 50-step Euler integration; final flow evaluation uses
+adaptive Dopri5 from t = 1 to t = 0 with absolute and rela-
+tive tolerances 10−5. The diffusion proxy uses deterministic
+50-step DDIM with leading timesteps and η = 0; final dif-
+fusion samples use all 1,000 standard reverse-DDPM steps.
+SDA sampling is zero-shift and otherwise identical to Base
+DDPM.
+FID (Heusel et al. 2017) uses Inception-V3 features from
+pytorch-fid. Recall uses the improved precision–recall
+metric (Kynkäänniemi et al. 2019), VGG-16 fc2 features,
+and k = 3 without set-size equalization. Decoded images are
+resized to 256 before feature extraction.
+Latent-noise SI.
+The stochastic interpolant (SI) base-
+line (Albergo, Boffi, and Vanden-Eijnden 2025) draws z ∼
+N(0, I) and uses
+γ(t) = σ
+√︁
+t(1 −t),
+xSI
+t = (1 −t)x0 + tx1 + γ(t)z,
+uSI
+t = x1 −x0 + σ(1 −2t)
+2
+√︁
+t(1 −t)
+z,
+(S9)
+with t ∈[10−5, 1−10−5] and σ ∈{0.5, 1.0}. All Flow/ODE
+rows otherwise share the protocol above.
+A.5
+Exact Sweep Values
+Table S2 gives the Base FM and hard-clock curves in Figure 2
+of the main paper (Section 5.3). The mean-schedule markers
+in that figure are reported in the main paper’s Table 2. A
+sign change between adjacent tested sizes defines a cross-
+over bracket; no value is interpolated inside the bracket. The
+0.0007 LSUN-Church recall difference at 10k is treated as
+a tie. The brackets describe the observed ordering for one
+training seed (42). Training length varied with subset size,
+and each run continued for at least 30k updates after its
+selected checkpoint.
+Dataset
+N
+FID ↓
+Recall ↑
+Base FM
+Ours Base FM
+Ours
+FFHQ
+5k
+18.0588 12.7902
+0.2357 0.3071
+10k
+9.5121
+9.0331
+0.3558 0.3906
+14k
+7.7464
+8.1822
+0.3932 0.4274
+20k
+6.4684
+6.9850
+0.4302 0.4407
+35k
+5.0687
+6.9394
+0.4922 0.4628
+63k
+4.7993
+5.6742
+0.5083 0.4842
+CelebA-HQ
+2.5k
+18.2483 20.4029
+0.1100 0.1275
+5k
+17.5042 10.4185
+0.1534 0.2810
+10k
+8.1743
+7.3800
+0.3456 0.3573
+20k
+5.6430
+5.6207
+0.4154 0.4233
+30k
+5.2655
+4.9132
+0.4231 0.4390
+LSUN-Church 5k
+18.3384 14.2659
+0.1985 0.2641
+10k
+9.8083 10.4253
+0.3596 0.3603
+20k
+7.5350
+7.8724
+0.4348 0.4312
+50k
+6.0911
+7.2983
+0.4806 0.4463
+126,227
+5.1697
+6.3685
+0.5086 0.4687
+Table S2: Nested-subset sweeps. The FID cross-over brackets
+are (10k, 14k) for FFHQ and (5k, 10k) for LSUN-Church.
+On CelebA-HQ, hard-clock FM is better on both metrics
+from 5k through 30k; its lower boundary is (2.5k, 5k). Bold
+marks the better method per metric.
+A.6
+Proxy-FID Training Dynamics
+Figure S2 compares the 5,000-sample Euler proxy-FID tra-
+jectories over matched training windows. Figure 5 of the
+main paper (Section 5.7) reports FID and recall from 50,000
+Dopri5 samples at each displayed CelebA-HQ 5k checkpoint.
+On CelebA-HQ 5k, Base FM reaches its minimum proxy FID
+at 70k and deteriorates by 6.74 FID points by 100k, while
+hard-clock FM continues improving through 100k. Across
+the three AFHQ domains, the increase from the minimum
+to 140k is 3.54–8.91 points for Base FM but only 0.48–0.93
+points for hard-clock FM. Its post-minimum degradation is
+therefore substantially smaller.
+A.7
+Sensitivity to Path Hyperparameters
+The parameter τmax controls the latest unlock time and max-
+imum rate (1 −τmax)−1; increasing κ shifts S = τmaxM κ
+
+
+50
+70
+90
+100
+iterations (k)
+28
+32
+36
+40
+Proxy FID
+70k
+100k
+(a)
+CelebA-HQ 5k
+50
+80
+110
+140
+iterations (k)
+18
+20
+22
+80k
+100k
+(b)
+AFHQ-Cat
+50
+80
+110
+140
+iterations (k)
+21
+24
+27
+70k
+110k
+(c)
+AFHQ-Dog
+50
+80
+110
+140
+iterations (k)
+10.0
+12.5
+15.0
+70k
+110k
+(d)
+AFHQ-Wild
+Base FM
+Hard-clock FM
+Figure S2: Proxy-FID every 10k updates using 5,000 samples, with matched endpoints at 100k for CelebA-HQ 5k and 140k for
+AFHQ. Stars mark retained minima.
+toward zero. Base FM is recovered at τmax = 0 and ap-
+proached as κ →∞. For the default (0.8, 2), the mean and
+median unlock times are 0.8/3 and 0.2, respectively.
+Axis
+(τmax, κ)
+FID ↓
+Recall ↑
+Vary τmax, κ = 2
+(0.6, 2)
+12.8862
+0.2321
+default
+(0.8, 2)
+10.4185
+0.2810
+(0.9, 2)
+10.0434
+0.2821
+Vary κ, τmax = 0.8
+(0.8, 4)
+12.9082
+0.2387
+default
+(0.8, 2)
+10.4185
+0.2810
+(0.8, 1)
+10.4169
+0.2659
+Table S3: One-factor-at-a-time sensitivity on CelebA-HQ 5k.
+The same (0.8, 2) default is used in all principal experiments.
+Bold marks the best value within each one-dimensional
+sweep.
+In Table S3, every tested hard-clock setting improves
+over Base FM (FID 17.5042, recall 0.1534). On this sub-
+set, (0.9, 2) gives the best FID and recall in the cutoff sweep.
+At fixed τmax = 0.8, κ = 1 and 2 give nearly identical
+FID, with higher recall at 2. Both (0.6, 2) and (0.8, 4) have
+smaller unlock-time variance than the default by the variance
+formula in Section 4.1 of the main paper and yield FID near
+12.9. All principal experiments use the default parameters
+described there.
+A.8
+Control Protocols
+The mean-schedule control is defined by Eq. (17) of the
+main paper, and its results are reported in Table 2 of the
+main paper (Section 5.4). The AFHQ-Cat diagnostic repeats
+Base FM, the control, and hard-clock FM at seeds 40, 41,
+and 42. For weight decay, Base FM selects λ⋆by minimum
+FID over {0, 0.01, 0.05, 0.1, 0.2, 0.3}, and the same λ⋆is
+transferred to hard-clock FM without retuning. Appendix A.9
+gives the two additional clock controls and the matched-step
+comparison of the scalar clock and the hard clock.
+A.9
+Fixed Spatial and Scalar Clock Controls
+The mean-schedule control in Section 5.4 of the main paper
+averages over the clock, removing both resampling and spa-
+tial variation. We separate these two choices using the same
+marginal law s = 0.8m2, m ∼Uniform[0, 1], in Eqs. (5)–
+(8) of the main paper. The fixed spatial clock draws an i.i.d.
+field once and reuses that map for every sample and update.
+Locations can therefore unlock at different times, but the map
+is fixed throughout training. The scalar clock draws one fresh
+s for each training sample and broadcasts it across all spatial
+locations and channels. The hard clock draws a fresh field
+for each sample, with one unlock time per spatial location
+shared across its channels.
+At each method’s selected checkpoint, resampling the spa-
+tial field gives lower FID and higher recall than reusing one
+field in all four settings (Table S4, upper block). With the
+scalar clock, the selected checkpoints take 2–3.9 times as
+many updates as the hard clock’s. The scalar clock attains
+lower FID on FFHQ 5k and AFHQ-Cat, and higher FID on
+FFHQ 20k. On FFHQ 5k its lower FID comes with lower
+recall, while on AFHQ-Cat both metrics improve.
+At matched training steps, the hard clock has lower FID in
+all four settings (lower block), including 15.29 versus 28.29
+on FFHQ 5k. Recall favors the hard clock on both FFHQ
+subsets and AFHQ-Cat, and the scalar clock on CelebA-HQ
+5k (0.356 vs. 0.332). This comparison measures how spatial
+asynchrony affects performance at a fixed number of updates.
+Both blocks use fresh Dopri5 samples. The 50-step Euler
+proxy in Appendix A.4 is used for checkpoint selection.
+To quantify how much of the gain survives with a scalar
+clock, we compare the matched-step FID-5k values to Base
+FM at its own selected checkpoint. The Base FM values
+on FFHQ 5k, CelebA-HQ 5k, and AFHQ-Cat are 20.53,
+20.31, and 9.93. The scalar clock gives up the full FID
+gain on FFHQ 5k. On CelebA-HQ 5k and AFHQ-Cat,
+it retains 52% and 13% of the gain, respectively, using
+(FIDbase −FIDscalar)/(FIDbase −FIDHC). The corre-
+sponding fractions of the recall gain are 85%, 116%, and
+12% in dataset order.
+
+
+FFHQ 5k
+CelebA-HQ 5k
+AFHQ-Cat
+FFHQ 20k
+Clock
+FID ↓
+Recall ↑
+FID ↓
+Recall ↑
+FID ↓
+Recall ↑
+FID ↓
+Recall ↑
+Each method’s selected checkpoint, 50,000 samples
+Hard clock
+12.79
+0.307
+10.42
+0.281
+6.28
+0.276
+6.99
+0.441
+Fixed spatial
+18.38
+0.278
+13.00
+0.253
+8.08
+0.246
+9.55
+0.390
+Scalar
+12.60
+0.267
+—
+5.02
+0.377
+12.44
+0.407
+Common training step near the hard clock’s selected checkpoint, 5,000 fresh samples
+Hard clock
+15.29
+0.360
+12.27
+0.332
+6.56
+0.485
+10.15
+0.499
+Scalar
+28.29
+0.352
+16.16
+0.356
+9.48
+0.219
+17.85
+0.443
+Table S4: Clock controls measured with Dopri5. Each pair of columns gives FID and recall for one training set. The dash
+indicates an unreported 50k-sample result for the scalar clock.
+B
+Unlock-Field Variants
+All variants use (τmax, κ) = (0.8, 2). In the default shared
+field, all latent channels at a spatial location use the same
+clock. In the per-channel field, each channel has an indepen-
+dent clock.
+The saliency field rank-normalizes a precomputed 32×32
+U2-Net foreground map (Qin et al. 2020) to qsal ∈[0, 1],
+samples qrand ∼Uniform[0, 1], and uses
+M = 0.9qsal + 0.1qrand,
+S = τmaxM κ.
+(S10)
+The foreground map is extracted once with a pretrained U2-
+Net and adaptive-average-pooled to the 32 × 32 latent reso-
+lution.
+Dataset
+Variant
+FID ↓
+Recall ↑
+AFHQ-Cat
+Base FM
+7.9350
+0.1976
+Shared
+6.2832
+0.2760
+Per-channel
+7.4661
+0.2126
+Saliency
+6.7246
+0.2415
+AFHQ-Dog
+Base FM
+12.9546
+0.3974
+Shared
+11.8852
+0.5060
+Per-channel
+11.7189
+0.4722
+Saliency
+11.9232
+0.5053
+AFHQ-Wild
+Base FM
+4.8038
+0.1698
+Shared
+4.0724
+0.2295
+Per-channel
+4.4475
+0.2275
+Saliency
+3.7590
+0.3018
+CelebA-HQ 30k
+Base FM
+5.2655
+0.4231
+Shared
+4.9132
+0.4390
+Per-channel
+5.2469
+0.4308
+Saliency
+4.8552
+0.4407
+Table S5: Unlock-field variants. Bold marks the best hard-
+clock variant for each dataset and metric.
+The best variant depends on the dataset and metric (Ta-
+ble S5). We use the shared field because it requires no aux-
+iliary model and its clock is independent of the endpoints,
+as assumed in Proposition 1 of the main paper. The saliency
+field is content-dependent and is reported as an empirical
+ablation only.
+C
+Additional Memorization Analysis
+C.1
+Retrieval Validation
+For each model, 50,000 generated images are compared with
+the training set. We retrieve the 16 nearest candidates in
+VGG-16 feature space, rerank them with LPIPS (Zhang et al.
+2018), and retain the minimum distance. LPIPS < 0.2 defines
+a near-replica. The main paper reports the resulting rates.
+Table S6 checks the approximate shortlist on 5,000
+CelebA-HQ 2.5k Base-FM generations. The near-replica
+mass changes by only 0.60 percentage points between k = 16
+and k = 128.
+k
+Median LPIPS
+Mass < 0.2 (%)
+Changed
+16
+0.3095
+19.84
+—
+32
+0.3014
+20.04
+1,139
+64
+0.2957
+20.32
+960
+128
+0.2914
+20.44
+812
+Table S6: Shortlist validation. “Changed” counts retrieved
+neighbors that differ from the preceding k.
+C.2
+Additional Bidirectional Retrievals
+Figure S3 extends the training-to-generation search in Fig-
+ure 4(b) of the main paper, showing three generations per
+method for each training image. Figure S4 extends the re-
+verse search in Figure 4(a), showing six training neighbors
+per generated image.
+C.3
+Sensitivity to the LPIPS Cutoff
+Table S7 varies the distance cutoff while keeping the
+generation-to-training retrieval procedure in Appendix C.1
+fixed. On CelebA-HQ 2.5k, 11.5% of Base FM samples re-
+main below even the strictest threshold, compared with 0%
+for the hard clock. At the looser cutoff of 0.3, the 2.5k and
+5k CelebA-HQ subsets both have appreciable mass below
+threshold. AFHQ-Cat has less than 1% for both methods. In
+the settings evaluated at multiple cutoffs, the ordering per-
+sists as the cutoff changes, while the absolute rates depend
+on it. The 30k primary-cutoff result is also shown in Figure 3
+of the main paper.
+
+
+Training
+Base FM (top-3)
+Ours (top-3)
+Figure S3: Training-first retrieval on CelebA-HQ 2.5k. Each
+row shows a training image followed by the three nearest
+generations from each method.
+Training set
+Cutoff
+Base FM (%)
+Hard clock (%)
+CelebA-HQ 2.5k
+0.1
+11.5
+0
+0.2
+19.84
+0.06
+0.3
+45.7
+22.5
+CelebA-HQ 5k
+0.2
+0.28
+0.00
+0.3
+24.2
+16.3
+CelebA-HQ 30k
+0.2
+0.10
+0.04
+AFHQ-Cat
+0.2
+0.02
+0.00
+0.3
+0.83
+0.19
+Table S7: Percentage of generations whose nearest retrieved
+training image falls below each LPIPS cutoff. Section 5.6 of
+the main paper uses 0.2 as its primary cutoff and tests 0.1
+and 0.3 on CelebA-HQ 2.5k.
+Base FM
+Ours
+Generated
+Nearest training images (top-6)
+Figure S4: Generation-first retrieval on CelebA-HQ 2.5k.
+Each row starts with a generated image and shows its six
+nearest shortlisted training images. The top eight rows are
+Base FM; the bottom eight are hard-clock FM.
+References
+Albergo, M.; Boffi, N. M.; and Vanden-Eijnden, E. 2025.
+Stochastic interpolants: A unifying framework for flows and
+diffusions. Journal of Machine Learning Research, 26(209):
+1–80.
+Bamberger, J.; Jones, I.; Duncan, D.; Bronstein, M. M.; Van-
+dergheynst, P.; and Gosztolai, A. 2025. Carr\’e du champ
+flow matching: better quality-generalisation tradeoff in gen-
+erative models. arXiv preprint arXiv:2510.05930.
+Choi, Y.; Uh, Y.; Yoo, J.; and Ha, J.-W. 2020. Stargan v2: Di-
+verse image synthesis for multiple domains. In Proceedings
+of the IEEE/CVF conference on computer vision and pattern
+recognition, 8188–8197.
+Dao, Q.; Phung, H.; Nguyen, B.; and Tran, A. 2023. Flow
+
+
+matching in latent space. arXiv preprint arXiv:2307.08698.
+Heusel, M.; Ramsauer, H.; Unterthiner, T.; Nessler, B.; and
+Hochreiter, S. 2017. Gans trained by a two time-scale update
+rule converge to a local nash equilibrium. Advances in neural
+information processing systems, 30.
+Karras, T.; Aila, T.; Laine, S.; and Lehtinen, J. 2017. Pro-
+gressive growing of gans for improved quality, stability, and
+variation. arXiv preprint arXiv:1710.10196.
+Karras, T.; Aittala, M.; Laine, S.; Härkönen, E.; Hellsten, J.;
+Lehtinen, J.; and Aila, T. 2021. Alias-free generative adver-
+sarial networks. Advances in neural information processing
+systems, 34: 852–863.
+Karras, T.; Laine, S.; and Aila, T. 2019. A style-based gen-
+erator architecture for generative adversarial networks. In
+Proceedings of the IEEE/CVF conference on computer vi-
+sion and pattern recognition, 4401–4410.
+Kynkäänniemi, T.; Karras, T.; Laine, S.; Lehtinen, J.; and
+Aila, T. 2019. Improved precision and recall metric for as-
+sessing generative models. Advances in neural information
+processing systems, 32.
+Nakamura, K.; Sohn, B.-S.; Korman, S.; and Hong, B.-W.
+2025.
+Regularization for Unconditional Image Diffusion
+Models via Shifted Data Augmentation. IEEE Access.
+Peebles, W.; and Xie, S. 2023. Scalable diffusion models with
+transformers. In Proceedings of the IEEE/CVF international
+conference on computer vision, 4195–4205.
+Qin, X.; Zhang, Z.; Huang, C.; Dehghan, M.; Zaiane, O. R.;
+and Jagersand, M. 2020. U2-Net: Going deeper with nested
+U-structure for salient object detection. Pattern recognition,
+106: 107404.
+Rombach, R.; Blattmann, A.; Lorenz, D.; Esser, P.; and Om-
+mer, B. 2022. High-resolution image synthesis with latent
+diffusion models. In Proceedings of the IEEE/CVF confer-
+ence on computer vision and pattern recognition, 10684–
+10695.
+Vahdat, A.; and Kautz, J. 2020. NVAE: A deep hierarchi-
+cal variational autoencoder. Advances in neural information
+processing systems, 33: 19667–19679.
+Yu, F.; Seff, A.; Zhang, Y.; Song, S.; Funkhouser, T.; and
+Xiao, J. 2015. Lsun: Construction of a large-scale image
+dataset using deep learning with humans in the loop. arXiv
+preprint arXiv:1506.03365.
+Zhang, R.; Isola, P.; Efros, A. A.; Shechtman, E.; and Wang,
+O. 2018. The unreasonable effectiveness of deep features as
+a perceptual metric. In Proceedings of the IEEE conference
+on computer vision and pattern recognition, 586–595.
+Zhang, Z.; Zhao, Z.; Yu, J.; and Tian, Q. 2023. Shiftddpms:
+Exploring conditional diffusion models by shifting diffusion
+trajectories. In Proceedings of the AAAI Conference on Ar-
+tificial Intelligence, volume 37, 3552–3560.

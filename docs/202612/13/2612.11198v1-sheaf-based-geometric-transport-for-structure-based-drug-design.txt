@@ -1,0 +1,2850 @@
+Sheaf-Based Geometric Transport for
+Structure-Based Drug Design
+Alessio Borgi1,2*
+Mario Severino1,∗
+Andrea Rubbi1,3,∗
+Pietro Liò1
+1Department of Computer Science and Technology, University of Cambridge, Cambridge, UK
+2Department of Computer, Control and Management Engineering,
+Sapienza University of Rome, Rome, Italy
+3Wellcome Sanger Institute, Wellcome Genome Campus, Hinxton, UK
+Abstract
+Structure-based drug design (SBDD) requires generative models that produce chem-
+ically plausible molecules while capturing the geometric constraints imposed by a
+target protein pocket. While equivariance ensures that molecular representations
+transform consistently under rigid motions, it does not prescribe how geometric
+information is communicated between interacting atoms. Equivariant Graph Neural
+Networks (EGNNs) encode such interactions primarily through invariant messages
+and displacement-based coordinate updates, motivating a richer mechanism for
+directional information propagation. To this end, we introduce GEN-ESNN, a
+pocket-conditioned molecular generative framework that integrates Equivariant
+Sheaf Neural Networks into diffusion and flow matching. Our approach learns
+edge-dependent transport operators that act separately on radial and tangential
+vector components, enabling geometry-dependent propagation and aggregation of
+directional information while preserving equivariance. We establish sufficient con-
+ditions for conditional equivariance and isolate the contribution of learned transport
+through approximately parameter-matched comparisons with EGNNs and their
+identity-transport sheaf counterparts. Across four experimental settings spanning
+two generative formulations on full-atom and Cα-only resolutions, GEN-ESNN
+improves across all seven primary metrics, reducing intraligand steric clashes by
+43–81%. Comparisons with identity transport further demonstrate improvements
+in steric validity, bond-angle distributions, protein–ligand interaction recovery and
+drug-likeness. These results suggest that the effectiveness of equivariant generative
+models depends not only on the symmetries they respect, but also on the mech-
+anisms through which geometric information is exchanged, positioning learned
+geometric transport as a promising inductive bias for molecular generation.
+1
+Introduction
+Designing molecules that bind to a target protein requires exploring a vast chemical space under
+complex biological, chemical and physical constraints [Reymond, 2015]. Generative models offer a
+means of navigating this space by conditioning molecular design on desired properties or biological
+targets [Gómez-Bombarelli et al., 2018, Du et al., 2024]. In structure-based drug design (SBDD), the
+geometry and chemical environment of protein binding pockets guide the generation of candidate
+ligands [Anderson, 2003]. Generative models must therefore produce molecules that simultaneously
+exhibit plausible internal conformations and geometric compatibility with the surrounding protein
+environment [Peng et al., 2022, Schneuing et al., 2024]. These requirements need not improve
+together: favourable docking can coexist with molecular strain or steric conflicts, and subsequent
+*Equal contribution. Authors Contacts: Alessio Borgi: alessio.borgi@uniroma1.it, ab3352@cam.ac.uk, Mario
+Severino: ms3413@cam.ac.uk, Andrea Rubbi: ar2232@cam.ac.uk.
+Preprint.
+arXiv:2612.11198v1  [cs.LG]  7 Dec 2026
+
+
+a
+Fixed pocket
+Noise
+ESNN updates
+Ligand
+b
+Scalar message
+Scalar message
+Coordinate step
+Coordinate step
+Radial
+Radial
+Tangential
+Tangential
+c
+Ligand–pocket graph at t
+ESNN Layer
+Coordinates
+Atom features
+Figure 1: GEN-ESNN Framework. (a) Pocket-conditioned Generation. Starting from noise, GEN-ESNN pro-
+gressively refines ligand coordinates and atom features through equivariant updates, conditioned on the geometry
+and chemical environment of a fixed protein pocket. The same architectural framework supports both diffusion
+and flow matching. (b) From Equivariant Message Passing to Learned Equivariant Geometric Transport.
+While EGNN propagates invariant scalar messages and updates coordinates along interatomic directions, ESNN
+maintains directional vector representations and learns how to transform them across interactions. Specifically,
+the vector features Vj of a neighbouring atom j are decomposed into radial and tangential components relative to
+the interatomic axis ˆrij, independently transformed through learnable transport operators, and recombined into
+a geometry-adapted message Ti←j(Vj). (c) Equivariant Sheaf Message Passing. Each ESNN layer performs
+three operations: (left) Attention-weighted aggregation of transported vector features, where νij determines
+the importance of each interaction; (middle) Updates of scalar and vector representations s(ℓ+1)
+i
+and V (ℓ+1)
+i
+;
+and (right) an Equivariant coordinate update δx(ℓ)
+i , with receptor coordinates kept fixed. By decoupling how
+much information is propagated from how it is geometrically transformed, GEN-ESNN introduces an explicit
+mechanism for learning direction-dependent interactions during molecular generation.
+relaxation can alter both geometry and molecular interactions [Harris et al., 2023, Buttenschoen
+et al., 2024, Baillif et al., 2024]. Meeting these requirements depends on modelling the distance-
+and orientation-dependent geometric relationships governing intramolecular and protein–ligand
+interactions.
+Equivariant generative models provide a principled framework for addressing this problem. In
+particular, pocket-conditioned diffusion jointly refines ligand coordinates and atom features within
+a fixed receptor context [Schneuing et al., 2024, Guan et al., 2023]. However, while equivariance
+constrains how representations transform under rigid motions, it does not prescribe how geometric
+information should be communicated between interacting atoms. Equivariant Graph Neural Networks
+(EGNNs) employ invariant messages and displacement-based coordinate updates [Garcia Satorras
+et al., 2021], while scalar–vector architectures additionally maintain directional hidden representations
+2
+
+
+[Schütt et al., 2021, Jing et al., 2021]. A complementary architectural choice concerns how these
+directional representations are transformed as they are propagated between interacting atoms. Cellular
+sheaves provide a natural framework for modelling such transformations by associating nodes with
+local representation spaces and equipping graph interactions with maps that relate these spaces.
+Equivariant Sheaf Neural Networks (ESNNs) [Borgi et al., 2026b] extend this perspective to geometric
+representations through learnable, matrix-valued transport operators that respect the underlying
+spatial symmetries. These operators complement interaction weighting by allowing the geometric
+transformation of neighbouring features to depend on the local interaction. In molecular systems, the
+interatomic axis provides a natural reference for distinguishing directional information parallel and
+perpendicular to each interaction.
+Recent studies have highlighted the importance of distinguishing learned sheaf transport from
+the inductive biases of the surrounding architecture [Hernandez Caralt et al., 2026, Fiorini et al.,
+2026]. These observations motivate the central question of this work: does learning geometry-
+dependent transport provide additional benefits for equivariant molecular generation beyond those
+afforded by an identity-transport backbone? To address this question, we introduce GEN-ESNN,
+a sheaf-based generative framework for structure-based drug design that extends ESNN to pocket-
+conditioned diffusion and flow matching (Figure 1). In its most powerful configuration, GEN-ESNN
+decomposes directional features into radial and tangential components and applies context-dependent
+transformations to each before attention-weighted aggregation, allowing geometric messages to adapt
+to local molecular interactions while preserving equivariance.
+To distinguish the contribution of learned transport from that of the underlying architecture, we com-
+pare EGNN, ESNN-Identity and ESNN-RadTan at approximately matched parameter counts across
+four three-seed experimental studies, spanning diffusion and flow matching with both coarse-grained
+Cα and full-atom receptor representations. Across these settings, ESNN-RadTan achieves favourable
+mean differences over EGNN in all 28 setting–metric combinations, with statistically significant
+improvements replicated across all three seeds in 26 of them, reducing intra-ligand clash fractions
+by 43–81%. Direct comparisons against identity transport further reveal consistent improvements
+in intra-ligand clashes, bond-angle divergence, interaction recovery and drug-likeness under full-
+atom diffusion and Cα flow matching. Learned transport yields more consistent improvements in
+molecular geometry than in docking performance. Taken together, these findings support the use of
+geometry-dependent transport as an effective inductive bias for equivariant molecular generation.
+Contributions. Our main contributions are twofold:
+• Sheaf-Based Equivariant Molecular Generation. We introduce GEN-ESNN, a unified framework
+for pocket-conditioned molecular generation that incorporates learnable geometric transport into
+both diffusion and flow matching. We establish sufficient conditions for the conditional equivariance
+of both generative formulations (§4).
+• Learnable Geometric Transport as an Architectural Inductive Bias. ESNN-RadTan reduces intra-
+ligand clashes by 43–81% relative to EGNN. Comparisons with identity transport demonstrate
+further improvements in molecular geometry, interaction recovery and drug-likeness under full-atom
+diffusion and Cα flow matching. Ablations clarify the contributions of transport and aggregation
+mechanisms.
+2
+Related Work
+Structure-Based Molecular Generation. Autoregressive models, such as Pocket2Mol and Res-
+Gen, construct ligands sequentially within protein pockets [Peng et al., 2022, Zhang et al., 2023],
+whereas equivariant diffusion models, including DiffSBDD and TargetDiff, jointly generate molecu-
+lar coordinates and atom identities through iterative denoising [Schneuing et al., 2024, Guan et al.,
+2023]. MolCRAFT employs a Bayesian flow network in a unified continuous parameter space [Qu
+et al., 2024]. Flow matching provides an alternative formulation for learning continuous generative
+dynamics [Lipman et al., 2023], with molecular applications including Equivariant Flow Matching
+and SemlaFlow [Song et al., 2023, Irwin et al., 2025], and extensions to structure-conditioned ligand
+generation such as FLOWR [Cremer et al., 2026]. We investigate learned geometric transport within
+both diffusion and flow matching.
+Equivariant Geometric Learning. EGNNs employ invariant messages and displacement-based
+coordinate updates [Garcia Satorras et al., 2021], whereas PaiNN and GVP explicitly maintain
+3
+
+
+scalar and vector representations [Schütt et al., 2021, Jing et al., 2021]. The latter paradigm also
+underlies molecular generative architectures such as SemlaFlow and FLOWR, discussed above.
+Other approaches, including Tensor Field Networks and SE(3)-Transformers, employ higher-order
+geometric representations and equivariant interaction kernels [Thomas et al., 2018, Fuchs et al., 2020].
+GEN-ESNN complements scalar–vector representations with learned, edge-dependent geometric
+transport.
+Sheaf Neural Networks and Learnable Transport. Sheaf neural networks generalise graph propa-
+gation through local vector spaces and restriction maps [Hansen and Gebhart, 2020, Bodnar et al.,
+2022, Braithwaite et al., 2026]. Subsequent works have integrated learnable sheaf transformations
+with attention mechanisms [Barbero et al., 2022b, Ali et al., 2026] and established a unified formu-
+lation of sheaf architectures through local message passing [Borgi et al., 2026a]. ESNNs extend
+learnable transport to directional representations through matrix-valued geometric operators that
+preserve Euclidean equivariance [Borgi et al., 2026b]. Building on recent investigations into learnable
+restriction maps and architectural inductive biases [Hernandez Caralt et al., 2026, Fiorini et al., 2026],
+we examine the role of learned transport in conditional molecular generation. An extended discussion
+is provided in Appendix A.
+3
+Background and Problem Formulation
+Before defining GEN-ESNN, we first formalise the pocket-conditioned molecular generation task
+and introduce the generative and geometric foundations.
+Pocket-Conditioned Molecular Generation. Let P = {(pj, aj)}NP
+j=1 denote a receptor pocket
+and L = {(xi, hi)}NL
+i=1 a ligand, where pj, xi ∈R3 are spatial coordinates and aj, hi encode
+receptor attributes and ligand atom identities, respectively. We consider two resolutions of receptor
+conditioning: coarse-grained Cα and full-atom representations, with receptor nodes corresponding to
+residues and atoms, respectively (Figure 3). The objective of structure-based molecular generation
+is to learn the conditional distribution pθ(L | P) over ligand composition and geometry, with the
+receptor coordinates held fixed throughout generation. For variable-size ligands, this distribution
+admits the decomposition:
+pθ(L | P) = p(NL | P) pθ(L | P, NL),
+(1)
+where p(NL | P) determines the ligand atom count. Ligand atom features are represented con-
+tinuously during generation and discretised at the output, with molecular bonds subsequently re-
+constructed from the generated typed atomic coordinates. A fundamental requirement is that the
+generated distribution respects the geometric symmetries of the underlying molecular system. Let
+g = (Q, τ) denote a rigid transformation acting on spatial coordinates as x 7→Qx + τ, where Q is
+an orthogonal transformation and τ ∈R3, with molecular identities left unchanged. For any such g
+in the chosen symmetry group and a measurable ligand event A, conditional equivariance requires:
+pθ(gA | gP) = pθ(A | P).
+(2)
+Transforming the receptor pocket therefore induces the corresponding transformation of the generated
+ligand distribution.
+Diffusion and Flow Matching. We represent the ligand state as z = (X, H), with X ∈RNL×3
+denoting ligand coordinates in a common centred reference frame with the receptor and H ∈RNL×dh
+denoting continuous atom features of dimension dh. Let zdata and znoise denote a molecular data
+sample and a Gaussian noise sample, respectively. We consider the two main generative formulations
+based on noise prediction and velocity prediction: Diffusion and Flow Matching.
+Diffusion. Denoising diffusion probabilistic models define a forward corruption process that progres-
+sively perturbs molecular coordinates and features with Gaussian noise [Ho et al., 2020, Schneuing
+et al., 2024]. Under a variance-preserving formulation:
+q(zt | zdata) = N(αtzdata, σ2
+t I),
+zt = αtzdata + σtϵ,
+(3)
+where ϵ is standard Gaussian noise and αt, σt determine the noise schedule, with α2
+t + σ2
+t = 1. Here,
+I denotes the identity on the centred state space. A pocket-conditioned denoiser ϵθ is trained through
+the basic noise-prediction objective:
+LDDPM = Et,P,zdata, ϵ
+h
+∥ϵ −ϵθ(zt, P, t)∥2i
+.
+(4)
+4
+
+
+Generation starts from Gaussian noise and proceeds through stochastic reverse diffusion transitions
+parameterised by the predicted noise. Separate feature scaling, masks and loss weights follow the
+underlying DiffSBDD formulation [Schneuing et al., 2024].
+Flow Matching. Flow matching instead learns a time-dependent velocity field that transports samples
+from a source distribution to a target distribution [Lipman et al., 2023, Tong et al., 2024]. For znoise
+and zdata sampled independently conditional on the receptor pocket and ligand size, we consider the
+linear interpolant:
+zt = (1 −t)znoise + tzdata,
+t ∼U[0, 1],
+(5)
+with conditional velocity target zdata −znoise. The corresponding training objective is:
+LFM = Et,P,znoise, zdata
+h
+∥vθ(zt, P, t) −(zdata −znoise)∥2i
+.
+(6)
+Sampling is performed by integrating the ordinary differential equation:
+dzt
+dt = vθ(zt, P, t),
+zt=0 = znoise,
+(7)
+from t = 0 to t = 1 using fixed-step Euler integration.
+Cellular Sheaves and Geometric Transport. Given a graph G = (V, E), a cellular sheaf F
+associates vector spaces F(i) and F(e) with nodes and edges, together with linear restriction maps
+ρi→e : F(i) →F(e) for every incident node–edge pair. The sheaf coboundary δ compares restricted
+node features in their common edge space. With inner products on these spaces, the associated
+sheaf Laplacian LF = δ∗δ induces off-diagonal interactions of the form −ρ∗
+i→eρj→e, relating
+neighbouring representations through the common edge space [Hansen and Gebhart, 2020, Bodnar
+et al., 2022]. ESNNs [Borgi et al., 2026b] build on this construction by directly parameterising
+equivariant node-to-node transport operators Ti←j : F(j) →F(i). In GEN-ESNN, they act on the
+vector components of local molecular representations.
+4
+GEN-ESNN: Sheaf-Based Equivariant Molecular Generation
+GEN-ESNN integrates learnable geometric transport into pocket-conditioned molecular generation,
+using a shared equivariant architecture to parameterise the denoiser in diffusion and the velocity field
+in flow matching (Figure 1).
+Architecture Overview. At each generative time t, we construct a molecular interaction graph
+Gt = (Vt, Et) comprising ligand and receptor nodes, with edges encoding ligand–ligand, receptor–
+receptor and ligand–receptor interactions. Graph connectivity remains fixed within each network
+evaluation, while geometric edge features are recomputed at each message-passing layer from the
+updated coordinates. Each node i maintains a scalar–vector representation:
+F(i) = Rcs ⊕(R3 ⊗Rcv),
+(si, Vi) ∈F(i),
+Vi ∈R3×cv,
+(8)
+where cs and cv denote the numbers of scalar and vector channels, respectively. These representations
+are accompanied by spatial coordinates xi ∈R3. Under a rigid transformation g = (Q, τ) in the
+chosen symmetry group, the node representations transform according to:
+xi 7→Qxi + τ,
+si 7→si,
+Vi 7→QVi.
+(9)
+In the centred coordinate frame used during generation, the induced coordinate action is xi 7→Qxi
+(Appendix B.2). Here, scalar features encode invariant information, whereas vector channels retain
+directional information across successive message-passing layers. Scalar features are initialised
+from molecular attributes and time embeddings. In the absence of native directional features, vector
+channels are initialised from centred geometric inputs through equivariant channel transformations.
+4.1
+Learnable Geometric Transport
+GEN-ESNN adopts the family of equivariant transport operators introduced by ESNN [Borgi et al.,
+2026b]. Our main experiments focus on Radial-Tangential transport, which independently transforms
+radial and tangential vector components relative to the interatomic axis. For a directed edge j →i,
+5
+
+
+let rij = xi −xj̸ = 0 and brij = rij/∥rij∥. The relative displacement induces two complementary
+orthogonal projectors:
+P ∥
+ij = brijbr⊤
+ij,
+P ⊥
+ij = I3 −P ∥
+ij,
+(10)
+onto the interatomic axis and its perpendicular plane, respectively. These decompose the neighbouring
+vector features into radial and tangential components, Vj = P ∥
+ijVj + P ⊥
+ij Vj. Let cij denote an
+interaction context invariant under the chosen symmetry group, comprising interatomic distances,
+time embeddings, scalar node features and invariant vector contractions, such as ⟨V (a)
+i
+, brij⟩. In
+the full-atom configuration, the interaction context also includes a geometric pseudoscalar that is
+invariant under rotations, and changes sign under reflections, allowing the network to distinguish
+local geometric handedness. The Radial-Tangential transport operator is given by:
+Ti←j(Vj) = P ∥
+ijVjM ∥
+ij + P ⊥
+ij VjM ⊥
+ij ,
+(11)
+where the context-dependent channel transformations are parameterised as:
+M •
+ij = W • diag(g•(cij)),
+• ∈{∥, ⊥},
+(12)
+with W • ∈Rcv×cv learnable channel mixing matrices and g• invariant gating functions producing
+cv channel coefficients. The projectors act on Cartesian components and the learned matrices on
+vector channels, allowing independent radial and tangential modulation. For a single vector channel
+v ∈R3, the operator reduces to:
+T (v) = αijv∥+ βijv⊥.
+(13)
+Unlike scalar weighting, distinct radial and tangential coefficients can change the direction of the
+vector message. Transport is linear for a fixed interaction context, while context-dependent gating
+makes the overall layer nonlinear. When relative displacement is the only covariant conditioning
+input, the radial–tangential decomposition gives the general spatial form of linear O(3)-equivariant
+vector transport [Borgi et al., 2026b]. Additional spatial terms are admissible under SO(3) symmetry
+or with further covariant inputs (Appendix B.1).
+Identity Transport. The identity-transport variant sets Ti←j(Vj) = Vj, retaining scalar–vector
+representations and attention while removing learned edge-dependent transformations. Alternative
+transport parameterisations are evaluated in Appendix C.4.
+4.2
+From Geometric Transport to Molecular Updates
+Each GEN-ESNN layer transports neighbouring vector features, combines them through invariant
+attention, and updates molecular representations and ligand coordinates (Figure 4).
+Attention-Weighted Transport. For each receiving node i, the invariant interaction context cij
+determines attention weights normalised over its neighbours and self-interaction:
+νij =
+exp(ϕatt(cij))
+P
+k∈N (i)∪{i} exp(ϕatt(cik)).
+(14)
+These weights modulate the transported vector features:
+eVi =
+X
+j∈N (i)
+νijTi←j(Vj) + νiiVi,
+(15)
+where cii encodes the self-interaction. Attention controls the contribution of each neighbour, while
+Ti←j determines how its directional features enter the receiving representation. In the multi-head
+formulation, transport and aggregation are performed independently within each head, and the
+resulting representations are then combined.
+Updating Molecular Representations. Channel mixing, norm-based nonlinearities and residual
+connections refine the aggregated vector features. Vector norms and invariant contractions also inform
+the scalar updates, coupling chemical context with directional information. The updated scalar and
+vector states determine the interactions in the next layer.
+Updating Ligand Coordinates. Alongside the feature updates, a coordinate head predicts displace-
+ments along relative interatomic directions. For each ligand node i at layer ℓ, we have:
+δx(ℓ)
+i
+=
+1
+|N(i)|
+X
+j∈N(i)
+b tanh(uθ(c(ℓ)
+ij ))br(ℓ)
+ij ,
+x(ℓ+1)
+i
+= x(ℓ)
+i
++ δx(ℓ)
+i .
+(16)
+6
+
+
+The parameter b bounds the displacement magnitude, and nodes with empty neighbourhoods receive
+zero displacement, with the receptor coordinates remaining fixed. Graph construction, normalisation
+and edge conventions are detailed in Appendix B.3. The resulting ligand representations parameterise
+either the noise predictor ϵθ(zt, P, t) or the velocity field vθ(zt, P, t). In both cases, coordinate
+outputs transform as vectors, while atom-feature outputs are invariant.
+4.3
+Symmetry of the Conditional Generative Model
+The symmetry of GEN-ESNN follows from the transformation of its geometric transport operators
+and is preserved by feature updates and sampling. For an orthogonal transformation Q in the chosen
+symmetry group, the radial and tangential projectors obey:
+P •(Qr) = QP •(r)Q⊤,
+• ∈{∥, ⊥}.
+(17)
+Because the channel transformations depend only on invariant interaction context, this identity gives:
+T g
+i←j(QVj) = QTi←j(Vj),
+(18)
+where T g
+i←j is evaluated on the transformed molecular configuration. Invariant attention weights,
+scalar updates and vector operations preserve this relation through successive layers. Coordinate dis-
+placements transform covariantly because they combine relative directions with invariant coefficients.
+The admissible symmetry group depends on the interaction features. A reflection-invariant context
+yields equivariance under rotations and reflections. In the full-atom configuration, reflection-sensitive
+features retain SO(3) equivariance while allowing the network to distinguish geometric handedness.
+These architectural properties imply conditional equivariance of the generated typed-coordinate
+distribution when atom-count sampling, graph construction, coordinate centring, initial noise and
+sampling operations respect the same group action. Under these conditions, both reverse diffusion and
+Euler integration satisfy Eq. (2). The resulting model is E(3)-equivariant in the reflection-equivariant
+setting and SE(3)-equivariant in the full-atom setting. This property also holds after molecular
+reconstruction when reconstruction commutes with the group action. Appendix B.2 provides the
+formal statements and proofs.
+5
+Experimental Evaluation
+Our experimental evaluation investigates the role of learnable geometric transport in structure-based
+molecular generation. Specifically, we address three complementary research questions: (i) Does
+sheaf-based geometric message passing improve molecular generation over conventional equivariant
+architectures? (ii) To what extent do these improvements arise from learned transport beyond the
+inductive biases of the underlying architecture? (iii) How consistently do these benefits emerge across
+generative formulations and receptor resolutions?
+Experimental Design. To address these questions, we consider four experimental settings, spanning
+diffusion and flow matching under both coarse-grained Cα and full-atom receptor conditioning. We
+compare three approximately parameter-matched architectures: EGNN, which employs invariant mes-
+sages and displacement-based coordinate updates [Garcia Satorras et al., 2021]; ESNN-Identity, which
+retains scalar–vector representations and attention-weighted aggregation while adopting identity
+transport Ti←j(Vj) = Vj; and ESNN-RadTan, our main configuration of GEN-ESNN, which incor-
+porates learnable, context-dependent radial–tangential transport before neighbourhood aggregation.
+RadTan and Identity share the same backbone and graph construction, with hidden widths adjusted to
+achieve comparable parameter counts. Their comparison assesses the incremental contribution of
+learned transport, while comparisons with EGNN additionally capture differences in representations,
+aggregation and graph connectivity.
+Datasets and Training Protocol. We evaluate GEN-ESNN on Binding MOAD [Hu et al., 2005],
+using a partition disjoint with respect to level-3 Enzyme Commission (EC) classifications, comprising
+3,000 validation examples and 1,498 evaluable pockets from a nominal 1,500-pocket test split. Both
+receptor representations condition the generation of typed heavy-atom ligands. We provide detailed
+configurations in Appendix C.1.
+7
+
+
+Table 1: Molecular Generation under Cα Receptor Conditioning. Performance across diffusion and flow
+matching, reported as mean ± sample standard deviation of pocket-level medians over three seeds. Parentheses
+indicate relative changes w.r.t. EGNN, bold denotes the best mean within each generative formulation, and
+arrows denote metrics to be minimised (↓) or maximised (↑). Asterisks (∗) indicate statistically significant
+improvements over EGNN across all three seeds, following Holm correction. Complete seed-wise statistical
+comparisons are provided in Appendix C.2, with flow-matching paired effects in Table 9.
+Diffusion, Cα pockets
+Flow matching, Cα pockets
+Metric
+EGNN
+ESNN
+identity
+ESNN
+RadTan
+EGNN
+ESNN
+identity
+ESNN
+RadTan
+↓Vina (kcal/mol)
+−6.572 ±0.059 −6.785∗±0.108
+(−3.2%)
+−6.948∗±0.080
+(−5.7%)
+−5.830 ±0.168 −6.143∗±0.103
+(−5.4%)
+−6.343∗±0.186
+(−8.8%)
+↓Intra-ligand clash frac. (×10−3)
+8.41 ±2.23
+5.78 ±3.08
+(−31.3%)
+2.16∗±0.45
+(−74.3%)
+11.81 ±2.59
+7.29∗±0.38
+(−38.3%)
+5.27∗±1.14
+(−55.4%)
+↓Pocket clash frac.
+.3548 ±.0081
+.2965∗±.0073
+(−16.4%)
+.2841∗±.0096
+(−19.9%)
+.5012 ±.0052
+.4706∗±.0058
+(−6.1%)
+.4633∗±.0095
+(−7.6%)
+↓Median strain (kcal/mol)
+123.0 ±10.67
+109.0 ±26.51
+(−11.4%)
+69.6∗±6.00
+(−43.4%)
+156.6 ±14.25
+140.6 ±10.08
+(−10.2%)
+117.7∗±15.32
+(−24.8%)
+↓Bond-angle JS
+.3680 ±.0275
+.3888 ±.0447
+(+5.7%)
+.3089∗±.0181
+(−16.1%)
+.4101 ±.0103
+.4171 ±.0090
+(+1.7%)
+.3681∗±.0118
+(−10.2%)
+↑IFP recovery
+.5385 ±.0189
+.5810∗±.0085
+(+7.9%)
+.5994∗±.0092
+(+11.3%)
+.5700 ±.0080
+.6167∗±.0081
+(+8.2%)
+.6316∗±.0030
+(+10.8%)
+↑QED
+.4899 ±.0151
+.4815 ±.0209
+(−1.7%)
+.5302∗±.0282
+(+8.2%)
+.4451 ±.0162
+.4675∗±.0072
+(+5.0%)
+.5005∗±.0163
+(+12.4%)
+5.1
+Evaluation Metrics and Statistical Analysis
+Molecular Evaluation. Following recent work on molecular geometry and validity [Harris et al.,
+2023, Buttenschoen et al., 2024, Baillif et al., 2024], we evaluate seven primary metrics: (i) Molecular
+geometry, through intra-ligand clash fractions, conformational strain and bond-angle Jensen–Shannon
+divergence; (ii) Protein–ligand compatibility, through pocket clash fractions, reference interaction
+fingerprint (IFP) recovery [Bouysset and Fiorucci, 2021] and the best per-pocket AutoDock Vina score
+[Trott and Olson, 2010]; and (iii) Drug-likeness, through the Quantitative Estimation of Drug-likeness
+(QED) [Bickerton et al., 2012]. Additional PoseBusters analyses assess chemical and physical
+validity. Detailed metric definitions and evaluation protocols are provided in Appendices C.1 and C.2.
+Diffusion PoseBusters results are excluded pending re-evaluation; reported diffusion IFP results
+predate the annotation correction described in Appendix C.6.
+Pocket-Level Statistical Analysis. We use the receptor pocket as the statistical unit. Docking is
+evaluated on 130-pocket subsets in both flow-matching studies, while strain, interaction fingerprints
+and PoseBusters checks use the first 20 accepted molecules per pocket under the corresponding
+protocols. For architectures A and B, an evaluation metric m and their common set of evaluable
+pockets Pm(A, B), we quantify the paired effect as:
+∆m(A, B) = medianp∈Pm(A,B) [mp(A) −mp(B)] .
+(19)
+We assess paired pocket-level differences using Wilcoxon signed-rank tests with Holm correction
+[Wilcoxon, 1945, Holm, 1979]. Improvements are considered consistent when significant in the
+favourable direction across all three training seeds. For updated Cα diffusion and full-atom flow
+matching, statistical conclusions are based on the least favourable outcome across the relevant EGNN
+controls. For full-atom flow matching, significance markers in Table 2 refer to a single EGNN
+reference model. Absolute performance is reported as the mean and sample standard deviation
+across three independent training runs. Detailed evaluation and statistical protocols are provided
+Appendix C.2.
+5.2
+Geometric Improvements Across Generative Settings
+As reported in Tables 1 and 2, ESNN-RadTan improves mean performance relative to EGNN across
+all seven primary metrics in all four settings, with statistically significant improvements replicated
+across three seeds for 26 of the 28 setting–metric combinations. Most notably, intra-ligand clash
+fractions decrease by 43.2–80.7%.
+Full-Atom Receptor Conditioning. Under diffusion, RadTan reduces intra-ligand clash fractions
+from 7.92×10−3 to 1.53×10−3 (80.7%) and conformational strain from 103 to 57 kcal/mol (44.7%)
+relative to EGNN. It also reduces pocket clashes by 26.6% and bond-angle divergence by 25.8%,
+8
+
+
+Table 2: Molecular Generation under Full-Atom Receptor Conditioning. Performance across diffusion and
+flow matching, reported as mean ± sample standard deviation over three seeds. Parentheses indicate relative
+changes w.r.t. EGNN, bold denotes the best mean within each generative formulation, and arrows denote metrics
+to be minimised (↓) or maximised (↑). Asterisks (∗) indicate statistically significant improvements over EGNN
+across all three seeds, following Holm correction, using seed-matched EGNN controls for diffusion and EGNN
+seed 42 for flow matching. Complete statistical comparisons are provided in Appendices C.2 and C.3.
+Diffusion, full-atom pockets
+Flow matching, full-atom pockets
+Metric
+EGNN
+ESNN
+identity
+ESNN
+RadTan
+EGNN
+ESNN
+identity
+ESNN
+RadTan
+↓Vina best-of-50 (kcal/mol)
+−8.31 ±0.15 −8.95∗±0.04
+(−7.7%)
+−8.88∗±0.09
+(−6.9%)
+−6.64 ±0.19 −6.77 ±0.11
+(−2.0%)
+−6.71 ±0.10
+(−1.1%)
+↓Intra-ligand clash frac. (×10−3)
+7.92 ±2.26
+2.99∗±0.41
+(−62.2%)
+1.53∗±0.10
+(−80.7%)
+10.80 ±1.21
+8.03 ±1.01
+(−25.6%)
+6.13∗±0.32
+(−43.2%)
+↓Pocket clash frac.
+.124 ±.003
+.102∗±.002
+(−17.7%)
+.091∗±.005
+(−26.6%)
+.282 ±.003
+.257∗±.006
+(−8.9%)
+.273∗±.003
+(−3.2%)
+↓Median strain (kcal/mol)
+103 ±11
+78∗±2
+(−24.3%)
+57∗±1
+(−44.7%)
+128.7 ±9.8
+129.4 ±8.2
+(+0.5%)
+121.1 ±0.7
+(−5.9%)
+↓Bond-angle JS
+.361 ±.006
+.324∗±.013
+(−10.2%)
+.268∗±.007
+(−25.8%)
+.394 ±.007
+.396 ±.007
+(+0.5%)
+.358∗±.005
+(−9.1%)
+↑IFP recovery
+.632 ±.007
+.663∗±.008
+(+4.9%)
+.700∗±.007
+(+10.8%)
+.634 ±.004
+.680∗±.008
+(+7.3%)
+.683∗±.009
+(+7.7%)
+↑QED
+.482 ±.006
+.502∗±.002
+(+4.1%)
+.521∗±.008
+(+8.1%)
+.436 ±.004
+.455 ±.021
+(+4.4%)
+.461∗±.010
+(+5.7%)
+while increasing interaction recovery by 10.8% and QED by 8.1%. Both ESNN variants improve
+all seven metrics over EGNN across all three seeds (Table 7). These benefits persist under flow
+matching, where RadTan improves five of the seven metrics across all three training seeds against
+the common EGNN reference. Intra-ligand clash fractions decrease by 43.2%, pocket clashes by
+3.2% and bond-angle divergence by 9.1%, while interaction recovery and QED increase by 7.7% and
+5.7%, respectively.
+Coarse-Grained Receptor Conditioning. Under Cα conditioning, RadTan improves all seven
+primary metrics over EGNN across all three seeds in both generative formulations. Intra-ligand
+clash fractions decrease by 74.3% under diffusion and 55.4% under flow matching, accompanied
+by reductions in conformational strain of 43.4% and 24.8%, respectively. Bond-angle divergence
+decreases by 16.1% and 10.2%, while interaction recovery increases by 11.3% and 10.8% and QED
+by 8.2% and 12.4%, respectively. The strong performance of Identity under full-atom diffusion high-
+lights the value of the ESNN backbone itself. Maintaining directional representations across layers
+and selectively aggregating neighbouring features provides a natural inductive bias for modelling
+molecular conformation. We next investigate the additional benefits of learning geometric transport.
+5.3
+The Contribution of Learnable Geometric Transport
+We compare ESNN-RadTan and ESNN-Identity to assess the contribution of learned geometric
+transport within the same scalar–vector backbone (Figure 5).
+Full-Atom Conditioning. Under full-atom diffusion, ESNN-RadTan improves all six non-docking
+metrics over ESNN-Identity(Table 14). Averaged across seeds, intra-ligand clash fractions decrease by
+49% and bond-angle divergence by 17%, with paired median strain reductions of 16.5–22.9 kcal/mol.
+Under full-atom flow matching, ESNN-RadTan reduces the reported per-seed median intra-ligand
+clash fractions by 19–29% and bond-angle divergence by 9–10% relative to ESNN-Identity. It also
+achieves lower median strain and higher hydrogen-bond counts in all three seeds, although Identity
+retains lower pocket clash fractions (Appendix C.3).
+Coarse-Grained Conditioning. Under Cα flow matching, ESNN-RadTan reduces mean intra-
+ligand clash fractions by 28% and bond-angle divergence by 12% relative to ESNN-Identity. Both
+metrics, together with interaction recovery and QED, improve in all three seeds (Table 9). Pocket
+clashes improve significantly in two seeds. Paired median strain decreases by approximately 34.5–
+34.8 kcal/mol in two seeds but increases by 3.4 kcal/mol in the remaining seed. These geometric
+improvements are accompanied by numerically higher PoseBusters all-check pass rates over requested
+molecules, rising from 2.12% for EGNN to 2.76% for Identity and 2.92% for RadTan (Table 20).
+The improvements persist also with the Cα diffusion approach, where the reported means indicate
+63% fewer intra-ligand clashes and 21% lower bond-angle divergence relative to Identity. RadTan
+9
+
+
+also significantly outperforms EGNN on all seven primary metrics across all three seeds, whereas
+Identity does so on only three.
+Taken together, full-atom diffusion and Cα flow matching provide the clearest evidence for learned
+transport. RadTan significantly improves intra-ligand clashes, bond-angle divergence, interaction
+recovery and QED over Identity in all six study–seed comparisons, and strain and pocket clashes in
+five. Docking gains are less consistent, reaching significance in only one of the six comparisons. These
+findings support learned geometric transport as an inductive bias for molecular generation, showing
+that interaction-dependent transformations of directional features improve molecular geometry beyond
+the benefits of maintaining vector-valued representations alone.
+Selective Aggregation. With identity transport under full-atom diffusion, attention-based aggregation
+significantly improves all seven primary metrics over degree-based aggregation and EGNN (Fig-
+ure 6b). These results highlight the contribution of learned interaction weighting within the ESNN
+backbone.
+Transport Parameterisation. Under full-atom diffusion, both Diagonal and RadTan significantly
+improve six of the eight reported evaluation columns over Identity, including reference-relative Vina
+in the evaluation. The gains from spatially isotropic Diagonal transport suggest that adaptive channel
+transformations contribute to performance independently of radial–tangential anisotropy. Further
+architectural and transport ablations are provided in Appendix C.4.
+6
+Discussion and Conclusion
+We introduced GEN-ESNN, a unified framework for pocket-conditioned molecular generation
+through learnable radial–tangential transport, and established sufficient conditions for conditional
+equivariance under diffusion and flow matching. Across both generative formulations and receptor
+resolutions, ESNN-RadTan reduces intra-ligand clash fractions by 43–81% relative to EGNN. Com-
+parisons with identity transport demonstrate further improvements in molecular geometry, interaction
+recovery and drug-likeness, most consistently under full-atom diffusion and Cα flow matching. These
+results support interaction-dependent transformations of directional features as an effective inductive
+bias for molecular generation.
+Limitations and Future Directions.
+Differences in graph connectivity and hidden widths, together
+with architectural ablations, motivate further controls to distinguish the contributions of spatial
+anisotropy, channel modulation and selective aggregation. Transport benefits also vary across
+generative settings, and improvements in individual geometric metrics do not establish better overall
+physical validity or binding affinity. Under Cα flow matching, learned transport introduces a modest
+sampling overhead relative to Identity, while both ESNN variants are slower than EGNN (Table 22
+in the appendix). Future work should investigate more efficient and expressive transport operators,
+additional training replicates and standardised evaluation, including corrected diffusion validity and
+interaction analyses and independent validation on an untouched partition.
+Our findings motivate geometric transport as a design principle for equivariant generative mod-
+els, connecting symmetry-preserving representations with adaptive information exchange between
+interacting atoms.
+10
+
+
+References
+Michael S. Albergo and Eric Vanden-Eijnden. Building normalizing flows with stochastic interpolants.
+In International Conference on Learning Representations, 2023. URL https://arxiv.org/
+abs/2209.15571.
+Riccardo Ali, Alessio Borgi, Mario Severino, Alessio Gravina, Davide Bacciu, Pietro Liò, and Christo-
+pher Irwin. Let the heads talk: Beyond diagonal graph attention. arXiv preprint arXiv:2610.01494,
+2026. URL https://arxiv.org/abs/2610.01494.
+Amy C. Anderson. The process of structure-based drug design. Chemistry & Biology, 10(9):787–797,
+2003. doi: 10.1016/j.chembiol.2003.09.002.
+Benoit Baillif, Jason Cole, Patrick McCabe, and Andreas Bender. Benchmarking structure-based
+three-dimensional molecular generative models using GenBench3D: ligand conformation quality
+matters. arXiv preprint arXiv:2407.04424, 2024. URL https://arxiv.org/abs/2407.04424.
+Federico Barbero, Cristian Bodnar, Haitz Sáez de Ocáriz Borde, Michael Bronstein, Petar Veliˇckovi´c,
+and Pietro Liò. Sheaf neural networks with connection laplacians. In Proceedings of Topological,
+Algebraic, and Geometric Learning Workshops 2022, volume 196 of Proceedings of Machine
+Learning Research, pages 28–36, 2022a.
+URL https://proceedings.mlr.press/v196/
+barbero22a.html.
+Federico Barbero, Cristian Bodnar, Haitz Sáez-de Ocáriz-Borde, and Pietro Liò. Sheaf attention
+networks. In NeurIPS Workshop on Symmetry and Geometry in Neural Representations, 2022b.
+URL https://openreview.net/references/pdf?id=LmReABiozR.
+G. Richard Bickerton, Gaia V. Paolini, Jérémy Besnard, Sorel Muresan, and Andrew L. Hopkins.
+Quantifying the chemical beauty of drugs. Nature Chemistry, 4(2):90–98, 2012. doi: 10.1038/
+nchem.1243. URL https://www.nature.com/articles/nchem.1243.
+Cristian Bodnar, Francesco Di Giovanni, Benjamin P. Chamberlain, Pietro Liò, and Michael Bronstein.
+Neural sheaf diffusion: A topological perspective on heterophily and oversmoothing in GNNs.
+In Advances in Neural Information Processing Systems, 2022. URL https://arxiv.org/abs/
+2202.04579.
+Alessio Borgi, Fabrizio Silvestri, and Pietro Liò. Polynomial neural sheaf diffusion: A spectral
+filtering approach on cellular sheaves. arXiv preprint arXiv:2512.00242, 2025. URL https:
+//arxiv.org/abs/2512.00242v3. Version 3, revised May 2026.
+Alessio Borgi, Mario Severino, Luke Braithwaite, Steve Azzolin, Rémi Bourgerie, Olga Zaghen,
+Emanuele Mule, Riccardo Ali, Leo Minh Kustermann, Edoardo Coppola, Antonio Purificato,
+Stefano Fiorini, Christopher Irwin, Filippo Spiga, Ling Guo, Fabrizio Silvestri, Michael Bronstein,
+and Pietro Liò. Sheaf-MPNN: A library for sheaf neural networks as message passing. arXiv
+preprint arXiv:2611.04670, 2026a. URL https://arxiv.org/abs/2611.04670.
+Alessio Borgi, Mario Severino, Fabrizio Silvestri, and Pietro Liò. Equivariant sheaf neural networks:
+Learning geometric transport on graphs. arXiv preprint arXiv:2608.28853, 2026b. URL https:
+//arxiv.org/abs/2608.28853v3. Version 3, October 2026.
+Cédric Bouysset and Sébastien Fiorucci. ProLIF: a library to encode molecular interactions as
+fingerprints. Journal of Cheminformatics, 13:72, 2021. doi: 10.1186/s13321-021-00548-6. URL
+https://link.springer.com/article/10.1186/s13321-021-00548-6.
+Luke Braithwaite, Alessio Borgi, Gabriele Onorato, Kristjan Tarantelli, Francesco Restuccia, Fabrizio
+Silvestri, and Pietro Liò. Heterogeneous sheaf neural networks. arXiv preprint arXiv:2409.08036,
+2026. URL https://arxiv.org/abs/2409.08036v4. Version 4, October 2026; first posted
+2024.
+Martin Buttenschoen, Garrett M. Morris, and Charlotte M. Deane. PoseBusters: AI-based docking
+methods fail to generate physically valid poses or generalise to novel sequences. Chemical
+Science, 15:3130–3139, 2024. doi: 10.1039/D3SC04185A. URL https://doi.org/10.1039/
+D3SC04185A.
+11
+
+
+Julian Cremer, Ross Irwin, Alessandro Tibo, Jon Paul Janet, Simon Olsson, and Djork-Arné Clevert.
+FLOWR: flow matching for structure-aware de novo, interaction- and fragment-based ligand
+generation. Nature Computational Science, 6:565–574, 2026. doi: 10.1038/s43588-026-00998-8.
+URL https://www.nature.com/articles/s43588-026-00998-8.
+Yuanqi Du, Arian R. Jamasb, Jeff Guo, Tianfan Fu, Charles Harris, Yingheng Wang, Chenru Duan,
+Pietro Liò, Philippe Schwaller, and Tom L. Blundell. Machine learning-aided generative molecular
+design. Nature Machine Intelligence, 6:589–604, 2024. doi: 10.1038/s42256-024-00843-5.
+Iulia Duta, Giulia Cassarà, Fabrizio Silvestri, and Pietro Liò. Sheaf hypergraph networks, 2025. URL
+https://arxiv.org/abs/2309.17116.
+Stefano Fiorini, Edoardo Coppola, and Pietro Liò. Benchmarking sheaf neural networks for inductive
+tasks. arXiv preprint arXiv:2608.02558, 2026. URL https://arxiv.org/abs/2608.02558.
+Fabian B. Fuchs, Daniel E. Worrall, Volker Fischer, and Max Welling. SE(3)-transformers: 3D
+roto-translation equivariant attention networks. In Advances in Neural Information Processing
+Systems, volume 33, pages 1970–1981, 2020. URL https://arxiv.org/abs/2006.10503.
+Víctor Garcia Satorras, Emiel Hoogeboom, and Max Welling. E(n) equivariant graph neural net-
+works. In International Conference on Machine Learning, volume 139 of Proceedings of Machine
+Learning Research, pages 9323–9332, 2021. URL https://proceedings.mlr.press/v139/
+satorras21a.html.
+Rafael Gómez-Bombarelli, Jennifer N. Wei, David Duvenaud, José Miguel Hernández-Lobato, Ben-
+jamín Sánchez-Lengeling, Dennis Sheberla, Jorge Aguilera-Iparraguirre, Timothy D. Hirzel,
+Ryan P. Adams, and Alán Aspuru-Guzik.
+Automatic chemical design using a data-driven
+continuous representation of molecules.
+ACS Central Science, 4(2):268–276, 2018.
+doi:
+10.1021/acscentsci.7b00572.
+Jiaqi Guan, Wesley Wei Qian, Xingang Peng, Yufeng Su, Jian Peng, and Jianzhu Ma. 3D equivariant
+diffusion for target-aware molecule generation and affinity prediction. In International Conference
+on Learning Representations, 2023. URL https://arxiv.org/abs/2303.03543.
+Jakob Hansen and Thomas Gebhart. Sheaf neural networks. arXiv preprint arXiv:2012.06333, 2020.
+URL https://arxiv.org/abs/2012.06333.
+Charles Harris, Kieran Didi, Arian R. Jamasb, Chaitanya K. Joshi, Simon V. Mathis, Pietro Liò, and
+Tom L. Blundell. Benchmarking generated poses: How rational is structure-based drug design
+with generative models? arXiv preprint, 2023. URL https://arxiv.org/abs/2308.07413.
+Ferran Hernandez Caralt, Mar Gonzàlez i Català, Adrián Bazaga, and Pietro Liò. On the necessity of
+learnable sheaf laplacians. arXiv preprint arXiv:2603.05395, 2026. URL https://arxiv.org/
+abs/2603.05395.
+Jonathan Ho, Ajay N. Jain, and Pieter Abbeel. Denoising diffusion probabilistic models. In Advances
+in Neural Information Processing Systems, 2020. URL https://arxiv.org/abs/2006.11239.
+Sture Holm. A simple sequentially rejective multiple test procedure. Scandinavian Journal of
+Statistics, 6(2):65–70, 1979. URL https://www.jstor.org/stable/4615733.
+Emiel Hoogeboom, Víctor Garcia Satorras, Clément Vignac, and Max Welling. Equivariant diffusion
+for molecule generation in 3D. In International Conference on Machine Learning, volume
+162 of Proceedings of Machine Learning Research, pages 8867–8887, 2022.
+URL https:
+//proceedings.mlr.press/v162/hoogeboom22a.html.
+Liegi Hu, Mark L. Benson, Richard D. Smith, Michael G. Lerner, and Heather A. Carlson. Binding
+MOAD (mother of all databases). Proteins: Structure, Function, and Bioinformatics, 60(3):
+333–340, 2005. doi: 10.1002/prot.20512. URL https://doi.org/10.1002/prot.20512.
+Ross Irwin, Alessandro Tibo, Jon Paul Janet, and Simon Olsson. SemlaFlow: Efficient 3D molecular
+generation with latent attention and equivariant flow matching. In International Conference on
+Artificial Intelligence and Statistics, volume 258 of Proceedings of Machine Learning Research,
+pages 3772–3780, 2025. URL https://proceedings.mlr.press/v258/irwin25a.html.
+12
+
+
+Bowen Jing, Stephan Eismann, Patricia Suriana, Raphael J. L. Townshend, and Ron O. Dror. Learning
+from protein structure with geometric vector perceptrons. In International Conference on Learning
+Representations, 2021. URL https://arxiv.org/abs/2009.01411.
+Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching
+for generative modeling. In International Conference on Learning Representations, 2023. URL
+https://arxiv.org/abs/2210.02747.
+Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate and
+transfer data with rectified flow. In International Conference on Learning Representations, 2023.
+URL https://arxiv.org/abs/2209.03003.
+Xingang Peng, Shitong Luo, Jiaqi Guan, Qi Xie, Jian Peng, and Jianzhu Ma. Pocket2Mol: Efficient
+molecular sampling based on 3D protein pockets. In International Conference on Machine
+Learning, volume 162 of Proceedings of Machine Learning Research, pages 17644–17655, 2022.
+URL https://proceedings.mlr.press/v162/peng22b.html.
+Yanru Qu, Keyue Qiu, Yuxuan Song, Jingjing Gong, Jiawei Han, Mingyue Zheng, Hao Zhou, and Wei-
+Ying Ma. MolCRAFT: Structure-based drug design in continuous parameter space. In International
+Conference on Machine Learning, volume 235 of Proceedings of Machine Learning Research,
+pages 41749–41768, 2024. URL https://proceedings.mlr.press/v235/qu24a.html.
+Jean-Louis Reymond. The chemical space project. Accounts of Chemical Research, 48(3):722–730,
+2015. doi: 10.1021/ar500432k.
+Arne Schneuing, Charles Harris, Yuanqi Du, Kieran Didi, Arian Jamasb, Ilia Igashov, Weitao
+Du, Carla Gomes, Tom L. Blundell, Pietro Liò, Max Welling, Michael Bronstein, and Bruno
+Correia. Structure-based drug design with equivariant diffusion models. Nature Computational
+Science, 4:899–909, 2024. doi: 10.1038/s43588-024-00737-x. URL https://www.nature.
+com/articles/s43588-024-00737-x.
+Kristof T. Schütt, Oliver T. Unke, and Michael Gastegger. Equivariant message passing for the
+prediction of tensorial properties and molecular spectra. In International Conference on Machine
+Learning, volume 139 of Proceedings of Machine Learning Research, pages 9377–9388, 2021.
+URL https://proceedings.mlr.press/v139/schutt21a.html.
+Yuxuan Song, Jingjing Gong, Minkai Xu, Ziyao Cao, Yanyan Lan, Stefano Ermon, Hao
+Zhou, and Wei-Ying Ma.
+Equivariant flow matching with hybrid probability trans-
+port for 3D molecule generation.
+In Advances in Neural Information Processing
+Systems, 2023.
+URL https://papers.neurips.cc/paper_files/paper/2023/hash/
+01d64478381c33e29ed611f1719f5a37-Abstract-Conference.html.
+Nathaniel Thomas, Tess Smidt, Steven Kearnes, Lusann Yang, Li Li, Kai Kohlhoff, and Patrick Riley.
+Tensor field networks: Rotation- and translation-equivariant neural networks for 3D point clouds.
+arXiv preprint arXiv:1802.08219, 2018. URL https://arxiv.org/abs/1802.08219.
+Alexander Tong, Kilian Fatras, Nikolay Malkin, Guillaume Huguet, Yanlei Zhang, Jarrid Rector-
+Brooks, Guy Wolf, and Yoshua Bengio. Improving and generalizing flow-based generative models
+with minibatch optimal transport. Transactions on Machine Learning Research, 2024. URL
+https://arxiv.org/abs/2302.00482.
+Oleg Trott and Arthur J. Olson. AutoDock Vina: Improving the speed and accuracy of docking
+with a new scoring function, efficient optimization, and multithreading. Journal of Computational
+Chemistry, 31(2):455–461, 2010. doi: 10.1002/jcc.21334. URL https://doi.org/10.1002/
+jcc.21334.
+Jan-Willem Van Looy, Alessandro Trenta, Alessio Gravina, Alessio Borgi, Ferdinando Zanchetta,
+Pietro Liò, Davide Bacciu, and Rita Fioresi. Oscillatory neural dynamics over sheaves. arXiv
+preprint arXiv:2610.10018, 2026. URL https://arxiv.org/abs/2610.10018.
+Frank Wilcoxon. Individual comparisons by ranking methods. Biometrics Bulletin, 1(6):80–83, 1945.
+doi: 10.2307/3001968. URL https://doi.org/10.2307/3001968.
+13
+
+
+Odin Zhang, Jintu Zhang, Jieyu Jin, Xujun Zhang, RenLing Hu, Chao Shen, Hanqun Cao, Hongyan
+Du, Yu Kang, Yafeng Deng, Furui Liu, Guangyong Chen, Chang-Yu Hsieh, and Tingjun Hou.
+ResGen is a pocket-aware 3D molecular generation model based on parallel multiscale modelling.
+Nature Machine Intelligence, 5:1020–1030, 2023. doi: 10.1038/s42256-023-00712-7. URL
+https://doi.org/10.1038/s42256-023-00712-7.
+14
+
+
+Sheaf-Based Geometric Transport for Structure-Based
+Drug Design
+Supplementary Material
+Contents
+A Extended Related Work
+15
+A.1
+Structure-Based Molecular Generation
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+15
+A.2
+Equivariant Geometric Learning . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16
+A.3
+Sheaf Neural Networks and Geometric Transport . . . . . . . . . . . . . . . . . . . . . . . .
+16
+A.4
+Evaluating Molecular Generation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16
+B Theoretical Foundations and Architectural Details
+17
+B.1
+Characterisation of Radial–Tangential Transport
+. . . . . . . . . . . . . . . . . . . . . . . .
+17
+B.2
+Conditional Generative Equivariance . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+17
+B.2.1
+Equivariance of Diffusion and Flow Matching
+. . . . . . . . . . . . . . . . . . . . .
+18
+B.3
+Architectural Details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+19
+B.3.1
+Geometric Representations and Interaction Graphs . . . . . . . . . . . . . . . . . . .
+19
+B.3.2
+Geometric Message Passing and Coordinate Updates . . . . . . . . . . . . . . . . . .
+19
+B.3.3
+Transport Parameterisations and Architectural Controls
+. . . . . . . . . . . . . . . .
+20
+C Experimental Details and Additional Results
+20
+C.1
+Datasets, Training and Sampling
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+21
+C.2
+Evaluation Metrics and Statistical Analysis . . . . . . . . . . . . . . . . . . . . . . . . . . .
+22
+C.3
+Extended Molecular Generation Results . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+23
+C.4
+Architectural Ablations
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+27
+C.5
+Molecular Validity and Computational Efficiency . . . . . . . . . . . . . . . . . . . . . . . .
+29
+C.6
+Reproducibility
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+30
+D Qualitative Molecular Generation and Sampling Trajectories
+30
+A
+Extended Related Work
+We expand Section 2 with further context on molecular generation, equivariant representations,
+learnable sheaf transport and molecular evaluation.
+A.1
+Structure-Based Molecular Generation
+Autoregressive models, such as Pocket2Mol and ResGen, sequentially construct ligands conditioned
+on the receptor environment and the partially generated molecule [Peng et al., 2022, Zhang et al.,
+2023]. Building on denoising diffusion probabilistic models [Ho et al., 2020] and equivariant diffusion
+for three-dimensional molecular generation [Hoogeboom et al., 2022], DiffSBDD and TargetDiff
+jointly model ligand coordinates and atom features under protein pocket conditioning [Schneuing
+et al., 2024, Guan et al., 2023]. MolCRAFT introduces a complementary formulation based on
+Bayesian flow networks, addressing the coexistence of continuous coordinates and discrete atom
+identities through a unified continuous parameter space [Qu et al., 2024].
+15
+
+
+Flow matching, rectified flows and stochastic interpolants provide frameworks for learning continuous
+generative dynamics [Lipman et al., 2023, Liu et al., 2023, Albergo and Vanden-Eijnden, 2023], with
+the choice of endpoint coupling influencing the resulting probability paths [Tong et al., 2024]. Equiv-
+ariant Flow Matching introduces symmetry-preserving probability transport for three-dimensional
+molecular structures [Song et al., 2023], while SemlaFlow combines equivariant flow matching with
+latent attention and scalar–vector representations [Irwin et al., 2025]. FLOWR extends this approach
+to structure-aware ligand generation under multiple forms of molecular conditioning [Cremer et al.,
+2026].
+A.2
+Equivariant Geometric Learning
+EGNNs propagate geometric information by jointly updating invariant node features and equiv-
+ariant coordinates through relative-displacement-based interactions [Garcia Satorras et al., 2021].
+Scalar–vector architectures, including PaiNN and Geometric Vector Perceptrons (GVPs), addition-
+ally maintain explicit directional hidden representations, enabling interactions between invariant
+and covariant feature channels [Schütt et al., 2021, Jing et al., 2021]. Other architectures, such as
+Tensor Field Networks and SE(3)-Transformers, employ higher-order representations and equivariant
+interaction kernels [Thomas et al., 2018, Fuchs et al., 2020].
+The use of directional representations is therefore well established in geometric deep learning,
+including molecular generative architectures such as SemlaFlow and FLOWR [Irwin et al., 2025,
+Cremer et al., 2026]. ESNNs introduce explicit, edge-dependent transport operators that transform
+these representations before neighbourhood aggregation [Borgi et al., 2026b].
+A.3
+Sheaf Neural Networks and Geometric Transport
+Learnable Sheaf Geometry. Cellular sheaves extend graph-based representations by associating
+local vector spaces with graph elements and restriction maps with their incidence relations [Hansen
+and Gebhart, 2020]. Neural Sheaf Diffusion (NSD) introduces learnable restriction maps into
+graph diffusion, connecting the resulting sheaf geometry to heterophily and oversmoothing [Bodnar
+et al., 2022]. Connection-Laplacian constructions further incorporate geometric information through
+orthogonal alignments between local tangent spaces [Barbero et al., 2022a]. Further neural sheaf
+diffusion extensions then exploit heterogeneous graphs, hypergraphs and long-range interactions
+[Braithwaite et al., 2026, Duta et al., 2025, Borgi et al., 2025, Van Looy et al., 2026].
+Sheaf-Based Attention and Message Passing. Sheaf Attention Networks connect attention-based
+aggregation with matrix-valued interaction operators [Barbero et al., 2022b]. Topological Attention
+(Top-A) introduces edge-dependent transformations between attention heads before neighbourhood
+aggregation [Ali et al., 2026]. Sheaf-MPNN provides a unified message-passing framework for sheaf
+neural architectures, expressing sheaf propagation through local incidence-wise transformations and
+aggregation [Borgi et al., 2026a]. These approaches distinguish the weighting of interactions from
+the transformation of the information being propagated.
+Equivariant Geometric Transport. ESNN extends sheaf-based learning to geometric representations
+by parameterising directed transport operators that respect Euclidean transformation laws [Borgi
+et al., 2026b]. The effectiveness of this mechanism has been investigated in particle dynamics, mesh-
+based simulation, point-cloud classification and molecular property prediction [Borgi et al., 2026b].
+GEN-ESNN extends this approach to conditional molecular generation. Here, equivariance concerns
+simultaneous rigid transformations of the receptor–ligand system, as distinct from independent
+changes of basis in individual sheaf stalks.
+The Role of Learned Transport. Hernandez Caralt et al. [2026] show that identity-restriction
+configurations can achieve competitive performance on several heterophilic graph-learning tasks.
+Fiorini et al. [2026] examine sheaf architectures in inductive settings, highlighting the role of transport
+parameterisations and architectural choices. These studies motivate our comparison between learned
+and identity transport within a common geometric backbone.
+A.4
+Evaluating Molecular Generation
+Docking scores provide a computational estimate of protein–ligand compatibility [Trott and Olson,
+2010], but do not fully characterise molecular geometry or experimental binding affinity. PoseCheck
+16
+
+
+examines steric clashes, molecular strain and protein–ligand interactions, identifying geometric
+deficiencies that may be obscured by subsequent docking or structural optimisation [Harris et al.,
+2023]. PoseBusters introduces explicit chemical and physical validity checks for generated molecular
+poses [Buttenschoen et al., 2024]. GenBench3D further demonstrates the importance of ligand
+conformational quality, showing that structural relaxation can improve geometric validity without
+necessarily improving docking scores [Baillif et al., 2024].
+These observations motivate the separate assessment of generated molecular geometry, docking
+performance and physical validity in Section 5.
+B
+Theoretical Foundations and Architectural Details
+We provide the transport characterisation, equivariance proofs and architectural details supporting
+Section 4.
+B.1
+Characterisation of Radial–Tangential Transport
+We recall the characterisation of displacement-conditioned linear vector maps underlying the RadTan
+transport operator in Eq. (11) [Borgi et al., 2026b].
+Proposition B.1 (Radial–tangential characterisation). Let c be a fixed invariant context and
+let A(r, c) : R3 →R3 be a family of linear maps for r̸ = 0, where r is the only covariant
+conditioning input. Then:
+A(Qr, c) = QA(r, c)Q⊤
+for all Q ∈O(3)
+if and only if:
+A(r, c) = α(∥r∥, c)P ∥(r) + β(∥r∥, c)P ⊥(r),
+where P ∥and P ⊥are the projectors defined in Eq. (10), and α, β are scalar functions.
+Proof. Set ρ = ∥r∥and choose coordinates with r = ρe1. The stabiliser of r in O(3) is
+Hr = {diag(1, R) : R ∈O(2)}.
+Equivariance requires A to commute with every element of Hr. Relative to R3 = span(e1) ⊕e⊥
+1 ,
+write
+A =
+
+a
+b⊤
+d
+B
+
+.
+Commutation with diag(1, −I2) gives b = d = 0. Commutation with planar rotations restricts B
+to βI2 + γJ, where J =
+  0 −1
+1
+0
+
+. A planar reflection forces γ = 0. Thus A = diag(a, β, β) in
+the aligned frame. Since O(3) acts transitively on each sphere of radius ρ, the coefficients depend
+only on ρ and c. Transforming back gives the stated form with α = a. The converse follows from
+Eq. (17).
+Applying the characterisation to each input–output channel pair yields the multi-channel form in
+Eq. (11). The factorisation in Eq. (12) restricts the invariant channel maps to a learned mixing matrix
+followed by context-dependent channel scaling. Figure 2 illustrates the single-channel action. Under
+SO(3), the stabiliser is instead SO(2) and the skew term is admissible. The single-channel map may
+additionally contain γ(∥r∥, c)[ˆr]×, where [ˆr]×v = ˆr × v. Further covariant conditioning inputs can
+also admit additional spatial operators.
+At r = 0, an isotropic channel map T0(V ) = V M0(c) preserves equivariance under the same
+assumptions. Regularising the direction with r/(∥r∥+ ε) also preserves covariance, although the
+resulting outer product is not an exact orthogonal projector.
+B.2
+Conditional Generative Equivariance
+We next show how equivariant transport and molecular updates yield a conditional generative
+distribution that respects the symmetries of the receptor–ligand system.
+17
+
+
+Q
+(a)
+(b)
+(c)
+(a) Radial–tangential decomposition.
+(b) Geometric action of transport.
+(c) Rotation equivariance.
+Figure 2: Geometric Interpretation of Radial–Tangential Transport. (a) Vector decomposition parallel and
+perpendicular to the interatomic axis. (b) For a fixed interaction context and nonzero coefficients, single-channel
+transport maps the unit sphere to a spheroidal surface with axial and equatorial radii |αij| and |βij|, respectively.
+(c) Simultaneous rotation of the axis and input vector induces the same rotation of the transported vector.
+Coordinate Centring. Let g = (Q, τ) act simultaneously on the ligand and pocket, and choose a
+covariant origin o(gP) = Qo(P) + τ, such as the pocket centroid. In the common centred frame,
+ligand and receptor coordinates transform as ¯x g
+i = Q¯xi and ¯p g
+j = Q¯pj. Thus the induced action
+on the centred ligand state z = (X, H) is RQz = (XQ⊤, H), where coordinates are stored as
+rows. For fixed ligand size, isotropic coordinate noise is compatible with this action, including on a
+centre-of-mass projected subspace when the projection commutes with the group action. The joint
+conditional base law must satisfy µgP = (RQ)#µP, where (RQ)# denotes pushforward. Restoring
+the origin recovers the affine action g on physical coordinates.
+Network Equivariance. Distance-based graph construction and invariant attention logits preserve
+neighbourhoods and aggregation weights. By Eq. (18), the aggregation in Eq. (15) transforms as
+eV g
+i
+= QeVi. Channel-wise vector mixing, invariant contractions, norm-based nonlinearities and
+the coordinate update in Eq. (16) preserve the node transformation laws in Eq. (9). Fixing the
+receptor coordinates also commutes with the group action. With symmetry-compatible initialisation,
+normalisation and readout, composition of the layers yields an equivariant noise predictor or velocity
+field.
+B.2.1
+Equivariance of Diffusion and Flow Matching
+With the centred group action and network transformation laws established, we now state sufficient
+conditions for both sampling procedures to preserve conditional equivariance.
+Proposition B.2 (Conditional generative equivariance). Let G = E(3) or SE(3), and suppose that
+p(NL | gP) = p(NL | P) for all g ∈G. For each ligand size, assume a symmetry-compatible
+common centring convention and an equivariant conditional base law. Assume that the respective
+noise predictor or velocity field is equivariant under RQ. For diffusion, assume that the reverse
+Gaussian mean is formed from the centred state and predicted noise with invariant schedule
+coefficients, and that its covariance transforms as ΣgP
+t (RQz) = RQΣP
+t (z)R⊤
+Q, with RQ acting
+on the vectorised state. For flow matching, assume a fixed Euler time grid shared by transformed
+pockets. Then the respective samplers induce equivariant conditional distributions of generated
+typed coordinates, provided that any additional sampling operations, coordinate reconstruction
+and atom-type discretisation commute with the corresponding group actions.
+Proof. Fix the ligand size and denote the conditional distribution of the centred state by µP
+t .
+Diffusion. Let KP
+t be the reverse transition kernel from t to t −1. Equivariance of the noise
+predictor and the covariance assumption imply that the reverse Gaussian mean and covariance
+transform under RQ as required, hence, for every measurable state event B, we have:
+KgP
+t
+(RQB | RQz) = KP
+t (B | z).
+18
+
+
+If µgP
+t
+= (RQ)#µP
+t , then:
+µgP
+t−1(RQB) =
+Z
+KgP
+t
+(RQB | RQz) µP
+t (dz)
+=
+Z
+KP
+t (B | z) µP
+t (dz)
+= µP
+t−1(B).
+The equivariant base law at t = T gives the induction hypothesis, which therefore holds at t = 0.
+Flow matching. The Euler update on the centred state is F P
+k (z) = z+hkvθ(z, P, tk). By linearity
+of RQ and equivariance of the velocity field, we have:
+F gP
+k
+(RQz) = RQF P
+k (z).
+Composition over the fixed time grid preserves this identity, and pushforward of the equivariant
+initial law yields an equivariant terminal distribution.
+In both cases, restoring the common coordinate frame and discretising the atom features preserve
+the symmetry. Mixing over the invariant atom-count law then gives Eq. (2).
+For the continuous-time flow in Eq. (7), the same conclusion holds if the ODE admits a unique
+solution on [0, 1] for almost every initial state under the conditional base law. Indeed, equivariance of
+the velocity field and uniqueness give ϕgP
+t
+◦RQ = RQ ◦ϕP
+t , where ϕP
+t is the solution map. The
+discrete Euler result does not require this continuous-time regularity assumption.
+The full-atom interaction context includes a reflection-odd pseudoscalar. The proposition therefore
+applies with G = SE(3) in the full-atom setting and G = E(3) in the reflection-equivariant setting,
+subject to the stated assumptions. These guarantees extend to reconstructed molecular graphs when
+bond reconstruction and subsequent processing commute with the same group action.
+B.3
+Architectural Details
+We now describe how these constructions are implemented through molecular representations,
+interaction graphs and transport-based layer updates.
+B.3.1
+Geometric Representations and Interaction Graphs
+On this interaction graph, each layer combines transported features and refines ligand coordinates
+while retaining the fixed receptor context. We begin with the node representations and graph
+construction that supply the geometric context for each interaction. In the scalar–vector representation
+of Eq. (8), we set cs = C and cv = mC, where C is the scalar feature width and m the number of
+vector feature groups. Scalar features are initialised from molecular attribute embeddings and time
+conditioning. Vector features, when not available as inputs, are initialised from centred geometric
+quantities through channel-wise transformations. In addition to the geometric contractions described
+in Section 4.1, the interaction context includes radial-basis distance embeddings and interaction-type
+embeddings.
+Graph connectivity is determined at the beginning of each network evaluation, with edge geometry
+recomputed at each layer. The interaction cutoffs and model-specific configuration details are given
+in Appendix C.1. The two receptor resolutions are illustrated in Figure 3.
+B.3.2
+Geometric Message Passing and Coordinate Updates
+Transport and aggregation follow Eqs. (11) and (15) within each attention head. Figure 4 illustrates
+how learned transport changes the aggregated vector representation even for fixed attention weights.
+The full-atom ESNN diffusion configurations use two vector feature groups, four attention heads and
+16 radial-basis features, together with stalk normalisation, residual vector gating, vector-to-scalar
+communication and coordinate-input normalisation. Coordinate refinement follows Eq. (16), with the
+displacement bound b = 4 Å unless otherwise specified.
+19
+
+
+Pocket Cα
+Protein atoms / backbone
+Reference ligand
+(a) Cα Receptor.
+(b) Full-atom Receptor.
+Figure 3: Receptor Conditioning
+at Different Geometric Resolu-
+tions. Coarse-grained Cα and full-
+atom representations of the same
+protein–ligand complex (5NDU–
+8V2), with pocket residues se-
+lected within 5 Å of the reference
+ligand for visualisation.
+νij1
+νij2
+νij3
+νii
+ĩ
+Vĩ
+Vid
+i
+(a)
+(b)
+(c)
+(a) Edge-dependent transport.
+(b) Attention weights.
+(c) Geometric aggregation.
+Figure 4: Geometric Transport and Attention-Weighted Aggregation. (a) Edge-dependent transformations
+of neighbouring vector representations. (b) Receiver-normalised attention over N(i) ∪{i}. (c) Learned (teal)
+and identity (orange) transport produce different aggregated vectors from identical inputs and attention weights.
+B.3.3
+Transport Parameterisations and Architectural Controls
+Finally, we describe the transport variants and aggregation controls used to examine the contribu-
+tions of individual architectural components. Table 3 summarises the transport parameterisations
+evaluated in the full-atom diffusion ablations. In the degree-based aggregation control, neighbourhood-
+normalised attention is replaced by degree-based weighting. A further control removes vector features
+under degree-based aggregation. Hidden widths are adjusted to maintain comparable parameter
+counts (Appendix C.4). Bundle denotes the orthogonal transport variant used in our DiffSBDD
+adaptation.
+Table 3: Geometric Transport Families. Transport parameterisations evaluated under full-atom diffusion.
+Transport
+Geometric action
+Identity
+Passes neighbouring vectors without learned edge-dependent transformations.
+Diagonal
+Spatially isotropic modulation with learnable channel transformations and
+context-dependent gates.
+Bundle
+Feature-conditioned orthogonal spatial action with channel transformations and gates.
+Unified
+Identity, radial, tangential and feature-derived skew components.
+RadTan
+Separate radial and tangential projections with learnable channel transformations and
+gates.
+C
+Experimental Details and Additional Results
+We expand on Section 5 by describing how the four studies were conducted and examining which
+effects of transport recur across seeds.
+20
+
+
+C.1
+Datasets, Training and Sampling
+The four studies draw on Binding MOAD and differ in how they represent the receptor and generate
+ligands.
+Dataset. The Binding MOAD 2020 dataset comprises 43,724 filtered examples from 23,438 PDB
+entries and 1,413 EC classes. This is the filtered dataset size, not the size of the experimental partition.
+The family-disjoint partition in Section 5 excludes two degenerate pockets from the nominal test split.
+Evaluation may use the full receptor even when generation is conditioned on Cα coordinates.
+Full-Atom Conditioning. We begin with the two studies that represent the receptor at atomic
+resolution. The full-atom diffusion and flow-matching studies use the configurations in Table 4.
+The ESNN diffusion architecture is described in Appendix B.3. All configurations have a nominal
+training budget of 200 epochs, batch size 8 and learning rate 2.5 × 10−4, without early stopping. One
+RadTan diffusion run is reported to have completed 199 epochs. Flow matching uses FP32 training
+and 905,800 optimisation steps per run. The parameters of the five best validation checkpoints are
+averaged for generation, using 500 reverse diffusion steps or 500 Euler steps, respectively. Each study
+targets 50 ligands per pocket.
+Table 4: Full-Atom Architectural Configurations. Architectural configurations shared by the full-atom
+diffusion and flow-matching studies. Parameter counts are reported for flow matching.
+Component
+EGNN
+ESNN-Identity
+ESNN-RadTan
+Hidden width
+242
+126
+104
+Layers
+5
+6
+6
+Trainable parameters
+3,637,682
+3,668,341
+3,631,471
+Ligand connectivity
+Dense
+8 Å radius
+8 Å radius
+Receptor cutoff (Å)
+4
+4
+4
+Ligand–receptor cutoff (Å)
+7
+7
+7
+Coarse-Grained Flow Matching. For flow matching, we also consider a coarser representation in
+which each residue is represented by its Cα atom. The coarse-grained flow-matching study uses
+36,228 training examples and the configurations in Table 5. All models are trained for 200 epochs
+(113,400 optimisation steps), with batch size 64 and learning rate 2 × 10−3, without early stopping
+or exponential moving averaging. We average the five best validation checkpoints and use 250 Euler
+steps with σmin = 0. The evaluation comprises 50 retained ligands per pocket for each of the 1,498
+pockets.
+Table 5: Architectural Configurations under Cα Flow Matching. The three models have parameter counts
+within 1.1% of one another.
+Component
+EGNN
+ESNN-Identity
+ESNN-RadTan
+Hidden width
+128
+72
+60
+Message-passing layers
+5
+5
+5
+Trainable parameters
+1,007,948
+1,011,593
+1,018,925
+Vector feature groups
+–
+2
+2
+Geometric transport
+–
+Identity
+Learnable
+radial–tangential
+Interaction weighting
+Sigmoid edge gating
+4-head neighbourhood
+attention
+4-head neighbourhood
+attention
+Ligand connectivity
+Fully connected
+8 Å radius
+8 Å radius
+Coarse-Grained Diffusion. We use the same Cα representation to study diffusion. The diffusion
+study uses coordinate-input normalisation and displacement bound b = 4 Å for the ESNN variants
+and a retrained EGNN of width 133. The remaining training and sampling hyperparameters are
+unavailable.
+Sampling and Evaluation Cohorts. For flow matching, the endpoints of Eq. (5) are independently
+sampled conditional on the receptor pocket and ligand size, with coordinate noise on the configured
+21
+
+
+zero-centre-of-mass subspace. In the full-atom flow-matching study, sampling is unseeded, as in
+full-atom diffusion. Both flow-matching studies use a 130-pocket docking and PoseBusters subset.
+For Cα flow matching, strain, interaction fingerprints and PoseBusters are evaluated using the first
+20 accepted ligands per pocket under the respective evaluation protocols. Full-atom flow matching
+generates 50 ligands per pocket across 1,498 pockets.
+Molecular Reconstruction. Ligand sizes are sampled before generation, and generated coordinates
+are restored to the receptor frame. Atom features are discretised and bonds reconstructed from
+the resulting typed coordinates. Under Cα flow matching, the primary evaluation uses 50 retained
+molecules per pocket, which need not correspond to 50 generation attempts.
+C.2
+Evaluation Metrics and Statistical Analysis
+Because the number of evaluated ligands varies across protocols, we specify how each metric
+summarises the molecules generated for a given pocket. Table 6 defines the seven primary metrics.
+Reference-relative Vina is retained in the statistical families in which it was evaluated. The pocket-
+level contrast in Eq. (19) is the median of paired differences on the common finite evaluation set for
+each metric and model pair.
+Table 6: Molecular Evaluation Metrics. Arrows denote metrics to be minimised (↓) or maximised (↑). Docking
+and strain are measured in kcal/mol; fractions and divergences are dimensionless.
+Metric
+Definition
+Vina ↓
+Best evaluated AutoDock Vina score per pocket; under Cα flow matching,
+the primary score follows local optimisation.
+Intra-ligand clash ↓
+Fraction of eligible nonbonded ligand atom pairs below the van der Waals
+distance threshold.
+Pocket clash ↓
+Fraction measuring ligand–receptor steric conflicts.
+Median strain ↓
+Per-pocket median energy difference between generated and locally relaxed
+ligand conformations (MMFF with UFF fallback).
+Bond-angle JS ↓
+Jensen–Shannon divergence between generated and reference bond-angle
+distributions.
+IFP recovery ↑
+Fraction of reference protein–ligand interactions recovered, using ProLIF.
+QED ↑
+Mean Quantitative Estimation of Drug-likeness (QED) over evaluated
+molecules within each pocket.
+Additional docking quantity
+Reference-relative Vina ↓
+Vina score minus the reference-ligand score for the same pocket.
+Statistical Comparisons. We apply paired Wilcoxon signed-rank tests with Holm correction sepa-
+rately within each experimental comparison family. The median paired difference is a descriptive
+effect size, distinct from the signed-rank test statistic. The full-atom diffusion families contain nine
+models for the main ablations and three for each replication family. For Cα flow matching, two-sided
+tests are corrected over 24 comparisons per seed and cohort (eight evaluation columns and three
+contrasts). For full-atom flow matching, the complete architectural and ESNN-only families contain
+256 and 160 comparisons, respectively. The nominal significance threshold, exact full-atom diffusion
+test counts and treatment of zero differences and ties are not documented in the available summaries.
+In Cα flow matching, finite paired support comprises 129 pockets for docking, 1,448 for bond-angle
+divergence, 1,315 for IFP recovery, 1,495–1,498 for strain and 1,498 for clash fractions and QED.
+Full-atom diffusion docking comprises approximately 1,475–1,477 paired pockets.
+B, W and NS denote significant improvement, significant deterioration and non-significance, respec-
+tively; NR denotes an unreported quantity. Counts over eight evaluation columns in the diffusion
+and Cα flow-matching studies include reference-relative Vina, which is not an independent endpoint.
+The full-atom flow-matching counts against the common EGNN reference are consistent with the
+seven primary metrics plus reference-relative Vina, but the eighth column cannot be confirmed from
+the original statistical outputs. Seed-wise tests are not pooled; reported sample standard deviations
+describe variation across trained models.
+Architectural Contrasts. All contrasts are evaluated directly because medians of paired differences
+are not generally additive.
+22
+
+
+Relative Performance. Relative changes in Tables 1 and 2 are defined as 100( ¯mM −¯mR)/| ¯mR|,
+where ¯mM and ¯mR are the model and EGNN means across seeds within the same experimental
+setting. These ratios are descriptive and distinct from the paired effects. The full-atom flow-matching
+significance markers in Table 2 use the common EGNN reference specified in Table 12. Aggregate
+comparisons across reference runs are reported separately in Table 13; they do not establish metric-
+wise replication across every reference.
+C.3
+Extended Molecular Generation Results
+We examine diffusion and flow matching in turn, using the results for individual seeds to assess the
+consistency of the architectural contrasts.
+Full-Atom Diffusion. Under full-atom diffusion, docking and the remaining metrics show different
+patterns across seeds. Table 7 reports the three seed-matched architectural contrasts. RadTan improves
+all six non-docking metrics relative to Identity at all three seeds; docking outcomes vary across seeds.
+Table 7: Seed-Wise Paired Comparisons under Full-Atom Diffusion. Median paired differences using
+seed-matched references. All effects are Holm-significant and favourable except RadTan minus Identity for Vina:
+significant deterioration at seed 1 and non-significance at seed 42.
+Metric
+Seed 0
+Seed 1
+Seed 42
+ESNN-Identity −EGNN
+Vina (kcal/mol) ↓
+−0.555
+−0.352
+−0.586
+Intra-ligand clash (×10−3) ↓
+−3.43
+−6.84
+−2.85
+Pocket clash ↓
+−0.0139
+−0.0097
+−0.0115
+Median strain (kcal/mol) ↓
+−12.9
+−35.9
+−21.3
+Bond-angle JS ↓
+−0.0218
+−0.0553
+−0.0396
+IFP recovery ↑
++0.0100
++0.0167
++0.0167
+QED ↑
++0.0190
++0.0126
++0.0170
+ESNN-RadTan −EGNN
+Vina (kcal/mol) ↓
+−0.630
+−0.244
+−0.646
+Intra-ligand clash (×10−3) ↓
+−4.51
+−8.23
+−4.96
+Pocket clash ↓
+−0.0176
+−0.0164
+−0.0170
+Median strain (kcal/mol) ↓
+−33.8
+−54.2
+−44.2
+Bond-angle JS ↓
+−0.0841
+−0.0842
+−0.0914
+IFP recovery ↑
++0.0444
++0.0389
++0.0571
+QED ↑
++0.0385
++0.0213
++0.0468
+ESNN-RadTan −ESNN-Identity
+Vina (kcal/mol) ↓
+−0.036
++0.105
+−0.099
+Intra-ligand clash (×10−3) ↓
+−0.95
+−1.21
+−1.82
+Pocket clash ↓
+−0.0028
+−0.0054
+−0.0056
+Median strain (kcal/mol) ↓
+−22.9
+−16.5
+−21.7
+Bond-angle JS ↓
+−0.0621
+−0.0293
+−0.0492
+IFP recovery ↑
++0.0333
++0.0200
++0.0437
+QED ↑
++0.0186
++0.0087
++0.0293
+Coarse-Grained Diffusion. For diffusion with Cα conditioning, we examine which differences in
+absolute performance are statistically significant. Table 8 complements the absolute performance
+in Table 1 with the significance outcomes for the three-architecture comparison. RadTan improves
+all seven primary metrics relative to EGNN across all three training seeds. Direct RadTan–Identity
+paired effects are unavailable for this study.
+Coarse-Grained Flow Matching. Keeping the Cα representation, we now turn to flow matching.
+The direct comparisons in Table 9 complement the aggregate results in Table 1. RadTan consistently
+improves intra-ligand clashes, bond-angle divergence, IFP recovery and QED relative to Identity.
+Strain and pocket clashes improve significantly in two runs each, while docking differences are
+non-significant.
+Full-Atom Flow Matching. We next examine the same generative mechanism with a full-atom
+representation of the receptor. Tables 10 and 11 report absolute per-seed performance and additional
+23
+
+
+Table 8: Statistical Outcomes under Cα Diffusion. B indicates a significant improvement in all three training
+runs; W indicates at least one significant deterioration. The least favourable outcome is retained across the
+relevant EGNN controls.
+Metric
+Identity −EGNN
+RadTan −EGNN
+Vina ↓
+B
+B
+Intra-ligand clash ↓
+W
+B
+Pocket clash ↓
+B
+B
+Median strain ↓
+W
+B
+Bond-angle JS ↓
+W
+B
+IFP recovery ↑
+B
+B
+QED ↑
+W
+B
+Table 9: Seed-Wise Paired Comparisons under Cα Flow Matching. Each entry reports the median paired
+difference, Holm-adjusted p-value and statistical outcome (B/W/NS). Adjusted p-values below 10−100 are
+reported as <10−100. Counts in the final panel include reference-relative Vina.
+Metric
+Seed 0
+Seed 1
+Seed 42
+ESNN-Identity −EGNN
+↓Vina
+−0.2389; 0.0097; B
+−0.2645; 0.0023; B
+−0.4616; 4.1 × 10−7; B
+↓Intra-ligand clash
+−0.006783; <10−100; B
+−0.004023; <10−100; B
+−0.001642; 4.1 × 10−63; B
+↓Pocket clash
+−0.02758; <10−100; B
+−0.01487; 2.6 × 10−35; B
+−0.03576; <10−100; B
+↓Median strain
+−25.35; 2.3 × 10−37; B
+−27.95; 1.5 × 10−60; B
++9.919; 5.2 × 10−18; W
+↓Bond-angle JS
+−0.002661; 0.0033; B
+−0.000514; 0.23; NS
++0.02908; <10−100; W
+↑IFP recovery
++0.03529; <10−100; B
++0.0375; <10−100; B
++0.035; <10−100; B
+↑QED
++0.02198; 1 × 10−96; B
++0.0282; <10−100; B
++0.006809; 5 × 10−12; B
+ESNN-RadTan −EGNN
+↓Vina
+−0.3193; 0.0057; B
+−0.3831; 1.6 × 10−5; B
+−0.6290; 1.2 × 10−9; B
+↓Intra-ligand clash
+−0.009844; <10−100; B
+−0.004379; <10−100; B
+−0.004111; <10−100; B
+↓Pocket clash
+−0.03187; <10−100; B
+−0.03304; 7.3 × 10−87; B
+−0.03469; <10−100; B
+↓Median strain
+−61.39; <10−100; B
+−21.62; 1 × 10−30; B
+−25.96; 6.2 × 10−56; B
+↓Bond-angle JS
+−0.05227; <10−100; B
+−0.03213; <10−100; B
+−0.03404; <10−100; B
+↑IFP recovery
++0.05; <10−100; B
++0.05385; <10−100; B
++0.04211; <10−100; B
+↑QED
++0.04072; <10−100; B
++0.06216; <10−100; B
++0.05362; <10−100; B
+ESNN-RadTan −ESNN-Identity
+↓Vina
+−0.07424; 1.00; NS
+−0.1478; 0.17; NS
+−0.1295; 0.11; NS
+↓Intra-ligand clash
+−0.002792; <10−100; B
+−0.000407; 0.0028; B
+−0.002414; <10−100; B
+↓Pocket clash
+−0.005538; 1.3 × 10−10; B
+−0.01742; 1.4 × 10−77; B
++0.002359; 0.11; NS
+↓Median strain
+−34.48; <10−100; B
++3.40; 0.0012; W
+−34.78; <10−100; B
+↓Bond-angle JS
+−0.05084; <10−100; B
+−0.0322; <10−100; B
+−0.06312; <10−100; B
+↑IFP recovery
++0.01667; 4.5 × 10−42; B
++0.01562; 1.5 × 10−43; B
++0.009091; 3 × 10−19; B
+↑QED
++0.01735; 5 × 10−69; B
++0.03337; <10−100; B
++0.04581; <10−100; B
+Summary of Statistical Outcomes (B/W/NS)
+Identity −EGNN
+8/0/0
+7/0/1
+6/2/0
+RadTan −EGNN
+8/0/0
+8/0/0
+8/0/0
+RadTan −Identity
+6/0/2
+5/1/2
+5/0/3
+24
+
+
+strain statistics. Table 12 gives the metric-level paired effects against a common EGNN reference.
+RadTan significantly improves intra-ligand clashes, pocket clashes, bond-angle divergence, IFP
+recovery and QED against this reference across all three runs. Strain improvements depend on the
+reference model, with RadTan’s observed strain medians ranging from 120.4 to 121.7 kcal/mol.
+Table 10: Extended Full-Atom Flow-Matching Performance. Per-seed pocket-level medians, including
+synthetic accessibility (SA), diversity, uniqueness and novelty. Strain is given in Table 11. Docking uses the
+130-pocket subset.
+Architecture
+Seed
+QED ↑
+SA
+Div.
+Uniq.
+Nov.
+Ligand
+clash ↓
+Pocket
+clash ↓
+Angle
+JS ↓
+Vina ↓
+EGNN
+0
+0.441
+0.619
+0.849
+0.999
+0.983
+0.0119
+0.282
+0.402
+−6.83
+1
+0.435
+0.623
+0.852
+0.999
+0.985
+0.0110
+0.280
+0.391
+−6.63
+42
+0.433
+0.628
+0.858
+0.999
+0.981
+0.0095
+0.285
+0.388
+−6.45
+ESNN-Identity
+0
+0.432
+0.593
+0.839
+0.999
+0.986
+0.0092
+0.252
+0.402
+−6.90
+1
+0.459
+0.610
+0.836
+0.999
+0.981
+0.0074
+0.263
+0.396
+−6.73
+42
+0.473
+0.602
+0.836
+0.999
+0.985
+0.0075
+0.255
+0.389
+−6.69
+ESNN-RadTan
+0
+0.461
+0.614
+0.835
+0.999
+0.981
+0.0065
+0.275
+0.362
+−6.77
+1
+0.471
+0.618
+0.837
+0.999
+0.982
+0.0060
+0.270
+0.358
+−6.59
+42
+0.451
+0.623
+0.837
+0.999
+0.982
+0.0059
+0.273
+0.353
+−6.77
+Protein–Ligand Interaction Fingerprints
+Architecture
+Seed
+IFP
+recovery ↑
+Tanimoto
+Contacts
+Hydrogen
+bonds
+EGNN
+0
+0.637
+0.381
+17.8
+1.60
+1
+0.636
+0.378
+18.1
+1.68
+42
+0.630
+0.375
+18.0
+1.70
+ESNN-Identity
+0
+0.675
+0.394
+18.5
+1.75
+1
+0.675
+0.399
+18.5
+1.80
+42
+0.689
+0.400
+19.2
+1.75
+ESNN-RadTan
+0
+0.675
+0.402
+18.8
+2.00
+1
+0.693
+0.401
+19.0
+1.93
+42
+0.681
+0.399
+19.2
+2.00
+SA: synthetic accessibility; Div.: diversity; Uniq.: uniqueness; Nov.: novelty. IFP recovery denotes the fraction of reference-ligand interactions
+recovered by generated molecules.
+Table 11: Strain Energy and Reference-Seed Sensitivity under Full-Atom Flow Matching. Absolute
+strain summaries and median paired pocket-level differences against each EGNN reference seed are reported in
+kcal/mol. Asterisks (∗) indicate statistical significance following Holm correction, irrespective of the direction
+of the effect. Negative paired differences indicate lower strain energy relative to the corresponding reference.
+Dashes denote unreported comparisons. Paired effects are computed at the pocket level rather than from
+differences between aggregate medians.
+Absolute strain
+Paired differences vs EGNN
+Architecture
+Seed
+Median ↓
+Mean ↓
+Seed 0
+Seed 1
+Seed 42
+EGNN
+0
+139.7
+177.6
+–
+–
+–
+1
+125.4
+155.6
+–
+–
+–
+42
+120.9
+148.2
+–
+–
+–
+ESNN-Identity
+0
+137.8
+181.0
++0.22
++13.33∗
++16.38∗
+1
+129.1
+177.3
+−8.06∗
++4.25∗
++8.03∗
+42
+121.4
+166.3
+−16.96∗
+−3.95
++0.99
+ESNN-RadTan
+0
+121.7
+166.2
+−19.09∗
+−5.13
+−2.24
+1
+121.1
+163.2
+−16.26∗
+−2.67
++0.62
+42
+120.4
+164.5
+−16.08∗
+−0.08
++1.8
+Aggregate comparisons across EGNN and Identity references are summarised in Table 13. The
+reported counts suggest less consistent incremental gains from learned transport than under full-atom
+diffusion or Cα flow matching. Metric-level RadTan–Identity effects are unavailable.
+25
+
+
+Table 12: Seed-Wise Paired Comparisons under Full-Atom Flow Matching. Median paired differences
+against the common EGNN reference (seed 42). Asterisks indicate Holm significance over 256 comparisons,
+irrespective of effect direction. The bond-length diagnostic is reported separately from the seven primary metrics.
+ESNN-Identity −EGNN
+ESNN-RadTan −EGNN
+Metric
+Seed 0
+Seed 1
+Seed 42
+Seed 0
+Seed 1
+Seed 42
+Primary Evaluation Metrics
+↓Vina
+−0.201
+−0.261∗
+−0.098
+−0.284
+−0.149
+−0.202
+↓Intra-ligand clash
+−0.0002
+−0.0018∗
+−0.0017∗
+−0.0027∗
+−0.0029∗
+−0.0033∗
+↓Pocket clash
+−0.0190∗
+−0.0120∗
+−0.0159∗
+−0.0066∗
+−0.0104∗
+−0.0053∗
+↓Median strain
++16.4∗
++8.03∗
++0.99
+−2.24
++0.62
++1.8
+↓Bond-angle JS
++0.0105∗
++0.0048∗
+−0.0022
+−0.0253∗
+−0.0287∗
+−0.0324∗
+↑IFP recovery
++0.038∗
++0.040∗
++0.052∗
++0.050∗
++0.056∗
++0.050∗
+↑QED
++0.0038
++0.023∗
++0.038∗
++0.027∗
++0.037∗
++0.019∗
+Additional Geometric Diagnostic
+↓Bond-length JS
++0.045∗
++0.019∗
++0.021∗
++0.002
+−0.0074∗
++0.028∗
+Table 13: Full-Atom Flow-Matching Statistical Outcomes. Reported B/W/NS counts against each reference
+run, using the original eight-column convention. The counts are descriptive summaries of the available statistical
+records and do not identify which metrics improve across all reference runs (Appendices C.2 and C.6).
+Architecture
+Seed
+Ref. 0
+Ref. 1
+Ref. 42
+Least
+favourable
+Against EGNN references
+ESNN-Identity
+0
+4/1/3
+3/2/3
+2/2/4
+2/2/4
+1
+6/0/2
+4/2/2
+6/2/0
+4/2/2
+42
+6/0/2
+5/0/3
+4/0/4
+4/0/4
+ESNN-RadTan
+0
+6/0/2
+5/0/3
+5/0/3
+5/0/3
+1
+6/0/2
+5/0/3
+5/0/3
+5/0/3
+42
+5/0/3
+5/0/3
+5/0/3
+5/0/3
+Against ESNN-Identity references
+ESNN-RadTan
+0
+5/1/2
+4/1/3
+2/2/4
+2/2/4
+1
+5/1/2
+5/0/3
+2/1/5
+2/1/5
+42
+5/1/2
+4/2/2
+2/2/4
+2/2/4
+Architectural Contrasts Across Settings. To account for differences in evaluation protocols, we
+compare the effects estimated within each setting. Table 14 and Figure 5 compare the two settings
+with complete direct metric-level transport effects.
+Table 14: Incremental Contribution of Learned Transport. Observed ranges of paired median differences
+(RadTan minus Identity) across three runs, with the number of significant improvements in parentheses. Ranges
+are descriptive, not confidence intervals.
+Metric
+Full-atom
+diffusion
+Cα flow
+matching
+Vina (kcal/mol) ↓
+[−0.099, +0.105] (1/3)
+[−0.148, −0.074] (0/3)
+Intra-ligand clash (×10−3) ↓
+[−1.82, −0.95] (3/3)
+[−2.792, −0.407] (3/3)
+Pocket clash ↓
+[−0.0056, −0.0028] (3/3)
+[−0.0174, +0.0024] (2/3)
+Median strain (kcal/mol) ↓
+[−22.9, −16.5] (3/3)
+[−34.78, +3.40] (2/3)
+Bond-angle JS ↓
+[−0.062, −0.029] (3/3)
+[−0.0631, −0.0322] (3/3)
+IFP recovery ↑
+[+0.020, +0.044] (3/3)
+[+0.0091, +0.0167] (3/3)
+QED ↑
+[+0.0087, +0.029] (3/3)
+[+0.0174, +0.0458] (3/3)
+26
+
+
+0
+25
+50
+75
+100
+Vina
+Strain
+Pocket clashes
+QED
+IFP recovery
+Bond-angle JS
+Ligand clashes
+0
+25
+50
+75
+100
+(a)
+(b)
+Effect (% of EGNN level)
+(a) Full-atom diffusion.
+(b) Cα flow matching.
+Figure 5: Seed-Wise Architectural Contrasts. Identity–EGNN (orange), RadTan–Identity (teal), and RadTan–
+EGNN (indigo). Bars average paired median effects normalised by the magnitude of the corresponding EGNN
+summary; positive values indicate improvement. Lines span the observed seed-wise ranges, not confidence inter-
+vals. The normalisation is for display and does not decompose architectural gains. Filled circles, hollow circles
+and red crosses denote significant improvement, non-significance and significant deterioration, respectively.
+C.4
+Architectural Ablations
+We next examine how the choice of transport map, the aggregation rule and the treatment of vector
+features and coordinates contribute to the preceding results.
+Transport Parameterisations. We first vary the transport map while keeping the aggregation rule
+fixed. We compare the transport families defined in Table 3 under full-atom diffusion. All ESNN
+variants use attention, two vector feature groups and b = 4 Å, with parameter counts between 3.572M
+and 3.669M. The EGNN references have 1.054M, 3.638M and 3.640M parameters. In this single-seed
+comparison, every ESNN variant improves all eight evaluation columns against each EGNN reference
+(Table 15). Diagonal and RadTan improve six columns relative to Identity, suggesting that learned
+channel modulation can be beneficial even without spatial anisotropy. The single-seed results do not
+establish a ranking of transport families.
+Table 15: Alternative Transport Configurations and Statistical Outcomes. Single-seed full-atom diffusion
+(seed 42). B/W/NS counts cover eight evaluation columns, including reference-relative Vina. ESNN outcomes
+against EGNN hold separately for all three references. Norm denotes coordinate-input normalisation.
+Architecture
+Width
+Layers
+Norm
+vs EGNN
+vs Identity
+EGNN (small)
+128
+5
+–
+Reference
+–
+EGNN (primary)
+242
+5
+–
+Reference
+–
+EGNN (deep)
+221
+6
+–
+Reference
+–
+ESNN-Identity
+126
+6
+Yes
+8/0/0
+Reference
+ESNN-Diagonal
+94
+6
+Yes
+8/0/0
+6/0/2
+ESNN-Bundle
+94
+6
+Yes
+8/0/0
+5/1/2
+ESNN-Unified
+100
+6
+No
+8/0/0
+5/0/3
+ESNN-Unified
+100
+6
+Yes
+8/0/0
+5/0/3
+ESNN-RadTan
+104
+6
+Yes
+8/0/0
+6/0/2
+Aggregation and Vector Representations. Fixing transport to the identity allows us to examine
+aggregation and vector features separately. In a single-seed full-atom diffusion ablation, we compare
+attention and degree aggregation under identity transport, with a further degree-based variant without
+vector features. All ESNN configurations use coordinate-input normalisation and b = 4 Å; widths are
+27
+
+
+adjusted to maintain comparable parameter counts (Table 16). Attention significantly outperforms
+degree aggregation across all eight evaluation columns. Removing vectors under degree aggregation
+improves five columns, worsens one and leaves two non-significant relative to the vector-based degree
+variant. Neither degree variant matches the attention-based model’s performance against EGNN
+(Figure 6 and Table 17). These configurations do not independently isolate attention and vector
+features.
+Table 16: Aggregation and Vector-Feature Configurations. EGNN uses five layers; all identity-transport
+variants use six layers.
+Architecture
+Aggregation
+Vector
+groups
+Width
+Params.
+(M)
+EGNN
+Sigmoid gating
+–
+242
+3.64
+ESNN-Identity
+Attention
+2
+126
+3.67
+ESNN-Identity
+Degree
+2
+156
+3.67
+ESNN-Identity (no vectors)
+Degree
+0
+236
+3.66
+Table 17: Paired Effects of Aggregation and Vector Features. Median pocket-level differences relative to the
+primary EGNN (seed 42). B/W/NS denote significant improvement, deterioration and non-significance.
+Metric
+Attention
+Degree
+Degree
+(no vectors)
+Vina ↓
+−0.586 B
++0.075 W
++0.001 NS
+Intra-ligand clash ↓
+−0.0029 B
++0.0200 W
++0.0137 W
+Pocket clash ↓
+−0.0115 B
+−0.0072 B
+−0.0027 B
+Median strain ↓
+−21.3 B
++142.8 W
++115.0 W
+Bond-angle JS ↓
+−0.040 B
++0.164 W
++0.125 W
+IFP recovery ↑
++0.017 B
+−0.050 W
+−0.042 W
+QED ↑
++0.017 B
+−0.045 W
+−0.035 W
+−250
+−150
+Vina
+Pocket clashes
+QED
+IFP recovery
+Bond-angle JS
+Strain
+Ligand clashes
+−50
+−25
+0
++25
+0
+4
+8
+Headline columns
+8
+SI1 − EG1
+1
+7
+SID − EG1
+1
+5
+2
+NV0 − EG1
+8
+SI1 − SID
+5
+1
+2
+NV0 − SID
+(a)
+(b)
+Effect vs EGNN (% of EGNN level)
+(a) Normalised paired effects.
+(b) Statistical outcomes.
+Figure 6: Aggregation and Vector-Feature Ablations. (a) Paired effects relative to EGNN, normalised by
+the magnitude of its full-atom diffusion score; positive values are favourable. Circles (SI1), squares (SID)
+and triangles (NV0) denote Identity with attention, Identity with degree aggregation and degree aggregation
+without vectors, respectively. The axis is broken between −92% and −52%; filled and hollow markers indicate
+significant and non-significant effects. (b) B/W/NS counts (dark slate, hatched red and light grey, respectively)
+over eight evaluation columns, including reference-relative Vina. EG1 denotes the primary EGNN reference.
+Coordinate-Input Normalisation. We next consider how the scale of the input coordinates affects
+the Unified model. Two Unified models with width 100, six layers and b = 4 Å differ only in
+coordinate-input normalisation. The normalised model significantly improves four of the seven
+primary metrics (Table 18).
+Coordinate-Update Bounds. We turn from the coordinates supplied to the network to the size of the
+updates predicted by RadTan. Two RadTan models (width 104, six layers) are trained for 200 epochs
+28
+
+
+Table 18: Effect of Coordinate-Input Normalisation. Median paired differences for normalised minus
+unnormalised Unified transport (seed 42). Reference-relative Vina is also non-significant.
+Metric
+Paired difference
+Outcome
+Vina ↓
+NR
+NS
+Intra-ligand clash ↓
+−0.0001
+B
+Pocket clash ↓
+−0.0027
+B
+Median strain ↓
+−2.06
+B
+Bond-angle JS ↓
+NR
+NS
+IFP recovery ↑
+NR
+NS
+QED ↑
++0.0105
+B
+at the same seed with b = 1 Å and b = 4 Å, respectively. A third evaluation increases the inference
+bound of the first model to 4 Å without retraining. We denote the scalar pre-activation in Eq. (16)
+by w(ℓ)
+ij = uθ(c(ℓ)
+ij ). Measurements use eight validation batches and the final training checkpoints,
+before checkpoint averaging.
+Table 19: Coordinate-Head Saturation and Displacement. The second configuration changes only the
+inference bound; the third uses independently trained weights. Saturated-edge fractions are reported using the
+original evaluation criterion.
+Configuration
+Mean |w|
+Saturated
+edges
+Mean disp.
+(Å)
+Trained at b = 1
+0.985
+12.20%
+0.282
+Same weights, inference b = 4
+1.005
+12.70%
+1.130
+Trained at b = 4
+0.122
+0.01%
+0.265
+Increasing the bound only at inference increases mean displacement from 0.282 to 1.130 Å. Training
+with the larger bound instead produces smaller pre-activations and lower reported saturation, with
+mean displacement of 0.265 Å (Table 19). This suggests that the coordinate head adapts to its training
+bound. The saturation threshold is not documented in the available summary, and the original final
+checkpoints are no longer retained.
+C.5
+Molecular Validity and Computational Efficiency
+We complement the pocket-level results with checks on individual molecules and estimates of the
+time required to generate them.
+Chemical and Physical Validity. Interpreting the PoseBusters pass rates requires specifying how
+missing and ungraded molecules enter the denominator. For Cα flow matching, PoseBusters all-
+check pass fractions count certified passes among all 2,600 requested molecules per model and seed,
+including ungraded or missing molecules in the denominator (Table 20). Energy evaluation uses
+a 300 s per-molecule limit, with timeouts treated as unevaluable. No overall-pass comparison is
+statistically significant. The median per-pocket all-check pass fraction is zero in every run. RadTan
+exhibits lower pass rates for the non-aromatic-ring non-flatness check relative to EGNN in all three
+runs.
+Table 20: Physical Validity under Cα Flow Matching. Certified all-check pass rates (mean ± sample standard
+deviation across three seeds) over 2,600 requested molecules per model and seed. Overall-pass comparisons are
+non-significant.
+Architecture
+All-check pass rate (%) ↑
+EGNN
+2.115 ± 0.154
+ESNN-Identity
+2.756 ± 0.135
+ESNN-RadTan
+2.923 ± 0.038
+29
+
+
+The full-atom flow-matching evaluation uses 22 individual PoseBusters checks and their conjunction
+over 130 pockets. Overall validity does not differ significantly between architectures (Table 21).
+RadTan exhibits lower bond-length pass rates across all three runs relative to EGNN, and a lower
+bond-angle pass rate in one run. The pocket-aggregated pass rates are not directly comparable with
+the requested-molecule fractions reported for Cα flow matching.
+Table 21: Physical Validity under Full-Atom Flow Matching. Pocket-aggregated PoseBusters all-check pass
+rates across three seeds. No overall-pass comparison is statistically significant.
+Architecture
+Seed 0
+Seed 1
+Seed 42
+Mean ↑
+EGNN
+0.122
+0.115
+0.108
+0.115
+ESNN-Identity
+0.127
+0.117
+0.120
+0.121
+ESNN-RadTan
+0.114
+0.111
+0.106
+0.110
+Computational Efficiency and Chemical Characteristics. We next consider sampling time along-
+side the chemical properties of the unfiltered outputs. Table 22 reports the additional chemical
+characteristics and sampling times under Cα flow matching. The ESNN variants show greater
+unfiltered connectivity but lower unfiltered validity and diversity than EGNN. Score-only median
+Vina values are reported separately from the best locally optimised scores in Table 1; the two sum-
+maries also differ in their aggregation. No paired significance results are available for the score-only
+summaries.
+C.6
+Reproducibility
+To ensure reproducibility and fair comparisons, we adopt a consistent experimental protocol across
+all architectures, keeping data partitions, training, sampling and evaluation settings fixed within each
+generative setting, unless otherwise specified. Molecular evaluation is performed using PoseBusters
+0.6.5, ProLIF 2.0.3, MDAnalysis 2.7.0 and RDKit 2024.09.6. All architectural comparisons use the
+same receptor pockets and matched random seeds where applicable.
+D
+Qualitative Molecular Generation and Sampling Trajectories
+We illustrate full-atom flow matching with ESNN-RadTan on two protein–ligand complexes, 3RFM–
+CFF and 5NDU–8V2 (the latter shown in Figure 3). Three samples are generated per pocket using
+500 Euler steps and a sampling seed of 42, with ligand sizes fixed to the reference heavy-atom counts
+of 14 and 49, respectively.
+(a) 3RFM: one component.
+(b) 5NDU: four components.
+Figure 7: Generated Ligands under Full-Atom Receptor Conditioning. First sample from each pocket,
+shown within the receptor van der Waals envelopes. The 5NDU output contains four disconnected components.
+Neither structure is relaxed or docked.
+Generated Molecular Structures. Figure 7 shows the first sample from each pocket, while Figures 8
+and 9 show all six samples and their reconstructed molecular graphs. All six reconstructed outputs
+30
+
+
+Table 22: Computational Efficiency and Molecular Characteristics under Cα Flow Matching. Sampling
+time is reported as mean ± sample standard deviation across three seeds. Connectivity and validity are measured
+before filtering; score-only Vina evaluates unoptimised poses.
+Metric
+EGNN
+ESNN-Identity
+ESNN-RadTan
+Computational Efficiency
+Sampling time (s per pocket)
+4.055 ± 0.164
+15.52 ± 0.56
+17.03 ± 0.75
+Molecular Characteristics
+Within-pocket chemical diversity
+0.846
+0.833
+0.831
+Unfiltered molecular connectivity
+0.794
+0.872
+0.933
+Unfiltered molecular validity
+0.967
+0.944
+0.944
+Heavy atoms per molecule
+16.42
+16.65
+16.98
+Score-only median Vina (kcal/mol)
+≈+34.5
+≈+30.5
+≈+30.5
+pass sanitisation. The visualisations retain all molecular components, with coordinates shown in
+the receptor frame without docking or relaxation. Component counts are reported in the figures.
+Receptor surfaces represent smoothed van der Waals envelopes. Gold, blue, red, yellow and green
+denote carbon, nitrogen, oxygen, sulphur and fluorine/chlorine, respectively, in the three-dimensional
+endpoint views.
+Ligand–Receptor Geometry. Figure 10 shows minimum heavy-atom distances to nearby receptor
+residues. Figure 11 tracks these distances for a fixed set of residues, together with the root-mean-
+square coordinate displacement at each Euler step.
+Generative Trajectories. Figures 12–17 show fourteen recorded sampler states per trajectory, from
+Gaussian initialisation to the final reconstructed structure. The receptor frame and camera remain
+fixed. Intermediate atom identities are assigned by taking the argmax over atom-feature channels,
+with bonds reconstructed only at the terminal state. The integration time t is a generative variable,
+not physical time.
+31
+
+
+(a) Pose, draw 1; 1 component.
+(b) Pose, draw 2; 1 component.
+(c) Pose, draw 3; 1 component.
+(d) Graph, draw 1.
+(e) Graph, draw 2.
+(f) Graph, draw 3.
+Figure 8: Generated Molecular Structures for 3RFM–CFF. Three sampled ligands visualised within the
+receptor environment (top) and as reconstructed molecular graphs (bottom). Each ligand contains 14 heavy
+atoms and one connected component. Camera and scale are fixed across the three examples.
+(a) Pose, draw 1; 4 components.
+(b) Pose, draw 2; 7 components.
+(c) Pose, draw 3; 1 component.
+(d) Graph, draw 1.
+(e) Graph, draw 2.
+(f) Graph, draw 3.
+Figure 9: Generated Molecular Structures for 5NDU–8V2. Three sampled ligands and their reconstructed
+molecular graphs, following the conventions of Figure 8. Each output contains 49 heavy atoms, with four, seven
+and one connected components, respectively. All components are retained.
+32
+
+
+0
+1
+2
+3
+4
+Minimum heavy-atom distance (Å)
+VAL A84
+ILE A274
+PHE A168
+LEU A249
+HIS A278
+MET A270
+3.16
+3.36
+3.41
+3.44
+3.63
+3.67
+C
+O
+F
+(a) 3RFM: nearest-residue view.
+(b) 3RFM: minimum heavy-atom distances.
+0.0
+0.5
+1.0
+1.5
+2.0
+Minimum heavy-atom distance (Å)
+PHE A77
+GLY A88
+ILE A60
+VAL A13
+GLN A79
+TRP A80
+0.30
+0.45
+1.05
+1.33
+1.36
+1.49
+C
+N
+O
+F
+(c) 5NDU: nearest-residue view.
+(d) 5NDU: minimum heavy-atom distances.
+Figure 10: Local Ligand–Receptor Geometry. Structural views and minimum heavy-atom distances to the six
+nearest receptor residues for the first sample from 3RFM (top) and 5NDU (bottom). Lines connect nearest atom
+pairs, not chemical bonds. Short distances in the 5NDU example indicate steric overlaps.
+0
+100
+200
+300
+400
+500
+Completed sampler step
+VAL A84
+ILE A274
+PHE A168
+LEU A249
+HIS A278
+MET A270
+ASN A253
+ALA A63
+MET A177
+TRP A246
+ILE A66
+GLU A169
+0
+100
+200
+300
+400
+500
+Completed sampler step
+0.000
+0.001
+0.002
+0.003
+0.004
+0.005
+RMS displacement (Å)
+0
+2
+4
+6
+8
+Nearest generated atom (Å)
+(a) 3RFM: draw 1.
+0
+100
+200
+300
+400
+500
+Completed sampler step
+PHE A77
+GLY A88
+ILE A60
+VAL A13
+GLN A79
+TRP A80
+HIS A78
+LEU A89
+TYR A87
+VAL A59
+TYR A70
+MET A14
+0
+100
+200
+300
+400
+500
+Completed sampler step
+0.0000
+0.0025
+0.0050
+0.0075
+0.0100
+0.0125
+RMS displacement (Å)
+0
+2
+4
+6
+8
+Nearest generated atom (Å)
+(b) 5NDU: draw 1.
+Figure 11: Evolution of Receptor Proximity and Coordinate Updates. For the first sample from each pocket,
+the left panels show minimum heavy-atom distances to twelve receptor residues selected by terminal-state
+proximity and tracked throughout integration. Colours saturate above 8 Å. The right panels show the root-mean-
+square ligand coordinate displacement at each Euler step.
+33
+
+
+(a) Step 0; t = 0.000.
+(b) Step 1; t = 0.002.
+(c) Step 5; t = 0.010.
+(d) Step 10; t = 0.020.
+(e) Step 25; t = 0.050.
+(f) Step 50; t = 0.100.
+(g) Step 100; t = 0.200.
+(h) Step 200; t = 0.400.
+(i) Step 300; t = 0.600.
+(j) Step 400; t = 0.800.
+(k) Step 450; t = 0.900.
+(l) Step 475; t = 0.950.
+(m) Step 490; t = 0.980.
+(n) Step 500; t = 1.000.
+Figure 12: Generative Trajectory for 3RFM (Sample 1). Fourteen recorded states from initialisation to
+completion of 500 Euler steps, read from left to right and top to bottom. Intermediate atom identities are
+provisional; bonds are displayed only at the terminal state. The reconstructed terminal graph contains one
+connected component.
+(a) Step 0; t = 0.000.
+(b) Step 1; t = 0.002.
+(c) Step 5; t = 0.010.
+(d) Step 10; t = 0.020.
+(e) Step 25; t = 0.050.
+(f) Step 50; t = 0.100.
+(g) Step 100; t = 0.200.
+(h) Step 200; t = 0.400.
+(i) Step 300; t = 0.600.
+(j) Step 400; t = 0.800.
+(k) Step 450; t = 0.900.
+(l) Step 475; t = 0.950.
+(m) Step 490; t = 0.980.
+(n) Step 500; t = 1.000.
+Figure 13: Generative Trajectory for 5NDU (Sample 1). Fourteen recorded states under the visualisation
+conventions of Figure 12. The reconstructed terminal graph contains four connected components.
+34
+
+
+(a) Step 0; t = 0.000.
+(b) Step 1; t = 0.002.
+(c) Step 5; t = 0.010.
+(d) Step 10; t = 0.020.
+(e) Step 25; t = 0.050.
+(f) Step 50; t = 0.100.
+(g) Step 100; t = 0.200.
+(h) Step 200; t = 0.400.
+(i) Step 300; t = 0.600.
+(j) Step 400; t = 0.800.
+(k) Step 450; t = 0.900.
+(l) Step 475; t = 0.950.
+(m) Step 490; t = 0.980.
+(n) Step 500; t = 1.000.
+Figure 14: Generative Trajectory for 3RFM (Sample 2). Fourteen recorded states under the visualisation
+conventions of Figure 12. The reconstructed terminal graph contains one connected component.
+(a) Step 0; t = 0.000.
+(b) Step 1; t = 0.002.
+(c) Step 5; t = 0.010.
+(d) Step 10; t = 0.020.
+(e) Step 25; t = 0.050.
+(f) Step 50; t = 0.100.
+(g) Step 100; t = 0.200.
+(h) Step 200; t = 0.400.
+(i) Step 300; t = 0.600.
+(j) Step 400; t = 0.800.
+(k) Step 450; t = 0.900.
+(l) Step 475; t = 0.950.
+(m) Step 490; t = 0.980.
+(n) Step 500; t = 1.000.
+Figure 15: Generative Trajectory for 5NDU (Sample 2). Fourteen recorded states under the visualisation
+conventions of Figure 12. The reconstructed terminal graph contains seven connected components.
+35
+
+
+(a) Step 0; t = 0.000.
+(b) Step 1; t = 0.002.
+(c) Step 5; t = 0.010.
+(d) Step 10; t = 0.020.
+(e) Step 25; t = 0.050.
+(f) Step 50; t = 0.100.
+(g) Step 100; t = 0.200.
+(h) Step 200; t = 0.400.
+(i) Step 300; t = 0.600.
+(j) Step 400; t = 0.800.
+(k) Step 450; t = 0.900.
+(l) Step 475; t = 0.950.
+(m) Step 490; t = 0.980.
+(n) Step 500; t = 1.000.
+Figure 16: Generative Trajectory for 3RFM (Sample 3). Fourteen recorded states under the visualisation
+conventions of Figure 12. The reconstructed terminal graph contains one connected component.
+(a) Step 0; t = 0.000.
+(b) Step 1; t = 0.002.
+(c) Step 5; t = 0.010.
+(d) Step 10; t = 0.020.
+(e) Step 25; t = 0.050.
+(f) Step 50; t = 0.100.
+(g) Step 100; t = 0.200.
+(h) Step 200; t = 0.400.
+(i) Step 300; t = 0.600.
+(j) Step 400; t = 0.800.
+(k) Step 450; t = 0.900.
+(l) Step 475; t = 0.950.
+(m) Step 490; t = 0.980.
+(n) Step 500; t = 1.000.
+Figure 17: Generative Trajectory for 5NDU (Sample 3). Fourteen recorded states under the visualisation
+conventions of Figure 12. The reconstructed terminal graph contains one connected component.
+36

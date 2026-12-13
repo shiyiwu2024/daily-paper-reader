@@ -1,0 +1,788 @@
+Title: Decoupling Preconditioning from Prioritization: Covariance-Aligned Flow Matching for Representation Autoencoders
+
+URL Source: https://arxiv.org/pdf/2612.14441v1
+
+Published Time: Fri, 11 Dec 2026 17:34:01 GMT
+
+Number of Pages: 15
+
+Markdown Content:
+Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices. 
+
+# Decoupling Preconditioning from Prioritization: Covariance-Aligned Flow Matching for Representation Autoencoders 
+
+# Yifei Zhu 1,3 ∗, Mingyi Shi 2, Yangyang Cai 1, Miao Cheng 1,Taku Komura 2∗, Yoshifumi Kitamura 1∗
+
+> 1
+
+Tohoku University, Japan 
+
+> 2
+
+University of Hong Kong, Hong Kong 
+
+> 3
+
+Motus AI, Tencent IEG yifeizhu@tencent.com, taku@cs.hku.hk, kitamura@riec.tohoku.ac.jp 
+
+Abstract 
+
+Representation autoencoders (RAEs) expose diffusion mod-els to semantically rich but strongly anisotropic latents. We show that the linear shaping transforms applied to such latents act twice: they set the coordinate preconditioning the network trains under, and they set the metric that prioritizes its predic-tion errors. Every constant positive-definite metric preserves the population-optimal velocity field; finite models learn its metric-weighted projection, at rates set by learnability times metric weight. This yields a feature-priority criterion: weight the directions that are learnable, still wrong, and valuable after decoding. A coordinate–metric factorial on a DINOv2 RAE pipeline confirms the account—restoring only the metric in-side ZCA coordinates recovers 93% of the whitening FID gap—and decoder-band probes locate decoded value almost entirely in the covariance head. These measurements moti-vate the latent covariance as a zero-parameter instance of the criterion—covariance-aligned flow matching (CovAlign)— which on ImageNet 256 ×256 with DiT-B reduces FID-50k from 42.53 to 20.22 without guidance and from 17.15 to 9.73 under per-model guidance tuning, and reaches the equal-MSE 400k quality within the first quarter of the budget. 
+
+Code — https://github.com/zhuyifeiabcd1/Decoupling_ Preconditioning_from_Prioritization 
+
+Checkpoints — https: //huggingface.co/HAJIMIMANBO1/CovAlign-RAE 
+
+# Introduction 
+
+Representation Autoencoders (RAEs) replace compression-oriented VAE latents with features from frozen representa-tion encoders, so diffusion transformers train on semantically organized tokens (Zheng et al. 2025; Singh et al. 2026). These latent distributions are strongly anisotropic, and current sys-tems modify their geometry by standardizing, whitening, or regularizing the representation (Yao, Yang, and Wang 2025; Yue et al. 2026; Skorokhodov et al. 2025). Such interventions are difficult to interpret because a linear transform simulta-neously changes the network input, the noising path, the de-coder interface, and the error metric. Shaping entangles two decisions that deserve separate names: preconditioning —the coordinate and noise interface the network trains under—and 
+
+> ∗
+
+Corresponding author. 
+
+prioritization —which feature directions its finite capacity is spent on. We give this entanglement a formal account. A transform 
+
+W induces the residual metric M = W ⊤W paired with noise covariance M −1: whitening is a dual geometric in-tervention, not a neutral change of variables. Every con-stant M ≻ 0 keeps the population-optimal velocity field; finite models learn its M -weighted projection under dynam-ics governed by the product KW M of a learning kernel and the metric, and downstream quality follows a feature priority 
+
+pi = kiqici—learnability, decoder-expressed value, remain-ing error. Whether covariance tilting helps is decided by a measurable alignment score, not by condition numbers. The theory reorganizes what whitening does. On DI-NOv2 RAE latents, whose standardized spectrum spans 
+
+23 .9× (Fig. 1c), ZCA’s induced metric mi ∝ λ−1 
+
+> i
+
+spends 
+
+99 .7% of the trace-normalized budget on the tail half (Fig. 1b)—directions the decoder values at almost nothing. A coordinate–metric factorial confirms this causally: restoring the metric first recovers 93% of the whitening FID gap, and the full 2×2 groups by metric, with coordinates a genuine secondary factor. The best cell even pairs whitened coordi-nates with the standardized metric: whitening is a serviceable preconditioner bundled with a harmful allocator. Our measurements favor the covariance head—high-variance modes are learned fastest and carry nearly all decoded-image structure—so we use covariance itself as a zero-parameter aligned metric: covariance-aligned flow matching (CovAlign), one fixed d×d multiplication with tokenizer, architecture, forward process, and sampler un-changed. On ImageNet 256 ×256 with DiT-B, it halves FID-50k (42.53 →20.22; best-guidance 17.15 →9.73), reaches the equal-MSE 400k quality in a quarter of the budget, and be-haves as predicted under dose, basis, and crossover tests. Our contributions are: 
+
+• A coordinate–metric theory of latent shaping: con-stant metrics preserve the population-optimal flow; finite models learn its M -weighted projection under KW M
+
+dynamics. 
+
+• A feature-priority criterion: progress follows the align-ment between metric weights and pi = kiqici, predicting dose direction, basis sensitivity, and cross-pipeline sign reversal. 
+
+1arXiv:2612.14441v1 [cs.LG] 9 Dec 2026 Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices. 
+
+• CovAlign, causally validated: a zero-parameter proxy for feature priority that halves FID, its 100k checkpoint beating the equal-MSE 400k endpoint. 
+
+# Related Work 
+
+Diffusion on representation latents. RAE trains diffusion transformers on frozen DINOv2 features and decodes them with a learned ViT decoder (Zheng et al. 2025; Oquab et al. 2024; Darcet et al. 2024); RAEv2 advances the recipe and scaling (Singh et al. 2026). REPA aligns diffusion features to representations while retaining VAE latents (Yu et al. 2025). All of these interventions act on the representation or on auxiliary objectives; the feature-axis geometry of the main diffusion loss itself has remained the default squared er-ror. Tokenizer-side methods improve prior alignment, equiv-ariance, or spectral properties by changing the representa-tion itself, and Spectrum Matching targets encoder–decoder spatial-frequency agreement (Yao, Yang, and Wang 2025; Yue et al. 2026; Skorokhodov et al. 2025; Liu et al. 2025; Ning et al. 2026). We freeze the full RAE representation pipeline and optimize the feature-covariance geometry of the main diffusion loss. 
+
+Loss geometry in diffusion. P2 and Min-SNR allocate loss across diffusion time or noise level (Choi et al. 2022; Hang et al. 2023). Analyses of ELBO equivalence, schedule– weighting couplings, and EDM develop the same axis (Kingma and Gao 2023; Chen 2023; Hang et al. 2024; Karras et al. 2022). Those weightings act uniformly across feature di-mensions within each noise level; we control the orthogonal quantity—which eigendirection receives capacity. Blurring diffusion, heat dissipation, and Whitened Score Diffusion build anisotropy into the forward process and inherit the cor-responding changes to noising and sampling (Hoogeboom and Salimans 2023; Rissanen, Heinonen, and Solin 2023; Alido et al. 2025). We preserve isotropic rectified flow (Lip-man et al. 2023; Liu, Gong, and Liu 2023) and modify only its regression metric, keeping generation-time computation identical. 
+
+Spectral learning dynamics. Wang and Pehlevan (2025) show that diffusion learns principal mode i on a timescale proportional to λ−1 
+
+> i
+
+, producing a head-to-tail curriculum. We use this rate law as the learnability factor of our priority criterion. Large attention logits are a known instability of vision transformers (Dehghani et al. 2023; Zhai et al. 2023). 
+
+# A Coordinate–Metric Theory of Latent Shaping 
+
+Setup 
+
+Let z ∈ Rd be a raw latent token with mean μ and covari-ance Σraw . RAE trains in per-channel-standardized coordi-nates y = Wdiag (z − μ) with Wdiag = diag( σ−1 
+
+> j
+
+), while ZCA whitens completely. We write Σy = U ΛU ⊤, with 
+
+Λ = diag( λ1 ≥ · · · ≥ λd), for the covariance of RAE’s training coordinates; statistics are estimated once from 200k training images. Throughout, head and tail refer to the top and bottom halves (or stated fractions) of this eigenspectrum in descending λ.Rectified-flow training draws t ∈ [0 , 1] , forms xt = (1 −
+
+t)y + tε with ε ∼ N (0 , I ), and regresses v∗ = ε − y. For residual e = ˆ vθ (xt, t, c ) − v∗, where c is the class label (dropped with probability 0.1 to enable guidance), standard training minimizes ∥e∥2 
+
+> d
+
+= 1 
+
+> d
+
+e⊤e.
+
+Shaping Couples Coordinates, Noise, and Loss 
+
+Take y as reference and consider training the same isotropic recipe in shaped coordinates ˜y = W y with invertible W .
+
+Proposition 1 (metric–noise duality). Standard rectified flow in coordinates ˜y = W y is, expressed in the refer-ence coordinates, training with (i) residuals scored under the metric M = W ⊤W , since ∥˜e∥2 = e⊤M e , and (ii) the noising path xt = (1 − t)y + tξ with anisotropic noise 
+
+ξ = W −1ε ∼ N (0 , M −1). Every whitening of y has 
+
+W = R Σ−1/2 
+
+> y
+
+with R orthogonal and induces the same pair: inverse-covariance error weighting M = Σ −1 
+
+> y
+
+with data-covariance-shaped noise ξ ∼ N (0 , Σy ).
+
+A shaping transform is therefore a dual intervention, never only an “isotropic representation.” When W shares eigen-vectors with Σy the metric is spectral, mi ∝ λγi : ZCA sets 
+
+γ = −1; per-channel standardization leaves the eigenstruc-ture intact. The stakes are set by the geometry the weights act on: the standardized spectrum spans 23 .9× (Fig. 1c), so inverse-variance weighting concentrates 99 .7% of the trace-normalized budget on the tail half (Fig. 1b). 
+
+Same Population Flow, Different Finite-Model Projection 
+
+Write f ⋆(xt, t, c ) = E[v∗ | xt, t, c ] for the population-optimal velocity field. 
+
+Proposition 2 (population invariance). For every con-stant M ≻ 0 the risk decomposes as LM (f ) = LM (f ⋆) + 
+
+E [( f − f ⋆)⊤M (f − f ⋆)] ; the unconstrained minimizer is 
+
+f ⋆, independent of M .
+
+Metric choices are therefore invisible at infinite capac-ity, and any account of the 100-FID-point separations below must pass through finite resources. Over a model class F
+
+the minimizer becomes the M -weighted projection of f ⋆
+
+onto F—for a closed linear class, the M -orthogonal projec-tion P M 
+
+> F
+
+f ⋆—so the metric selects which output directions of the ideal field finite capacity approximates. Linearizing fθ
+
+in its parameters, with Jacobian JW under coordinate inter-face W , the normal equation E[J⊤ 
+
+> W
+
+M J W ] θ = E[J⊤ 
+
+> W
+
+M v ∗]
+
+shows that finite learning is governed by the operator 
+
+HW,M = E[︁ J⊤ 
+
+> W
+
+M J W]︁ , (1) in which coordinates enter through JW (preconditioning) and the loss through M (prioritization). Because HW,M is a product rather than a sum, the two factors are separable by intervention yet interact—exactly the structure the factorial below measures. 
+
+> 2
+
+Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices. 
+
+(a) one transform, two levers latent y                                
+
+> coordinates ˜y=W y
+> preconditioning: learning kernel KW
+> metric M=W⊤W, noise N(0 , M −1)
+> prioritization: error weights mi
+> W
+> every M≻0: same population optimum E[v∗|xt, t, c ]
+> finite model: ˙e=−KWM e
+> progress: −˙RQ= 2 ∑︁ imipi,pi=kiqici
+> decoder value qi
+
+(b) the allocations metrics induce 0 50 100   
+
+> share of fixed loss budget (%)
+> ZCA ( λ−1 )Equal MSE
+> CovAlign 0.3%
+> 50% 76%
+> head half tail half
+
+(c) the diagnosed DINOv2 pipeline 1 25 50 75 99   
+
+> covariance mode percentile
+> 0.2 15
+> eigenvalue  λi
+> κ99 = 23.9 ×
+> head tail
+> standardized ZCA
+> head 25% : rFID 7.7, decoded top-1 82.1%
+> tail 25% : rFID 186.9, decoded top-1 0.8%
+
+Figure 1: Latent shaping couples preconditioning and prioritization. (a) A shaping transform W simultaneously sets the network’s coordinate interface and, through ∥W e ∥2 = e⊤(W ⊤W )e, a residual metric paired with the noise covariance M −1.Every constant metric keeps the same population-optimal field; finite models learn through the product KW M , and downstream progress follows the alignment between metric weights mi and the feature priority pi = kiqici. (b) The induced allocations: ZCA’s inverse-variance metric spends 99 .7% of the trace-normalized budget on the tail half; CovAlign directs 76% to the head. (c) The DINOv2 RAE spectrum those weights act on ( κ99 = 23 .9) and the measured value beneath it: decoder bands locate decoded-image structure almost entirely in the head, motivating M = Σ y .
+
+Feature-Priority Dynamics 
+
+Under gradient flow in the linearized regime the population residual obeys ˙e = −KW M e , where KW ⪰ 0 is the output-space learning kernel induced by the coordinate interface. Assuming approximate co-diagonalization in the covariance basis, KW ≈ U diag( ki)U ⊤ and M = U diag( mi)U ⊤,mode energies ci decay independently, 
+
+ci(s) = ci(0) e−2kimis, τi ∝ 1
+
+kimi
+
+. (2) 
+
+Proposition 3 (mode timescales). With the spectral-bias rate ki ∝ λi (Wang and Pehlevan 2025) and a spectral metric 
+
+mi ∝ λγi , mode i is learned on the timescale τi ∝ λ−(1+ γ) 
+
+> i
+
+.
+
+The exponent axis now reads as a conditioning–allocation axis. ZCA ( γ = −1) approximately equalizes learning rates across the spectrum: it is the better conditioner. Equal MSE (γ = 0 ) retains the natural head-first curriculum. The covari-ance metric ( γ = 1 ) deliberately sharpens it to τi ∝ λ−2 
+
+> i
+
+—a 
+
+less uniform effective spectrum. In 1k-step AdamW branches from 25k/50k Equal states, up-weighting a band at fixed trace accelerated its decay (16/16 fits across three streams). Which allocation wins cannot be decided by rates alone; it requires knowing what the learned modes are worth after decoding. 
+
+The Alignment Criterion 
+
+Let Q = U diag( qi)U ⊤ ⪰ 0 be a quadratic surrogate for how residual velocity error degrades decoded images, and 
+
+RQ =∑︁ i qici the downstream risk. Equation 2 gives 
+
+− ˙RQ = 2 ∑︂ 
+
+> i
+
+mipi, pi = kiqici. (3) The feature priority pi multiplies how learnable a mode is, how valuable it is after decoding, and how wrong it still is; a trace-normalized metric buys downstream progress ex-actly by spending its fixed coefficient budget on high-priority modes. 
+
+Proposition 4 (alignment score). For the trace-preserving covariance tilt mi(α) = 1 + α(λi/¯λ − 1) , downstream progress changes at rate ∂α(− ˙RQ) = 2 AΣ with 
+
+AΣ =∑︂ 
+
+> i
+
+(︂ 
+
+λi
+
+¯λ − 1)︂ kiqici. (4) 
+
+Tilting toward the covariance head helps iff AΣ > 0, i.e., when variance and priority positively covary. 
+
+Corollary (basis sensitivity). Fix the weight multiset {mi}
+
+and reassign it across modes: progress 2∑︁ i mπ(i)pi is max-imized when weights and priorities are sorted alike (rear-rangement inequality), and a spectral metric in a Haar-random basis equals Equal MSE in expectation, since 
+
+EV [V diag( m)V ⊤] = I.
+
+Covariance is thus a proxy, not a target: the sign of AΣ
+
+is an empirical property of a pipeline, so the same metric can help one latent space and hurt another at matched condi-tion number. The account is also falsifiable, as the next two sections test. 
+
+# Diagnosing the DINOv2 RAE Pipeline 
+
+Metric Restoration Isolates the Dominant Effect 
+
+Proposition 1 licenses surgical interventions. Holding co-ordinates W fixed, the loss ∥Wref W −1e∥2 restores the ex-act raw-space objective of a reference shaping: a metric-only swap. Conversely, holding the raw-space objective fixed while changing W isolates the coordinate interface. Cross-ing the standardized and ZCA choices yields a complete 2×2
+
+3Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices. standardized ZCA ( λ−1 )     
+
+> loss metric
+> standardized ZCA
+> coordinates  147.7 248.5 150.8 195.6
+> matched budget, 30k
+> standardized ZCA ( λ−1 )
+> loss metric
+> 52.7 165.4
+> 41.6 65.8
+> stable recipe, 100k
+
+Figure 2: Quality groups by loss metric, with a substan-tial coordinate interaction. FID-10k without guidance for the complete coordinate ×metric factorial under the matched 30k budget (left) and the stable 100k recipe (right). The metric sets the regime; within the ZCA-metric column, coordinates matched to their metric mitigate it—the interaction the prod-uct operator HW,M predicts. Bold marks the best cell per panel. design—its diagonal holds the two conventional pipelines, its off-diagonal the two swaps—which we run under a matched 30k budget and a stable 100k recipe (protocol in the Experi-ments section). Figure 2 reports both swap orders. The pivotal compari-son restores the standardized metric inside fixed ZCA coor-dinates: FID improves from 195.6 to 150.8 against the stan-dardized baseline at 147.7, so 93 .4% of the whitening gap is carried by the loss metric on this path—inputs, noising ge-ometry, optimizer parameterization, and the inverse decoding path all untouched; only the quadratic form changes (swap-ping coordinates first gives 195 .6→248 .5→147 .7). The 100k replication reproduces the grouping ( 65 .8→41 .6→52 .7 and 
+
+65 .8→165 .4→52 .7). The reading Eq. 1 prescribes is fac-torized, not one-sided: the metric sets the dominant quality regime, while the coordinate interface modulates it through a substantial interaction—within the ZCA-metric column, coordinates matched to their metric fare far better than mis-matched ones (65.8 versus 165.4), the signature of a product operator. And the best cell overall pairs whitened coordinates with the standardized metric (41.6): whitened coordinates can be beneficial once their induced inverse-variance metric is removed. A converse swap bounds the coordinate side: a spectrum-sharpening Σ1/4 applied as coordinates reaches FID 183.8, the identical raw-space objective applied through the loss 118.9—65 FID points attributable to the input distribution, optimizer interaction, and inverse sampling path. 
+
+The Covariance Head Carries the Decoded Value 
+
+To examine decoder-expressed value in Eq. 4, we use a decoder-band probe: retain a matched-size band of covari-ance directions, reconstruct through the frozen decoder, and score the result—a global subspace-sufficiency measure-ment, distinct from local decoder sensitivity. Table 1 shows the verdict: at equal dimension, the top quarter of the spec-                        
+
+> retained band rFID decoded top-1 probe top-1 head 10% 35.3 52.6% 66.6% head 25% 7.7 82.1% 72.3% head 50% 4.65 86.7% 75.7% tail 10% 230.1 0.3% 57.7% tail 25% 186.9 0.8% 68.1% tail 50% 151.8 5.5% 75.0% full 4.19 88.8% 78.4%
+
+Table 1: Matched-size covariance bands have radically differ-ent image-space value. Decoded accuracy and reconstruction FID strongly favor the head, while linear-probe accuracy is nearly balanced: the covariance head is the channel through which the frozen decoder expresses image structure. trum reconstructs ImageNet at rFID 7.7 with 82 .1% decoded top-1, the bottom quarter at 186.9 with 0.8% (full represen-tation: 4.19 and 88 .8% ). Linear probes on the same bands are nearly symmetric ( 72 .3% versus 68 .1% ): class information is redundantly present in feature space, but its expression through the frozen decoder is concentrated in the head. Actual-error repair confirms this: on 2k validation images at t=0 .9, replacing 400k Equal’s one-step head-quarter pre-diction with ground truth improves LPIPS by 0.204 versus 0.086 for the tail. These measurements support covariance as a proxy for priority, whereas ZCA’s mi ∝ λ−1 
+
+> i
+
+spends nearly the whole budget on directions the decoder barely expresses. Needing only the frozen autoencoder and latent statistics, the probe screens new encoder–decoder pairs before training. 
+
+Four Predictions 
+
+The theory is falsifiable on four axes. (i) Residual finger-print: by Eq. 2, a metric should tilt learned error spectra along its weights. Verified: ZCA tilts velocity error to 1.51 ×
+
+on head bands and 0.81 × on tail bands versus the standard-ized baseline; restoring the metric flattens it to 1.34 → 0.92 .
+
+(ii) Dose direction: with AΣ > 0, moving γ from tail to head emphasis should improve quality monotonically. (iii) Basis sensitivity: a random basis carrying the same weight spectrum should behave like Equal MSE. (iv) Sign reversal: 
+
+a pipeline with negatively aligned covariance and priority should flip the sign of the same intervention. The experi-ments confirm (ii)–(iv) (Fig. 5, Table 4). 
+
+# Covariance-Aligned Flow Matching 
+
+The diagnosis leaves the metric free inside fixed standardized coordinates. We parameterize spectral metrics by 
+
+Lγ (θ) = E[︄ 1
+
+d
+
+> d
+
+∑︂ 
+
+> i=1
+
+wi(︁ u⊤ 
+
+> i
+
+e)︁ 2]︄ , wi = dλ γi∑︁  
+
+> j
+
+λγj
+
+, (5) with ui the i-th eigenvector of Σy . Equal MSE is γ=0 ; ZCA’s induced metric is γ=−1. Since standardized coordinates sat-isfy Tr(Σ y ) = d, the γ=1 member reduces to the basis-free form 
+
+M = Σ y , LCovAlign = 1 
+
+> d
+
+e⊤Σy e. (6) 
+
+> 4Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices.
+
+CovAlign is the simplest basis-free proxy for a priority-aligned metric: no eigendecomposition, no exponent tuning, and weights that follow the measured value ordering of Ta-ble 1. Because diag(Σ y ) = 1, the intervention is driven entirely by cross-channel correlations. 
+
+Implementation. The training change is local to the resid-ual reduction. For general γ, a batch of token errors E ∈
+
+R(BN )×d is projected once onto the eigenbasis, R = EU ,and wiR2 
+
+> ki
+
+is averaged; the covariance default avoids even this step and computes mean( E ⊙ EΣy ), so the only per-sistent state is a fixed d×d covariance buffer (2.4 MB in fp32 for d=768 ). The gradient with respect to the pre-dicted velocity is 2Σ y e/d , which makes the allocation ex-plicit: residuals aligned with high-variance covariance modes receive proportionally larger updates. Trace normalization fixes the average coefficient budget—it rules out a trivial global rescaling of the objective rather than equalizing gra-dient scale, since E[e⊤M e ] = Tr( M C e) depends on the residual covariance—and the matched learning-rate grid be-low confirms scale is not the operative factor. The encoder, decoder, DiT, data order, optimizer, noise draw, and sam-pling code remain byte-for-byte shared between the com-pared arms. The overhead is ∼3% training time (100.1 versus 97.2 hours over 400k steps) and zero sampling cost. 
+
+# Experiments 
+
+Protocol 
+
+Model and data. We train DiT-B (130M parameters) (Pee-bles and Xie 2023) on ImageNet 256 ×256 (Deng et al. 2009), over 256-token, 768-dimensional latents from the official frozen RAE DINOv2-wReg-B encoder with its official frozen ViT-XL decoder. Matched-budget protocol. All arms use batch 256, AdamW, constant learning rate 10 −4, bf16, EMA 0.9999, uniform t, and the same data order; only the loss metric changes. Convergence protocol. The two main arms additionally train for 400k steps in fp32/TF32 with a 4k-step warmup and cosine decay from 2×10 −4 to 2×10 −5. Eval-uation. We sample with 50-step Euler integration and time shift 3. FID-10k tracks checkpoints using 10k samples and a fixed 50k-image training reference. FID-50k uses 50k sam-ples and full ImageNet training-set statistics (1.28M images) with a TF-Inception-compatible evaluator. FID-10k averages two sampling seeds; each arm uses one training seed unless a replicate is stated, and all evaluations use EMA weights. The original experiments used ∼30 GPU-days on single A100-class GPUs; code, configs, cached statistics, and complete logs will be released. 
+
+CovAlign Halves FID at a Quarter of the Compute 
+
+Table 2 and Figure 4 give the central result. Under the 400k convergence protocol the relative reduction stays be-tween 48 .6% and 50 .3% at every 100k milestone, the 100k checkpoint (26.67) already beats the equal-MSE endpoint (45.95)—at least a 4× steps-to-quality gain—and the flat margin means the objective improves the attained solution, not merely the early trajectory. Guided tracking mirrors it: the CFG-1.5 milestones read 17.78–13.72 against 34.50–27.96.                               
+
+> Equal MSE CovAlign ∆
+> Matched budget (bf16, constant lr)
+> FID-10k @60k 71.13 40.98 −42%
+> + CFG 1.5 52.46 28.79 −45%
+> Convergence (fp32, cosine lr)
+> FID-10k @100k 51.90 26.67 −48 .6%
+> FID-10k @200k 47.88 23.81 −50 .3%
+> FID-10k @300k 46.32 23.34 −49 .6%
+> FID-10k @400k 45.95 23.31 −49 .3%
+> FID-50k @400k 42.53 20.22 −52%
+> + CFG 1.5 24.83 10.64 −57%
+> + best CFG 17.15 (3.5) 9.73 (2.0) −43%
+
+Table 2: CovAlign halves FID throughout training, and its 100k checkpoint already surpasses the equal-MSE 400k end-point. Every row compares identical models, data, latents, and samplers; only the training loss differs. “Best CFG” uses each arm’s optimum from the same sweep (in parentheses). An independent CovAlign training seed reaches 39.77 at 60k, reproducing the readout.                   
+
+> 400k endpoint FID-50k boot. spread KID ( 10 −3)Equal MSE, no CFG 42.63 ±0.31 32.88 CovAlign, no CFG 20.47 ±0.22 13.11
+> Equal MSE, CFG 1.5 24.90 ±0.24 12.32 CovAlign, CFG 1.5 10.78 ±0.12 3.24
+> CovAlign, CFG 2.0 9.86 ±0.13 2.74
+
+Table 3: KID confirms the margin and bootstrap spreads are two orders of magnitude below it. Clean-evaluator FID-50k with 200-resample bootstrap spreads and unbiased KID (100 subsets of 1000). The two horizons expose complementary forms of effi-ciency. Under the minimal bf16 recipe (first block of Table 2), CovAlign passes the equal-MSE arm’s best recorded FID af-ter approximately 33k steps, against 60k for the baseline, and reaches 40.98 versus 71.13 at the 60k readout. Under the convergence recipe, the weighted model attains a quality the equal-MSE model does not reach within its full 400k budget. At the endpoints, FID-50k improves from 42.53 to 20.22 without guidance, and guidance preserves the full margin: on a common grid, CovAlign traces a U-shaped curve through 15.09/13.72/12.78/ 12.66 /13.10 (FID-10k at scales 1.35–2.25) with its optimum at 2.0, while the baseline im-proves monotonically to a broad 20.8–20.2 plateau at scales 2.5–3.5. Best-vs-best is therefore 9.73 versus 17.15 ( −43% ), and the fixed tracking scale 1.5 gives −57% (10.64 ver-sus 24.83). The lower optimal scale agrees with the alloca-tion: the loss already emphasizes the head directions carrying class-conditional structure, so less is delegated to guidance— and a lower scale samples closer to the unconditional distri-bution, with the diversity that implies. 
+
+The gain spans fidelity and coverage. At the matched 60k readout, Inception Score rises from 21.9 to 37.5, precision from 0.511 to 0.637, and recall from 0.09 to 0.20; on the 400k endpoints, KID improves by 60% /74% without/with 
+
+> 5Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices.
+
+Figure 3: Paired samples at the 400k endpoints. Within each class pair, left is unguided and right uses CFG 1.5; both rows share the class and initial noise, so every vertical pair is a controlled comparison. 
+
+Figure 4: A quarter of the budget reaches the baseline end-point. FID-10k without guidance under the 400k convergence protocol. CovAlign at 100k is already below the equal-MSE 400k endpoint (dashed), and the relative margin stays near 
+
+50% at every milestone. guidance (Table 3). The measurement itself is highly repro-ducible: bootstrap FID spreads are 0.12 –0.31 , two orders of magnitude below the arm difference; the two evaluator modes agree within 0.33 on every entry; two sampling seeds differ by at most 0.53 across the convergence curve; and an independent FID implementation reproduces every ordering. Paired samples with identical class and initial noise show the corresponding gains in object identity and scene structure (Fig. 3). 
+
+Fixed allocation keeps paying off. An annealed control follows the same initial head emphasis and then decays to equal weighting: it tracks CovAlign through 25k (115.1 ver-sus 116.9), plateaus near 50.5 over 75–110k, and trails the fixed objective’s 29.92 at the matched 110k horizon by 41% .Together with the flat relative margin of the 400k pair, this identifies covariance alignment as an improvement to the op-timization target itself under finite capacity, not a schedule trick. 
+
+The Mechanism Behaves as Predicted 
+
+Figure 5 tests the dose and basis predictions; the value mea-surement they rest on is Table 1, visualized in panel (c). 
+
+Prediction (ii): the dose response is monotone. At 30k, FID falls monotonically along γ: 222.6/214.8/201.8 at 
+
+γ = −0.75 / − 0.5/ − 0.25 , 147.7 at equal MSE, and 103.1/ ∼100 /77.8 at γ = 0.5/1/1.5; the ordering is al-ready in place at 25k (208.5, 146.1, 116.9, 117.3 for 
+
+γ = 0 , 0.5, 1, 1.5), and the head-weighted doses converge to 33.6/31.1/30.6 at 100k, so the benefit occupies a broad head-weighted region and the pre-specified covariance met-ric needs no exponent tuning. The negative doses impose tail emphasis through the loss alone—no whitening transform, no matrix inversion—and degrade quality in the direction of ZCA’s induced metric; an independent γ=−1 implemen-tation reaches 252.0 against the ZCA-equivalent metric’s 248.5, two routes to the same allocation giving the same outcome. 
+
+Prediction (iii): the eigenvectors carry the signal. Arandom-basis control keeps the exact γ=1 eigenvalue spec-trum, loss scale, and condition number while rotating its directions. As the corollary predicts—a random-basis spec-tral metric is Equal MSE in expectation—it returns FID to the equal-MSE range at both measured horizons—215.7 ver-sus 208.5 at 25k and 144.2 versus 147.7 at 30k—far from the aligned objective at 116.9 and near 100. Covariance-direction alignment, not the weight distribution, produces the gain. 
+
+Robustness and Scope 
+
+Optimization axes. A matched learning-rate grid at 30k preserves the advantage at every value—Equal MSE 160.9/147.7/137.1 versus CovAlign 123.0/ ∼100 /70.0 at 
+
+5×10 −5/10 −4/2×10 −4—so best-vs-best improves FID by 
+
+49% (Table 4). The objective also composes with SD3-style lognormal time sampling (Esser et al. 2024): at 50k it im-proves FID by 30.1 under uniform t and 19.8 under lognormal 
+
+t (a protocol that is harder for both arms in this pipeline), so feature direction and diffusion time act as complemen-tary allocation axes that can be tuned independently. Under Min-SNR-5, 100k clean FID-50k still drops 93.25 →64.70. 
+
+> 6Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices.
+
+Figure 5: The gain is covariance-aligned head emphasis. (a) At a matched 30k budget, generation improves monotonically as the fixed budget moves from covariance tail ( γ< 0) to head ( γ> 0); head-weighted doses converge within three FID points at 100k. (b) The same γ=1 weight spectrum in a random orthogonal basis returns to the equal-MSE range (CovAlign’s 30k value bracketed by its 25k/50k evaluations). (c) Decoder bands explain the orientation: decoded accuracy (solid) is head-concentrated while linear probes (dotted) are nearly symmetric.                       
+
+> FID-10k Equal MSE CovAlign ∆
+> best lr @30k 137.1 70.0 −49%
+> uniform t@50k 76.8 46.7 −30 .1
+> lognormal t@50k 98.4 78.6 −19 .8
+> DINOv2 RAE @50k 76.8 46.7 −39%
+> SD-VAE @50k 103.6 122.7 +18%
+
+Table 4: The gain survives optimizer and time-axis controls but switches sign across latent spaces. The learning-rate row compares each loss at its best value on the same grid; the latent-type rows form a controlled crossover at matched con-dition number. 
+
+Prediction (iv): the sign follows alignment, not condi-tioning. Repeating the intervention on standardized SD-VAE latents (Rombach et al. 2022) at matched κ99 (23.9 vs. 28.3), covariance weighting improves DINOv2 from 76.8 to 46.7 but reverses on SD-VAE from 103.6 to 122.7 (Ta-ble 4; CFG 1.5: 80.7 vs. 101.2), where neither quarter re-constructs well (head/tail rFID 189.9/249.5; full 4.43). On a second frozen RAE (MAE-B), the probe favors the head before training (15.4 vs. 368.3) and 50k unguided clean FID-50k improves from 82.63 to 59.31. The crossover rejects a conditioning-level account: covariance is a proxy whose sign follows pipeline alignment (verified on two RAEs, not all latent spaces). 
+
+# Discussion 
+
+Conditioning and allocation. Whitening solves a condi-tioning problem: it equalizes modes. Representation diffu-sion also faces an allocation problem, because modes have unequal decoder-expressed value. Linear shaping entangles the two decisions, and the factorial shows they can carry opposite signs in the same pipeline—whitened coordinates help while the whitening-induced metric hurts. There is no neutral setting: every pipeline already trains under some in-duced metric, and equal MSE is simply the γ=0 member of the family. The design target is not isotropy; it is the allocation the geometry induces. 
+
+A modular, testable design axis. Time-axis weighting picks noise levels; the feature-axis metric picks latent direc-tions within each level; guidance acts only at sampling time. The three controls compose, and a desired optimization ge-ometry no longer needs to be implemented as a new latent space with a matching inverse map—the metric expresses it directly while the tokenizer, forward process, architecture, and sampler stay fixed. The axis also ships with its own test: for a new encoder–decoder pair, estimate Σy and com-pare matched-size head and tail reconstructions through the frozen decoder. A head-dominant reading supports M = Σ y ;a different ordering calls for a metric aligned with what the probe measures. The probe costs a reconstruction pass, not a diffusion run, and converts an already-estimated statistic into a direct training control. 
+
+# Conclusion 
+
+Whitening solves a conditioning problem; representation dif-fusion also faces an allocation problem, because covari-ance modes differ enormously in decoder-expressed value. Linear latent shaping entangles the two decisions, and our coordinate–metric theory separates them: every constant metric keeps the population-optimal flow, finite models learn through KW M , and progress follows the alignment between metric weights and the priority kiqici. On a DINOv2 RAE pipeline the diagnosis attributes 93% of the whitening gap to the metric-first swap, measures head-concentrated decoder value, and motivates the covariance as a zero-parameter aligned metric; CovAlign halves FID, reaches the equal-MSE 400k quality in a quarter of the budget, and behaves as pre-dicted under dose, basis, and crossover tests. Preconditioning and prioritization are separate design decisions; making the second explicit turns latent covariance into an optimization prior. 
+
+> 7Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices.
+
+# Acknowledgments 
+
+We thank the Interactive Content Design Lab, Research In-stitute of Electrical Communication, Tohoku University, for providing the facilities and computational resources that sup-ported this work. This work was partially funded by the Research Grants Council of Hong Kong (Ref: 17216826), and by the Innovation and Technology Commission of the HKSAR Government under the ITSP-Platform grant (Ref: ITS/469/24FP). Part of the research was conducted in the JC STEM Lab of Robotics for Soft Materials, funded by The Hong Kong Jockey Club Charities Trust. Separately, Yangyang Cai was individually supported by JST BOOST, Japan Grant Number JPMJBS2421. 
+
+# References 
+
+Alido, J.; Li, T.; Sun, Y.; and Tian, L. 2025. Whitened Score Diffusion: A Structured Prior for Imaging Inverse Problems. arXiv:2505.10311. Chen, T. 2023. On the Importance of Noise Scheduling for Diffusion Models. arXiv:2301.10972. Choi, J.; Lee, J.; Shin, C.; Kim, S.; Kim, H.; and Yoon, S. 2022. Perception Prioritized Training of Diffusion Models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , 11472–11481. Darcet, T.; Oquab, M.; Mairal, J.; and Bojanowski, P. 2024. Vision Transformers Need Registers. In International Con-ference on Learning Representations .Dehghani, M.; Djolonga, J.; Mustafa, B.; Padlewski, P.; Heek, J.; Gilmer, J.; Steiner, A.; Caron, M.; Geirhos, R.; Alabdul-mohsin, I.; et al. 2023. Scaling Vision Transformers to 22 Billion Parameters. In International Conference on Machine Learning , 7480–7512. Deng, J.; Dong, W.; Socher, R.; Li, L.-J.; Li, K.; and Fei-Fei, L. 2009. ImageNet: A Large-Scale Hierarchical Image Database. In Proceedings of the IEEE Conference on Com-puter Vision and Pattern Recognition , 248–255. Esser, P.; Kulal, S.; Blattmann, A.; Entezari, R.; Müller, J.; Saini, H.; Levi, Y.; Lorenz, D.; Sauer, A.; Boesel, F.; Podell, D.; Dockhorn, T.; English, Z.; Lacey, K.; Goodwin, A.; Marek, Y.; and Rombach, R. 2024. Scaling Rectified Flow Transformers for High-Resolution Image Synthesis. In 
+
+International Conference on Machine Learning .Hang, T.; Gu, S.; Geng, X.; and Guo, B. 2024. Improved Noise Schedule for Diffusion Training. arXiv:2407.03297. Hang, T.; Gu, S.; Li, C.; Bao, J.; Chen, D.; Hu, H.; Geng, X.; and Guo, B. 2023. Efficient Diffusion Training via Min-SNR Weighting Strategy. In Proceedings of the IEEE/CVF International Conference on Computer Vision , 7441–7451. Hoogeboom, E.; and Salimans, T. 2023. Blurring Diffusion Models. In International Conference on Learning Represen-tations .Karras, T.; Aittala, M.; Aila, T.; and Laine, S. 2022. Elu-cidating the Design Space of Diffusion-Based Generative Models. Advances in Neural Information Processing Sys-tems , 35: 26565–26577. Kingma, D. P.; and Gao, R. 2023. Understanding Diffusion Objectives as the ELBO with Simple Data Augmentation. 
+
+Advances in Neural Information Processing Systems , 36. Lipman, Y.; Chen, R. T. Q.; Ben-Hamu, H.; Nickel, M.; and Le, M. 2023. Flow Matching for Generative Modeling. In 
+
+International Conference on Learning Representations .Liu, S.; Deng, X.; Yang, Z.; Teng, J.; Gu, X.; and Tang, J. 2025. Delving into Latent Spectral Biasing of Video VAEs for Superior Diffusability. arXiv:2512.05394. Liu, X.; Gong, C.; and Liu, Q. 2023. Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow. In International Conference on Learning Representations .Ning, M.; Li, M.; Zhang, L.; Liu, L.; Blaschko, M. B.; Salah, A. A.; and Ertugrul, I. O. 2026. Spectrum Matching: a Unified Perspective for Superior Diffusability in Latent Dif-fusion. arXiv:2603.14645 .Oquab, M.; Darcet, T.; Moutakanni, T.; Vo, H.; Szafraniec, M.; Khalidov, V.; Fernandez, P.; Haziza, D.; Massa, F.; El-Nouby, A.; et al. 2024. DINOv2: Learning Robust Visual Features without Supervision. Transactions on Machine Learning Research. Peebles, W.; and Xie, S. 2023. Scalable Diffusion Models with Transformers. In Proceedings of the IEEE/CVF Inter-national Conference on Computer Vision , 4195–4205. Rissanen, S.; Heinonen, M.; and Solin, A. 2023. Generative Modelling with Inverse Heat Dissipation. In International Conference on Learning Representations .Rombach, R.; Blattmann, A.; Lorenz, D.; Esser, P.; and Om-mer, B. 2022. High-Resolution Image Synthesis with La-tent Diffusion Models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition ,10684–10695. Singh, J.; Zheng, B.; Wu, Z.; Zhang, R.; Shechtman, E.; and Xie, S. 2026. Improved Baselines with Representation Autoencoders. arXiv:2605.18324. Skorokhodov, I.; Girish, S.; Hu, B.; Menapace, W.; Li, Y.; Abdal, R.; Tulyakov, S.; and Siarohin, A. 2025. Improving the Diffusability of Autoencoders. In International Conference on Machine Learning .Wang, B.; and Pehlevan, C. 2025. An Analytical Theory of Spectral Bias in the Learning Dynamics of Diffusion Models. arXiv:2503.03206. Yao, J.; Yang, B.; and Wang, X. 2025. Reconstruction vs. Generation: Taming Optimization Dilemma in Latent Diffu-sion Models. arXiv:2501.01423. Yu, S.; Kwak, S.; Jang, H.; Jeong, J.; Huang, J.; Shin, J.; and Xie, S. 2025. Representation Alignment for Generation: Training Diffusion Transformers Is Easier Than You Think. In International Conference on Learning Representations .Yue, Z.; Hu, T.; Chen, M.; Zhang, H.; Pan, Z.; Liu, T.; Wang, Z.; Lan, J.; Zhu, X.; Zheng, B.; and Wang, Y. 2026. What Matters for Diffusion-Friendly Latent Man-ifold? Prior-Aligned Autoencoders for Latent Diffusion. arXiv:2605.07915. Zhai, S.; Likhomanenko, T.; Littwin, E.; Busbridge, D.; Ramapuram, J.; Zhang, Y.; Gu, J.; and Susskind, J. 2023. 
+
+> 8Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices.
+
+Stabilizing Transformer Training by Preventing Attention Entropy Collapse. In International Conference on Machine Learning , 40770–40803. Zheng, B.; Ma, N.; Tong, S.; and Xie, S. 2025. Dif-fusion Transformers with Representation Autoencoders. arXiv:2510.11690. 
+
+> 9Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices.
+
+# Technical Appendices A. Proofs and Derivations 
+
+A.1 Notation. Base coordinates are RAE’s per-channel-standardized latents y with covariance Σy = U ΛU ⊤, Λ = diag( λ1 ≥ · · · ≥ λd). A shaping transform is an invertible 
+
+W acting as ˜y = W y , inducing M = W ⊤W . Residuals are 
+
+e = f − f ⋆ or ˆv − v∗ as stated; all metrics M are constant (input-independent) and positive definite. 
+
+A.2 Proposition 1 (metric–noise duality). Training in shaped coordinates uses the path ˜xt = (1 − t)˜ y + tε ,
+
+ε ∼ N (0 , I ), with target ˜v∗ = ε − ˜y. Applying W −1 defines the same experiment in base coordinates: xt := W −1 ˜xt =(1 − t)y + tξ with ξ = W −1ε ∼ N (︁ 0, W −1W −⊤ )︁ =
+
+N (0 , M −1), and the base-coordinate target along this path is v∗ = ξ − y with ˜v∗ = W v ∗. A shaped predictor 
+
+˜f corresponds to f = W −1 ˜f , so the shaped residual is 
+
+˜e = ˜f − ˜v∗ = W e and 
+
+∥˜e∥2 = e⊤W ⊤W e = e⊤M e. 
+
+The shaped pipeline therefore scores base-coordinate resid-uals under M while noising with covariance M −1. For any whitening, Cov(˜ y) = W Σy W ⊤ = I forces W = R Σ−1/2
+
+> y
+
+with R orthogonal, hence M = Σ −1/2 
+
+> y
+
+R⊤R Σ−1/2 
+
+> y
+
+= Σ −1
+
+> y
+
+and ξ ∼ N (0 , Σy ), independent of R: every whitening in-duces inverse-covariance error weighting coupled with data-covariance-shaped noise. Decoder pullback: with ˜D(˜ y) = 
+
+D(W −1 ˜y) and local image-space metric G = J⊤ 
+
+> D
+
+JD at a point, a latent perturbation δ in shaped coordinates incurs cost δ⊤W −⊤ GW −1δ, i.e. GW = W −⊤ GW −1.
+
+A.3 Proposition 2 (population invariance; finite-model projection). For any measurable f and constant M ≻ 0,conditioning on x and writing f ⋆(x) = E[v∗ | x],
+
+E[︁ (f − v∗)⊤M (f − v∗)⃓⃓ x]︁ = ( f − f ⋆)⊤M (f − f ⋆)+ E[︁ (f ⋆ − v∗)⊤M (f ⋆ − v∗)⃓⃓ x]︁ ,
+
+because the cross term 2( f − f ⋆)⊤M E[f ⋆ − v∗ | x] van-ishes by the definition of f ⋆ and the constancy of M . Tak-ing expectation over x gives LM (f ) = LM (f ⋆) + E [( f −
+
+f ⋆)⊤M (f − f ⋆)] ; the unconstrained minimizer is f ⋆ for every M . Over a class F ⊂ L2(Px; Rd) equipped with 
+
+⟨f, g ⟩M = E[f (x)⊤M g (x)] , minimizing LM over F is minimizing ∥f − f ⋆∥2 
+
+> M
+
+; when F is a closed subspace the minimizer is the M -orthogonal projection P M 
+
+> F
+
+f ⋆. For a lin-earized model fθ = f0 + JW θ, first-order optimality reads 
+
+E[J⊤ 
+
+> W
+
+M (f0 + JW θ − f ⋆)] = 0 , i.e. 
+
+HW,M θ = E[︁ J⊤ 
+
+> W
+
+M (f ⋆ − f0)]︁ , HW,M = E[︁ J⊤ 
+
+> W
+
+M J W]︁ .
+
+Remark (trace normalization). E[e⊤M e ] = Tr( M C e) with 
+
+Ce = E[ee ⊤], so fixing Tr( M ) = d pins the average coef-ficient budget, not the realized loss or gradient scale, which depend on Ce; the matched learning-rate grid (C.5) addresses scale empirically. 
+
+A.4 Proposition 3 (feature-priority dynamics). Under gradient flow ˙θ = −∇ θ LM with the decomposition of A.3, 
+
+˙θ = − 2 
+
+> d
+
+E[J⊤ 
+
+> W
+
+M e ] where e = fθ − f ⋆. In the linearized (frozen-Jacobian) regime, 
+
+˙e(x) = JW (x) ˙θ = − 2 
+
+> d
+
+JW (x) Ex′[︁ JW (x′)⊤M e (x′)]︁ ,
+
+an operator equation ˙e = −KW M e with output-space kernel 
+
+(KW g)( x) = 2 
+
+> d
+
+Ex′ [JW (x)JW (x′)⊤g(x′)] ⪰ 0. The spec-tral surrogate assumes KW and M are simultaneously diag-onalized by the covariance basis U , with rates ki and weights 
+
+mi. Mode amplitudes ai = ⟨e, u i⟩ then obey ˙ai = −kimiai,so energies ci = a2 
+
+> i
+
+decay as ci(s) = ci(0) e−2kimis and 
+
+τi ∝ 1/(kimi). With the equal-MSE rate law ki ∝ λi
+
+(Wang and Pehlevan 2025) and a spectral metric mi ∝ λγi ,
+
+τi ∝ λ−(1+ γ) 
+
+> i
+
+.
+
+A.5 Proposition 4 (alignment score) and corollary. With 
+
+RQ =∑︁ i qici and the dynamics of A.4, − ˙RQ =
+
+−∑︁ i qi ˙ci = 2 ∑︁ i qikimici = 2 ∑︁ i mipi, pi = kiqici.For the trace-preserving tilt mi(α) = 1 + α(λi/¯λ − 1) (so ∑︁  
+
+> i
+
+mi = d for all α), 
+
+∂α(︁ − ˙RQ)︁ = 2 ∑︂ 
+
+> i
+
+(︂  
+
+> λi
+> ¯λ
+
+− 1)︂ pi = 2 AΣ,
+
+independent of α, so the sign of AΣ decides the instantaneous benefit of covariance tilting; ci (hence AΣ) evolves over train-ing, and the experiments test the persistence of its sign. Corol-lary. (i) For a fixed multiset {mi} assigned by permutation 
+
+π,∑︁ i mπ(i)pi is maximized when the weights and priori-ties are similarly ordered (rearrangement inequality). (ii) For 
+
+MV = V diag( m)V ⊤ with Haar-random V , instantaneous progress is 2 e⊤QKM V e and EV [MV ] = (Tr m/d ) I = I,so expected progress equals Equal MSE’s. The random-basis control (D.4) tests exactly this prediction: 144.2 versus 147.7 at 30k. 
+
+A.6 Scope of the utility surrogate. Q is a global, decoder-expressed utility: it summarizes how residual flow error translates into decoded-image degradation over the decoder’s operating manifold. It is not the local Jacobian metric J⊤ 
+
+> D
+
+JD .A subspace can show little local directional-gain variation— F.1 measures ≈1.4× across the resolved spectrum—while failing globally to support decoding, as the band probe shows (F.2: tail-25% rFID 186.9, decoded top-1 0.8% ). We there-fore measure qi with the global band probe and use the local probe only as a coordinate-interface sanity check. 
+
+# B. Training and Evaluation Details 
+
+Shared hyperparameters (all arms unless overridden). 
+
+DiT-B: hidden 768, depth 12, heads 12, 1000 classes, la-bel dropout 0.1. Latents: DINOv2-wReg-B tokens, 256 to-kens × 768 dims per image, encoded online per batch by the frozen encoder (RAE preprocessing: bicubic resize 
+
+256 → 224 without antialias + ImageNet normalization); only the SD-VAE arms use a precomputed latent cache. Data: 
+
+> 10 Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices.
+
+256 ×256 center-cropped ImageNet; augmentation is random horizontal flip only. AdamW, β = (0 .9, 0.95) , weight de-cay 0, grad-clip 1.0, batch 256, EMA 0.9999. Rectified flow with uniform t (lognormal arms excepted). A shared guard skips any step whose gradient norm exceeds 4× a running EMA; every arm entering the headline tables records zero skipped steps (the bf16 constant-lr baseline skips only inside its post-readout instability; Appendix E). Matched-budget protocol: bf16, constant lr 10 −4. Convergence protocol: 
+
+fp32/TF32, lr 2×10 −4, 4k warmup, cosine decay to 2×10 −5,400k steps. 
+
+Covariance statistics. μ and Σraw are estimated in fp64 over all 256 tokens of 200k randomly selected training im-ages (selection seed 0, no flip) and shared by all runs. Explicit spectral weights eigendecompose the training-coordinate co-variance Σy = Wdiag Σraw W ⊤ 
+
+> diag
+
+with eigenvalues floored at 10 −6λmax (raw λ ∈ [6 ·10 −14 , 10 .12] ; descending quan-tiles at 1/10/50/90/99% = 4 .42 /1.89 /0.75 /0.36 /0.18 ; top-8/32/77 directions carry 6.3/16.9/30.0% of the trace). Tokens from all positions are pooled under a single shared μ, Σ;weight buffers are cast to fp32 for training. 
+
+CovAlign implementation. The training change is lo-cal to the residual reduction. For a batch of token errors 
+
+E ∈ R(BN )×d, the general spectral objective projects once, 
+
+R = EU , and averages R2
+
+> ki
+
+wi over tokens and directions. The default covariance metric has the equivalent basis-free implementation mean( E ⊙EΣy ), so the only persistent state is a fixed d×d covariance buffer (2.4 MB in fp32 for d=768 ). The gradient with respect to the predicted velocity is 2Σ y e/d :residuals aligned with high-variance covariance modes re-ceive proportionally larger updates. The encoder, decoder, DiT, data order, optimizer, noise draw, and sampling code are byte-for-byte shared between the main arms. Trace nor-malization keeps the mean weight at one, allowing the same learning-rate range (the matched grid in C.5 confirms this). Wall-clock over 400k steps: 100.1 hours (CovAlign) versus 97.2 (Equal MSE), a ∼3% overhead with zero sampling cost. 
+
+Evaluation. Every tracked eval point samples 10,000 class-balanced images (10 per class) per variant (CFG 
+
+∈ { 1.0, 1.5} × sampling seed ∈ { 0, 1}), Euler 50 steps, time shift α=3 .0; reported FID-10k averages the two sam-pling seeds. Each arm uses a single training seed unless a seed replicate is listed. FID-10k uses clean-fid with ref-erence statistics from a fixed 50k training subset. FID-50k re-samples 50,000 images and scores them against full Im-ageNet training-set statistics (1.28M images) with a TF-Inception-compatible evaluator, using sampling seed 0. 
+
+Per-arm configuration. Table A1 lists every training run referenced in the paper. “Coords” is the fixed linear map applied to latents before training; “Loss metric” is the explicit weighting; raw( Wref ) constructs M = Wref W −1 so that the training loss equals ∥Wref eraw ∥2 exactly. The code release contains one configuration file per row. 
+
+# C. Complete Numerical Results 
+
+C.1 Matched-budget trajectories and 60k readouts. Ta-ble A2 gives FID-10k over training under the matched bf16 protocol. At the 60k readout, CovAlign improves FID-10k from 71.13 to 40.98 ( −42% ) and from 52.46 to 28.79 at CFG 1.5 ( −45% ). The gain spans fidelity and coverage (torch-fidelity, both no-CFG arms): Inception Score 37.5 versus 21.9, precision 0.637 versus 0.511, recall 0.20 versus 0.09; torch-fidelity FID 40.6 versus 70.9 cross-validates clean-fid’s 40.98/71.13. An independent CovAlign training seed reaches 39.77 at 60k, reproducing the readout. 
+
+C.2 Convergence trajectories. Table A3. Loss EMA de-creases monotonically in both arms; both complete all 400k updates without skipped steps. 
+
+C.3 50k-sample endpoints and guidance sweeps. Stan-dard full-training-set reference (1.28M images), TF-Inception-compatible evaluator: CovAlign @400k 20.22 (no CFG) / 10.64 (CFG 1.5); Equal MSE @400k 42.53 / 24.83; CovAlign @110k (bf16 arm) 26.57 / 16.92. Clean-FID mode agrees within 0.33 on every entry; the fixed 50k-training-subset reference differs by at most +0 .76 with no ordering changes. The 10k →50k sample-count correction is −2.3 to 
+
+−3.0 FID across the re-evaluated checkpoints. CFG sweep on the CovAlign 400k endpoint (FID-10k, fixed reference): 23.31 / 15.09 / 13.72 / 12.78 / 12.66 / 13.10 at scales 1.0 / 1.35 / 1.5 / 1.75 / 2.0 / 2.25; at the optimum (2.0), 50k samples give 9.73 (TF evaluator) / 9.86 (clean) / 10.55 (fixed refer-ence). The matching sweep on the Equal MSE 400k endpoint descends from 46.23 at CFG 1.0 through 28.11 (1.5), 22.51 (2.0), 21.38 (2.25) to a plateau of 20.76 / 20.27 / 20.21 at 2.5 / 3.0 / 3.5; at 3.5, 50k samples give 17.15 (TF) / 17.28 (clean) / 17.93 (fixed reference). Best-vs-best is therefore 9.73 versus 17.15 ( −43% ), with CovAlign peaking at CFG 2.0 and the baseline at ≥3.
+
+C.4 KID and bootstrap uncertainty. We add KID (un-biased polynomial-kernel MMD 2, 100 subsets of 1000) and 200 bootstrap resamples of the 50k generated activations (reference fixed, clean-fid clean mode, 50k-image reference feature sample).                   
+
+> 400k endpoint FID-50k boot. spread KID ( 10 −3)CovAlign, no CFG 20.47 ±0.22 13.11
+> Equal MSE, no CFG 42.63 ±0.31 32.88 CovAlign, CFG 1.5 10.78 ±0.12 3.24
+> Equal MSE, CFG 1.5 24.90 ±0.24 12.32 CovAlign, CFG 2.0 9.86 ±0.13 2.74
+
+KID separates the arms by −60% (no CFG) and −74% 
+
+(CFG 1.5), agreeing with FID in sign and exceeding it in margin; the bootstrap spread is two orders of magnitude be-low the arm difference. These clean-mode values reproduce C.3 (e.g. 9.86 at CFG 2.0), cross-validating both evaluation paths. Percentile intervals sit slightly above the point esti-mate because resampling lowers the effective sample size, so we quote the spread as an uncertainty scale rather than a calibrated interval. 
+
+> 11
+
+Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices. 
+
+Arm Coords W Loss metric t-sampl. Steps Equal MSE, seed 0 standardized none uniform 60k ∗
+
+Equal MSE, seed 1 standardized none uniform 60k CovAlign, seed 0 standardized γ=1 uniform 60k →110k CovAlign, seed 1 standardized γ=1 uniform 60k Annealed head weighting standardized γ : 1 → 0 uniform 60k →110k Equal MSE + lognormal t standardized none lognorm 60k CovAlign + lognormal t standardized γ=1 lognorm 60k ZCA coordinates ZCA Σ−1/2 none uniform 30k ZCA coords, restored metric ZCA Σ−1/2 raw(diag) uniform 30k Sharpened coordinates Σ+1 /4 none uniform 30k Sharpened metric only standardized raw( Σ+1 /4) uniform 30k Dose arms standardized γ=0 .5 / 1.5 uniform 30k →100k Random-basis control standardized γ=1 eig., random basis uniform 30k Loss switch from 50k standardized γ=1 from resume uniform 50k →66k SD-VAE, Equal MSE SD-VAE, standardized none uniform 100k SD-VAE, CovAlign SD-VAE, standardized γ=1 uniform 50k Equal MSE, convergence standardized none uniform 400k CovAlign, convergence standardized γ=1 uniform 400k Reverse swap standardized raw(zca) uniform 30k fp32 factorial (4 cells) standardized / ZCA none / raw(diag) / raw(zca) uniform 100k Min-SNR-5 (Equal / CovAlign) standardized none / γ=1 Min-SNR-5 100k MAE-B RAE (Equal / CovAlign) MAE-B, standardized none / γ=1 uniform 50k 
+
+Table A1: All training runs. ∗Three resume attempts past 60k diverged at 63.4–63.7k (Appendix E). Residual κ99 of the training coordinates: standardized 23.9, ZCA 1.0, Σ+1 /4 3968. 
+
+Arm 25k 50k 60k 75k 100k 110k CovAlign 116.9 46.7 40.98 35.90 31.08 29.92 
+
+annealed 115.1 57.5 54.56 52.2 50.47 51.0 Equal MSE 208.5 76.8 71.13 diverged 63.5k SD-VAE 195.8 103.6 — 79.4 69.5 —
+
+Table A2: FID-10k (no CFG) over training, matched bf16 protocol. 
+
+FID-10k 100k 200k 300k 400k Equal MSE (no CFG) 51.90 47.88 46.32 45.95 CovAlign (no CFG) 26.67 23.81 23.34 23.31 
+
+Equal MSE (CFG 1.5) 34.50 30.63 28.76 27.96 CovAlign (CFG 1.5) 17.78 15.20 14.20 13.72 
+
+paired gain (no CFG) −48 .6% −50 .3% −49 .6% −49 .3% 
+
+Table A3: Paired convergence trajectories (fp32, cosine lr). The two sampling-seed FIDs differ by at most 0.53 across all entries. 
+
+C.5 Learning-rate grid (30k, FID-10k no CFG). Equal MSE: 160.9 / 147.7 / 137.1 and CovAlign: 123.0 / ∼100 /
+
+70.0 at learning rates 5×10 −5 / 10 −4 / 2×10 −4. CovAlign leads at every learning rate; best-vs-best widens the margin from −32% (shared 10 −4) to −49% .
+
+C.6 Time-axis composition (50k, FID-10k no CFG). 
+
+Equal MSE versus CovAlign: 76.8 versus 46.7 under uni-form t (−30 .1) and 98.4 versus 78.6 under SD3-style lognor-mal t (−19 .8). Feature-axis weighting improves both time protocols. 
+
+C.7 Latent-type crossover (50k, FID-10k). Equal MSE versus CovAlign gives 76.8 versus 46.7 on DINOv2 RAE latents but 103.65 versus 122.71 on standardized SD-VAE la-tents; with CFG 1.5 the SD-VAE pair is 80.73 versus 101.21. The standardized covariance spectra have comparable robust condition numbers ( κ99 = 23 .9 and 28.3), so the sign rever-sal is not a generic conditioning effect. Trace normalization fixes the total coefficient budget in both latent spaces, making the intervention a pure reallocation; the DINOv2 band probe (F.2) measures the alignment between covariance rank and decoder-expressed structure that separates the two outcomes. 
+
+# D. Coordinate–Metric and Spectral Controls 
+
+D.1 Metric restoration and the converse swap. Whiten-ing direction (30k): ZCA coordinates + native MSE 195.6; ZCA coordinates + raw(diag) restored metric 150.8; stan-dardized baseline 147.7 ⇒ the restored metric recovers 93.4% of the gap. Sharpening direction (30k): Σ+1 /4 coordi-nates + MSE 183.8; standardized coordinates + raw( Σ+1 /4)metric 118.9 ⇒ the same raw-space objective scores −29 
+
+through the loss interface and +36 through the coordinate interface relative to baseline. The 65-FID separation aggre-gates the coordinate-side costs (input distribution, optimizer interaction, and the sampling-time W −1 path). 
+
+D.2 fp32 factorial endpoints. Under the stable 100k recipe the four cells reach 52.7 (standardized ×standardized), 41.6 (ZCA ×standardized), 165.4 (standardized ×ZCA), and 65.8 (ZCA ×ZCA), reproducing the metric grouping of the 
+
+12 Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices. 
+
+Figure A1: Per-eigenband velocity-error ratios versus the standardized baseline at 25k steps. ZCA’s induced weighting tilts errors toward the spectrum head ( 1.51 ×) and away from the tail ( 0.81 ×); restoring the equivalent loss weights flattens the profile toward the baseline’s. matched-budget factorial with zero skipped steps in every arm. The within-column contrast of the ZCA-metric cells (65.8 versus 165.4) quantifies the coordinate–metric inter-action discussed in the main text; the best cell (41.6) pairs whitened coordinates with the standardized metric. 
+
+D.3 Residual eigenband fingerprint. ZCA shifts learned accuracy toward the covariance tail: relative to the standard-ized baseline at 25k, velocity error rises to 1.51 × on head bands and falls to 0.81 × on tail bands. Restoring the stan-dardized metric flattens this tilt to 1.34 → 0.92 (Fig. A1). The intervention changes the error profile in exactly the di-rections predicted by its quadratic weights. 
+
+D.4 Dose response and random-basis control. At 25k: 
+
+γ=−1 (ZCA coordinates) 204.5; γ=0 208.5; γ=0 .5 146.1; 
+
+γ=1 116.9; γ=1 .5 117.3. At 30k, spanning the full range through the loss interface (standardized coordinates through-out, weights ∝ λγ ): γ=−0.75 222.55; −0.5 214.75; −0.25 
+
+201.75; 0 147.7; 0.5 103.1; 1 ∼100 ; 1.5 77.8—monotone in γ. The negative-γ arms impose tail emphasis with no matrix inversion and no eigenvalue flooring, and all train cleanly through 30k (0–3 skipped steps), so the degra-dation under tail weighting is an allocation effect rather than a numerical one; a separate γ=−1 loss implemen-tation reaches 252.0, agreeing with the raw(zca) metric at 248.5. Extended to 100k, the head-weighted doses converge: 
+
+γ=0 .5/1/1.5 = 33 .6/31 .1/30 .6, and the pre-specified co-variance metric sits within ∼2% of the best dose. Random basis: pairing the exact γ=1 eigenvalue multiset with a ran-dom orthogonal basis erases the gain—215.7 / 144.2 at 25k / 30k, indistinguishable from Equal MSE (208.5 / 147.7) and far from the aligned objective (116.9 / ∼100 ; Fig. A2), matching the expectation-level prediction of Corollary (ii) in A.5. 
+
+D.5 Fixed allocation versus annealing. An annealed con-trol follows the same initial head emphasis and decays to equal weighting by 60% of training. It tracks CovAlign early (115.1 versus 116.9 at 25k) and then plateaus near 50.5 over 75–110k, while the fixed objective continues to 29.92 at the matched 110k horizon— 41% better (Table A2). Combined 
+
+Figure A2: Left: FID-10k dose response along γ, all through the loss interface at fixed standardized coordinates; the shaded band marks the head-weighted region. Right: the random-basis control matches Equal MSE, isolating the gain to eigendirection alignment. with the flat relative margin of the separate 400k runs (Ta-ble A3), fixed covariance alignment improves the sustained optimization target, not merely the early trajectory. 
+
+# E. Stability Diagnostics 
+
+Event log. Under the matched bf16 protocol: Equal MSE + uniform t diverges at 63.4–63.7k (seed 0, 3/3 extension attempts) and 57.0k (seed 1); Equal MSE + lognormal t at 52.3k; ZCA coordinates by 25k (max logits 617 → 4672 be-tween 25k and 30k). The annealed arm has no event through 110k but its logit probe regrows from 30.5 at 75k to 71.3 at 100k and 143.7 at 110k, confined to its γ=0 phase. All head-weighted arms ( γ ∈ { 0.5, 1, 1.5}, both seeds, plus the lognormal cross) complete with zero events and max logits 
+
+≤ 31 . Both fp32 convergence arms are stable throughout, so the main-text comparison does not involve any of these events. 
+
+Probes. Max pre-softmax attention logits are recorded per block on a fixed synthetic batch; the baseline block-4 tra-jectory runs 44 (50k) → 224 (60k), e-folding every ∼1.6ksteps before divergence. A direct attention-entropy probe (hooking every block on 16 real encoded images in each arm’s own training coordinates, noised at t ∈ { 0.1, . . . , 0.9},EMA weights, identical batch across arms) reproduces the logit ordering: the failing arms read highest (Equal MSE 49.1/77.1 at 50/60k; ZCA 120 .8 → 442 .1 with Q-RMS growth 2.63 → 4.33 ), the stable arms lowest (CovAlign 
+
+23 .5–33 .1). Normalized minimum head entropy runs oppo-site to failure risk—the collapsing arms sit highest (ZCA 0.369, Equal MSE 0.217) and the stable, best-performing arms lowest ( 0.05 –0.08 )—so the failure mode is attention-logit runaway, not entropy collapse; logit magnitude and 
+
+Q/K -norm growth are the predictive signals. 
+
+Loss-switch intervention. Resuming the Equal MSE base-line at 50k with optimizer, EMA, and RNG state restored (identical future batch sequence) and switching only the loss to the covariance metric damps the seeded logit growth at 60k (86 versus 229 under the same probe), carries training through the 63.4–63.7k window where all Equal MSE con-tinuations fail, and reaches FID 58.6 at 66k, improving on the baseline’s best 71.1. In ZCA coordinates, restoring the 
+
+> 13 Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices.
+
+Figure A3: Full FID-10k trajectories. Left: matched bf16 budget, including the annealed control and the Equal MSE divergence at 63.5k. Right: the 400k fp32 convergence pair reported in the main text. Panels use different protocols and are not a continued run. standardized-equivalent metric holds logits near 31 while native MSE drives them from 617 to 4672. Across arms, spectral tail pressure orders the events more closely than the latent basis itself: lower tail weight in the loss consistently yields the healthier logit trajectory. 
+
+# F. Decoder Probes 
+
+F.1 Local directional gain (coordinate-interface sanity check). For eigendirections ui of the raw token covari-ance (20 indices spanning the full spectrum), we measure 
+
+gi = Ez ∥D(z + ϵu i) − D(z − ϵu i)∥2/(2 ϵ)2 on the frozen decoder with ϵ=0 .05 , per-token-normalized directions, aver-aged over 8 encoded held-out images. Result: gi ∈ [206 , 297] 
+
+(max/min ≈1.4) across the resolved ≈2-decade range, with the single floor direction also inside the band ( g=255 ). Near a legal latent, the frozen decoder is thus locally near-isotropic in the eigenbasis, and decoded error is governed by Geff = g W −⊤ W −1, which supplies the quantitative coordinate-cost predictions used in D.1. This is a local dif-ferential measurement and does not measure downstream utility: a band can carry little local gain variation yet fail to support the decoder’s operating manifold globally. The util-ity Q of the main text is therefore measured by the global band probe of F.2 and is not identified with J⊤ 
+
+> D
+
+JD (A.6). 
+
+F.2 Eigenband value. We probe cumulative bands of the Σy eigenbasis at matched dimension on a fixed class-balanced held-out split drawn from the ImageNet training set: linear probes on eigenband coefficients of mean-pooled standardized tokens (fit on 80 images per class, evaluated on 20 per class), and ResNet-50 top-1 plus rFID on 10k images reconstructed through the frozen decoder keeping only the stated band (Fig. A4). 
+
+Figure A4: Cumulative eigenband value. Left: decoded class accuracy (solid) rises steeply with retained head fraction and stays near zero for tail bands, while linear probes (dotted) are nearly symmetric. Right: reconstruction FID; the top 25% 
+
+of directions already reaches 7.7 against 4.19 for the full representation.                                             
+
+> band dim rFID decoded top-1 probe top-1 head 1% 8239.1 0.3% 14.5% head 5% 38 99.5 10.0% 55.5% head 10% 77 35.3 52.6% 66.6% head 25% 192 7.7 82.1% 72.3% head 50% 384 4.65 86.7% 75.7% tail 5% 38 312.5 0.1% 42.6% tail 10% 77 230.1 0.3% 57.7% tail 25% 192 186.9 0.8% 68.1% tail 50% 384 151.8 5.5% 75.0% full 768 4.19 88.8% 78.4%
+
+The decisive comparison is at equal dimension: the top 
+
+25% of the spectrum reconstructs to 82 .1% top-1 / rFID 7.7, the bottom 25% to 0.8% / 186.9. Linear probes show no such gap (tail 50% at 75 .0% versus head 50% at 75 .7% ): class information is redundantly present across the spectrum in feature space, while its expression through the frozen de-coder is carried almost entirely by the head. This is a mea-sured property of this encoder–decoder pair and is exactly the alignment condition that the crossover of C.7 varies. 
+
+> 14 Accepted at AAAI 2027 (Main Track). This extended version includes the technical appendices.
+
+Figure A5: Paired qualitative comparison at 400k (convergence recipe). Rows 1/3: Equal MSE; rows 2/4: CovAlign; top pair without guidance, bottom pair at CFG 1.5. Every column uses the same class and the same initial noise for all four rows. Classes: macaw, golden retriever, lion, giant panda, balloon, fire engine, pizza, volcano. 
+
+# G. Qualitative Comparison 
+
+Figure A5 shows the full paired gallery at the 400k endpoints; the main text shows four of these classes at larger scale. 
+
+# H. Compute 
+
+All runs use one A100-class GPU. Convergence runs: 97.2h (Equal MSE) and 100.1h (CovAlign), including inline eval-uations; each FID-50k evaluation adds ∼7h per checkpoint. The full study is ∼30 GPU-days. Code, configs, pretrained checkpoints, and latent statistics are publicly released (see links on page 1).

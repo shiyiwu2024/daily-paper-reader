@@ -1,0 +1,1956 @@
+SAFE: Enhancing Time Series Anomaly Detection with Spectral-Anchor Guided
+Flow Matching
+Yuxuan Li, Shengnan Tang, Chao Li∗
+College of Control Science and Engineering, Zhejiang University
+Hangzhou 310027, China
+yuxuan.li@zju.edu.cn, tsn@zju.edu.cn, chaoli@zju.edu.cn
+Abstract
+While reconstruction-based methods dominate time series
+anomaly detection, their reliance on deterministic reconstruc-
+tion often couples spectral-anchor regularities and irregular
+temporal fluctuations within the same reconstruction model,
+failing to sufficiently account for their distinct structural proper-
+ties and dynamic behaviors.To address this, we propose SAFE
+(Spectral-Anchor guided Flow matching Enhancement), a
+plug-and-play enhancement framework for time series anomaly
+detection. SAFE reuses the original detector to reconstruct
+spectral anchors and extract dominant spectral semantics as
+conditional guidance.Built upon this guidance, a lightweight
+spectral-dynamics generation branch models spectral dynam-
+ics over frequency-enhanced temporal representations, while
+spectral fluctuation masking adaptively defines observation
+and regeneration regions. This design yields complementary
+anomaly evidence: the spectral-anchor branch captures devia-
+tions from spectral-anchor regularities, while the generation
+pathway evaluates the distributional compatibility of spectral
+dynamics that may be weakly exposed by deterministic recon-
+struction alone. Extensive experiments on TSB-AD univariate
+and multivariate benchmarks show that SAFE consistently
+improves diverse reconstruction-based backbones and achieves
+competitive or state-of-the-art results, demonstrating its effec-
+tiveness as a plug-and-play enhancement framework for time
+series anomaly detection.
+Code — https://github.com/lovelyy0409/SAFE
+Introduction
+Time Series Anomaly Detection (TSAD) is crucial for moni-
+toring industrial, aerospace, cloud, transportation, energy, and
+healthcare systems. Due to the scarcity and heterogeneity of
+anomaly labels, unsupervised reconstruction-based methods
+have become widely adopted, using reconstruction errors as
+anomaly indicators. This paradigm has been implemented
+with diverse architectures, including autoencoders, recurrent
+networks, adversarial and variational models, Transformers,
+convolutional backbones, and general time-series models
+(Sakurada and Yairi 2014; Malhotra et al. 2015; Hundman
+et al. 2018; Zhou et al. 2019; Su et al. 2019; Xu et al. 2022;
+∗Corresponding author.
+Copyright © 2027, Association for the Advancement of Artificial
+Intelligence (www.aaai.org). All rights reserved.
+Tuli, Casale, and Jennings 2022; Wu et al. 2023; Luo and
+Wang 2024; Darban et al. 2024).
+Despite their success, reconstruction-based detectors still
+face limitations when modeling frequency-structured time
+series. Real-world sequences often contain dominant spectral-
+temporal regularities, such as periodic or slowly varying
+components, together with spectral dynamics induced by
+amplitude and frequency variations. Prior studies have high-
+lighted the importance of periodicity, temporal variation, and
+frequency-domain modeling for time-series representation
+learning (Kim et al. 2022; Liu et al. 2022; Wu et al. 2023;
+Zhou et al. 2022; Xu, Zeng, and Xu 2024), while recent TSAD
+works further show that exposing spectral variations through
+frequency representations, temporal-frequency masking, and
+frequency patching helps reveal fine-grained anomaly-related
+patterns (Fang et al. 2024; Wu et al. 2025). However, most
+reconstruction-based detectors still model dominant spectral
+structures and spectral dynamics with a single determinis-
+tic reconstruction objective, where both are encoded by the
+same backbone, reconstructed through the same model, and
+evaluated by the same residual-based score. This unified treat-
+ment weakens the discriminability of residual-based anomaly
+evidence, since deviations from dominant spectral-anchor
+structures and mismatches in spectral dynamics are not ex-
+plicitly separated, limiting the ability of reconstruction errors
+to characterize complex abnormal behaviors (Li et al. 2021;
+Shang et al. 2026; Gong et al. 2019; Bouman and Heskes
+2025; Xiao, Shao, and Wang 2021).
+This limitation stems from the fact that dominant spectral
+structures and spectral dynamics require different model-
+ing mechanisms. The former can serve as spectral-anchor
+references for reconstruction, whereas the latter involve time-
+varying frequency behaviors that are difficult to fully charac-
+terize with deterministic reconstruction alone. Moreover, raw
+reconstruction residuals may be temporally correlated, non-
+Gaussian, and unreliable for anomaly scoring (Li et al. 2021;
+Shang et al. 2026), while probabilistic and generative models
+are effective in modeling uncertainty and complex temporal
+distributions (Rasul et al. 2021; Tashiro et al. 2021; Kollovieh
+et al. 2025; Lipman et al. 2023; Liu, Gong, and Liu 2023).
+Motivated by these observations, we distinguish two spectral
+views: spectral anchors, which denote dominant spectral-
+temporal regularities used for reconstruction and conditional
+guidance, and spectral dynamics, which denote time-varying
+arXiv:2612.16613v1  [cs.LG]  10 Dec 2026
+
+
+frequency behaviors better characterized through conditional
+distribution modeling. This motivates a lightweight frame-
+work that preserves reconstruction-based compatibility while
+introducing spectral-anchor-guided generative modeling for
+spectral dynamics.
+To this end, we propose SAFE, a lightweight plug-and-
+play TSAD enhancement framework with two coordinated
+branches: a Spectral-Anchor Reconstruction Branch and
+a Spectral-Dynamics Generation Branch. The former re-
+tains the original encoder–decoder detector to reconstruct
+compact dominant spectral structures, while the latter mod-
+els frequency-enhanced spectral dynamics through spectral-
+anchor-guided conditional flow matching. By conditioning
+generation on flow time and latent spectral-anchor seman-
+tics, SAFE introduces generative distributional modeling
+for spectral dynamics and produces anomaly evidence from
+both reconstruction and generation discrepancies.Without
+introducing heavier backbones, SAFE provides a structural
+plug-in enhancement with minimal architectural overhead.
+Our contributions are summarized as follows:
+• We propose SAFE, a lightweight plug-and-play dual-
+branch enhancement framework for TSAD. It equips ex-
+isting encoder–decoder detectors with spectral-anchor
+guided flow matching generation, without modifying their
+backbone architectures.
+• We introduce a spectral-anchor guided generation mecha-
+nism that models spectral dynamics under spectral anchor
+guidance, providing a new distribution-aware perspective
+for anomaly scoring.
+• Extensive experiments demonstrate the effectiveness and
+competitiveness of SAFE. SAFE consistently improves
+diverse TSAD methods across datasets, and comprehen-
+sive evaluations on all univariate and multivariate datasets
+show that SAFE-enhanced detectors achieve leading per-
+formance over current SOTA baselines.
+Related Work
+Time Series Anomaly Detection
+Time series anomaly detection is commonly formulated in un-
+supervised settings due to scarce anomaly labels in real-world
+systems. Early density-, distance-, clustering-, and isolation-
+based methods detect deviations from normal distributions
+(Breunig et al. 2000; Liu, Ting, and Zhou 2008), but often
+fail to capture long-range dependencies and multivariate in-
+teractions. Deep TSAD methods mainly rely on prediction
+or reconstruction errors (Malhotra et al. 2015; Hundman
+et al. 2018; Su et al. 2019; Zhou et al. 2019), while recent
+studies improve temporal representation learning with Trans-
+formers, general-purpose backbones, and frequency-aware
+designs (Xu et al. 2022; Tuli, Casale, and Jennings 2022;
+Wu et al. 2023; Luo and Wang 2024; Fang et al. 2024; Wu
+et al. 2025). However, most detectors still rely on a single
+deterministic backbone to process heterogeneous temporal
+patterns, making compact spectral regularities and dynamic
+spectral variations difficult to handle within the same re-
+construction model. SAFE addresses this limitation with a
+dual-view plug-and-play framework: the reconstruction view
+captures spectral-anchor regularities, while the generative
+view models spectral dynamics, reducing the burden of forc-
+ing structurally different information into one deterministic
+reconstructor.
+Generative Time Series Modeling
+Generative models have become increasingly important for
+time series analysis because of their ability to model un-
+certainty, stochastic dynamics, and complex temporal dis-
+tributions. Diffusion and score-based models have been ap-
+plied to probabilistic forecasting and imputation, such as
+TimeGrad and CSDI (Rasul et al. 2021; Tashiro et al. 2021).
+In TSAD, diffusion-based methods including ImDiffusion,
+DiffAD, D3R, and ICDiffAD use generative reconstruction,
+imputation, or denoising to recover normal patterns and reveal
+anomalous behaviors through generative discrepancies (Chen
+et al. 2023; Xiao et al. 2023; Wang et al. 2023; Zhang et al.
+2026). While effective, these methods are often designed
+as standalone detectors and may introduce non-trivial sam-
+pling or model complexity. Flow matching and stochastic
+interpolants offer a more direct formulation for learning con-
+tinuous transports from simple source distributions to data dis-
+tributions (Lipman et al. 2023; Albergo and Vanden-Eijnden
+2023; Liu, Gong, and Liu 2023). Different from standalone
+generative detectors, SAFE adopts flow matching as a plug-in
+generative modeling component: spectral anchors provide
+semantic guidance, while the spectral-dynamics generation
+branch learns anchor-conditioned transport over frequency-
+enhanced temporal representations, preserving compatibility
+with existing TSAD backbones.
+Preliminaries
+Flow Matching and Conditional Generation
+Flow Matching provides a continuous-time generative frame-
+work that learns a velocity field from a simple source distri-
+bution p0 to a target data distribution p1 (Lipman et al. 2023;
+Albergo and Vanden-Eijnden 2023; Liu, Gong, and Liu 2023).
+Given a source sample z0 ∼p0, usually Gaussian noise, and
+a target sample z1 ∼p1, a probability path can be constructed
+by linear interpolation:
+zt = (1 −t)z0 + tz1,
+t ∼U(0, 1).
+(1)
+The corresponding analytical velocity field is:
+v⋆(zt, t) = dzt
+dt = z1 −z0.
+(2)
+A neural velocity model is trained to approximate this field:
+LFM = Et,z0,z1
+[︂
+∥vθ(zt, t) −(z1 −z0)∥2
+2
+]︂
+.
+(3)
+In conditional generation, the target distribution depends
+on contextual information c, such as temporal patterns or
+latent states. Conditional Flow Matching therefore extends
+the velocity model as vθ(zt, t, c), and optimizes:
+LCFM = Et,z0,z1,c
+[︂
+∥vθ(zt, t, c) −(z1 −z0)∥2
+2
+]︂
+.
+(4)
+Equivalently, the model learns a conditional generative dis-
+tribution pθ(z1 | c), where c guides the velocity field from
+
+
+Figure 1: Overview of our proposed framework.The Spectral-Anchor Reconstruction Branchmodels dominant spectral
+structures,and the Spectral-Dynamics Generation Branch models spectral dynamics through Spectral-Anchor Guided
+Conditional Flow Matching
+noise to data. This formulation is suitable for anomaly detec-
+tion because it allows the model to evaluate whether complex
+spectral dynamics are compatible with the normal distribution
+under a given temporal context.
+Problem Formulation
+Let X ∈RT ×C denote a multivariate time-series segment
+with length T and C variables. Time series anomaly detection
+aims to assign an anomaly score sequence S = {st}T
+t=1 ∈RT ,
+where a larger score indicates lower compatibility with normal
+temporal dynamics. The predicted anomaly label is obtained
+by thresholding:
+ˆyt = I(st > γ),
+ˆyt ∈{0, 1}.
+(5)
+In the unsupervised setting, only normal samples are available
+during training, and the detector is expected to produce high
+scores for abnormal temporal behaviors during inference.
+Methodology
+Framework Overview
+We propose SAFE, a lightweight plug-and-play enhancement
+framework for reconstruction-based time series anomaly de-
+tection. SAFE introduces two collaborative branches: the
+Spectral-Anchor Reconstruction Branch and the Spectral-
+Dynamics Generation Branch, reusing backbone reconstruc-
+tion and representation interfaces within a common training
+and scoring framework.
+Spectral-Anchor Reconstruction Branch
+The Spectral-Anchor Reconstruction Branch aims to ex-
+tract compact dominant spectral structures as spectral-anchor
+references. Since the time series may exhibit mild amplitude
+variations and phase shifts. Therefore, we use a learnable
+spectral correction that preserves the Top-k spectral prior to
+extract spectral-anchor information allowing bounded ampli-
+tude and phase refinements.
+Let Fr(·) and F−1
+r
+(·) denote the real-valued Fourier trans-
+form and its inverse along the temporal dimension. Given
+an input series X, we compute its spectrum as U = Fr(X).
+To construct compact spectral anchors, we apply a Top-k
+spectral selection operator TopK(·) that preserves the K
+frequency components with the largest amplitudes. To make
+the selected dominant spectrum mildly adaptive, we allow
+optional bounded amplitude and phase corrections:
+Uanc = TopK(U) ⊙[1 + αa tanh(∆a)]
+⊙exp(jαϕ tanh(∆ϕ)) .
+(6)
+
+
+Xanc = F−1
+r
+(Uanc) ,
+(7)
+where ∆a and ∆ϕ are learnable amplitude and phase cor-
+rection parameters, while αa and αϕ control their respective
+strengths.
+Hanc = Eϕ (Xanc) ,
+ˆ︁Xanc = Dϕ (Hanc) ,
+(8)
+where Hanc denotes the spectral-anchor latent representation.
+The reconstruction objective is:
+Lanc =⃦⃦⃦
+Xanc −ˆ︁Xanc⃦⃦⃦
+2
+2 .
+(9)
+During inference, the spectral-anchor anomaly score is com-
+puted as:
+Sanc =⃦⃦⃦
+ˆ︁Xanc −Xanc⃦⃦⃦
+2
+2 .
+(10)
+This branch provides both spectral-anchor reconstruction evi-
+dence and latent semantic guidance for the spectral-dynamics
+generation branch.
+Patch-wise Frequency Enhancement
+The Spectral-Dynamics Generation Branch constructs a
+frequency-enhanced view of the original sequence. We ex-
+pose spectral dynamics in the frequency domain, from the
+spectral perspective, allowing us further analyze the spectrum
+dynamics more effectively.
+Specifically,we patch input time series X into overleaping
+patches with patch length P and stride s, the series patch Pi ∈
+RP ×C. Each patch is placed back into its original temporal
+coordinate and zero-padded to the full window length: ˜︁Pi =
+Pad(Pi) ∈RT ×C. The padded patch is transformed into the
+frequency domain as Ui = F(˜︁Pi). This zero-padding aligns
+patch spectrum under a shared global frequency coordinate
+system, enabling frequency patterns from different temporal
+regions to be compared and fused consistently.
+A
+lightweight
+spectral
+gating
+network
+Gψ
+es-
+timates
+frequency-wise
+importance
+weights
+Ai
+=
+Softmax(Gψ(Ui)). The enhanced spectrum and sequence
+are obtained by:
+Uenh =
+N
+∑︂
+i=1
+Ai ⊙Ui,
+Xenh = F−1(Uenh).
+(11)
+The resulting Xenh is not a hand-crafted residual, but a
+frequency-enhanced representation of the original sequence. It
+amplifies spectral dynamics that may carry abnormal evidence
+and serves as the target representation for conditional flow
+matching.
+Spectral-Anchor Guided Conditional Flow
+Matching
+Given the frequency-enhanced representation Xenh, SAFE
+learns the normal transport field of spectral dynamics under
+spectral-anchor guidance. Let z1 = Xenh and z0 ∼N(0, I).
+Following Flow Matching (Lipman et al. 2023; Albergo and
+Vanden-Eijnden 2023; Liu, Gong, and Liu 2023), we construct
+the linear transport path:
+zt = (1 −t)z0 + tz1,
+t ∼U(0, 1),
+(12)
+with target velocity v⋆= z1 −z0.
+To inject spectral-anchor semantics, the latent represen-
+tation from the Spectral-Anchor Reconstruction Branch is
+projected and aligned as:
+Canc = sg (Π(Hanc)) ,
+(13)
+where sg(·) denotes the stop-gradient operation. The condi-
+tional velocity field is parameterized as vθ(zt, t, Canc) and
+optimized by:
+Lflow = Et,z0,z1
+[︂
+∥vθ(zt, t, Canc) −(z1 −z0)∥2
+2
+]︂
+. (14)
+We instantiate the conditional velocity field with a
+Lightweight Conditional Residual MLP,instead of intro-
+ducing another heavy backbone.Given zt and Canc, the input
+feature is formed as:
+Q0 = Concat[zt, Canc].
+(15)
+The flow time t is encoded as a learnable embedding and used
+to modulate hidden features through FiLM-style conditional
+linear layers (Perez et al. 2018):
+CondLinear(Q, t) = γt ⊙(QW + b),
+(16)
+where γt is the projected time embedding. The velocity
+network stacks several conditional residual MLP blocks:
+Qℓ+1 = σ
+(︁
+CondLinearℓ(Qℓ, t)
+)︁
++Qℓ,
+vθ = Projo(QL).
+(17)
+The overall training objective is:
+L = Lanc + αLflow.
+(18)
+This formulation turns the generative branch into an anchor-
+conditioned normal transport model, where spectral-anchor
+semantics guide the distributional modeling of frequency-
+enhanced spectral dynamics without introducing an additional
+heavy sequence backbone.
+Patch-wise Spectral-Fluctuation Masking
+During inference, SAFE adaptively constructs observation
+and regeneration regions. We introduce Patch-wise Spectral-
+Fluctuation Masking (PSFM) to guide this partition using
+local spectral flatness.
+For each patch Pi, we compute its amplitude spectrum
+Aamp
+i
+= |F(Pi)|. The PSFM score is defined by spectral
+flatness:
+ri = PSFM(Aamp
+i
+) =
+exp
+(︂
+1
+K
+∑︁K
+k=1 ln(Aamp
+i,k
++ ϵ)
+)︂
+1
+K
+∑︁K
+k=1 Aamp
+i,k
++ ϵ
+.
+(19)
+A larger PSFM score indicates a more even spectral
+distribution. For each input window and channel, we set
+O = I[Rpsfm > τRpsfm] and Mpsfm = 1 −O, where
+Rpsfm denotes temporally mapped patch scores, the bar de-
+notes their temporal mean, and τ is a threshold coefficient.
+Here, Mpsfm = 1 indicates regions for regeneration and
+O = 1 denotes observed context. PSFM is used only during
+inference and introduces no additional training loss.
+
+
+Table 1: Comparison of anomaly detection performance between the Vanilla method and SAFE (Ours) across seven multivariate
+datasets in TSB-AD-M. The table reports the VUS-PR metric. Vanilla results are underlined, while SAFE results are highlighted
+in bold, with relative improvements reported in parentheses.
+Datasets
+SMD
+MSL
+PSM
+SMAP
+TAO
+SWaT
+Exathlon
+Models
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+OmniAnomaly
+0.1744 0.3078(↑76.5%)
+0.2163 0.3498(↑61.7%)
+0.1601 0.1861(↑16.2%)
+0.1239 0.1784(↑44.0%)
+0.8133 0.8403(↑3.3%) 0.1502 0.4822(↑221.0%) 0.8386 0.9515(↑13.5%)
+AnomalyTransformer 0.0674 0.3731(↑453.6%) 0.1156 0.3356(↑190.3%) 0.2094 0.4040(↑92.9%)
+0.0625 0.2021(↑223.4%) 0.7704 0.8047(↑4.5%) 0.1806 0.4952(↑174.2%) 0.1021 0.9852(↑864.9%)
+Donut
+0.1944 0.3752(↑93.0%)
+0.3001 0.3374(↑12.4%)
+0.1951 0.3162(↑62.1%)
+0.1825 0.2088(↑14.4%)
+0.7496 0.7957(↑6.1%) 0.4358 0.5133(↑17.8%)
+0.6604 0.9747(↑47.6%)
+TimesNet
+0.1418 0.3900(↑175.0%) 0.1720 0.2621(↑52.4%)
+0.1401 0.3260(↑132.7%) 0.0940 0.2029(↑115.9%) 0.7857 0.8069(↑2.7%) 0.1357 0.5178(↑281.6%) 0.4213 0.9923(↑135.5%)
+FITS
+0.1727 0.3384(↑95.9%)
+0.1719 0.3177(↑84.8%)
+0.1319 0.4026(↑205.2%) 0.0785 0.2674(↑240.6%) 0.7805 0.7995(↑2.4%) 0.1468 0.4547(↑209.7%) 0.6310 0.9611(↑52.3%)
+TimeMixer
+0.2842 0.3799(↑33.7%)
+0.1305 0.2108(↑61.5%)
+0.1878 0.4322(↑130.1%) 0.1354 0.1964(↑45.1%)
+0.7856 0.8053(↑2.5%) 0.1523 0.5244(↑244.3%) 0.7956 0.9850(↑23.8%)
+AVG
+0.1725 0.3607(↑109.1%) 0.1844 0.3022(↑63.9%)
+0.1707 0.3445(↑101.8%) 0.1128 0.2093(↑85.5%)
+0.7809 0.8087(↑3.6%) 0.2002 0.4979(↑148.7%) 0.5748 0.9750(↑69.6%)
+Table 2: Comparison of anomaly detection performance between the Vanilla method and SAFE (Ours) across univariate datasets
+in TSB-AD-U. The table reports the VUS-PR metric. Vanilla results are underlined, while SAFE results are highlighted in bold,
+with relative improvements reported in parentheses.
+Datasets
+CATSv2
+OPPORTUNITY
+LTDB
+MITDB
+MSL
+NAB
+SMAP
+Models
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+Vanilla
+Ours
+OmniAnomaly
+0.1207 0.1711(↑41.8%)
+0.6083 0.8223(↑35.2%)
+0.3224 0.3799(↑17.8%) 0.0968 0.1506(↑55.6%)
+0.2491 0.4051(↑62.6%)
+0.1903 0.3029(↑59.2%)
+0.1471 0.4101(↑178.8%)
+AnomalyTransformer 0.0526 0.3640(↑592.0%) 0.0706 0.8045(↑1039.5%) 0.2654 0.4513(↑70.0%) 0.0853 0.2091(↑145.1%) 0.1414 0.3921(↑177.3%) 0.1362 0.2940(↑115.9%) 0.0943 0.4947(↑424.6%)
+Donut
+0.0829 0.2809(↑238.8%) 0.1793 0.6474(↑261.1%)
+0.3122 0.4557(↑46.0%) 0.0953 0.1834(↑92.4%)
+0.2036 0.4539(↑122.9%) 0.1827 0.3270(↑79.0%)
+0.3137 0.4803(↑53.1%)
+TimesNet
+0.1044 0.3589(↑243.8%) 0.0531 0.6952(↑1209.2%) 0.2942 0.3893(↑32.3%) 0.0836 0.1764(↑111.0%) 0.3093 0.3385(↑9.4%)
+0.2032 0.2945(↑44.9%)
+0.3846 0.4516(↑17.4%)
+FITS
+0.1713 0.3486(↑103.5%) 0.0706 0.1882(↑166.6%)
+0.3364 0.3953(↑17.5%) 0.0901 0.1713(↑90.1%)
+0.3576 0.4567(↑27.7%)
+0.2443 0.3295(↑34.9%)
+0.4249 0.5743(↑35.2%)
+TimeMixer
+0.2496 0.3263(↑30.7%)
+0.0776 0.7124(↑818.0%)
+0.3476 0.4464(↑28.4%) 0.1431 0.1638(↑14.5%)
+0.2929 0.3999(↑36.5%)
+0.2306 0.2734(↑18.6%)
+0.4416 0.4500(↑1.9%)
+AVG
+0.1303 0.3083(↑136.7%) 0.1766 0.6450(↑265.3%)
+0.3130 0.4197(↑34.1%) 0.0990 0.1758(↑77.5%)
+0.2590 0.4077(↑57.4%)
+0.1979 0.3036(↑53.4%)
+0.3010 0.4768(↑58.4%)
+Masked Imputation Conditional Flow Matching
+Given the PSFM mask, SAFE performs conditional generation
+through iterative endpoint estimation with re-noising and
+observation injection. We initialize ˆ︁Z(0)
+1
+∼N(0, I) and
+use K refinement rounds. At round k = 0, . . . , K −1, let
+tk = k/K and draw ϵk ∼N(0, I):
+Z(k)
+tk = tkˆ︁Z(k)
+1
++ (1 −tk)ϵk.
+(20)
+The observed context is injected at the same noise level:
+˜︁Z(k)
+tk = Mpsfm ⊙Z(k)
+tk + O ⊙[tkXenh + (1 −tk)ϵk] .
+(21)
+The same noise tensor is used in both regions within each
+round. We predict vk = vθ(˜︁Z(k)
+tk , tk, Canc) and update the
+endpoint estimate as ˆ︁Z(k+1)
+1
+= ˜︁Z(k)
+tk + (1 −tk)vk. The final
+estimate ˆ︁Z(K)
+1
+is used as ˆ︁Xenh.
+The flow generation anomaly score is computed as:
+Senh =⃦⃦⃦
+ˆ︁Xenh −Xenh⃦⃦⃦
+2
+2 .
+(22)
+If the selected spectral dynamics are normal-compatible under
+the spectral-anchor context, they can be faithfully regenerated;
+otherwise the generated pattern deviates from the observation
+and yields a high anomaly score.
+Score Integration
+SAFE finally combines the spectral anchor reconstruction
+evidence and spectral dynamics generation evidence:
+S = Sanc + λSenh,
+(23)
+Here, λ balances the spectral-anchor reconstruction score
+and the spectral-dynamics generation score. We set λ = 1
+without separate score normalization. The final score inte-
+grates deviations from spectral anchors with the reconstruc-
+tion discrepancy of spectral dynamics under anchor-guided
+generation.
+Experiments
+Experimental Settings
+TSB-AD Benchmark.
+We evaluate SAFE on the TSB-
+AD benchmark (Liu and Paparrizos 2024), it contains both
+univariate and multivariate time series, denoted as TSB-AD-
+U and TSB-AD-M, respectively. Each category is further
+divided into a Tuning split for hyperparameter selection and
+an Eval split for final evaluation. The details of the benchmark
+used in our experiments are summarized in Table 4.
+Evaluation Metrics
+Following the official TSB-AD protocol (Liu and Paparrizos
+2024), we report VUS-PR, VUS-ROC, AUC-PR, AUC-ROC,
+and Point-F1. We use VUS-PR as the primary metric in plug-
+and-play evaluation, as it provides a threshold-independent
+assessment of anomaly detection performance over varying
+temporal regions,more suitable for TSAD evaluation.
+Plug-and-play Backbones
+To examine plug-and-play generality, we insert SAFE into six
+representative reconstruction-style backbones: OmniAnomaly
+
+
+Table 3: Ablation Study of SAFE Components. The best results are highlighted in bold.
+Datasets
+SMD
+MSL
+SVDB
+SMAP
+GECCO
+FFT Cond Freq Mask
+VUS-PR VUS-ROC
+VUS-PR VUS-ROC
+VUS-PR VUS-ROC
+VUS-PR VUS-ROC
+VUS-PR VUS-ROC
+%
+%
+%
+%
+0.0674
+0.5009
+0.1156
+0.5060
+0.0648
+0.5001
+0.0625
+0.5083
+0.0226
+0.4972
+!
+%
+%
+%
+0.2553
+0.7779
+0.1392
+0.7094
+0.1153
+0.6538
+0.1074
+0.6726
+0.0676
+0.6946
+%
+!
+!
+!
+0.2762
+0.8335
+0.1218
+0.7142
+0.1491
+0.7050
+0.0683
+0.7048
+0.0661
+0.6938
+!
+%
+!
+!
+0.3126
+0.8711
+0.2196
+0.7688
+0.1473
+0.6788
+0.1080
+0.7074
+0.0864
+0.7906
+!
+!
+%
+!
+0.3359
+0.8528
+0.2102
+0.7672
+0.1607
+0.6988
+0.1107
+0.7090
+0.1191
+0.8602
+!
+!
+!
+%
+0.3450
+0.8785
+0.3245
+0.7799
+0.2021
+0.7155
+0.1746
+0.7130
+0.0693
+0.7120
+!
+%
+!
+%
+0.3418
+0.8604
+0.2404
+0.7186
+0.2200
+0.7224
+0.1961
+0.7180
+0.0730
+0.7203
+!
+!
+!
+!
+0.3731
+0.8889
+0.3356
+0.7814
+0.3136
+0.7938
+0.2021
+0.7367
+0.1646
+0.9070
+(Su et al. 2019), AnomalyTransformer (Xu et al. 2022), Donut
+(Xu et al. 2018), TimesNet (Wu et al. 2023), FITS (Xu,
+Zeng, and Xu 2024), and TimeMixer (Wang et al. 2024).
+These models cover stochastic reconstruction, association-
+discrepancy modeling, variational reconstruction, temporal
+2D modeling, frequency-domain modeling, and multiscale
+temporal mixing.
+Compared Baselines
+For overall comparison, we further compare SAFE with
+classical/statistical models, linear forecasting models, neural
+detectors, Transformer or foundation-style time-series mod-
+els, and recent diffusion-based TSAD methods due to our
+generative modeling approach, including KMeansAD, PCA,
+DLinear/NLinear (Zeng et al. 2023), DADA (Shentu et al.
+2024), DCdetector (Yang et al. 2023), Lag-Llama (Rasul et al.
+2024), OFA (Zhou et al. 2023), PatchTST (Nie et al. 2023),
+iTransformer (Liu et al. 2024), TimesFM (Das et al. 2024),
+CATCH (Wu et al. 2025), DiffAD (Xiao et al. 2023), D3R
+(Wang et al. 2023), and ICDiffAD (Zhang et al. 2026).
+Plug-and-play Results
+Tables 1 and 2 show that SAFE consistently improves all six
+plugged-in backbones on both TSB-AD-M and TSB-AD-U.
+On TSB-AD-M, the average VUS-PR increases from 0.3138
+to 0.4998, with notable gains on SWaT, SMD, and Exathlon,
+where VUS-PR improves from 0.2002 to 0.4979, 0.1725 to
+0.3607, and 0.5748 to 0.9750, respectively. On TSB-AD-
+U, the average VUS-PR increases from 0.2110 to 0.3910,
+with strong improvements on OPPORTUNITY and CATSv2,
+from 0.1766 to 0.6450 and 0.1303 to 0.3083. These results
+demonstrate the consistent and substantial gains brought by
+SAFE across heterogeneous datasets and backbones.
+Overall Comparison with State-of-the-art Methods
+Table7
+and
+Table8
+in
+appendix
+compare
+SAFE
+with state-of-the-art TSAD methods. On TSB-AD-U,
+SAFE+AnomalyTransformer achieves the best results across
+all metrics, while SAFE+Donut obtains the second-best per-
+formance on most metrics. On TSB-AD-M, SAFE+Donut
+achieves the best VUS-PR, VUS-ROC, and AUC-ROC, and
+SAFE+AnomalyTransformer achieves the best Point-F1 and
+ties the best AUC-PR. Compared with the strongest non-SAFE
+baselines, SAFE improves the best VUS-PR from 0.32 to
+0.37 on TSB-AD-U and from 0.32 to 0.40 on TSB-AD-M.
+Notably, even with a simple MLP backbone, SAFE reaches
+0.30 VUS-PR on TSB-AD-U and 0.36 on TSB-AD-M. This
+suggests that the improvement does not mainly come from a
+complex backbone or larger model capacity, but from SAFE’s
+dual-branch information processing design.
+Comparison with Generative TSAD Methods
+Compared with recent diffusion-based TSAD methods, SAFE
+achieves stronger performance on both benchmarks. The best
+diffusion baseline obtains 0.31 VUS-PR on TSB-AD-U and
+0.32 on TSB-AD-M, while SAFE reaches 0.37 and 0.40,
+respectively. SAFE also achieves better results on most other
+metrics. These comparisons indicate that SAFE provides a
+competitive plug-in generative framework for TSAD, and its
+dual-view information processing design offers an effective
+alternative to standalone diffusion-based detectors.
+Ablation Study
+To evaluate the contribution of each component, we plug
+SAFE into AnomalyTransformer and conduct ablation studies
+on SMD, MSL, SVDB, SMAP, and GECCO. As shown in Ta-
+ble 3, the full model achieves the best results across all datasets
+and metrics, confirming the effectiveness of the complete
+design. The FFT-only variant already improves the vanilla
+backbone, suggesting that introducing the spectral-anchor
+view is an effective way to reorganize time-series informa-
+tion for anomaly detection. Removing FFT, Cond, Freq, or
+Mask generally degrades performance, showing that spectral
+anchors, anchor-conditioned generation, frequency-enhanced
+representation, and PSFM-guided masked imputation all play
+important roles. Overall, these results suggest that SAFE’s
+gains come from the joint design of spectral anchoring and
+spectral-dynamics modeling rather than any single isolated
+module.
+Visualization Analysis
+Fig. 2 compares vanilla and SAFE-enhanced TimesNet (Wu
+et al. 2023) on SMD and AnomalyTransformer on MSL. SAFE
+yields sharper anomaly responses and more stable scores in
+normal intervals, illustrating its plug-and-play enhancement
+across different backbones.
+
+
+(a) Original TimesNet on SMD
+subset.
+(b) SAFE+TimesNet on SMD sub-
+set.
+(c) Original AnomalyTransformer
+on a MSL subset.
+(d) SAFE +AnomalyTransformer
+on MSL subset.
+Figure 2: Plug-and-play visualization of comparison between vanilla backbones and SAFE-enhanced versions on representative
+SMD and MSL datasets.
+(a) SAFE+TimeMixer on an OP-
+PORTUNITY subset.
+(b) SAFE+TimesNet on an OP-
+PORTUNITY subset.
+(c) SAFE+TimeMixer on a SWaT
+subset.
+(d) SAFE+TimesNet on a SWaT
+subset.
+Figure 3: Visualization of spectral-anchor reconstruction branch anomaly scores and spectral-dynamics generation branch
+anomaly scores of SAFE on representative OPPORTUNITY and SWaT subsets.
+Fig. 3 further visualizes the two scores in SAFE on represen-
+tative OPPORTUNITY and SWaT subsets with TimeMixer
+(Wang et al. 2024) and TimesNet. The spectral-anchor re-
+construction score mainly captures deviations from spectral
+anchor regularities, while the spectral-dynamics generation
+score responds to regions with more complex local dynamics.
+Their different response patterns qualitatively indicate that
+SAFE processes anomaly-related information from two dis-
+tinct views, leading to more complete and clearer detection
+results.
+Parameter Sensitivity Analysis
+We analyze SAFE’s sensitivity on all MSL subsets with the
+MLP generative backbone,including flow steps, condition
+embedding dimension, batch size, and training epochs. As
+shown in the figure, SAFE remains stable across different
+settings, suggesting that its performance does not rely on
+careful hyperparameter tuning. Increasing flow steps from
+1 to 4 improves performance, with limited gains thereafter,
+indicating that a short generative process is sufficient. The
+condition embedding dimension and batch size have minor
+effects, and the model nearly converges within 3 epochs.
+These results support the robustness of SAFE.
+Conclusion
+In this paper, we propose SAFE, a lightweight plug-and-play
+framework for time series anomaly detection. SAFE alleviates
+the limitation of reconstruction-based detectors that encode
+spectral-anchor regularities and spectral dynamics within a
+single deterministic model. SAFE builds two coordinated
+branches: spectral-anchor reconstruction reuses the original
+Figure 4: Parameter Sensitivity Analysis across MSL subsets
+detector to capture spectral-anchor regularities, while spectral-
+anchor-guided flow matching models spectral dynamics from
+patch-wise frequency-enhanced representations. During in-
+ference, MI-CFM performs masked conditional generation
+under spectral anchor condition. Experiments on TSB-AD
+univariate and multivariate benchmarks show that SAFE
+consistently improves diverse backbones and achieves com-
+petitive performance. Future work will explore more adaptive
+spectral-anchor guidance and efficient online extensions.
+
+
+Acknowledgments
+This work was supported in part by NSFC under grant
+No.U23A20326.
+References
+Albergo, M. S.; and Vanden-Eijnden, E. 2023. Building Nor-
+malizing Flows with Stochastic Interpolants. In International
+Conference on Learning Representations.
+Bouman, R.; and Heskes, T. 2025. Autoencoders for Anomaly
+Detection are Unreliable. arXiv preprint arXiv:2501.13864.
+Breunig, M. M.; Kriegel, H.-P.; Ng, R. T.; and Sander, J.
+2000. LOF: Identifying Density-Based Local Outliers. In
+Proceedings of the ACM SIGMOD International Conference
+on Management of Data, 93–104.
+Chen, Y.; Zhang, C.; Ma, M.; Liu, Y.; Ding, R.; Li, B.; He,
+S.; Rajmohan, S.; Lin, Q.; and Zhang, D. 2023. ImDiffu-
+sion: Imputed Diffusion Models for Multivariate Time Series
+Anomaly Detection. Proceedings of the VLDB Endowment,
+17(3): 359–372.
+Darban, Z. Z.; Webb, G. I.; Pan, S.; Aggarwal, C. C.; and
+Salehi, M. 2024. Deep Learning for Time Series Anomaly
+Detection: A Survey. ACM Computing Surveys.
+Das, A.; Kong, W.; Sen, R.; and Zhou, Y. 2024. A Decoder-
+only Foundation Model for Time-series Forecasting.
+In
+Proceedings of the 41st International Conference on Machine
+Learning, 10148–10167. PMLR.
+Fang, Y.; Xie, J.; Zhao, Y.; Chen, L.; Gao, Y.; and Zheng, K.
+2024. Temporal-Frequency Masked Autoencoders for Time
+Series Anomaly Detection. In IEEE International Conference
+on Data Engineering, 1228–1241.
+Gong, D.; Liu, L.; Le, V.; Saha, B.; Mansour, M. R.; Venkatesh,
+S.; and van den Hengel, A. 2019. Memorizing Normality
+to Detect Anomaly: Memory-Augmented Deep Autoencoder
+for Unsupervised Anomaly Detection. In IEEE International
+Conference on Computer Vision.
+Hundman, K.; Constantinou, V.; Laporte, C.; Colwell, I.;
+and Soderstrom, T. 2018. Detecting Spacecraft Anomalies
+Using LSTMs and Nonparametric Dynamic Thresholding. In
+Proceedings of the ACM SIGKDD International Conference
+on Knowledge Discovery and Data Mining, 387–395.
+Kim, T.; Kim, J.; Tae, Y.; Park, C.; Choi, J.-H.; and Choo, J.
+2022. Reversible Instance Normalization for Accurate Time-
+Series Forecasting against Distribution Shift. In International
+Conference on Learning Representations.
+Kollovieh, M.; Lienen, M.; Lüdke, D.; Schwinn, L.; and
+Günnemann, S. 2025. Flow Matching with Gaussian Pro-
+cess Priors for Probabilistic Time Series Forecasting. In
+International Conference on Learning Representations.
+Li, L.; Yan, J.; Wang, H.; and Jin, Y. 2021. Anomaly Detec-
+tion of Time Series with Smoothness-Inducing Sequential
+Variational Auto-Encoder. IEEE Transactions on Neural
+Networks and Learning Systems, 32(3): 1177–1191.
+Lipman, Y.; Chen, R. T. Q.; Ben-Hamu, H.; Nickel, M.; and
+Le, M. 2023. Flow Matching for Generative Modeling. In
+International Conference on Learning Representations.
+Liu, F. T.; Ting, K. M.; and Zhou, Z.-H. 2008. Isolation
+Forest. In Proceedings of the IEEE International Conference
+on Data Mining, 413–422.
+Liu, Q.; and Paparrizos, J. 2024. The Elephant in the Room:
+Towards A Reliable Time-Series Anomaly Detection Bench-
+mark. In Advances in Neural Information Processing Systems.
+Liu, X.; Gong, C.; and Liu, Q. 2023. Flow Straight and Fast:
+Learning to Generate and Transfer Data with Rectified Flow.
+In International Conference on Learning Representations.
+Liu, Y.; Hu, T.; Zhang, H.; Wu, H.; Wang, S.; Ma, L.; and Long,
+M. 2024. iTransformer: Inverted Transformers Are Effective
+for Time Series Forecasting. In International Conference on
+Learning Representations.
+Liu, Y.; Wu, H.; Wang, J.; and Long, M. 2022. Non-stationary
+Transformers: Exploring the Stationarity in Time Series Fore-
+casting. In Advances in Neural Information Processing Sys-
+tems.
+Luo, D.; and Wang, X. 2024. ModernTCN: A Modern Pure
+Convolution Structure for General Time Series Analysis. In
+International Conference on Learning Representations.
+Malhotra, P.; Vig, L.; Shroff, G.; and Agarwal, P. 2015. Long
+Short Term Memory Networks for Anomaly Detection in
+Time Series. In European Symposium on Artificial Neural
+Networks.
+Nie, Y.; Nguyen, N. H.; Sinthong, P.; and Kalagnanam, J. 2023.
+A Time Series is Worth 64 Words: Long-term Forecasting
+with Transformers. In International Conference on Learning
+Representations.
+Perez, E.; Strub, F.; de Vries, H.; Dumoulin, V.; and Courville,
+A. 2018. FiLM: Visual Reasoning with a General Condi-
+tioning Layer. In Proceedings of the AAAI Conference on
+Artificial Intelligence, volume 32, 3942–3951.
+Rasul, K.; Ashok, A.; Williams, A. R.; Ghonia, H.; Bhag-
+watkar, R.; Khorasani, A.; Bayazi, M. J. D.; Adamopoulos,
+G.; Riachi, R.; Hassen, N.; Biloš, M.; Garg, S.; Schneider, A.;
+Chapados, N.; Drouin, A.; Zantedeschi, V.; Nevmyvaka, Y.;
+and Rish, I. 2024. Lag-Llama: Towards Foundation Models
+for Probabilistic Time Series Forecasting. arXiv preprint
+arXiv:2310.08278.
+Rasul, K.; Seward, C.; Schuster, I.; and Vollgraf, R. 2021.
+Autoregressive Denoising Diffusion Models for Multivari-
+ate Probabilistic Time Series Forecasting. In International
+Conference on Machine Learning, 8857–8868.
+Sakurada, M.; and Yairi, T. 2014. Anomaly Detection Using
+Autoencoders with Nonlinear Dimensionality Reduction. In
+Proceedings of the MLSDA Workshop.
+Shang, W.; Tian, S.; Wan, X.; and Chang, P. 2026. COGNOS:
+Universal Enhancement for Time Series Anomaly Detection
+via Constrained Gaussian-Noise Optimization and Smoothing.
+arXiv preprint arXiv:2511.06894.
+Shentu, Q.; Li, B.; Zhao, K.; Shu, Y.; Rao, Z.; Pan, L.; Yang, B.;
+and Guo, C. 2024. Towards a General Time Series Anomaly
+Detector with Adaptive Bottlenecks and Dual Adversarial
+Decoders. arXiv preprint arXiv:2405.15273.
+Su, Y.; Zhao, Y.; Niu, C.; Liu, R.; Sun, W.; and Pei, D. 2019.
+Robust Anomaly Detection for Multivariate Time Series
+
+
+through Stochastic Recurrent Neural Network. In Proceed-
+ings of the 25th ACM SIGKDD International Conference on
+Knowledge Discovery & Data Mining, 2828–2837.
+Tashiro, Y.; Song, J.; Song, Y.; and Ermon, S. 2021. CSDI:
+Conditional Score-Based Diffusion Models for Probabilistic
+Time Series Imputation. In Advances in Neural Information
+Processing Systems, 24804–24816.
+Tuli, S.; Casale, G.; and Jennings, N. R. 2022. TranAD: Deep
+Transformer Networks for Anomaly Detection in Multivariate
+Time Series Data. Proceedings of the VLDB Endowment,
+15(6): 1201–1214.
+Wang, C.; Zhuang, Z.; Qi, Q.; Wang, J.; Wang, X.; Sun, H.; and
+Liao, J. 2023. Drift Doesn’t Matter: Dynamic Decomposition
+with Diffusion Reconstruction for Unstable Multivariate Time
+Series Anomaly Detection. In Advances in Neural Information
+Processing Systems, volume 36, 10758–10774.
+Wang, S.; Wu, H.; Shi, X.; Hu, T.; Luo, H.; Ma, L.; Zhang,
+J. Y.; and Zhou, J. 2024. TimeMixer: Decomposable Multi-
+scale Mixing for Time Series Forecasting. In International
+Conference on Learning Representations.
+Wu, H.; Hu, T.; Liu, Y.; Zhou, H.; Wang, J.; and Long,
+M. 2023. TimesNet: Temporal 2D-Variation Modeling for
+General Time Series Analysis. In International Conference
+on Learning Representations.
+Wu, X.; Qiu, X.; Li, Z.; Wang, Y.; Hu, J.; Guo, C.; Xiong, H.;
+and Yang, B. 2025. CATCH: Channel-Aware Multivariate
+Time Series Anomaly Detection via Frequency Patching. In
+International Conference on Learning Representations.
+Xiao, C.; Gou, Z.; Tai, W.; Zhang, K.; and Zhou, F. 2023.
+Imputation-Based Time-Series Anomaly Detection with Con-
+ditional Weight-Incremental Diffusion Models. In Proceed-
+ings of the 29th ACM SIGKDD Conference on Knowledge
+Discovery and Data Mining, 2742–2751.
+Xiao, Q.; Shao, S.; and Wang, J. 2021. Memory-Augmented
+Adversarial Autoencoders for Multivariate Time-Series
+Anomaly Detection with Deep Reconstruction and Prediction.
+arXiv preprint arXiv:2110.08306.
+Xu, H.; Chen, W.; Zhao, N.; Li, Z.; Bu, J.; Li, Z.; Liu, Y.;
+Zhao, Y.; Pei, D.; Feng, Y.; Chen, J.; Wang, Z.; and Qiao,
+H. 2018. Unsupervised Anomaly Detection via Variational
+Auto-Encoder for Seasonal KPIs in Web Applications. In
+Proceedings of the 2018 World Wide Web Conference, 187–
+196.
+Xu, J.; Wu, H.; Wang, J.; and Long, M. 2022. Anomaly
+Transformer: Time Series Anomaly Detection with Associa-
+tion Discrepancy. In International Conference on Learning
+Representations.
+Xu, Z.; Zeng, A.; and Xu, Q. 2024. FITS: Modeling Time
+Series with 10k Parameters. In International Conference on
+Learning Representations.
+Yang, Y.; Zhang, C.; Zhou, T.; Wen, Q.; and Sun, L. 2023.
+DCdetector: Dual Attention Contrastive Representation Learn-
+ing for Time Series Anomaly Detection. In Proceedings of
+the 29th ACM SIGKDD Conference on Knowledge Discovery
+and Data Mining, 3033–3045.
+Zeng, A.; Chen, M.; Zhang, L.; and Xu, Q. 2023.
+Are
+Transformers Effective for Time Series Forecasting?
+In
+Proceedings of the AAAI Conference on Artificial Intelligence,
+volume 37, 11121–11128.
+Zhang, F.; Chin, S.; Xue, J.-H.; and Yang, W. 2026. ICDif-
+fAD: Implicit Conditioning Diffusion Model for Time Series
+Anomaly Detection. In International Conference on Learning
+Representations.
+Zhou, B.; Liu, S.; Hooi, B.; Cheng, X.; and Ye, J. 2019. Beat-
+GAN: Anomalous Rhythm Detection Using Adversarially
+Generated Time Series. In Proceedings of the International
+Joint Conference on Artificial Intelligence, 4433–4439.
+Zhou, T.; Ma, Z.; Wen, Q.; Wang, X.; Sun, L.; and Jin, R. 2022.
+FEDformer: Frequency Enhanced Decomposed Transformer
+for Long-term Series Forecasting. In International Conference
+on Machine Learning.
+Zhou, T.; Niu, P.; Wang, X.; Sun, L.; and Jin, R. 2023. One
+Fits All: Power General Time Series Analysis by Pretrained
+LM. In Advances in Neural Information Processing Systems.
+
+
+Appendix
+Implementation Details
+For all experiments, we set the input window length to
+T = 100. In the spectral-dynamics generation branch, patch-
+wise frequency enhancement uses non-overlapping local seg-
+ments with Penh = 10 and senh = 10, and the spectral gating
+network Gψ is implemented as a two-layer temporal projec-
+tion module with hidden dimension dg = 128 and ReLU
+activation. For PSFM, we adopt a coarser patch setting with
+Ppsfm = 20 and spsfm = 20. PSFM is computed on patches of
+Xenh using squared log-transformed spectral magnitudes. For
+each window and channel, we set O = I[Rpsfm > τRpsfm]
+and Mpsfm = 1 −O, where the bar denotes the temporal
+mean and τ is a threshold coefficient.
+The conditional velocity field is parameterized by a
+lightweight conditional residual MLP. The spectral-anchor
+latent representation Hanc is projected to Canc with condition
+dimension dcond = 32. The velocity network contains three
+time-conditioned linear layers with hidden size dh = 128,
+using learnable time embeddings, FiLM-style modulation,
+ReLU activation, and residual connections. During inference,
+we use K = 4 refinement rounds with re-noising,observation
+injection at the same noise level, and endpoint estimation.The
+audited implementation uses Adam with learning rate 10−3
+and training batch size 32.All experiments in this work are
+conducted in PyTorch 2.0.1 with a single NVIDIA RTX3090-
+24GB GPU.
+To assess variability, we conduct additional controlled
+experiments with AnomalyTransformer on all 88 evaluation
+series from SMD, MSL, SVDB, SMAP, and GECCO, using
+training seeds 2024, 2025, and 2026. We initialize the Python,
+NumPy, and PyTorch random generators, including CUDA
+generators, and use the training seed plus 100000 for inference
+sampling. For each seed, metrics are first averaged over series
+within each dataset; we then compute the mean and sample
+standard deviation across the three dataset-level results. The
+VUS-PR of full SAFE is 0.3488±0.0067 on SMD, 0.3428±
+0.0068 on MSL, 0.2413±0.0073 on SVDB, 0.1773±0.0070
+on SMAP, and 0.1377±0.0040 on GECCO. These additional
+experiments use Adam with learning rate 10−3, training batch
+size 128, inference batch size 512, and three training epochs,
+on an NVIDIA GB10 with PyTorch 2.14.1 and CUDA 13.0.
+These statistics describe the additional controlled runs and
+are reported separately from the original ablation results.
+TSB-AD Benchmark
+TSB-AD is a large-scale and heterogeneous benchmark de-
+signed for reliable time series anomaly detection evaluation.
+It addresses several long-standing issues in TSAD benchmark-
+ing, including inconsistent dataset curation, biased evaluation
+measures, and non-unified experimental protocols (Liu and
+Paparrizos 2024). As summarized in Table 4, we evalu-
+ate SAFE on both the univariate and multivariate tracks of
+TSB-AD. The univariate benchmark, TSB-AD-U, contains
+48 tuning series and 350 evaluation series, with average
+lengths of 47,143.3 and 51,866.7, respectively. The multi-
+variate benchmark, TSB-AD-M, contains 20 tuning series
+and 180 evaluation series, with much longer average lengths
+of 98,164.1 and 108,826.7. The anomaly ratios remain low
+across all splits, ranging from 3.5% to 5.7%, reflecting the
+sparse nature of anomalies in real-world time series. These
+characteristics make TSB-AD suitable for evaluating whether
+a method can generalize across diverse datasets, long temporal
+contexts, and imbalanced anomaly distributions.
+Category
+Split
+# Time-Series
+Avg. Length
+Anomaly Ratio
+TSB-AD-U
+Tuning
+48
+47,143.3
+3.5%
+Eval
+350
+51,866.7
+4.5%
+TSB-AD-M
+Tuning
+20
+98,164.1
+5.7%
+Eval
+180
+108,826.7
+5.0%
+Table 4: Statistics of the TSB-AD benchmark.
+(a) Vanilla TimesNet.
+(b) SAFE+TimesNet.
+Figure 5: Comparison of the sensitivity of Vanilla TimesNet
+and SAFE+TimesNet to different backbone model dimen-
+sions.
+Analysis of Backbone Capacity
+We further analyze the effect of backbone capacity on MSL
+subsets by varying the latent dimension of the TimesNet
+backbone. As shown in Fig. 5b, vanilla TimesNet exhibits
+clear sensitivity to model capacity. When the latent dimension
+is too small, the model may fail to sufficiently capture both
+spectral-anchor regularities and spectral dynamics; when the
+latent dimension becomes larger, the performance does not
+continue to improve and may even degrade. This reflects
+the capacity dilemma discussed in the motivation: a single
+deterministic reconstruction backbone has to compress het-
+erogeneous spectral information into one latent space, making
+the appropriate capacity difficult to determine.
+After integrating SAFE, the performance becomes
+consistently higher across different latent dimensions.
+SAFE+TimesNet maintains strong VUS-PR even when the
+backbone capacity changes, indicating that the detection
+performance no longer heavily depends on a specific latent
+dimension. This is because SAFE separates the information
+processing into two coordinated views: the original backbone
+focuses on spectral-anchor reconstruction, while the genera-
+tive branch models spectral dynamics under anchor guidance.
+Therefore, SAFE alleviates the capacity-selection burden of
+the reconstruction backbone and provides a more effective in-
+formation processing framework for handling heterogeneous
+spectral patterns.
+
+
+Figure 6: Visualization of spectral-anchor reconstruction branch anomaly scores and spectral-dynamics generation branch
+anomaly scores of SAFE on representative OPPORTUNITY subsets on TimeMixer.
+Table 5: Computational Efficiency Analysis. We report the
+average runtime per evaluation subset. +SAFE denotes the
+additional runtime introduced by SAFE over the vanilla
+backbone.
+Datasets
+Models
+TimesNet
+FITS
+TimeMixer
+Vanilla +SAFE
+Vanilla +SAFE
+Vanilla +SAFE
+MSL
+Runtime
+3.52
++11.41
+7.42
++11.11
+2.81
++11.96
+NAB
+Runtime
+7.72
++16.24
+5.35
++7.93
+3.16
++10.35
+OPPORTUNITY
+Runtime
+23.28
++52.32
+28.65
++42.79
+8.26
++41.28
+SMAP
+Runtime
+5.91
++12.96
+11.94
++12.41
+12.44
++16.50
+SMD
+Runtime
+29.54
++52.05
+23.68
++18.83
+16.13
++31.52
+AVG
+Runtime
+13.99
++29.00
+15.41
++18.61
+8.56
++22.32
+Model Efficiency
+To evaluate efficiency under diverse data settings, we select
+datasets with rich subsets from both univariate and multivari-
+ate benchmarks: NAB and OPPORTUNITY are univariate
+datasets, while MSL, SMAP, and SMD are multivariate
+datasets. As shown in Table 5, plugging SAFE into Times-
+Net, FITS, and TimeMixer introduces additional runtime,
+which is expected because SAFE incorporates a generative
+modeling branch with spectral-anchor construction, spectral-
+dynamics generation, and MI-CFM inference. Based on the
+average runtime, the total execution time after adding SAFE
+is approximately 3.07×, 2.21×, and 3.61× that of the vanilla
+TimesNet, FITS, and TimeMixer, respectively, and is generally
+controlled around three times the original runtime. Consid-
+ering that SAFE introduces a generative modeling scheme
+rather than a purely deterministic scoring module, this runtime
+increase is relatively limited and controllable. Together with
+the consistent detection improvements reported above, these
+results indicate that SAFE achieves a reasonable trade-off
+between performance gains and computational efficiency as
+a plug-and-play generative enhancement framework.
+Table 6: Computational Efficiency Comparison with Gener-
+ative Anomaly Detection Methods. We report the average
+runtime per evaluation subset.
+Datasets
+Generative Methods
+Ours
+ICDiffAD DiffAD
+D3R
+SAFE+TimesNet SAFE+TimeMixer
+MSL
+41.41
+177.04
+23.87
+14.93
+14.77
+NAB
+45.96
+58.74
+52.55
+23.96
+13.51
+OPPORTUNITY
+564.31
+639.23
+161.84
+75.60
+49.54
+SMAP
+54.09
+170.83
+56.63
+18.87
+28.94
+SMD
+247.91
+1090.25 102.63
+81.59
+79.65
+AVG
+190.74
+427.22
+79.50
+42.99
+37.28
+We further compare SAFE with representative generative
+TSAD methods, including DiffAD (Xiao et al. 2023), ICD-
+iffAD (Zhang et al. 2026), and D3R (Wang et al. 2023).
+Following their released code settings, DiffAD and ICDiffAD
+use 100 denoising steps during inference, where repeated net-
+work evaluations lead to high sampling cost. Although D3R
+adopts a more efficient restoration strategy, it still involves a
+multi-step noising process before recovery. In contrast, SAFE
+uses spectral-anchor-guided flow matching with K = 4 re-
+finement rounds, each consisting of re-noising, observation
+injection, and one velocity-network evaluation.
+As shown in Table 6, the average runtimes of ICDiffAD,
+DiffAD, and D3R are 190.74, 427.22, and 79.50, respectively,
+while the two SAFE variants average 40.14, corresponding to
+approximately 4.75×, 10.64×, and 1.98× efficiency gains.
+This advantage mainly comes from two aspects: flow matching
+avoids the long reverse denoising chain and the multi-step
+corruption process used in diffusion-style methods, while
+SAFE parameterizes the velocity field with a lightweight
+MLP rather than a heavy standalone generative backbone.
+Therefore, SAFE retains the distributional modeling benefit
+of generative methods while significantly reducing inference
+overhead.
+More importantly, this efficiency advantage is achieved
+together with stronger detection performance. As shown
+in the overall TSB-AD results, the best generative baseline
+reaches 0.31 VUS-PR on TSB-AD-U and 0.32 on TSB-AD-M,
+whereas SAFE improves them to 0.37 and 0.40, respectively.
+These results show that SAFE provides a more favorable
+efficiency-performance trade-off for generative TSAD.
+Additional Parameter Sensitive Analysis
+To further evaluate SAFE under univariate settings, we con-
+duct hyperparameter sensitivity analysis on NAB, a univariate
+dataset with rich evaluation subsets. As shown in the figure7,
+SAFE remains stable across different flow steps, batch sizes,
+condition dimensions, and training epochs. Increasing flow
+steps brings gradual improvements, especially on PR-related
+metrics, but the gains become mild after a few steps, indicating
+that SAFE does not require a long generation process. Batch
+size and condition dimension have limited impact, while more
+training epochs only slightly improve performance. Together
+with the MSL analysis, these results suggest that SAFE main-
+tains stable hyperparameter behavior on both univariate and
+multivariate datasets.
+
+
+Figure 7: Parameter Sensitivity Analysis across NAB subsets
+Additional Dual-Branch Score Visualization on
+OPPORTUNITY
+We further visualize SAFE’s two branch scores on repre-
+sentative OPPORTUNITY subsets with TimeMixer as the
+plugged-in backbone. As shown in Fig. 6,the spectral-anchor
+reconstruction score and spectral-dynamics generation score
+show different but related response patterns. The former
+mainly captures deviations from dominant spectral-temporal
+regularities, while the latter responds more clearly to regions
+with pronounced spectral dynamics. Across the four sub-
+sets, the two scores provide a more comprehensive view of
+anomaly-related behaviors by reflecting both anchor-level
+reconstruction discrepancy and anchor-conditioned distribu-
+tional mismatch. These results show that SAFE enhances
+TimeMixer not by simply amplifying reconstruction errors,
+but by introducing an additional generative pathway for mod-
+eling spectral dynamics.
+Additional Plug-and-Play Visualization across
+Datasets and Backbones
+We provide additional plug-and-play visualizations to evaluate
+SAFE across more datasets and backbone models. Specifically,
+we compare vanilla detectors and SAFE-enhanced versions
+on SMD, MSL, SWaT, OPPORTUNITY, and Exathlon, using
+TimesNet, Donut, and AnomalyTransformer as backbones.
+As shown in Fig8 to Fig15 ,the vanilla models often produce
+noisy, scattered, or weak anomaly responses, making some
+abnormal regions difficult to distinguish. After integrating
+SAFE, anomaly scores become more concentrated around
+labeled abnormal intervals, with clearer peaks and more stable
+normal-region responses. This consistent trend across datasets
+and backbones indicates that SAFE provides a general plug-
+and-play enhancement for improving anomaly score quality
+and discriminability.
+
+
+Table 7: Experimental results on univariate time-series anomaly detection in TSB-AD-U. For each measure, the best and
+second-best values are indicated in bold and underlined.
+Method
+VUS-PR
+VUS-ROC
+AUC-PR
+AUC-ROC
+Point-F1
+# Params
+ML
+DLinear
+0.27
+0.76
+0.23
+0.67
+0.28
+< 0.1M
+NLinear
+0.26
+0.74
+0.20
+0.63
+0.24
+< 0.1M
+NN
+TimesNet
+0.26
+0.72
+0.18
+0.61
+0.24
+< 0.1M
+FITS
+0.26
+0.73
+0.17
+0.61
+0.23
+< 0.1M
+DADA
+0.31
+0.77
+0.29
+0.71
+0.33
+1.84M
+Transformer
+AnomalyTransformer
+0.12
+0.56
+0.08
+0.50
+0.12
+4.8M
+DCdetector
+0.09
+0.57
+0.05
+0.50
+0.10
+0.8M
+Lag-Llama
+0.27
+0.72
+0.25
+0.65
+0.30
+2.5M
+OFA
+0.24
+0.71
+0.16
+0.59
+0.22
+81.9M
+PatchTST
+0.30
+0.76
+0.23
+0.65
+0.27
+6.9M
+iTransformer
+0.32
+0.77
+0.21
+0.67
+0.26
+6.3M
+TimesFM
+0.30
+0.74
+0.28
+0.67
+0.34
+203.5M
+Diffusion
+DiffAD
+0.30
+0.77
+0.26
+0.68
+0.30
+2.4M
+D3R
+0.23
+0.67
+0.21
+0.58
+0.27
+3.4M
+ICDiffAD
+0.31
+0.78
+0.26
+0.65
+0.31
+2.4M
+Ours
+SAFE+MLP
+0.30
+0.78
+0.26
+0.66
+0.28
+1.4M
+SAFE+AnomalyTransformer
+0.37
+0.82
+0.32
+0.72
+0.35
+1.3M
+SAFE+Donut
+0.34
+0.80
+0.28
+0.69
+0.32
+1.3M
+Table 8: Experimental results on multivariate time-series anomaly detection in TSB-AD-M. For each measure, the best and
+second-best values are indicated in bold and underlined.
+Method
+VUS-PR
+VUS-ROC
+AUC-PR
+AUC-ROC
+Point-F1
+# Params
+Stats&ML
+KMeansAD
+0.29
+0.73
+0.25
+0.69
+0.31
+–
+PCA
+0.31
+0.74
+0.31
+0.70
+0.37
+–
+DLinear
+0.29
+0.70
+0.27
+0.66
+0.32
+< 0.1M
+NLinear
+0.30
+0.70
+0.26
+0.65
+0.31
+< 0.1M
+NN
+OmniAnomaly
+0.31
+0.69
+0.27
+0.65
+0.32
+< 0.1M
+TimesNet
+0.19
+0.64
+0.13
+0.56
+0.20
+< 0.1M
+FITS
+0.21
+0.66
+0.15
+0.58
+0.22
+< 0.1M
+DADA
+0.31
+0.73
+0.31
+0.69
+0.35
+1.84M
+Transformer
+AnomalyTransformer
+0.12
+0.57
+0.07
+0.52
+0.12
+4.8M
+DCdetector
+0.10
+0.54
+0.05
+0.48
+0.10
+0.8M
+OFA
+0.21
+0.63
+0.15
+0.55
+0.21
+81.9M
+PatchTST
+0.30
+0.71
+0.28
+0.67
+0.33
+6.9M
+iTransformer
+0.30
+0.71
+0.24
+0.64
+0.29
+6.4M
+CATCH
+0.30
+0.72
+0.23
+0.65
+0.29
+210.8M
+Diffusion
+DiffAD
+0.30
+0.71
+0.31
+0.67
+0.35
+2.4M
+D3R
+0.32
+0.69
+0.30
+0.65
+0.35
+3.4M
+ICDiffAD
+0.31
+0.73
+0.31
+0.70
+0.37
+2.4M
+Ours
+SAFE+MLP
+0.36
+0.78
+0.32
+0.72
+0.35
+1.4M
+SAFE+AnomalyTransformer
+0.39
+0.79
+0.34
+0.73
+0.39
+1.3M
+SAFE+Donut
+0.40
+0.80
+0.34
+0.75
+0.38
+1.3M
+
+
+Algorithm 1 Training Procedure of SAFE
+Require: Normal training windows Dtrain; encoder–decoder backbone Eϕ, Dϕ; spectral selector Tk; patch length P and stride
+s; spectral gating network Gψ; projection operator Π; velocity network vθ; loss weight α.
+Ensure: Trained parameters {ϕ, ψ, θ}.
+1: for each training batch X ∈RB×T ×C do
+▷Spectral-Anchor Reconstruction Branch: extract spectral anchors for reconstruction.
+2:
+Xanc ←F−1 (Tk(F(X)))
+3:
+Hanc ←Eϕ(Xanc),
+ˆ︁Xanc ←Dϕ(Hanc)
+4:
+Lanc ←⃦⃦⃦
+Xanc −ˆ︁Xanc⃦⃦⃦
+2
+2
+▷Spectral-Dynamics Generation Branch: enhance spectral dynamics.
+5:
+Divide X into overlapping patches {Pi}N
+i=1 with length P and stride s
+6:
+for i = 1 to N do
+7:
+˜︁Pi ←Pad(Pi)
+▷Place the patch back to length T.
+8:
+Ui ←F(˜︁Pi)
+▷Compute patch spectrum in global frequency coordinates.
+9:
+Ai ←Gψ(Ui)
+▷Estimate frequency-wise importance.
+10:
+end for
+11:
+Uenh ←∑︁N
+i=1 Ai ⊙Ui
+12:
+Xenh ←F−1(Uenh)
+▷Recover the enhanced spectral-dynamics view.
+▷Conditional flow matching: learn normal velocity field under spectral-anchor context.
+13:
+z1 ←Xenh,
+sample z0 ∼N(0, I),
+sample t ∼U(0, 1)
+14:
+zt ←(1 −t)z0 + tz1
+15:
+Canc ←Π(Hanc)
+▷Align spectral-anchor latent as generation condition.
+16:
+ˆ︁v ←vθ(zt, t, Canc)
+17:
+Lflow ←∥ˆ︁v −(z1 −z0)∥2
+2
+▷Joint optimization. No masked imputation loss is used during training.
+18:
+L ←Lanc + αLflow
+19:
+Update {ϕ, ψ, θ} by minimizing L
+20: end for
+21: return {ϕ, ψ, θ}
+
+
+Algorithm 2 Inference Procedure of SAFE
+Require: Test window X ∈RB×T ×C; trained modules Eϕ, Dϕ, Gψ, Π, vθ; spectral selector Tk; patch length P and stride s;
+PSFM patch length Ppsfm and stride spsfm; PSFM threshold coefficient τ; refinement rounds K; score weight λ.
+Ensure: Anomaly score S ∈RB×T .
+▷Compute spectral-anchor reconstruction evidence.
+1: Xanc ←F−1 (Tk(F(X)))
+2: Hanc ←Eϕ(Xanc),
+ˆ︁Xanc ←Dϕ(Hanc)
+3: Sanc ←⃦⃦⃦
+ˆ︁Xanc −Xanc⃦⃦⃦
+2
+2
+▷Construct frequency-enhanced representation.
+4: Divide X into overlapping patches {Pi}M
+i=1 with length P and stride s
+5: for i = 1 to M do
+6:
+˜︁Pi ←Pad(Pi)
+▷Restore patch to the original window length.
+7:
+Ui ←F(˜︁Pi)
+8:
+Ai ←Gψ(Ui)
+▷Local spectral gating.
+9: end for
+10: Uenh ←∑︁M
+i=1 Ai ⊙Ui
+11: Xenh ←F−1(Uenh)
+12: Canc ←Π(Hanc)
+▷PSFM: partition observation and regeneration regions.
+13: Divide Xenh into J non-overlapping patches {Ppsfm
+j
+}J
+j=1 with length Ppsfm and stride spsfm
+14: Kf ←⌊Ppsfm/2⌋+ 1
+15: for j = 1 to J do
+16:
+Qj ←[log(1 + |F(Ppsfm
+j
+)|)]2 + ϵ
+17:
+rj ←
+exp( 1
+Kf
+∑︁Kf
+f=1 log Qj,f)
+1
+Kf
+∑︁Kf
+f=1 Qj,f + ϵ
+▷Computed separately for each channel.
+18: end for
+19: Repeat each patch score over its temporal positions to obtain Rpsfm
+20: O ←I[Rpsfm > τRpsfm]
+▷The bar denotes the temporal mean.
+21: Mpsfm ←1 −O
+▷Regenerate where Mpsfm = 1.
+▷Iterative endpoint estimation with re-noising.
+22: Initialize ˆ︁Z(0)
+1
+∼N(0, I)
+23: for k = 0 to K −1 do
+24:
+Set tk = k/K and sample ϵk ∼N(0, I)
+25:
+Z(k)
+tk ←tkˆ︁Z(k)
+1
++ (1 −tk)ϵk
+26:
+˜︁Z(k)
+tk ←Mpsfm ⊙Z(k)
+tk + O ⊙[tkXenh + (1 −tk)ϵk]
+27:
+vk ←vθ(˜︁Z(k)
+tk , tk, Canc)
+28:
+ˆ︁Z(k+1)
+1
+←˜︁Z(k)
+tk + (1 −tk)vk
+29: end for
+30: ˆ︁Xenh ←ˆ︁Z(K)
+1
+▷Fuse spectral-anchor and spectral-dynamics anomaly evidence.
+31: Sdyn ←⃦⃦⃦
+ˆ︁Xenh −Xenh⃦⃦⃦
+2
+2
+32: S ←Sanc + λSdyn
+33: return S
+
+
+(a) Original TimesNet on SMD
+subset.
+(b) SAFE+TimesNet on SMD sub-
+set.
+(c) Original TimesNet on a MSL
+subset.
+(d) SAFE+TimesNet on MSL sub-
+set.
+Figure 8: Plug-and-play visualization of comparison between vanilla TimesNet and SAFE-enhanced versions on representative
+SMD and MSL datasets.
+(a) Original TimesNet on SWaT
+subset.
+(b) SAFE+TimesNet on SWaT
+subset.
+(c) Original TimesNet on OPPOR-
+TUNITY subset.
+(d) SAFE+TimesNet on OPPOR-
+TUNITY subset.
+Figure 9: Plug-and-play visualization of comparison between vanilla TimesNet and SAFE-enhanced versions on representative
+SWaT and OPPORTUNITY datasets.
+(a)
+Original
+TimesNet
+on
+Exathlon subset.
+(b) SAFE+TimesNet on Exathlon
+subset.
+(c)
+Original
+TimesNet
+on
+Exathlon subset.
+(d) SAFE+TimesNet on Exathlon
+subset.
+Figure 10: Plug-and-play visualization of comparison between vanilla TimesNet and SAFE-enhanced versions on representative
+Exathlon dataset.
+(a) Original Donut on SMD sub-
+set.
+(b) SAFE+Donut on SMD subset.
+(c) Original Donut on a MSL sub-
+set.
+(d) SAFE+Donut on MSL subset.
+Figure 11: Plug-and-play visualization of comparison between vanilla Donut and SAFE-enhanced versions on representative
+SMD and MSL datasets.
+
+
+(a) Original Donut on SWaT sub-
+set.
+(b) SAFE+Donut on SWaT subset.
+(c) Original Donut on OPPORTU-
+NITY subset.
+(d) SAFE+Donut on OPPORTU-
+NITY subset.
+Figure 12: Plug-and-play visualization of comparison between vanilla Donut and SAFE-enhanced versions on representative
+SWaT and OPPORTUNITY datasets.
+(a) Original Donut on Exathlon
+subset.
+(b) SAFE+Donut on Exathlon sub-
+set.
+(c) Original Donut on Exathlon
+subset.
+(d) SAFE+Donut on Exathlon sub-
+set.
+Figure 13: Plug-and-play visualization of comparison between vanilla Donut and SAFE-enhanced versions on representative
+Exathlon dataset.
+(a) Original AnomalyTransformer
+on SWaT subset.
+(b) SAFE+AnomalyTransformer
+on SWaT subset.
+(c) Original AnomalyTransformer
+on OPPORTUNITY subset.
+(d) SAFE+AnomalyTransformer
+on OPPORTUNITY subset.
+Figure 14: Plug-and-play visualization of comparison between vanilla AnomalyTransformer and SAFE-enhanced versions on
+representative SWaT and OPPORTUNITY datasets.
+(a) Original AnomalyTransformer
+on Exathlon subset.
+(b) SAFE+AnomalyTransformer
+on Exathlon subset.
+(c) Original AnomalyTransformer
+on Exathlon subset.
+(d) SAFE+AnomalyTransformer
+on Exathlon subset.
+Figure 15: Plug-and-play visualization of comparison between vanilla AnomalyTransformer and SAFE-enhanced versions on
+representative Exathlon dataset.
