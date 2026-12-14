@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-13</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-14</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 13 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 4 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>3</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>10</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>3</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-13 05:35:07 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-14 05:07:00 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日深入研读扩散模型中的样本噪声问题及有限数据正则化方法，速读多篇跨领域数据融合与药物设计相关论文。重点关注扩散模型中减少样本噪声混淆的创新策略和硬时钟流匹配的正则化效果。建议普通读者关注机器学习模型稳定性提升的新方法，理解其在实际应用中的潜力。</p>
+<p>今日深入研读了时变协方差估计与反事实插补的张量分解方法，速读了生物组织嵌入、合成控制及数据结构相关论文。重点关注时变协方差估计的新型张量分解技术及其在反事实分析中的应用。建议普通读者关注数据建模与因果推断领域的最新进展，提升数据分析能力。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">3 篇</strong>
+    <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Learning from Relative Difficulty: Reducing the Sample-Noise Confound in Diffusion Models">Learning from Relative Difficulty: Reducing the Sample-Noise Confound in Diffusion Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Perturbing the Path: Hard-Clock Flow Matching as a Limited-Data Regularizer">Perturbing the Path: Hard-Clock Flow Matching as a Limited-Data Regularizer</span></li><li><span class="dpr-home-dashboard-paper-title" title="End-to-End Minimax Limits for Calibrated Cold-Start Prediction from Sparse Low-Rank Histories">End-to-End Minimax Limits for Calibrated Cold-Start Prediction from Sparse Low-Rank Histories</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Tensor decomposed factor loadings for time-varying covariance estimation and counterfactual imputation">Tensor decomposed factor loadings for time-varying covariance estimation and counterfactual imputation</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>2</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">10 篇</strong>
+    <strong class="dpr-home-dashboard-count">3 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Replication design, identification and minimax estimation of nonlinear latent covariance">Replication design, identification and minimax estimation of nonlinear latent covariance</span></li><li><span class="dpr-home-dashboard-paper-title" title="Sheaf-Based Geometric Transport for Structure-Based Drug Design">Sheaf-Based Geometric Transport for Structure-Based Drug Design</span></li><li><span class="dpr-home-dashboard-paper-title" title="Interpretable Multimodal Data Fusion via Optimal Transport Alignment and Feature Graph Embedding">Interpretable Multimodal Data Fusion via Optimal Transport Alignment and Feature Graph Embedding</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Laminar: Querying Biology at Any Scale with Tissue Embedding Fields">Laminar: Querying Biology at Any Scale with Tissue Embedding Fields</span></li><li><span class="dpr-home-dashboard-paper-title" title="Geodesic Synthetic Control: Augmentation and Difference-in-Differences">Geodesic Synthetic Control: Augmentation and Difference-in-Differences</span></li><li><span class="dpr-home-dashboard-paper-title" title="Unveiling Data Structure">Unveiling Data Structure</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>6</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>1</strong></span></div>
 </section>
 </div>
 

@@ -1,0 +1,5369 @@
+Laminar: Querying Biology at Any Scale
+with Tissue Embedding Fields
+Elyas Heidari1,2,‡, Mohammad Tinati3, Darui Jin1, Vahid Balazadeh-Meresht4,‡,
+Domenico Calafato1, Oliver Stegle2,5,*, Moritz Gerstung1,*
+1Division of AI in Oncology, German Cancer Research Center (DKFZ), Heidelberg
+2Division of Computational Genomics and Systems Genetics, DKFZ, Heidelberg
+3University of Southern California
+4University of Toronto
+5European Molecular Biology Laboratory (EMBL), Heidelberg
+*These authors jointly supervised this work.
+‡Now at Prior Labs. Work done while at the listed affiliations.
+Biology is organized at nested spatial scales, from molecules to cells to multicellular neighborhoods. Imaging-based
+spatial transcriptomics (iST) captures all these scales in a single experiment, measuring up to billions of
+transcripts, each with its gene identity and sub-micrometer position. Existing foundation models typically pool
+transcripts into predefined units such as cells, patches, or bins before learning, tying the representation to the
+scale of those units and obscuring the molecular organization within them. We introduce tissue embedding fields,
+which encode local and broader tissue context in a unit vector at each measured transcript. A region of any
+size or shape is represented by summing and normalizing the vectors of its transcripts. The tissue is therefore
+encoded once, and the spatial unit of analysis is chosen at query time. To compute such fields at
+billion-transcript scale, we introduce Laminar, a local-to-global encoder whose interaction cost grows linearly
+with transcript count. Self-supervised training combines multi-scale joint-embedding prediction with a second
+objective that predicts relative transcript abundances in local and enclosing regions. We pretrain Laminar on
+22.2 billion transcripts from 632 public iST sections (96.8 million cells). We evaluate the frozen encoder alongside
+14 other methods (foundation models, in-domain methods and baselines) on seven transfer tasks spanning cell,
+multicellular and tissue-core scales. Tissue embedding fields learned with attention blocks from three other spatial
+Transformer architectures are each rated above every published method by Elo, and Laminar is rated highest.
+Models pretrained on cells or cell neighborhoods typically perform best at their own scale, and each ranks 12th or
+lower on at least one task. Laminar has the best mean rank and is the only method in the top three on all seven.
+Date: December 2026
+Code: https://github.com/gerstung-lab/laminar
+Website: https://elihei2.github.io/laminar
+Weights: https://huggingface.co/Elihei/laminar-b
+Correspondence: elyas.heidari@dkfz.de, oliver.stegle@embl.de, moritz.gerstung@dkfz.de
+whole tissue
+~1B transcripts
+niche
+cells
+tissue
+region
+crop
+molecular graph
+spatial
+gene
+multi-scale
+context encoder
+multi-scale
+target encoder
+EMA
+predictor
+query
+q(A, ℓ, v)
+tissue embedding field
+ˆyA
+yA
+L
+25 µm bin pooling
+~110k bins
+cell
+pooling
+transcript
+embeddings
+a Molecular field
+b Laminar architecture
+c Embedding field
+colored by
+molecular identity
+colored by
+embedding
+Figure 1
+Tissue embedding fields and Laminar architecture. (a) iST represents tissue as a gene-labeled molecular point
+field spanning transcripts, cells, niches, and whole tissue. (b) Laminar is trained with a multi-scale JEPA objective.
+The online encoder receives spatially or gene-corrupted views, while an EMA target encoder computes the complete
+tissue field. A predictor recovers regional target embeddings across physical scales. (c) The resulting tissue embedding
+field assigns a contextual unit embedding to each transcript coordinate. Cells, bins, niches, and other spatial regions
+are represented by pooling the same field without re-encoding the tissue.
+1
+arXiv:2612.12003v1  [cs.AI]  7 Dec 2026
+
+
+1
+Introduction
+A general-purpose representation of tissue must capture molecular organization across spatial scales [1, 2].
+RNA molecules occupy subcellular locations at submicrometer scale [3, 4]. Cells of ∼10 µm form multicellular
+neighborhoods of ∼100 µm [5, 6]. These scales are not independent [1]. Capturing this organization therefore
+requires resolving molecular context at its native resolution, retaining the dependencies between scales, and
+supporting queries over arbitrary regions at any of them (Fig. 1a) [7, 8].
+Imaging-based spatial transcriptomics (iST) allows profiling tissues across all of these spatial scales in a single
+experiment. By measuring billions of individual RNA molecules, hereafter denoted transcripts, through gene
+identity and their spatial coordinates, iST resolves tissue architecture at sub-µm resolution [9–11]. Existing
+iST corpora now exceed 100 million cells [12–15], with a single spatial dataset containing up to a billion
+transcript measurements. This motivates training high-capacity foundation models, requiring architectures
+that can operate on massive molecular datasets [16].
+Biological terminology. A transcript is an RNA molecule with a gene identity and spatial coordinate, measured
+as a point at sub-µm resolution. Within a region, we count the detected transcripts of each gene; dividing these
+counts by the total transcript count gives their relative abundances. A cell is the basic functional unit of tissue
+and can span around 10 µm in diameter. A niche is a local group of interacting cells and can extend over tens
+to hundreds of micrometers. A tissue region contains many cells and niches and extends from hundreds of
+micrometers to millimeters. A tissue section is the imaged slice from which these measurements are obtained.
+A model operating on iST data must propagate information across spatial scales. Short-range molecular
+organization carries subcellular and cellular structure [3, 4], while multicellular and tissue-scale patterns
+extend over distances orders of magnitude larger [5]. Sections can contain 107–109 transcripts [10, 17],
+resulting in 1014–1018 pairwise direct interactions on a single section, far beyond what is computationally
+feasible. A scalable architecture must therefore couple local molecular interactions with long-range spatial
+context without attending over all pairs of transcripts.
+Beyond scalability, there is a representation choice that precedes architecture design: what should be the
+intrinsic spatial unit of tissue representation? Existing iST-based models typically pool transcripts
+into predefined cells, spots, neighborhoods, or larger spatial units before encoding [14, 15, 18, 19]. Such
+naive pooling discards the molecular geometry within those units and, for cell-based models, also inherits
+transcript-to-cell assignments from segmentation [20]. Yet tissue has no single intrinsic unit of analysis.
+Depending on the downstream biological question, the same section may be studied at the level of cells,
+multicellular niches, tissue regions, or the whole section [1, 2]. Fixing the spatial unit before the question is
+known rules out finer queries and allows regions that cut across units to be represented only approximately.
+A tissue foundation model should therefore learn context across scales while deferring the choice of scale to
+query time [7, 8].
+Our contributions.
+To address these challenges, we introduce the concept of tissue embedding fields. The
+core idea is to assign a contextual embedding on a shared unit hypersphere to every measured transcript in
+the tissue section. Any spatial region (a cell, a niche, a tissue compartment, or an entire tissue section) can
+then be represented by summing the embeddings of the transcripts it contains and normalizing the result. We
+ensure these sums compose additively across disjoint regions, so the spatial unit of analysis is deferred
+to query time rather than committed during training. Once a tissue section is encoded, a single
+cached field supports downstream analyses at all scales without re-encoding the tissue (Fig. 1c).
+Computing such fields for iST data, where tissue sections can contain billions of transcripts, requires an
+encoder whose cost does not grow quadratically with transcript count. We introduce Laminar, a local-to-
+global encoder that separates short-range molecular interactions from long-range tissue context. A graph
+neural network exchanges information among nearby transcripts. A quadtree spatial Transformer [21] then
+compresses progressively larger physical regions into fixed-size summaries while exchanging information
+between neighboring regions at each level of the hierarchy. Each transcript retrieves this multi-scale context
+through cross-attention to produce its final embedding.
+For a fixed architecture, the total number of
+interactions grows linearly with the number of transcripts.
+We train Laminar with a joint-embedding predictive architecture (JEPA) [22, 23] matched to the compositional
+structure of the field.
+A target encoder, maintained as an exponential moving average of the online
+2
+
+
+weights [24, 25], computes the embedding field of the complete tissue. Its regional embeddings, formed
+by the same sum-and-normalize readout used downstream, serve as prediction targets at multiple physical
+scales. The online encoder receives a spatially or gene-masked view and must recover these targets from
+the remaining context (Fig. 1b). We complement JEPA by training local field summaries to predict the
+relative abundance of each gene’s transcripts within their regions and in the enclosing tissue, providing direct
+supervision from the measured molecular composition.
+We pretrain Laminar on 632 iST sections containing 22.2 billion transcripts. We then freeze the encoder and
+evaluate it against existing models [16] on seven transfer tasks spanning cell, multicellular and tissue-core
+scales. Each task’s target region (a cell, a niche or a tissue core) is read from the field by summing its
+transcript embeddings and normalizing once. Methods are compared by their rank on each task and by an
+Elo rating estimated from paired fold-level comparisons [26, 27]. To attribute performance to the design,
+we remove or replace components of the encoder, the input and the training objective one at a time, each
+against an identically trained control. We further hold the objectives, training data and number of steps
+fixed and replace Laminar’s neighborhood attention with three alternative spatial Transformers, which tests
+tissue embedding fields independently of our architecture.
+2
+Method
+An iST tissue section measures individual RNA transcripts, each recorded as a gene identity and a spatial
+coordinate. We represent a section as a set of NX such measurements,
+X = {(pi, gi)}NX
+i=1,
+pi ∈ΩX ⊂R2,
+gi ∈{1, . . . , G},
+(1)
+where pi is the spatial coordinate of transcript i in micrometers and gi is its gene identity within a vocabulary
+of G genes. Typical sections span 102–104 µm at submicrometer transcript resolution, profile 102–104 genes,
+and can contain up to 109 detected transcripts [10].
+Our goal is to compute a contextual representation at every observed transcript such that spatial regions can
+later be represented by pooling the embeddings they contain, without re-encoding the tissue. Section 2.1
+formalizes this representation, Section 2.2 introduces the Laminar encoder, and Section 2.3 describes its
+self-supervised training objective.
+2.1 Tissue embedding fields
+Let d be the embedding dimension, and Sd−1 = {z ∈Rd : ∥z∥2 = 1} be the unit sphere. We aim to construct
+a permutation-equivariant encoder Eθ that assigns each transcript an embedding on the unit sphere:
+Eθ(X) =
+ zi(X; θ)
+NX
+i=1 ∈(Sd−1)NX .
+(2)
+Each zi(X; θ) may depend on the surrounding tissue at coordinate pi. We abbreviate zi = zi(X; θ).
+Φ(A1)
+Φ(A2)
+Φ(A)
+O
+A = A1 ∪A2
+Sd−1
+Figure 2
+Compositional hyperspherical readout.
+For any measurable region A ⊆ΩX , define its regional state
+SX (A) = P
+i:pi∈A zi as the summed embedding state, and
+its number of transcripts nX (A) = |{pi : pi ∈A}|. For
+SX (A)̸ = 0, the corresponding regional embedding is the
+(normalized) direction
+ΦX (A) =
+SX (A)
+∥SX (A)∥2
+∈Sd−1.
+(3)
+The same definitions apply to any set of transcripts, such
+as those assigned to one cell c, for which we write S(c) and
+Φ(c). For nX (A) > 0, the directional coherence RX (A) =
+∥SX (A)∥2/nX (A) ∈[0, 1] measures alignment among the
+transcript embeddings in A. We define the tissue embedding
+field as Fθ[X](A) = (ΦX (A), RX (A), nX (A)). The regional
+state composes additively. For disjoint regions A and B,
+SX (A ∪B) = SX (A) + SX (B) and nX (A ∪B) = nX (A) +
+nX (B) (Fig. 2). Thus Fθ[X] is a single query-independent
+3
+
+
+NAT
+NAT
+NAT
+NAT
+PMA
+PMA
+PMA
+PMA
+GATv2
+H(L−1)
+a
+H(L−2)
+a
+H(L−3)
+a
+H(L−4)
+a
+ui
+ℓ= L −1
+W
+ℓ= L −2
+W/2
+ℓ= L −3
+W/4
+ℓ= L −4
+W/8
+W
+W
+molecular graph
+uniform k within r0
+Top-down transcript readout
+queries
+keys, values
+one transcript
+hierarchy summary tokens
+ui
+L
+Hctx
+i
+LayerNorm
+LayerNorm
+q
+k, v
+Multi-Head
+Cross-Attention
+RoPE on k
+Wo
+Wr
+vi/||vi||
+zi
+one unit vector per transcript
+ui: the leaf token of transcript i
+a
+b
+Figure 3
+Laminar encoder.
+(a) A radius-capped k-NN molecular graph captures short-range transcript context
+with GATv2. A bottom-up quadtree then compresses information across progressively larger spatial scales with
+Pooling by Multihead Attention (PMA), while Neighborhood Attention (NAT) exchanges information laterally
+between neighboring tiles at each level. (b) A top-down transcript readout cross-attends from each transcript to the
+selected hierarchy levels and combines this multi-scale context with its local molecular state to produce the final unit
+embedding zi.
+representation of the tissue. Cells, niches, or larger regions are obtained by summing the same transcript
+field and normalizing only at readout. No further encoder computation is required. Appendix C.2 gives the
+complete readout definition and edge cases.
+2.2 Laminar encoder
+We introduce Laminar to realize the encoder defined in Equation 2. Laminar exchanges information over
+distances ranging from neighboring molecules to hundreds of micrometers without applying dense attention
+to all transcripts. We separate this computation into three stages. A radius-capped k-NN molecular graph
+captures short-range context. A bottom-up quadtree then compresses information across spatial scales while
+allowing lateral exchange within each scale. Finally, a top-down readout returns this multi-scale context to
+each transcript.
+Short-range molecular context.
+Let G be the size of the model’s global gene vocabulary and Mgene ∈
+RG×dg its learned embedding table, where dg is the gene-embedding dimension. Transcript i is initialized
+as xi = Mgene[gi] ∈Rdg. We construct a radius-capped k-nearest-neighbor graph in physical space. For
+transcript i, let
+Bi(r0) = {j̸ = i : ∥pj −pi∥2 ≤r0},
+N mol
+i
+= kNNknn(i | Bi(r0)) .
+(4)
+Here r0 > 0 is the maximum physical edge length and kNNknn(i | Bi) returns the min(knn, |Bi|) transcripts
+in Bi closest to i in Euclidean distance. Each transcript therefore exchanges information with at most knn
+nearby molecules and no graph edge exceeds r0.
+Applying Lloc residual GATv2 layers [28] gives a contextual state hi ∈Rdh (Fig. 3a). We retain a direct path
+from the original gene embedding and form ui =
+
+W loc
+h hi ∥W loc
+x xi
+
+∈Rdtile, where ∥denotes concatenation and
+W loc
+h
+and W loc
+x
+are learned projections. Appendix C.3 gives the exact graph construction and local attention.
+Bottom-up multi-scale hierarchy.
+The molecular graph captures short-range context. We process
+long-range information limited to square crops C ⊆R2 of fixed width Wcrop to set the physical context
+range and control per-pass computational cost. To propagate information over larger physical distances, we
+partition each crop into a quadtree [29] with tile widths sℓ= 2ℓs0 for ℓ∈{0, . . . , L −1}, where sℓis the
+tile width at hierarchy level ℓ, s0 is the finest width, and L is the number of levels (Fig. 3a). Each tile a
+4
+
+
+Pooling by Multihead Attention (PMA)
+queries
+keys, values
+K parent tokens
+its children’s tokens
+dtile
+K
+LayerNorm
+LayerNorm
+q
+k, v
+Multi-Head
+Cross-Attention
+RoPE on k
+LayerNorm
+FFN (GELU)
+4 dtile
+eH(ℓ)
+a
+n(ℓ)
+a
+count MLP
+eℓ
+H(ℓ)
+a,0
+K tokens for the parent tile
+Neighborhood Attention (NAT)
+queries
+keys, values
+the tile itself
+its neighborhood
+LayerNorm
+q
+k, v
+Multi-Head
+Self-Attention
+RoPE on k
+LayerNorm
+FFN (GELU)
+4 dtile
+H(ℓ)
+a
+K tokens for the same tile
+eℓ: learned level embedding
+n(ℓ)
+a : transcripts in tile a, entered as log(1 + n(ℓ)
+a )
+Figure 4
+Attention-block detail. Pooling by Multihead Attention (PMA) and Neighborhood Attention (NAT). Arrows
+show how queries, keys, and values are formed.
+is represented by K tokens H(ℓ)
+a
+∈RK×dtile. Information propagates upward by repeated cross-attention
+pooling. At the finest level, K learned queries summarize the transcript features inside a tile. At every higher
+level, the same operation summarizes the tokens of its children
+X(ℓ)
+a
+=
+(
+(ui)pi∈a,
+ℓ= 0,
+catb∈ch(a) H(ℓ−1)
+b
+,
+ℓ> 0,
+eH(ℓ)
+a
+= PMAK
+
+X(ℓ)
+a
+
+.
+(5)
+Here ch(a) denotes the child tiles, cat concatenates their token sequences, and PMAK denotes cross-attention
+from K learned pooling queries to the input sequence [30] (Fig. 4). This recursively compresses increasingly
+large physical regions into a fixed number of tokens.
+The quadtree imposes rigid partitions that are favored computationally but lack biological meaning. We
+therefore follow each pooling stage with Neighborhood Attention [31] over the 3 × 3 tile neighborhood at
+the same level. This lets information propagate laterally across tile boundaries before the next compression
+step and reduces sensitivity to the particular quadtree partition. The resulting state H(ℓ)
+a
+is retained for
+readout and, unless ℓ= L −1, passed upward to the parent. The hierarchy therefore alternates cross-scale
+compression with same-scale spatial exchange. Count and level embeddings, attention blocks, and spatial
+positional encoding are given in Appendix C.4–C.5.
+Top-down transcript readout.
+Finally, to produce the contextual transcript embedding, we read informa-
+tion back from the spatial hierarchy to each transcript via cross-attention (Fig. 3b). Let Jout ⊆{0, . . . , L −1}
+be the hierarchy levels exposed to the transcript readout. For transcript i, let Hctx
+i
+collect the hierarchy
+tokens from the four-tile neighborhood around pi at every ℓ∈Jout, and let wi denote the associated spatial
+weights. We return the selected context to the transcript by cross-attention
+ci = Attn
+ Wqui, Hctx
+i
+; wi
+
+,
+vi = Wrui + Woci,
+zi =
+vi
+∥vi∥2
+.
+(6)
+Here Wq projects the transcript query, Wr maps its local state directly to the field space, and Wo projects
+the attended hierarchy context. The direct term preserves short-range molecular information, while ci returns
+context from multiple physical scales. Appendix C.6 gives the exact readout, attention logits, and positional
+5
+
+
+terms. In Appendix C.7, we demonstrate that the number of neural interactions grows linearly with the
+number of transcripts in a crop.
+2.3 Training tissue embedding fields with JEPA
+The hierarchy exposes representations at several physical scales. We train those representations to describe
+the same compositional field that is queried after pretraining. Every hierarchy level predicts complete
+regional state at its own scale, while the final transcript field is required to produce the same regional
+directions under corruption. From the mean transcript embedding of a local region, we additionally predict
+the measured relative abundance of each gene’s transcripts within the region and its enclosing tissue. The
+training objective is
+L = Lpred
+| {z }
+multi-scale JEPA
+prediction
++ λfield Lfield
+| {z }
+field
+composition
++ λiso Liso
+|{z}
+anti-collapse
++ λcounts Lcounts
+| {z }
+local relative
+abundances
++ λctx Lctx
+|{z}
+enclosing relative
+abundances
++ Laux.
+(7)
+Here the λ coefficients are nonnegative loss weights, and Laux collects two auxiliary regularizers. Full loss
+definitions, weights and schedules are given in Appendix C.8 and Table 9.
+Online and target fields.
+For each crop, an online encoder Eθ receives a corrupted view X v, while a
+target encoder Eξ receives the complete crop. We use v ∈V = {spatial, gene}. Spatial corruption removes
+transcripts inside sampled rectangles. Gene corruption removes complete gene identities. Each corrupted
+view rebuilds its molecular graph, tiles, and tile counts from the transcripts that remain. The target encoder
+is updated only by exponential moving average ξ ←mtξ + (1 −mt)θ, where θ and ξ denote the online and
+target parameters and mt ∈[0, 1) is the EMA momentum at optimization step t.
+For a query region A, let IA = {i : pi ∈A} be its transcripts in the complete crop. If zξ
+i ∈Sd−1 is the target
+embedding of transcript i, the regional target is yA = sg(Sξ
+A/∥Sξ
+A∥2) ∈Sd−1 where Sξ
+A = P
+i∈IA zξ
+i and sg
+denotes stop-gradient. The target is therefore exactly the regional readout of the complete target field.
+We assign each target a nonnegative stop-gradient weight ωA derived from its directional coherence. For any
+query set Q, write ⟨fA⟩Q,ω = (P
+A∈Q ωAfA)/ max{P
+A∈Q ωA, ϵ}, where ϵ > 0 is a numerical stabilizer. The
+exact coherence correction, weight schedule, and query sampling distributions are given in Appendix C.8.
+Multi-scale prediction.
+For each view v and hierarchy level ℓ, we sample regional queries Qpred
+v,ℓ
+at the
+physical scale represented by that level. For each region A ∈Qpred
+v,ℓ, a predictor Pϕ takes a query token
+q(A, ℓ, v) and the online hierarchy tokens H(ℓ)
+θ,v. The query encodes the region’s center, side lengths, level, and
+masking type, and cross-attends to the hierarchy tokens as keys and values. We normalize Pϕ(q(A, ℓ, v), H(ℓ)
+θ,v),
+apply a stochastic angular perturbation, and decode the perturbed vector with a two-layer perceptron hψ.
+Normalizing the decoder output gives the regional prediction byA,v,ℓ∈Sd−1. We compare these predictions
+with the complete-crop targets yA using Lpred = PL−1
+ℓ=0
+P
+v∈V
+D
+1 −by⊤
+A,v,ℓyA
+E
+Qpred
+v,ℓ,ω. Thus, each hierarchy
+level is trained to predict regional embeddings at its own physical scale. Predictor queries, the stochastic
+prediction channel, and the training-only decoder are specified in Appendix C.8.
+Field composition.
+The predictor supervises hierarchy tokens before the final transcript readout. We
+therefore impose the same regional target directly on the deployed field. Let IA,v ⊆IA index the transcripts
+in region A that survive view v, with online embeddings zθ
+i,v. Their regional sum is Sθ
+v(A) = P
+i∈IA,v zθ
+i,v, and
+their regional direction is Φθ
+v(A) = Sθ
+v(A)/∥Sθ
+v(A)∥2. For the valid composition-query set Qcomp
+v
+, we define
+Lfield = P
+v∈V
+
+1 −Φθ
+v(A)⊤yA
+
+Qcomp
+v
+,ω. This ties the internal multi-scale hierarchy to the representation
+actually used downstream. Regional sums of corrupted transcript embeddings must recover the same direction
+as the corresponding region in the complete target field.
+Anti-collapse.
+Finally, regional embeddings should use the representation space rather than converge
+to a common direction. For view v, let {ϕb}Bv
+b=1 ⊂Sd−1 be the online regional directions of the Bv valid
+composition queries in the global training step. Define their mean ¯ϕv = B−1
+v
+PBv
+b=1 ϕb and second moment
+6
+
+
+Mv = B−1
+v
+PBv
+b=1 ϕbϕ⊤
+b . We penalize departures from zero mean and an isotropic second moment
+Liso =
+X
+v∈V
+ 
+∥¯ϕv∥2
+2 + λmom
+Mv −1
+dId
+
+2
+F
+!
+.
+(8)
+Here λmom ≥0 weights the second-moment term, Id ∈Rd×d is the identity matrix, and ∥· ∥F is the
+Frobenius norm.
+Together, Lpred trains Laminar to capture efficient scale embeddings at each hierarchy level, Lfield guarantees
+that the tissue embedding field described in Equation 3 is realized, and Liso prevents a degenerate collapsed
+solution. Downstream readout requires only the online encoder Eθ. Corruption distributions, region sampling,
+target weighting, predictor architecture, stochastic prediction, validity rules, distributed moments, and all
+objective hyperparameters are given in Appendix C.8.
+Predicting relative transcript abundances.
+We also train the model to reconstruct the measured
+relative abundance of each gene’s transcripts within a region from pooled transcript embeddings. Each target
+abundance is the number of transcripts of a gene divided by the total number of transcripts in the region.
+The reference is a simple tissue embedding field that represents each transcript i by egi, the one-hot vector
+of its gene identity gi. Its regional sums give gene counts, and its regional means give the target relative
+abundances. The encoder processes a masked crop, while target relative abundances are computed before
+masking. Prediction heads use the mean embedding of the transcripts remaining in each tile. At the two
+finest hierarchy levels, we predict each tile’s own relative transcript abundances (Lcounts). We also use the
+mean embedding of a finest-level tile to predict the relative transcript abundances of its enclosing regions
+at two coarser scales (Lctx). Both losses use normalized cross entropy, CE(p, bp) = −P
+g p(g) log bp(g)/ log G,
+where p and bp are the observed and predicted relative transcript abundances, and G is the vocabulary size.
+The heads are used only during training. Full loss definitions, physical scales and sampling details are given
+in Appendix C.8.
+3
+Experiments
+We evaluate one frozen Laminar encoder across seven transfer tasks, from individual cells to multicellular
+niches and tissue cores.
+Field readout.
+Laminar encodes each section once, producing one contextual vector per measured transcript.
+Each task unit U (a cell, a niche or a tissue core) is represented by its regional embedding Φ(U) (Eq. 3), the
+normalized sum of its transcript vectors. In the benchmark, task units are assembled from annotated cells.
+Readout details are in Appendix G.
+Pretraining.
+The evaluated encoder (95.1M parameters, 1,024-dimensional field) is pretrained on 632
+iST sections from 76 public studies spanning 13 organs, totaling 22.2 billion transcripts and 96.8 million
+cells (Appendix D). Cell counts describe the corpus but segmentations are not encoder inputs. The encoder
+receives only each transcript’s gene identity and spatial coordinate. H&E images and all pathology, clinical,
+or molecular labels are withheld. The 90k-step checkpoint completes one pass over the public pretraining
+corpus. The objective, checkpoint selection, and complete training configuration are given in Appendix F.4
+and Table 9.
+Tasks.
+The benchmark spans four held-out cohorts (59, 20 and 4 sections and 11 tissue-microarray slides)
+and seven tasks at three physical scales. None of these cohorts appear in the pretraining manifest. At cell
+scale, cell type classifies six broad identities for 1.1M cells across 59 sections from 13 organs [32], and gene
+imputation recovers the expression of 149–158 genes withheld from the encoder input for 146,056 cells in five
+lung sections. At multicellular scale, pathology region classifies expert-annotated tissue compartments [33] for
+231,546 cells across 20 lung-fibrosis sections, breast niche classifies annotated spatial niches for 11,579 cells
+from four breast-cancer sections [34, 35], and region composition recovers the expression profile (339 genes) of
+935 held-out 200 µm tiles from the surrounding tissue. At tissue-core scale, meningioma tissue-microarray
+cores (cylindrical biopsies of ∼1 mm punched from larger tumors and arrayed on common slides for parallel
+profiling) are classified by expert-assigned WHO grade (300 cores, 3 classes) and by methylation subclass (298
+cores, 5 classes). Both endpoints are clinically defined tumor classifications assigned by neuropathologists, and
+the methylation labels are confirmed by an independent DNA methylation array. The evaluation therefore
+7
+
+
+Table 1
+Frozen transfer across biological scales. Each entry is the median score over held-out folds, followed by the
+standard deviation across folds. In each column the three highest-ranked methods are shaded ( 1st , 2nd , 3rd ), and
+the superscripts on Laminar’s scores give its rank.
+HEST-1k, 13 organs
+lung fibrosis
+breast cancer
+meningioma TMA
+59 sections
+20 sections
+4 sections
+11 slides
+method
+unit
+cell
+gene
+pathology
+region
+breast
+WHO
+methylation
+mean
+Elo
+type
+imputation
+region
+composition
+niche
+grade
+subclass
+rank ↓
+↑
+pretrained on a tissue embedding field
+Laminar
+transcript
+.7012±.09
+.6843±.08
+.4052±.21
+.8971±.03
+.7083±.18
+.4541±.23
+.5411±.23
+1.861
+16741
+pretrained on cells
+scGPT-spatial
+cell
+.733±.09
+.721±.07
+.369±.20
+.824±.08
+.696±.19
+.314±.22
+.431±.23
+5.43
+1631
+SToFM-CE
+cell
+.697±.09
+.669±.09
+.392±.19
+.821±.06
+.566±.18
+.193±.16
+.477±.22
+7.14
+1506
+Nicheformer
+cell
+.688±.08
+.664±.08
+.373±.19
+.811±.05
+.660±.21
+.133±.20
+.507±.21
+8.07
+1514
+UCE-4L
+cell
+.694±.09
+.686±.07
+.350±.19
+.802±.05
+.609±.19
+.308±.22
+.391±.20
+8.43
+1485
+pretrained on cell neighborhoods
+TERRA-96
+cell + neighbors
+.679±.11
+.632±.08
+.343±.21
+.810±.06
+.729±.29
+.248±.21
+.438±.23
+8.00
+1505
+TERRA-112
+cell + neighbors
+.677±.10
+.606±.08
+.384±.21
+.834±.05
+.703±.23
+.128±.27
+.460±.23
+8.07
+1525
+Novae
+cell graph
+.373±.08
+.611±.09
+.305±.22
+.862±.04
+.794±.13
+.154±.24
+.460±.15
+8.79
+1470
+SToFM
+cell + context
+.640±.10
+.658±.09
+.316±.22
+.801±.04
+.542±.19
+.194±.14
+.471±.22
+10.43
+1430
+graph foundation model, zero-shot
+AnyGraph
+graph
+.390±.10
+.591±.10
+.320±.21
+.766±.06
+.669±.17
+.350±.16
+.540±.18
+8.93
+1435
+fitted on the evaluation sections
+scVI
+all cells
+.674±.09
+.521±.11
+.432±.20
+.779±.05
+.694±.13
+.327±.19
+.518±.20
+7.43
+1473
+BANKSY
+per section
+.688±.12
+–
+.299±.23
+.733±.05
+.686±.12
+.239±.17
+.529±.21
+9.42
+1461
+CellCharter
+per section
+.152±.07
+.509±.11
+.105±.26
+.820±.05
+.029±.05
+.165±.16
+.300±.19
+12.86
+1228
+no model
+Raw counts
+none
+.698±.10
+.208±.04
+.371±.19
+.780±.07
+.663±.20
+.450±.19
+.540±.23
+7.14
+1500
+Counts PCA-64 none
+.698±.10
+.208±.04
+.398±.19
+.780±.07
+.665±.19
+.448±.16
+.480±.20
+7.21
+1464
+covers a wide range of tissues, cohort sizes, label sources, and physical scales, all under a single frozen encoder
+and a uniform protocol. Full cohort descriptions and fold construction are given in Appendix G.
+Comparison methods.
+The primary comparison is with frozen pretrained models (Nicheformer [14],
+scGPT-spatial [36], TERRA [15], UCE [37], Novae [18], and SToFM [19]), each used with its released
+checkpoint and encoder frozen. All produce one embedding per cell. It is used directly on the four tasks
+scored per cell and averaged over the unit’s cells on region composition and the tissue cores. Laminar read
+this way also ranks first (Appendix I). AnyGraph [38], a graph foundation model, is applied zero-shot to the
+benchmark’s cell graphs. We separately report unsupervised in-domain methods (scVI [39], BANKSY [40],
+and CellCharter [41]), which learn representations from the evaluation cohort without task labels and therefore
+do not perform frozen transfer. Normalized raw counts and their 64-component PCA serve as non-learned
+baselines. Comparator checkpoints, pretraining data and preprocessing are in Appendices G and N.
+Probe protocol.
+Every method is assessed with the same single-hidden-layer probe,
+Linear(d, 256) →GELU →Linear(256, dout),
+trained for 2,000 AdamW [42] steps from three independent initializations. Standardization is fitted on
+the training fold only. Representations wider than 4,096 dimensions are passed through a fixed random
+projection [43] before probing, which applies only to BANKSY and the raw-counts baseline. Cross-validation
+folds hold out entire tissue sections, or entire slides for the meningioma microarray (Appendix G).
+Evaluation and reporting.
+Accuracy for classification tasks is quantified as chance-corrected balanced
+accuracy [44], which is 0 for random guessing and 1 for perfect classification. The two expression-recovery
+tasks are evaluated by cosine similarity between predicted and measured profiles (gene imputation per cell,
+region composition per tile). Within each fold, scores of the three probe initializations are first averaged. Table
+entries are then the median of fold scores, and values after ± give the sample standard deviation of fold scores,
+describing between-section variability rather than a confidence interval. Full metric definitions appear in
+Appendix G. A method’s mean rank is its rank by median score among the 15 methods, averaged over the seven
+tasks, and its Elo is fitted to paired fold-level comparisons with raw counts set to 1500. Differences between
+methods are tested on paired folds and called significant at a Benjamini–Hochberg-adjusted p < .05 [45]
+(Appendix G.6).
+Results.
+Laminar achieves the highest estimated Elo and the best mean rank, 1.86 against 5.43 for
+scGPT-spatial, the highest-ranked published model (Table 1, Fig. 5a). It is the only method in the top three
+on every task, and every other method ranks 12th or lower on at least one task. Seven of the eight models
+pretrained on cells or cell neighborhoods have their best mean rank at the scale of their pretraining unit
+(Fig. 5b). By mean rank, scGPT-spatial, pretrained on cells, places first at the cell scale and seventh on the
+tissue cores, and TERRA-112, pretrained on cell neighborhoods, places second at the multicellular scale and
+8
+
+
+1400
+1500
+1600
+1700
+Elo (raw counts = 1500)
+Laminar
+scGPT-spatial
+TERRA-112
+Nicheformer
+SToFM-CE
+TERRA-96
+Raw counts
+UCE-4L
+scVI
+Novae
+Counts PCA-64
+BANKSY
+AnyGraph
+SToFM
+CellCharter
+1674
+1631
+1525
+1514
+1506
+1505
+1500
+1485
+1473
+1470
+1464
+1461
+1435
+1430
+1228
+1
+5
+10
+15
+rank, seven tasks
+1–3
+1–13
+3–15
+5–14
+4–13
+2–12
+2–13.5
+2–14
+1–13
+1–14
+3–13.5
+4–15
+2.5–14
+6–14
+6–15
+Elo rating
+1
+5
+10
+15
+mean rank over the tasks of a scale
+1.00 Laminar
+9.50 scGPT-spatial
+12.75 TERRA-112
+cell
+cell type,
+gene imput.
+multicellular
+path. region,
+region comp.,
+breast niche
+tissue core
+WHO grade,
+methyl. subclass
+Mean rank by scale
+a
+b
+Figure 5
+Laminar ranks first by Elo and mean rank and is the only method in the top three on every task. (a) Estimated
+Elo ratings from one Bradley–Terry fit over paired fold games on the seven tasks, with raw counts fixed at 1500
+(Laminar blue, scGPT-spatial red, TERRA-112 green, and an arrow for a rating below 1400). Beside each rating, a
+box shows the method’s rank over the seven tasks, with the range (line and numbers), the interquartile range (box)
+and the median (tick). (b) Mean rank of each method over the tasks of each scale, with the other 12 methods in gray.
+scGPT-spatial is pretrained on cells and TERRA-112 on cell neighborhoods.
+cell
+multicellular
+tissue core
+cell
+type
+gene
+imput.
+path.
+region
+region
+comp.
+breast
+niche
+WHO
+grade
+methyl.
+subclass
+ablation
+encoder
+input
+objective
+no hierarchy readout
++.005
+−.017
+−.019
+−.019*
+−.037
+−.057
++.013
+−3.16*
+graph only
++.010
+−.009
+−.022*
+−.022*
+−.038
++.012
+−.013
+−2.74*
+flat ViT
+−.037*
+−.011
+−.038
++.001
+−.075
+−.180*
+−.046
+−5.16*
+tile tokens
+−.109*
++.004
+−.010
++.036*
+−.009
+−.116*
+−.116*
+−2.54*
+gene identity only
++.018
+−.043
+−.047*
++.017*
+−.091
+−.065
+−.014
+−0.85
+frozen random gene table
+−.046*
+−.026
+−.028*
+−.022*
+−.012
++.028
+−.067
+−5.27*
+genes shuffled
+−.041*
++.001
+−.007
++.017*
++.017
+−.110*
+−.073
+−1.71
+no field-composition loss
+−.004
+−.001
+−.016
+−.010*
+−.086
+−.051
+−.012
+−3.51*
+no abundance heads
+−.067*
++.003
+−.024
++.024*
+−.016
+−.183*
+−.027
+−2.30*
+no isotropy term
++.007
+−.003
+−.007
+−.011*
+−.021
+−.025
+−.075
+−2.99*
+seven
+tasks, Z
+Change in score
+cell cell type
+tile tokens
+−.109
+no abundance heads
+−.067
+frozen random gene table
+−.046
+genes shuffled
+−.041
+flat ViT
+−.037
+multicellular
+gene identity only
+−.047 path. region
+frozen random gene table
+−.028 path. region
+graph only
+−.022 path. region
+no hierarchy readout
+−.019 region comp.
+no isotropy term
+−.011 region comp.
+no field-composition loss
+−.010 region comp.
+tissue core WHO grade
+no abundance heads
+−.183
+flat ViT
+−.180
+tile tokens
+−.116
+genes shuffled
+−.110
+Largest decrease by scale
+a
+b
+Figure 6
+Each component of Laminar contributes to transfer performance. (a) Change in score on each task for each
+ablation (rows, with the interventions in Table 13), against a control trained with the same recipe, seed and number
+of steps (10k). Blue marks a lower score than the control and orange a higher one, shaded within each task. Bars
+give the seven tasks combined in one Z, and an asterisk marks a significant change (Appendix H). (b) The largest
+significant decrease of each ablation on a task of each scale, with the task named where a scale has several.
+14th on the tissue cores. Laminar places second, first and first, and every other method places seventh or
+lower at one of the three scales.
+In a paired permutation test that combines the seven tasks, Laminar is significantly above 12 of 13 comparators
+(adjusted p < .01), and none is significantly above it (Appendix P). Over the five tasks at the multicellular and
+tissue-core scales it is also significantly above scGPT-spatial (adjusted p < .001, Appendix P). Laminar keeps
+the best mean rank without region composition, in all 64 subsets of four or more tasks, under a linear probe
+and an early-stopped MLP probe, and with donors held out (Appendices J and L). Region composition remains
+a diagnostic of spatial smoothness because copying the surrounding ring achieves .963. The masked-center
+control and six input transformations give no significant change in score (Appendices G and K).
+Ablations.
+We ablate the encoder, the input and the training objective in the full 95.1M-parameter model
+with multi-section pretraining (Fig. 6, Appendix H). Each ablation removes or replaces one component and is
+compared with a control trained with the same recipe, seed and number of steps (10k, at which the controls
+already rank first). All ten ablations lower the combined seven-task score, and each lowers at least one task
+9
+
+
+significantly (Fig. 6b). At the cell scale, cell-type accuracy falls by .109 when tile tokens replace the transcript
+readout and by .067 without the heads that predict relative transcript abundances. At the multicellular
+scale, removing the hierarchy (graph only) lowers pathology region and region composition by .022 each, and
+pathology region is lower without it in each of three seed pairs (Appendix H). On the tissue cores, WHO
+grade falls by .183 without the abundance heads, by .180 with a flat ViT [46] in place of the hierarchy and by
+.116 with tile tokens.
+Elo at 30k steps
+Laminar
+1680
+with PTv3
+1650
+with OctFormer
+1648
+with Erwin
+1645
+scGPT-spatial
+1630
+SToFM-CE
+1528
+TERRA-112
+1520
+Nicheformer
+1517
+raw counts, 1500
+Figure 7
+All four architectures have a higher Elo than
+every published method. Elo at 30k steps, beside
+the four highest-rated published methods.
+Tissue embedding fields with other architectures.
+To test the representation independently of our architecture,
+we held the molecular graph, the rest of the hierarchy, the
+transcript readout, the objectives, the training data and the
+30k-step budget fixed and replaced Laminar’s neighborhood-
+attention block with OctFormer [47], PTv3 [48] or
+Erwin [49], each in its authors’ implementation and within
+3% of Laminar’s parameter count. Every replacement pro-
+duces a field that is rated above every published method
+by Elo. Laminar’s local-to-global encoder achieves
+the highest estimated Elo among the matched-step
+variants (Fig. 7, Appendix M).
+4
+Discussion and conclusion
+The core advance of the proposed tissue embedding fields is to move the choice of representational support
+from pretraining to query time. The representation of any region, from a single cell to a whole section, is
+simply the normalized sum of its cached transcript embeddings. The encoder is neither re-run nor retrained.
+Read this way, one frozen field ranks in the top three on every task, from single cells to tissue cores, whereas
+models pretrained on cells or cell neighborhoods typically perform best at the scale of their own unit. Laminar
+makes computing such fields tractable at iST scale with billions of transcripts. A local transcript graph and
+a quadtree hierarchy that compresses progressively larger regions into a fixed number of summary tokens
+keep the cost linear in the number of transcripts, and a cross-attention readout then returns this multi-scale
+context to every transcript. The advantage also carries over when Laminar’s neighborhood attention is
+replaced by other spatial Transformers. Self-supervised training with JEPA is matched to the same interface.
+One complete target field provides regional targets at many locations and physical scales, while masked
+views require those query-defined representations to be predicted from context. Predicting relative transcript
+abundances complements regional prediction by keeping local molecular content in the field, at the transcript
+resolution from which larger tissue states are assembled. The field is therefore the reusable model output, while
+the downstream representations are instantiated by the query. This carries the embedding-field concept of
+AlphaEarth Foundations [50] from Earth observation to tissue biology, where the field is defined at measured
+molecules and equipped with an explicit compositional readout.
+Limitations and future directions.
+Laminar is a first step toward tissue embedding fields, and several
+limitations remain. We introduce the representation and a scalable self-supervised framework for learning
+it, but how encoders of such fields are best trained and adapted is still an open question. The current
+model operates on two-dimensional transcript point fields, its context is bounded by the encoded crop, and
+long-range information is compressed through the hierarchy. Longer pretraining over more diverse tissues,
+biological states, cohorts, and measurement technologies is an immediate direction, following evidence that
+broad self-supervised pretraining improves transfer across biological settings [37, 51]. More fundamentally, the
+input side should become as flexible as the query side through a cross-modal tissue representation. Different
+spatial measurements, such as transcripts, proteins, and morphology, could be encoded into a common field
+that retains the same query-defined regional readout. A natural next step is to model how tissue responds to
+perturbation. Because the field represents each cell in its spatial context, it could serve as a substrate for
+predicting how genetic, chemical, or environmental perturbations affect cells and propagate across niches, a
+central goal of AI virtual cells [8, 52]. Finally, we evaluate frozen transfer only. Task-specific post-training
+can unlock substantial additional information from pretrained biological representations [53].
+10
+
+
+Code availability
+Laminar is distributed as the Python package laminar-bio. The package encodes a section into its tissue embedding
+field and reads any region from the field without running the model again. The source code, the documentation
+with six tutorials, and the weights of the pretrained encoder (95.1M parameters) with its gene vocabulary are
+available at the addresses below. The pretraining code is not part of this release. The copyright holder is the
+German Cancer Research Center (DKFZ). Laminar is intended for research use and not for medical purposes.
+Code: https://github.com/gerstung-lab/laminar (Apache License 2.0)
+Docs: https://elihei2.github.io/laminar/docs
+Weights: https://huggingface.co/Elihei/laminar-b (CC BY-NC 4.0)
+Data availability
+Laminar is pretrained on public data only. Table 5 lists every study of the pretraining corpus with its accession, and
+the same list accompanies the model weights. The 59 evaluation sections of the cell-scale and multicellular-scale
+tasks are public sections of HEST-1k [32]. The meningioma tissue microarrays of the tissue-core tasks are an
+in-house cohort and are not released (see the Ethics statement). Example windows of public sections, used in the
+tutorials, are available at the address below.
+Data: https://huggingface.co/datasets/Elihei/laminar-data
+Reproducibility statement
+Appendix C provides the complete encoder, field readout, training objective, crop sampling procedure, and
+whole-section inference pipeline. Appendix D details the public pretraining corpus, including the source, accession,
+and licence of each study, along with cohorts excluded from pretraining for downstream evaluation. Appendices E
+and F specify model configuration, training schedule, hardware, and checkpoint used in experiments. Appendix G
+fully describes the evaluation pipeline, including comparator checkpoints, section encoding, task definitions, fold
+construction, probes, metrics, and software versions. Appendix H gives the ablation protocol.
+Our release will link reported results with the corresponding checkpoint hash, resolved configuration, data manifest,
+and scorer version. When permitted by source data licences, we will also release out-of-fold predictions.
+Ethics statement
+This study uses publicly available spatial transcriptomics datasets together with an anonymized in-house cohort
+for downstream evaluation. Public datasets were used under the access conditions and licences specified by their
+source repositories. The in-house data were anonymized before analysis and were used only for benchmarking
+within this study. We do not release patient-level labels or molecular measurements from that cohort.
+Clinical and pathological annotations are used only as downstream evaluation targets. The experiments do not
+establish clinical validity or suitability for diagnostic use. Differences in acquisition protocols, cohort composition,
+and available metadata may also limit generalization beyond the evaluated datasets.
+AI use statement
+We used generative AI tools as research assistants at several stages of this work.
+Claude was used mainly
+for literature retrieval, implementation support, organizing public datasets, and assisting with execution and
+debugging of the benchmark pipeline. ChatGPT, Claude, and Gemini were used to help express research ideas in
+precise mathematical form, examine alternative formulations, and check mathematical statements and derivations.
+ChatGPT was also used extensively to draft, restructure, and edit the manuscript.
+The research questions, Laminar architecture and training design, benchmark construction, and scientific interpreta-
+tion of the results were determined by the authors. AI-assisted code and mathematical formulations were reviewed
+and tested by the authors, and AI-assisted text was revised before inclusion in the manuscript. All numerical
+results reported in the paper were obtained from executed experiments rather than generated by an AI system.
+Acknowledgements
+We thank Daniel Dimitrov for feedback on the model and the manuscript, and Luca Marconato for feedback in the
+early stages of this work, when the concepts behind the Laminar encoder were developed. We thank the members of
+the Gerstung lab and the Stegle lab at DKFZ for discussions. We thank Kevin Domanegg and Gleb Rukhovich for
+their support with the computing infrastructure, and Ivo Buchhalter, Ralf Omar Floca, Frank Thommen, Dimitri,
+and the Omics IT and Data Management Core Facility (ODCF) at DKFZ for providing the computing cluster and
+for their help whenever we needed it. Development, training, and evaluation used about 25,000 GPU hours on the
+DKFZ cluster.
+11
+
+
+References
+[1] Miri Adler, Arun R. Chavan, and Ruslan Medzhitov. Tissue biology: In search of a new paradigm. Annual
+Review of Cell and Developmental Biology, 39(1):67–89, 2023. doi: 10.1146/annurev-cellbio-120420-113830.
+[2] Giovanni Palla, David S. Fischer, Aviv Regev, and Fabian J. Theis. Spatial components of molecular tissue
+biology. Nature Biotechnology, 40(3):308–318, 2022. doi: 10.1038/s41587-021-01182-1.
+[3] Chenglong Xia, Jean Fan, George Emanuel, Junjie Hao, and Xiaowei Zhuang. Spatial transcriptome profiling by
+MERFISH reveals subcellular RNA compartmentalization and cell cycle-dependent gene expression. Proceedings
+of the National Academy of Sciences, 116(39):19490–19499, 2019. doi: 10.1073/pnas.1912459116.
+[4] Clarence K. Mah, Noorsher Ahmed, Nicole A. Lopez, Dylan C. Lam, Avery Pong, Alexander Monell, Colin Kern,
+Yuanyuan Han, Gino Prasad, Anthony J. Cesnik, et al. Bento: A toolkit for subcellular analysis of spatial
+transcriptomics data. Genome Biology, 25(1):82, 2024. doi: 10.1186/s13059-024-03217-7.
+[5] Christian M. Schürch, Salil S. Bhate, Graham L. Barlow, Darci J. Phillips, Luca Noti, Inti Zlobec, Pauline Chu,
+Sarah Black, Janos Demeter, David R. McIlwain, et al. Coordinated cellular neighborhoods orchestrate
+antitumoral immunity at the colorectal cancer invasive front. Cell, 182(5):1341–1359.e19, 2020.
+doi: 10.1016/j.cell.2020.07.005.
+[6] Salil S. Bhate, Graham L. Barlow, Christian M. Schürch, and Garry P. Nolan. Tissue schematics map the
+specialization of immune tissue motifs and their appropriation by tumors. Cell Systems, 13(2):109–130.e6, 2022.
+doi: 10.1016/j.cels.2021.09.012.
+[7] Rishi Bommasani, Drew A. Hudson, Ehsan Adeli, Russ Altman, Simran Arora, Sydney von Arx, Michael S.
+Bernstein, Jeannette Bohg, Antoine Bosselut, Emma Brunskill, et al. On the opportunities and risks of
+foundation models. arXiv preprint arXiv:2108.07258, 2021.
+[8] Charlotte Bunne, Yusuf Roohani, Yanay Rosen, Ankit Gupta, Xikun Zhang, Marcel Roed, Theo Alexandrov,
+Mohammed AlQuraishi, Patricia Brennan, Daniel B. Burkhardt, et al. How to build the virtual cell with
+artificial intelligence: Priorities and opportunities. Cell, 187(25):7045–7063, 2024. doi: 10.1016/j.cell.2024.11.015.
+[9] Kok Hao Chen, Alistair N. Boettiger, Jeffrey R. Moffitt, Siyuan Wang, and Xiaowei Zhuang. Spatially resolved,
+highly multiplexed RNA profiling in single cells. Science, 348(6233):aaa6090, 2015. doi: 10.1126/science.aaa6090.
+[10] Jeffrey R. Moffitt, Emma Lundberg, and Holger Heyn. The emerging landscape of spatial profiling technologies.
+Nature Reviews Genetics, 23(12):741–759, 2022. doi: 10.1038/s41576-022-00515-3.
+[11] Xiaowei Zhuang. Spatially resolved single-cell genomics and transcriptomics by imaging. Nature Methods, 18(1):
+18–22, 2021. doi: 10.1038/s41592-020-01037-8.
+[12] Meng Zhang, Xingjie Pan, Won Jung, Aaron R. Halpern, Stephen W. Eichhorn, Zhiyun Lei, Limor Cohen,
+Kimberly A. Smith, Bosiljka Tasic, Zizhen Yao, Hongkui Zeng, and Xiaowei Zhuang. Molecularly defined and
+spatially resolved cell atlas of the whole mouse brain. Nature, 624(7991):343–354, 2023.
+doi: 10.1038/s41586-023-06808-9.
+[13] Jasmine T. Plummer, Felipe Segato Dezem, David P. Cook, Jiwoon Park, Luke Zhang, Yutian Liu, Maycon
+Marção, Hannah DuBose, Arjumand Wani, Kellie Wise, et al. Standardized metrics for assessment and
+reproducibility of imaging-based spatial transcriptomics datasets. Nature Biotechnology, 44(7):1213–1225, 2026.
+doi: 10.1038/s41587-025-02811-9.
+[14] Alejandro Tejada-Lapuerta, Anna C. Schaar, Robert Gutgesell, Giovanni Palla, Lennard Halle, Mariia Minaeva,
+Larsen Vornholz, Leander Dony, Francesca Drummer, Till Richter, Mojtaba Bahrami, and Fabian J. Theis.
+Nicheformer: A foundation model for single-cell and spatial omics. Nature Methods, 22(12):2525–2538, 2025.
+doi: 10.1038/s41592-025-02814-z.
+[15] Sebastian Birk, Mohammad Vali Sanian, Amirhossein Vahidi, Samuel Ogden, Daniyal J. Jafree, Adib
+Miraki Feriz, Carlo Leonardi, Arpit Merchant, Zichen He, Lloyd Steele, et al. Multi-scale modeling of human
+tissues from spatial transcriptomics with TERRA. bioRxiv, 2026. doi: 10.64898/2026.07.29.741565.
+[16] Shiyu Jiang, Zhaoyu Fang, Yujie Zhang, Xuting Zhang, Jérémie Kalfon, Weixu Wang, Xi Fu, Aakash Patel, Syed
+Rizvi, Yuancheng Ryan Lu, et al. The landscape of single-cell foundation models: Design principles, applications,
+and open challenges. Preprints, 2026. doi: 10.20944/preprints202608.1166.v1.
+[17] Pengfei Ren, Rui Zhang, Yunfeng Wang, Peng Zhang, Ce Luo, Suyan Wang, Xiaohong Li, Zongxu Zhang,
+Yanping Zhao, Yufeng He, et al. Systematic benchmarking of high-throughput subcellular spatial transcriptomics
+platforms across human tumors. Nature Communications, 16(1):9232, 2025. doi: 10.1038/s41467-025-64292-3.
+[18] Quentin Blampey, Hakim Benkirane, Nadège Bercovici, Kevin Mulder, Grégoire Gessain, Florent Ginhoux,
+Fabrice André, and Paul-Henry Cournède. Novae: A graph-based foundation model for spatial transcriptomics
+data. Nature Methods, 22(12):2539–2550, 2025. doi: 10.1038/s41592-025-02899-6.
+12
+
+
+[19] Suyuan Zhao, Yizhen Luo, Ganbo Yang, Yan Zhong, Hao Zhou, and Zaiqing Nie. SToFM: A multi-scale
+foundation model for spatial transcriptomics. In International Conference on Machine Learning (ICML), volume
+267 of Proceedings of Machine Learning Research, pages 77589–77607, 2025.
+[20] Naveed Ishaque, Peter Kharchenko, Daria Lazic, Jieran Sun, Jean Yee Hwa Yang, Martin Emons, Florian Heyl,
+Wolfgang Huber, Daniel Jones, Louis B. Kuemmerle, et al. The challenge of cell segmentation in spatially
+resolved transcriptomics. arXiv preprint arXiv:2606.09675, 2026.
+[21] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser,
+and Illia Polosukhin. Attention is all you need. In Advances in Neural Information Processing Systems
+(NeurIPS), volume 30, 2017.
+[22] Yann LeCun. A path towards autonomous machine intelligence. OpenReview preprint, version 0.9.2, 2022.
+https://openreview.net/forum?id=BZ5a1r-kVsf.
+[23] Mahmoud Assran, Quentin Duval, Ishan Misra, Piotr Bojanowski, Pascal Vincent, Michael Rabbat, Yann LeCun,
+and Nicolas Ballas. Self-supervised learning from images with a joint-embedding predictive architecture. In
+IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 15619–15629, 2023.
+doi: 10.1109/CVPR52729.2023.01499.
+[24] Antti Tarvainen and Harri Valpola. Mean teachers are better role models: Weight-averaged consistency targets
+improve semi-supervised deep learning results. In Advances in Neural Information Processing Systems (NeurIPS),
+volume 30, 2017.
+[25] Jean-Bastien Grill, Florian Strub, Florent Altché, Corentin Tallec, Pierre Richemond, Elena Buchatskaya, Carl
+Doersch, Bernardo Avila Pires, Zhaohan Guo, Mohammad Gheshlaghi Azar, et al. Bootstrap your own latent – a
+new approach to self-supervised learning. In Advances in Neural Information Processing Systems (NeurIPS),
+volume 33, pages 21271–21284, 2020.
+[26] Ralph Allan Bradley and Milton E. Terry. Rank analysis of incomplete block designs: I. The method of paired
+comparisons. Biometrika, 39(3/4):324–345, 1952. doi: 10.2307/2334029.
+[27] Arpad E. Elo. The Rating of Chessplayers, Past and Present. Arco Publishing, New York, 1978.
+[28] Shaked Brody, Uri Alon, and Eran Yahav. How attentive are graph attention networks? In International
+Conference on Learning Representations (ICLR), 2022.
+[29] Raphael A. Finkel and Jon L. Bentley. Quad trees: A data structure for retrieval on composite keys. Acta
+Informatica, 4(1):1–9, 1974. doi: 10.1007/BF00288933.
+[30] Juho Lee, Yoonho Lee, Jungtaek Kim, Adam Kosiorek, Seungjin Choi, and Yee Whye Teh. Set Transformer: A
+framework for attention-based permutation-invariant neural networks. In International Conference on Machine
+Learning (ICML), volume 97 of Proceedings of Machine Learning Research, pages 3744–3753, 2019.
+[31] Ali Hassani, Steven Walton, Jiachen Li, Shen Li, and Humphrey Shi. Neighborhood attention transformer. In
+IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 6185–6194, 2023.
+doi: 10.1109/CVPR52729.2023.00599.
+[32] Guillaume Jaume, Paul Doucet, Andrew Song, Ming Lu, Cristina Almagro-Pérez, Sophia Wagner, Anurag
+Vaidya, Richard Chen, Drew Williamson, Ahrong Kim, and Faisal Mahmood. HEST-1k: A dataset for spatial
+transcriptomics and histology image analysis. In Advances in Neural Information Processing Systems (NeurIPS),
+volume 37, pages 53798–53833, 2024. doi: 10.52202/079017-1704.
+[33] Annika Vannan, Ruqian Lyu, Arianna L. Williams, Nicholas M. Negretti, Evan D. Mee, Joseph Hirsh, Samuel
+Hirsh, Niran Hadad, David S. Nichols, Carla L. Calvi, et al. Spatial transcriptomics identifies molecular niche
+dysregulation associated with distal lung remodeling in pulmonary fibrosis. Nature Genetics, 57(3):647–658, 2025.
+doi: 10.1038/s41588-025-02080-x.
+[34] Amanda Janesick, Robert Shelansky, Andrew D. Gottscho, Florian Wagner, Stephen R. Williams, Morgane
+Rouault, Ghezal Beliakoff, Carolyn A. Morrison, Michelli F. Oliveira, Jordan T. Sicherman, et al. High
+resolution mapping of the tumor microenvironment using integrated single-cell, spatial and in situ analysis.
+Nature Communications, 14(1):8353, 2023. doi: 10.1038/s41467-023-43458-x.
+[35] Theis Lab. CAMEO-Breast. Hugging Face dataset, 2026. doi: 10.57967/hf/7909.
+[36] Chloe Wang, Haotian Cui, Andrew Zhang, Ronald Xie, Hani Goodarzi, and Bo Wang. scGPT-spatial: Continual
+pretraining of single-cell foundation model for spatial transcriptomics. bioRxiv, 2025.
+doi: 10.1101/2025.02.05.636714.
+[37] Yanay Rosen, Yusuf Roohani, Ayush Agrawal, Leon Samotorčan, Tabula Sapiens Consortium, Stephen R. Quake,
+and Jure Leskovec. Universal cell embedding provides a foundation model for cell biology. Nature, 656(8126):
+183–191, 2026. doi: 10.1038/s41586-026-10689-z.
+[38] Lianghao Xia and Chao Huang. AnyGraph: Graph foundation model in the wild. In Findings of the Association
+for Computational Linguistics: ACL 2026, pages 882–896, 2026. doi: 10.18653/v1/2026.findings-acl.44.
+13
+
+
+[39] Romain Lopez, Jeffrey Regier, Michael B. Cole, Michael I. Jordan, and Nir Yosef. Deep generative modeling for
+single-cell transcriptomics. Nature Methods, 15(12):1053–1058, 2018. doi: 10.1038/s41592-018-0229-2.
+[40] Vipul Singhal, Nigel Chou, Joseph Lee, Yifei Yue, Jinyue Liu, Wan Kee Chock, Li Lin, Yun-Ching Chang, Erica
+Mei Ling Teo, Jonathan Aow, et al. BANKSY unifies cell typing and tissue domain segmentation for scalable
+spatial omics data analysis. Nature Genetics, 56(3):431–441, 2024. doi: 10.1038/s41588-024-01664-3.
+[41] Marco Varrone, Daniele Tavernari, Albert Santamaria-Martínez, Logan A. Walsh, and Giovanni Ciriello.
+CellCharter reveals spatial cell niches associated with tissue remodeling and cell plasticity. Nature Genetics,
+56(1):74–84, 2024. doi: 10.1038/s41588-023-01588-4.
+[42] Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. In International Conference on
+Learning Representations (ICLR), 2019. https://openreview.net/forum?id=Bkg6RiCqY7.
+[43] Dimitris Achlioptas. Database-friendly random projections: Johnson–Lindenstrauss with binary coins. Journal of
+Computer and System Sciences, 66(4):671–687, 2003. doi: 10.1016/S0022-0000(03)00025-4.
+[44] Kay Henning Brodersen, Cheng Soon Ong, Klaas Enno Stephan, and Joachim M. Buhmann. The balanced
+accuracy and its posterior distribution. In International Conference on Pattern Recognition (ICPR), pages
+3121–3124, 2010. doi: 10.1109/ICPR.2010.764.
+[45] Yoav Benjamini and Yosef Hochberg. Controlling the false discovery rate: A practical and powerful approach to
+multiple testing. Journal of the Royal Statistical Society: Series B (Methodological), 57(1):289–300, 1995.
+doi: 10.1111/j.2517-6161.1995.tb02031.x.
+[46] Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov, Dirk Weissenborn, Xiaohua Zhai, Thomas Unterthiner,
+Mostafa Dehghani, Matthias Minderer, Georg Heigold, Sylvain Gelly, Jakob Uszkoreit, and Neil Houlsby. An
+image is worth 16x16 words: Transformers for image recognition at scale. In International Conference on
+Learning Representations (ICLR), 2021. https://openreview.net/forum?id=YicbFdNTTy.
+[47] Peng-Shuai Wang. OctFormer: Octree-based transformers for 3D point clouds. ACM Transactions on Graphics,
+42(4):1–11, 2023. doi: 10.1145/3592131.
+[48] Xiaoyang Wu, Li Jiang, Peng-Shuai Wang, Zhijian Liu, Xihui Liu, Yu Qiao, Wanli Ouyang, Tong He, and
+Hengshuang Zhao. Point Transformer V3: Simpler, faster, stronger. In IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 4840–4851, 2024. doi: 10.1109/CVPR52733.2024.00463.
+[49] Maksim Zhdanov, Max Welling, and Jan-Willem van de Meent. Erwin: A tree-based hierarchical transformer for
+large-scale physical systems. In International Conference on Machine Learning (ICML), volume 267 of
+Proceedings of Machine Learning Research, pages 78023–78040, 2025.
+[50] Christopher F. Brown, Michal R. Kazmierski, Valerie J. Pasquarella, William J. Rucklidge, Masha Samsikova,
+Chenhui Zhang, Evan Shelhamer, Estefania Lahera, Olivia Wiles, Simon Ilyushchenko, et al. AlphaEarth
+Foundations: An embedding field model for accurate and efficient global mapping from sparse label data. arXiv
+preprint arXiv:2507.22291, 2025.
+[51] Johann Wenckstern, Eeshaan Jain, Benedikt von Querfurth, Yexiang Cheng, Kiril Vasilev, Matteo Pariset,
+Phil F. Cheng, Petros Liakopoulos, Olivier Michielin, Andreas Wicki, Gabriele Gut, and Charlotte Bunne. The
+Virtual Tissues foundation model resolves spatial proteomics across scales. Nature, 657(8132):744–754, 2026.
+doi: 10.1038/s41586-026-10884-y.
+[52] Weiqing Chen, Pengzhi Zhang, Tu N. Tran, Yiwei Xiao, Shengyu Li, Vrutant V. Shah, Hao Cheng,
+Kristopher W. Brannan, Keith Youker, Li Lai, et al. A visual–omics foundation model to bridge histopathology
+with spatial transcriptomics. Nature Methods, 22(7):1568–1582, 2025. doi: 10.1038/s41592-025-02707-1.
+[53] Christina V. Theodoris, Ling Xiao, Anant Chopra, Mark D. Chaffin, Zeina R. Al Sayed, Matthew C. Hill, Helene
+Mantineo, Elizabeth M. Brydon, Zexian Zeng, X. Shirley Liu, and Patrick T. Ellinor. Transfer learning enables
+predictions in network biology. Nature, 618(7965):616–624, 2023. doi: 10.1038/s41586-023-06139-9.
+[54] Richard J. Chen, Tong Ding, Ming Y. Lu, Drew F. K. Williamson, Guillaume Jaume, Andrew H. Song, Bowen
+Chen, Andrew Zhang, Daniel Shao, Muhammad Shaban, et al. Towards a general-purpose foundation model for
+computational pathology. Nature Medicine, 30(3):850–862, 2024. doi: 10.1038/s41591-024-02857-3.
+[55] Hanwen Xu, Naoto Usuyama, Jaspreet Bagga, Sheng Zhang, Rajesh Rao, Tristan Naumann, Cliff Wong, Zelalem
+Gero, Javier González, Yu Gu, et al. A whole-slide foundation model for digital pathology from real-world data.
+Nature, 630(8015):181–188, 2024. doi: 10.1038/s41586-024-07441-w.
+[56] Ze Liu, Yutong Lin, Yue Cao, Han Hu, Yixuan Wei, Zheng Zhang, Stephen Lin, and Baining Guo. Swin
+Transformer: Hierarchical vision transformer using shifted windows. In IEEE/CVF International Conference on
+Computer Vision (ICCV), pages 9992–10002, 2021. doi: 10.1109/ICCV48922.2021.00986.
+[57] Richard J. Chen, Chengkuan Chen, Yicong Li, Tiffany Y. Chen, Andrew D. Trister, Rahul G. Krishnan, and
+Faisal Mahmood. Scaling vision transformers to gigapixel images via hierarchical self-supervised learning. In
+14
+
+
+IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 16123–16134, 2022.
+doi: 10.1109/CVPR52688.2022.01567.
+[58] Ladislav Rampášek, Mikhail Galkin, Vijay Prakash Dwivedi, Anh Tuan Luu, Guy Wolf, and Dominique Beaini.
+Recipe for a general, powerful, scalable graph transformer. In Advances in Neural Information Processing
+Systems (NeurIPS), volume 35, pages 14501–14515, 2022. doi: 10.52202/068431-1054.
+[59] Ting Chen, Simon Kornblith, Mohammad Norouzi, and Geoffrey Hinton. A simple framework for contrastive
+learning of visual representations. In International Conference on Machine Learning (ICML), volume 119 of
+Proceedings of Machine Learning Research, pages 1597–1607, 2020.
+[60] Tri Huynh, Simon Kornblith, Matthew R. Walter, Michael Maire, and Maryam Khademi. Boosting contrastive
+self-supervised learning with false negative cancellation. In IEEE/CVF Winter Conference on Applications of
+Computer Vision (WACV), pages 986–996, 2022. doi: 10.1109/WACV51458.2022.00106.
+[61] Kaiming He, Xinlei Chen, Saining Xie, Yanghao Li, Piotr Dollár, and Ross Girshick. Masked autoencoders are
+scalable vision learners. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages
+15979–15988, 2022. doi: 10.1109/CVPR52688.2022.01553.
+[62] Mostafa Dehghani, Josip Djolonga, Basil Mustafa, Piotr Padlewski, Jonathan Heek, Justin Gilmer,
+Andreas Peter Steiner, Mathilde Caron, Robert Geirhos, Ibrahim Alabdulmohsin, et al. Scaling vision
+transformers to 22 billion parameters. In International Conference on Machine Learning (ICML), volume 202 of
+Proceedings of Machine Learning Research, pages 7480–7512, 2023.
+[63] Hangbo Bao, Li Dong, Songhao Piao, and Furu Wei. BEiT: BERT pre-training of image transformers. In
+International Conference on Learning Representations (ICLR), 2022.
+[64] Jianlin Su, Murtadha Ahmed, Yu Lu, Shengfeng Pan, Wen Bo, and Yunfeng Liu. RoFormer: Enhanced
+transformer with rotary position embedding. Neurocomputing, 568:127063, 2024.
+doi: 10.1016/j.neucom.2023.127063.
+[65] Andrew T. A. Wood. Simulation of the von Mises–Fisher distribution. Communications in Statistics –
+Simulation and Computation, 23(1):157–164, 1994. doi: 10.1080/03610919408813161.
+[66] Guillaume Alain and Yoshua Bengio. Understanding intermediate layers using linear classifier probes. In
+International Conference on Learning Representations (ICLR), Workshop Track, 2017.
+[67] Frank Wilcoxon. Individual comparisons by ranking methods. Biometrics Bulletin, 1(6):80–83, 1945.
+doi: 10.2307/3001968.
+[68] Joseph L. Hodges, Jr. and Erich L. Lehmann. Estimates of location based on rank tests. The Annals of
+Mathematical Statistics, 34(2):598–611, 1963. doi: 10.1214/aoms/1177704172.
+[69] Ruth L. Seal, Bryony Braschi, Kristian Gray, Tamsin E. M. Jones, Susan Tweedie, Liora Haim-Vilmovsky, and
+Elspeth A. Bruford. Genenames.org: The HGNC resources in 2023. Nucleic Acids Research, 51(D1):
+D1003–D1009, 2023. doi: 10.1093/nar/gkac888.
+[70] Timothée Darcet, Maxime Oquab, Julien Mairal, and Piotr Bojanowski. Vision transformers need registers. In
+International Conference on Learning Representations (ICLR), 2024.
+https://openreview.net/forum?id=2dnO3LLiJ1.
+[71] Roger L. Berger. Multiparameter hypothesis testing and acceptance sampling. Technometrics, 24(4):
+295–300, 1982. doi: 10.1080/00401706.1982.10487790.
+[72] Samuel A. Stouffer, Edward A. Suchman, Leland C. DeVinney, Shirley A. Star, and Robin M. Williams, Jr. The
+American Soldier: Adjustment During Army Life, volume 1 of Studies in Social Psychology in World War II.
+Princeton University Press, 1949.
+15
+
+
+Appendix
+A
+Related work
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16
+B
+Tissue embedding fields across spatial scales
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+17
+C
+Extended methods
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+21
+D
+Public pretraining corpus
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+28
+E
+Baseline model configuration
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+30
+F
+Pretraining
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+31
+G
+Transfer evaluation
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+33
+H
+Ablations
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+39
+I
+Readout controls
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+40
+J
+Benchmark statistics . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+41
+K
+Robustness to rotations, reflection and grid shifts
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+41
+L
+Donor-held-out evaluation
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+43
+M
+Tissue embedding fields with other architectures
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+43
+N
+Pretraining data and the benchmark standing
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+44
+O
+Shuffling gene positions at test time
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+45
+P
+Combined test over the seven tasks
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+45
+A
+Related work
+Large-scale tissue representation learning.
+Large-scale self-supervised histopathology has shown that
+tissue can yield transferable representations from local morphology to whole-slide context [54, 55]. iST
+provides a finer molecular view, but raises a different question of what should remain individually represented
+after encoding. Existing spatial foundation models fix this unit in advance. Nicheformer represents segmented
+cells [14], Novae uses cell- or spot-level graphs [18], TERRA encodes cells within predefined neighborhoods [15],
+and SToFM uses multi-scale sub-slices [19]. These choices aggregate transcripts and remove within-unit
+molecular geometry, while cell-based models also inherit segmentation uncertainty [20]. Laminar instead
+holds transcripts as the canonical support of a transferable representation, leaving cells, niches, and larger
+regions to be defined when the field is queried.
+Multi-scale spatial encoders.
+Hierarchical representations are effective across vision, histopathology, and
+point-cloud learning, particularly when structural information spans multiple spatial scales. Swin constructs
+multiscale visual features using shifted-window attention [56]. HIPT [57] and GigaPath [55] link local
+morphology to broader tissue context. Point Transformer V3 [48] and Erwin [49] extend scalable hierarchical
+modeling to irregular point sets. GraphGPS integrates local graph propagation with global attention [58].
+Laminar explicitly defines these scales in physical space by employing a local transcript graph and a quadtree
+over progressively larger tissue regions, subsequently returning the aggregated context to each transcript.
+Self-supervised representation learning.
+The scale of transcript-resolved iST is growing much faster
+than expert annotation of cellular states, niches, and tissue phenotypes, making self-supervised pretraining a
+natural way to exploit these data. Contrastive objectives require defining which views should be matched and
+which examples should be separated, a difficult choice when biological states vary continuously and related
+samples may form false negatives [59, 60]. Masked reconstruction avoids explicit negatives but places the
+learning target on the withheld observations themselves [61]. Joint-embedding predictive learning instead
+predicts latent targets from visible context [22, 23]. Laminar applies this principle to regional representations,
+predicting complete-field targets across physical scales from spatially and gene-masked tissue using the same
+readout exposed downstream.
+Embedding fields.
+AlphaEarth Foundations introduced embedding fields as reusable spatial representations
+that can be precomputed once and queried across many downstream mapping tasks [50]. Laminar brings this
+idea to iST, where the field is supported directly on measured transcript coordinates rather than a fixed raster.
+Regions are represented by summing their transcript embeddings and normalizing once at readout. These
+16
+
+
+states compose exactly before normalization, so the same encoded tissue can support different boundaries
+and spatial scales without re-encoding.
+B
+Tissue embedding fields across spatial scales
+We next examine the tissue embedding field directly. These analyses show how one cached field can be read
+at different spatial supports, whether its geometry is stable across training seeds, and how it relates to expert
+annotations where available. They are qualitative analyses and are not included in the benchmark.
+Laminar encodes every available transcript in a section or core once. At a chosen support, we form each
+regional embedding by summing the cached transcript vectors in that region and normalizing once. PCA is
+fit to the regional embeddings at that support. The three leading components with the highest Moran’s I
+are mapped to RGB. Within a support, the same basis and contrast are reused across nested windows.
+For figures containing multiple tissues, the basis is fit jointly on the stated collection and reused across
+tissues. PCA is refit when the support changes unless the caption states that two embedding spaces were
+aligned. Subsampling is used only for dense scatter plots and embedding-space summaries. The field itself is
+always computed from all available transcripts. Cell boundaries, where shown, are used only after encoding
+to define a readout or provide spatial reference. RGB values indicate directions in embedding space, not
+biological classes.
+B.1 Querying one encoded field at different spatial supports
+We first use a whole-transcriptome FFPE human cervical carcinoma section to show how one encoded field
+can be read at different spatial supports. Laminar encodes all measured transcripts once. The nested windows
+in Figure 8 change only the displayed region and the query support.
+whole section
+compartment
+niche
+cells
+transcripts
+embedding space
+cervical
+18,028-gene panel
+9.44 mm · 45 µm bins
+2.5 mm
+2.5 mm
+3 mm · 14 µm bins
+750 µm
+750 µm
+900 µm · 7 µm bins
+225 µm
+225 µm
+300 µm · 705 cells
+75 µm
+75 µm
+100 µm · transcripts
+25 µm
+25 µm
+20,000 × 45 µm bins
+Figure 8
+One field queried across spatial supports. The same encoded cervical carcinoma section is read from 45 µm
+regions to individual transcripts.
+B.2 Stability of field geometry across training seeds
+We next encode the same complete cervical carcinoma section with two Laminar models trained with the
+same architecture and training setup and different random seeds. Their embedding coordinates need not be
+axis-aligned. We therefore align matched regional units separately at each support with canonical correlation
+analysis before comparing the spatial patterns (Figure 9).
+B.3 Comparison with expert cell-type annotations
+The same cervical carcinoma section also has expert cell-type annotations generated for this study. We use
+these annotations only as an external reference for the learned field. Laminar first encodes the complete
+transcript measurements. Cell-level embeddings are then recomputed from the cached transcript vectors
+assigned to each cell, while the transcript view uses the stored transcript embeddings directly (Figure 10).
+17
+
+
+whole section
+compartment
+niche
+neighbourhood
+transcripts
+embedding space
+cervical · encoder A
+18,028-gene panel
+9.44 mm · 45 µm bins
+2.5 mm
+2.5 mm
+3 mm · 14 µm bins
+750 µm
+750 µm
+900 µm · 7 µm bins
+225 µm
+225 µm
+300 µm · cells
+75 µm
+75 µm
+100 µm · transcripts
+25 µm
+25 µm
+20,000 × 45 µm bins · A+B
+a
+cervical · encoder B
+18,028-gene panel
+9.44 mm · 45 µm bins
+2.5 mm
+2.5 mm
+3 mm · 14 µm bins
+750 µm
+750 µm
+900 µm · 7 µm bins
+225 µm
+225 µm
+300 µm · cells
+75 µm
+75 µm
+100 µm · transcripts
+25 µm
+25 µm
+20,000 × 45 µm bins · A+B
+b
+Figure 9
+Field geometry across training seeds. The same section is encoded by two independently trained Laminar
+models and aligned at each support with canonical correlation analysis.
+whole section
+compartment
+niche
+cells
+transcripts
+embedding space
+cell type
+annotation
+a
+2 mm
+2 mm
+705k cells
+910 µm
+910 µm
+107k cells
+375 µm
+375 µm
+23k cells
+155 µm
+155 µm
+3,943 cells
+60 µm
+60 µm
+753 cells
+expression · 59k cells
+embedding field
+per cell
+b
+2 mm
+2 mm
+653k cells
+910 µm
+910 µm
+99k cells
+375 µm
+375 µm
+21k cells
+155 µm
+155 µm
+3,943 cells
+60 µm
+60 µm
+753 cells
+model space · cells
+embedding field
+per transcript
+c
+2 mm
+2 mm
+15.9M transcripts
+910 µm
+910 µm
+2.6M transcripts
+375 µm
+375 µm
+499k transcripts
+155 µm
+155 µm
+91k transcripts
+60 µm
+60 µm
+16k transcripts
+model space · transcripts
+Epithelial basal
+Epithelial interm.
+Epithelial superf.
+Epithelial gland.
+Epithelial unres.
+Fibroblast
+Sm. muscle
+Pericyte
+Endothelial
+Lymph. endo.
+T cell
+Treg
+NK
+B cell
+Plasma
+Myeloid
+Dendritic
+Langerhans
+Mast
+Neutrophil
+Unknown
+Figure 10
+Field readout and expert cell-type annotations. Annotations are shown only as an external reference
+after encoding.
+B.4 Shared field structure across whole tissue sections
+We then examine seven anonymized human meningioma sections from an in-house iST cohort. Each row in
+Figure 11 is a different tissue section. The same Laminar checkpoint is used throughout, and every available
+transcript in each section is encoded before any regional readout is formed.
+18
+
+
+whole section
+compartment
+niche
+neighbourhood
+transcripts
+embedding space
+section A
+25 M transcripts
+3 mm
+3 mm
+11.83 mm · 45 µm bins
+750 µm
+750 µm
+3 mm · 14 µm bins
+225 µm
+225 µm
+900 µm · 14 µm bins
+75 µm
+75 µm
+300 µm · 7 µm bins
+25 µm
+25 µm
+100 µm · transcripts
+20,000 × 45 µm bins
+a
+section B
+36 M transcripts
+3 mm
+3 mm
+11.97 mm · 45 µm bins
+750 µm
+750 µm
+3 mm · 14 µm bins
+225 µm
+225 µm
+900 µm · 14 µm bins
+75 µm
+75 µm
+300 µm · 7 µm bins
+25 µm
+25 µm
+100 µm · transcripts
+20,000 × 45 µm bins
+b
+section C
+11 M transcripts
+2.5 mm
+2.5 mm
+10.97 mm · 45 µm bins
+750 µm
+750 µm
+3 mm · 14 µm bins
+225 µm
+225 µm
+900 µm · 14 µm bins
+75 µm
+75 µm
+300 µm · 7 µm bins
+25 µm
+25 µm
+100 µm · transcripts
+20,000 × 45 µm bins
+c
+section D
+37 M transcripts
+3 mm
+3 mm
+12.12 mm · 45 µm bins
+750 µm
+750 µm
+3 mm · 14 µm bins
+225 µm
+225 µm
+900 µm · 14 µm bins
+75 µm
+75 µm
+300 µm · 7 µm bins
+25 µm
+25 µm
+100 µm · transcripts
+20,000 × 45 µm bins
+d
+section E
+7 M transcripts
+3 mm
+3 mm
+12.12 mm · 45 µm bins
+750 µm
+750 µm
+3 mm · 14 µm bins
+225 µm
+225 µm
+900 µm · 14 µm bins
+75 µm
+75 µm
+300 µm · 7 µm bins
+25 µm
+25 µm
+100 µm · transcripts
+20,000 × 45 µm bins
+e
+section F
+19 M transcripts
+3 mm
+3 mm
+11.35 mm · 45 µm bins
+750 µm
+750 µm
+3 mm · 14 µm bins
+225 µm
+225 µm
+900 µm · 14 µm bins
+75 µm
+75 µm
+300 µm · 7 µm bins
+25 µm
+25 µm
+100 µm · transcripts
+20,000 × 45 µm bins
+f
+section G
+36 M transcripts
+3 mm
+3 mm
+12.02 mm · 45 µm bins
+750 µm
+750 µm
+3 mm · 14 µm bins
+225 µm
+225 µm
+900 µm · 14 µm bins
+75 µm
+75 µm
+300 µm · 7 µm bins
+25 µm
+25 µm
+100 µm · transcripts
+20,000 × 45 µm bins
+g
+Figure 11
+Shared field structure across tissue sections. Seven anonymized meningioma sections are encoded with the
+same Laminar checkpoint and a support-specific visualization basis shared across sections.
+19
+
+
+B.5 Shared field across tissue-microarray cores
+Finally, we examine an in-house meningioma tissue microarray. A tissue microarray contains small cores
+sampled from larger tumors and arranged on common slides so that multiple specimens can be profiled in
+parallel. All available transcripts in each core are encoded with the same Laminar checkpoint. Twelve cores
+are used to fit the shared visualization basis and six are shown in Figure 12. The reduction to six rows and
+the subsampling in the embedding-space summary are only for visualization.
+For the first four spatial views, each cell is drawn at its measured location and colored from a local field
+readout around that cell. We sum the cached transcript embeddings within a 30µm FWHM neighborhood
+and normalize once. The first four columns share one PCA basis fitted on within-core-centered embeddings
+from all twelve cores. The transcript view uses a separate basis because the readout support changes.
+whole core
+compartment
+niche
+cells
+transcripts
+embedding space
+core 2
+483k transcripts
+1.86 mm · cells
+465 µm
+465 µm
+800 µm · cells
+200 µm
+200 µm
+300 µm · cells
+75 µm
+75 µm
+150 µm · cells
+40 µm
+40 µm
+60 µm · transcripts
+15 µm
+15 µm
+18,176 cells
+a
+core 3
+379k transcripts
+1.86 mm · cells
+465 µm
+465 µm
+800 µm · cells
+200 µm
+200 µm
+300 µm · cells
+75 µm
+75 µm
+150 µm · cells
+40 µm
+40 µm
+60 µm · transcripts
+15 µm
+15 µm
+8,537 cells
+b
+core 7
+341k transcripts
+1.79 mm · cells
+445 µm
+445 µm
+800 µm · cells
+200 µm
+200 µm
+300 µm · cells
+75 µm
+75 µm
+150 µm · cells
+40 µm
+40 µm
+60 µm · transcripts
+15 µm
+15 µm
+8,214 cells
+c
+core 8
+522k transcripts
+1.99 mm · cells
+500 µm
+500 µm
+800 µm · cells
+200 µm
+200 µm
+300 µm · cells
+75 µm
+75 µm
+150 µm · cells
+40 µm
+40 µm
+60 µm · transcripts
+15 µm
+15 µm
+20,000 cells
+d
+core 10
+338k transcripts
+1.62 mm · cells
+405 µm
+405 µm
+800 µm · cells
+200 µm
+200 µm
+300 µm · cells
+75 µm
+75 µm
+150 µm · cells
+40 µm
+40 µm
+60 µm · transcripts
+15 µm
+15 µm
+8,848 cells
+e
+core 12
+520k transcripts
+1.8 mm · cells
+450 µm
+450 µm
+800 µm · cells
+200 µm
+200 µm
+300 µm · cells
+75 µm
+75 µm
+150 µm · cells
+40 µm
+40 µm
+60 µm · transcripts
+15 µm
+15 µm
+20,000 cells
+f
+Figure 12
+Shared field structure across tissue-microarray cores. Six anonymized meningioma cores are encoded with
+the same checkpoint and shown from core to transcript scale.
+20
+
+
+C
+Extended methods
+We specify the encoder and pretraining procedure used in the experiments in more detail. Table 2 collects the
+main notation and dimensions. Baseline numerical settings are given in Tables 6 and 7, with stage-dependent
+sampling values in Appendix F.
+C.1 Input and spatial notation
+A tissue section contains N ∈N detected transcripts,
+X = {(pi, gi)}N
+i=1,
+pi = (xpos
+i
+, ypos
+i
+) ∈R2,
+gi ∈{1, . . . , G}.
+(9)
+Here pi is the physical position of transcript i in micrometres, gi is its categorical gene index, and G is the
+vocabulary size. The encoder receives no cell identifier, segmentation, image, or expression count associated
+with a transcript.
+The encoder operates on a square crop C ⊂R2 of physical width W (in µm). Let IC = {i : pi ∈C} and
+NC = |IC|. A regular quadtree contains L ∈N levels with tile widths
+sℓ= 2ℓs0,
+ℓ∈{0, . . . , L −1},
+W = 2L−1s0,
+(10)
+where s0 is the leaf-tile width. Only occupied tiles are materialized. We denote the occupied tiles at level ℓby
+Tℓ; a(ℓ)
+i
+∈Tℓis the tile containing transcript i; ca ∈R2 is the centre of tile a; ch(a) is the set of its occupied
+children; and na ∈N is its transcript count. For any physical point q ∈R2, the dimensionless offset relative
+to a level-ℓtile is
+δa(q) = q −ca
+sℓ
+∈R2,
+a ∈Tℓ.
+(11)
+Table 2
+Core notation and baseline values. Shapes are given for one transcript, tile, or region unless otherwise stated.
+A dash means that the quantity depends on the input section rather than the model configuration. Table 9 gives the
+training configuration of the evaluated model.
+Symbol
+Meaning
+Domain / shape
+Baseline value
+N
+transcripts in a tissue section
+scalar, N
+–
+pi
+physical coordinate of transcript i
+R2, µm
+–
+gi
+gene index of transcript i
+{1, . . . , G}
+–
+G
+rows in the gene embedding table
+scalar, N
+45 104
+W
+crop width
+scalar, µm
+1 024
+sℓ
+tile width at hierarchy level ℓ
+scalar, µm
+2ℓ× 16
+L
+number of hierarchy levels
+scalar, N
+7
+Mgene
+learned gene embedding table
+RG×dg
+dg = 128
+xi
+gene embedding of transcript i
+Rdg
+128
+hi
+local graph state
+Rdh
+1 024
+ui
+transcript feature passed to the hierarchy
+Rdtile
+1 024
+K
+summary tokens per occupied tile
+scalar, N
+4
+H(ℓ)
+a
+state of occupied tile a at level ℓ
+RK×dtile
+4 × 1 024
+Jout
+hierarchy levels used by transcript readout
+subset of {0, . . . , L −1}
+{0, 1, 2}
+zi
+normalized transcript embedding
+Sd−1
+d = 1 024
+Φ(A)
+normalized embedding of region A
+Sd−1
+d = 1 024
+dp
+predictor token width
+scalar, N
+384
+C.2 Tissue embedding field and regional readout
+Fix a section X and the unit transcript embeddings zi produced by Eθ. The tissue embedding field is queried
+through the regional quantities defined below. We suppress the subscript X for readability. For a measurable
+region A ⊆ΩX , let I(A) = {i : pi ∈A} and n(A) = |I(A)|. The regional state is (S(A), n(A)). Its embedding
+sum, regional embedding, and directional coherence for n(A) > 0 are
+S(A) =
+X
+i∈I(A)
+zi,
+Φ(A) =
+S(A)
+∥S(A)∥2
+∈Sd−1, S(A)̸ = 0,
+R(A) = ∥S(A)∥2
+n(A)
+∈[0, 1].
+(12)
+21
+
+
+If n(A) = 0, then S(A) = 0 and neither Φ(A) nor R(A) is defined. Cancellation can also give S(A) = 0 when
+n(A) > 0; then R(A) = 0, but Φ(A) remains undefined.
+For n(A) ≥2, define the count-corrected coherence
+¯c(A) = n(A)R(A)2 −1
+n(A) −1
+=
+1
+n(A)(n(A) −1)
+X
+i,j∈I(A)
+i̸=j
+z⊤
+i zj.
+(13)
+This identity follows by expanding ∥S(A)∥2
+2 and removing the n(A) diagonal terms z⊤
+i zi = 1. Thus ¯c(A)
+gives the mean cosine similarity between distinct transcript pairs without explicitly computing all pairwise
+similarities. For n(A) = 1, R(A) = 1, but ¯c(A) is undefined.
+For disjoint regions A, B ⊆ΩX ,
+S(A ∪B) = S(A) + S(B),
+n(A ∪B) = n(A) + n(B).
+All embeddings in these expressions come from the same fixed field. We obtain Φ(A ∪B) by normalizing
+S(A) + S(B) when this sum is nonzero. Normalized regional embeddings alone generally do not suffice for
+this aggregation. Once the transcript embeddings have been computed, regional queries use these embeddings
+without running the encoder again.
+C.3 Molecular graph and local encoder
+Molecular graph.
+For transcript i, define the radius-capped candidate set
+Bi(r0) = {j̸ = i : ∥pj −pi∥2 ≤r0},
+Ni = kNNknn(i | Bi(r0)) ,
+(14)
+where r0 > 0 is the maximum physical edge length in µm and knn ∈N is the maximum number of neighbors
+per transcript. The operator kNNknn(i | Bi) returns the min(knn, |Bi|) transcripts in Bi closest to i in
+Euclidean distance, with a stable transcript-index tie break. A self-loop is added to every transcript. The
+implementation uses a spatial cell list to retrieve within-radius candidates and then selects the nearest
+neighbors without materializing a dense pairwise-distance matrix.
+Gene embedding and local layers.
+The trainable gene lookup is
+Mgene ∈RG×dg,
+xi = Mgene[gi] ∈Rdg,
+(15)
+where dg is the gene-embedding width. A learned affine map Win ∈Rdh×dg produces h(0)
+i
+= Winxi +bin ∈Rdh.
+The local encoder has Lloc residual GATv2 layers with Hloc heads [28]. Let dloc
+head = dh/Hloc. At layer t, write
+ˆhi = LN(h(t−1)
+i
+) ∈Rdh. For head h, WR,h, WL,h ∈Rdloc
+head×dh and ah, bh ∈Rdloc
+head, and
+e(h)
+ij
+= a⊤
+h LeakyReLU0.2
+
+WR,hˆhi + WL,hˆhj
+
+∈R,
+α(h)
+ij
+=
+exp e(h)
+ij
+P
+j′∈Ni∪{i} exp e(h)
+ij′
+∈[0, 1],
+mi,h =
+X
+j∈Ni∪{i}
+α(h)
+ij WL,hˆhj + bh ∈Rdloc
+head.
+(16)
+Concatenating the heads gives mi = catHloc
+h=1 mi,h ∈Rdh and
+h(t)
+i
+= h(t−1)
+i
++ GELU(mi),
+t = 1, . . . , Lloc.
+(17)
+Coordinates determine the graph but are not supplied as features to the GATv2 updates. Let hi = h(Lloc)
+i
+∈Rdh
+denote the final graph-contextualized state. We combine this state with a direct projection of the original
+gene embedding to form the spatial Transformer input:
+ui =
+
+W loc
+h hi
+ W loc
+x xi
+
+∈Rdtile,
+(18)
+where W loc
+h
+∈Rdu,h×dh and W loc
+x
+∈Rdu,x×dg are learned projections, ∥denotes concatenation, and du,h +
+du,x = dtile. Before the spatial hierarchy, both hi and ui have physical receptive radius at most Llocr0.
+22
+
+
+C.4 Attention blocks and relative position
+Attention block.
+For a block of width D, let x ∈Rnq×D be the query stream and y ∈Rnk×D the key/value
+stream. The hierarchy uses D = dtile, and the predictor uses its own width D = dp. Every block is pre-norm
+and residual:
+x ←x + γ1 ⊙WO Attn(LNq(x), LNkv(y)) ,
+x ←x + γ2 ⊙W2 GELU(W1LN(x)) ,
+(19)
+where γ1, γ2 ∈RD are LayerScale vectors, WO ∈RD×D, W1 ∈R4D×D, and W2 ∈RD×4D. Self-attention uses
+y = x, and cross-attention uses separate query and key/value LayerNorms.
+For H attention heads, dhead = D/H. Within a head, q, k, gq, gk ∈Rdhead and the normalized query-key
+logit is
+λ(q, k) = (gq ⊙ˆq)⊤(gk ⊙ˆk)
+√dhead
+,
+ˆq =
+q
+∥q∥2
+,
+ˆk =
+k
+∥k∥2
+.
+(20)
+The learnable gains gq, gk are initialized at √dhead [62]. LayerScale starts at 0.1 in neighborhood-attention
+blocks and at 1 in pooling and predictor blocks. The output projection and feed-forward output of the nth
+block in a stack are scaled at initialization by 1/
+√
+2n [63].
+Two-dimensional rotary position.
+We use a two-dimensional rotary position parameterization [64]. For
+a dimensionless offset δ = (δx, δy) ∈R2, each head allocates qrope = dhead/4 coordinate pairs to each spatial
+axis. Pair r ∈{0, . . . , qrope −1} uses
+φr,x = 2πfrδx,
+φr,y = 2πfrδy,
+fr = fmin
+fmax
+fmin
+r/(qrope−1)
+,
+(21)
+where fr is measured in cycles per tile width. The same frequency band is reused at all hierarchy levels,
+because δ is normalized by sℓ, a fixed rotation corresponds to a physical displacement that scales with the
+tile width.
+C.5 Spatial hierarchy
+Pooling.
+Each occupied tile a ∈Tℓis represented by K tokens H(ℓ)
+a
+∈RK×dtile. The child sequence is
+X(0)
+a
+= cati:pi∈a ui ∈Rna×dtile,
+X(ℓ)
+a
+= catb∈ch(a) H(ℓ−1)
+b
+∈RK|ch(a)|×dtile
+(ℓ≥1).
+(22)
+Let Q0 ∈RK×dtile be K learned pooling seeds, shared across tiles and levels, as in Pooling by Multihead
+Attention [30]. With Pℓpooling blocks at level ℓ,
+eH(ℓ)
+a
+= PPℓ◦· · · ◦P1
+
+Q0; X(ℓ)
+a
+
+∈RK×dtile.
+(23)
+The seed positions are the tile centre. Transcript positions at level 0 use δa(pi), and child-tile tokens use
+δa(cb). A scalar count is embedded by a learned two-layer map Embcount : R →Rdtile, and eℓ∈Rdtile is a
+learned level embedding:
+H(ℓ)
+a,0 = eH(ℓ)
+a
++ 1K [Embcount(log(1 + na)) + eℓ]⊤∈RK×dtile.
+(24)
+Parent counts are exact sums of child counts.
+Neighborhood attention.
+We use shared Neighborhood Attention blocks [31]. The same-level spatial
+neighborhood of tile a is
+Mℓ(a) = {b ∈Tℓ: ∥cb −ca∥∞≤sℓ}.
+(25)
+For Dnat shared neighborhood-attention blocks,
+H(ℓ)
+a,t = At
+
+H(ℓ)
+a,t−1; catb∈Mℓ(a) H(ℓ)
+b,t−1
+
+,
+t = 1, . . . , Dnat,
+(26)
+where the K tokens of a are queries and the tokens in Mℓ(a) are keys and values. The final tile state is
+H(ℓ)
+a
+= H(ℓ)
+a,Dnat and, for ℓ< L −1, becomes an input to the parent tile. Pooling and neighborhood-attention
+weights are shared across physical scales, and eℓidentifies the level.
+23
+
+
+C.6 Top-down transcript readout
+Let Jout ⊆{0, . . . , L −1} be the hierarchy levels read by each transcript. At level ℓ∈Jout, write a = a(ℓ)
+i
+and δ = δa(pi) = (δx, δy) ∈[−1
+2, 1
+2)2. At each level, the readout uses the four tiles surrounding pi under
+bilinear interpolation. These are the containing tile and the three adjacent tiles in the direction of pi within
+that tile. Their four bilinear weights are
+w =
+ (1 −|δx|)(1 −|δy|), |δx|(1 −|δy|), (1 −|δx|)|δy|, |δx||δy|
+
+∈[0, 1]4.
+(27)
+Unoccupied neighboring tiles are omitted. Across all read levels, let {(hc, wc)}Ki
+c=1 denote the retained
+hierarchy keys and their scalar bilinear priors, with hc ∈Rdtile and wc ∈(0, 1]. With Wq, Wv ∈Rdtile×dtile
+and Wr, Wo ∈Rd×dtile,
+πic =
+wc exp λic
+PKi
+c′=1 wc′ exp λic′
+,
+vi = Wrui + Wo
+Ki
+X
+c=1
+πicWvhc ∈Rd,
+zi =
+vi
+∥vi∥2
+,
+(28)
+where λic is the multi-head query-key logit of Eq. (20) between the projected query Wqui and the projected,
+rotary-positioned key hc. The key offset is measured from pi to the corresponding tile centre in that level’s
+tile units. Equivalently, wc contributes an additive log wc prior to the attention logits, which makes the
+readout continuous across tile boundaries. The normalization producing zi is evaluated in 32-bit precision.
+C.7 Routing, receptive field, and interaction count
+Fix a crop, its molecular graph, and its occupied tiles. For transcripts i and j, let R = ∥pi −pj∥∞(in µm)
+and ℓ⋆= min{ℓ: a(ℓ)
+i
+= a(ℓ)
+j } be the level of their lowest common ancestor. Let Tℓ= |Tℓ|, let Pmax = maxℓPℓ,
+and define the physical radius
+ρℓ= Llocr0 + Dnat
+ℓ
+X
+t=0
+st = Llocr0 + Dnat(2ℓ+1 −1)s0.
+(29)
+Proposition 1: Routing, reach, and interaction count
+For every crop, radius-capped k-NN graph, and encoder parameter setting:
+(i) Lowest-common-ancestor route. log2(R/s0) < ℓ⋆≤L −1. The state H(ℓ⋆)
+a(ℓ⋆)
+i
+depends on uj through
+ℓ⋆+ 1 pooling stages and summarizes 4ℓ⋆> (R/s0)2 leaf tiles. If ℓ⋆∈Jout, this state is on a path
+from uj to zi.
+(ii) Reach. H(ℓ)
+a
+depends only on transcripts within ℓ∞distance ρℓof tile a. The transcript embedding
+zi depends only on transcripts j satisfying
+∥pj −pi∥∞≤ρout = max
+ℓ∈Jout
+ ρℓ+ 3
+2sℓ
+
+.
+(iii) Interaction count. After graph construction, one forward pass evaluates
+O
+ 
+NC(knn + 1)Lloc + NCK + K2(Pmax + 9Dnat)
+L−1
+X
+ℓ=0
+Tℓ+ 4NCK|Jout|
+!
+(30)
+message-passing and attention interactions. Since Tℓ≤NC for every ℓ, the count is O(NC) for fixed
+architecture parameters, versus Θ(N2
+C) for dense self-attention over transcripts.
+Proof. For (i), two points in the same level-ℓ⋆half-open tile satisfy R < sℓ⋆= 2ℓ⋆s0, while the coarsest tile is
+the crop. Transcript j enters the leaf pooling of its level-0 tile and each ancestor adds one pooling stage. If
+ℓ⋆∈Jout, the common ancestor is among the hierarchy states available to the readout around transcript i.
+24
+
+
+For (ii), each local graph layer expands dependence by at most r0. Each neighborhood-attention block at
+level t expands it by at most one tile width st in ℓ∞distance, while pooling takes unions within the parent
+and adds no additional displacement. Induction over levels yields ρℓ. Every tile in the four-tile readout
+neighborhood at level ℓlies within 3
+2sℓof pi.
+For (iii), the radius-capped k-NN graph has at most NC(knn + 1) directed edges including self-loops. Level-0
+pooling attends once from K seeds to each transcript. Above level 0, a tile has at most 4K child tokens,
+neighborhood attention uses at most 9K keys per tile, and the transcript readout uses at most 4K keys per
+read level. Summing over occupied tiles gives Eq. (30).
+For the baseline configuration, Table 6 gives ρ2 = 493 µm and ρout = 589 µm.
+C.8 Pretraining objective
+Laminar uses a joint-embedding predictive objective [22, 23]. The online encoder Eθ has parameters θ and
+processes corrupted crops. The target encoder Eξ has parameters ξ, is initialized from θ, receives the complete
+crop, and is updated only by exponential moving average (EMA) [24, 25]. A predictor Pϕ with parameters ϕ
+and a decoder hψ with parameters ψ are training-only modules.
+Corrupted views.
+Each crop produces two views v ∈{spatial, gene}. The spatial view removes transcripts
+inside the union of Jrect randomly placed rectangles. A rectangle has geometric-mean side length ℓs > 0 and
+aspect ratio a > 0, giving side lengths √a ℓs and ℓs/√a; ℓs and a are sampled log-uniformly over the ranges
+in Table 7. The draw is accepted only when the retained and removed transcript fractions fall inside the
+stated bounds. The gene view samples a removal fraction ρgene and deletes whole genes in a random order
+until that observation fraction is reached. Each view rebuilds its graph, occupied tiles, and tile counts from
+the surviving transcripts.
+Prediction and composition regions.
+For every crop, view v, and hierarchy level ℓ, let Qpred
+v,ℓ
+contain
+Qpred prediction regions and let Qcomp
+v,ℓ
+contain Qcomp composition regions. A level-ℓregion A is an axis-aligned
+rectangle with nominal side
+b = min(sℓeX, bmax),
+X ∼U(−log 2, log 2),
+(31)
+and aspect perturbation Y ∼U(0, 1
+2 log 2), giving side lengths (beY , be−Y ) in either axis order with equal
+probability. Here b and bmax are lengths in µm. Prediction regions of the spatial view are centred within
+masked rectangles. Composition-region centres are sampled near masks or uniformly in the crop interior,
+excluding a boundary margin mcrop. Table 7 gives Qpred, Qcomp, bmax, and mcrop.
+Target regional state and weighting.
+For a region A, let IA = {i : pi ∈A} and nA = |IA| in the
+complete crop. Regions with nA = 0 are omitted. For nA > 0, the target field gives
+Sξ
+A =
+X
+i∈IA
+zξ
+i ∈Rd,
+yA = sg
+ 
+Sξ
+A
+∥Sξ
+A∥2
+!
+∈Sd−1,
+RA = ∥Sξ
+A∥2
+nA
+.
+(32)
+Regions for which ∥Sξ
+A∥2 = 0 are also omitted because yA is undefined.
+For nA ≥2, let ¯cA =
+(nAR2
+A −1)/(nA −1), and define the scalar target weight
+ωA(t) =
+(
+1,
+nA = 1,
+(1 −ηt) + ηt[max(0, ¯cA)]β,
+nA ≥2,
+ηt = min
+
+1, t
+Tω
+
+.
+(33)
+Here t ∈N is the optimizer step, β > 0 is the coherence exponent, and Tω is the weight-ramp duration in
+steps. No gradient passes through ωA.
+Region query and predictor.
+Let oA ∈[0, 1]2 be the region centre in crop-normalized coordinates,
+bA ∈R2
++ its two physical side lengths, and dp the predictor width. The query token q(A, ℓ, v) ∈Rdp is
+q(A, ℓ, v) = Upos
+
+cos(2π2koA), sin(2π2koA)
+L−1
+k=0 + Usize log(bA/W) + Elevel[ℓ] + Eview[v],
+(34)
+25
+
+
+where Upos ∈Rdp×4L, Usize ∈Rdp×2, Elevel ∈RL×dp, and Eview ∈R2×dp are learned.
+The predictor
+cross-attends from this query to the online level-ℓhierarchy tokens and returns rA ∈Rdp. With Wµ ∈Rd×dp,
+µA =
+WµrA
+∥WµrA∥2
+∈Sd−1.
+(35)
+Stochastic prediction channel.
+A fixed concentration κ0 > 0 defines
+ezA ∼vMF(µA, κ0),
+byA =
+hψ(ezA)
+∥hψ(ezA)∥2
+∈Sd−1.
+(36)
+The decoder hψ : Rd →Rd is a two-layer MLP whose input is only the sampled direction. Sampling follows
+the standard von Mises–Fisher construction [65] and has no learned parameters.
+Prediction loss.
+The hierarchy levels are weighted equally, equivalently αℓ= 1 for every ℓ∈{0, . . . , L −1}.
+With ϵ = 10−6,
+Lpred =
+L−1
+X
+ℓ=0
+X
+v
+P
+A∈Qpred
+v,ℓωA
+ 1 −by⊤
+AyA
+
+max
+nP
+A∈Qpred
+v,ℓωA, ϵ
+o .
+(37)
+Field composition.
+The predictor supervises the internal hierarchy before the final transcript readout.
+We therefore impose the same regional target directly on the deployed field. Let IA,v ⊆IA be the transcripts
+of region A that survive corruption v. The online regional direction is
+Φθ
+v(A) =
+P
+i∈IA,v zθ
+i,v
+
+P
+i∈IA,v zθ
+i,v
+
+2
+∈Sd−1.
+(38)
+A composition region is valid when the target direction is defined, the corrupted view contains at least one
+transcript with a nonzero regional sum, and, for the spatial view, the retained fraction is at least τ. Let
+Qcomp
+v
+denote the union of valid composition regions over crops and hierarchy levels. Then
+Lfield =
+X
+v
+P
+A∈Qcomp
+v
+ωA
+ 1 −Φθ
+v(A)⊤yA
+
+max
+nP
+A∈Qcomp
+v
+ωA, ϵ
+o
+.
+(39)
+Isotropy.
+For view v, let {ϕb}Bv
+b=1 ⊂Sd−1 be the unweighted online regional directions of all valid composition
+regions in the global training step. Define
+¯ϕv = 1
+Bv
+Bv
+X
+b=1
+ϕb ∈Rd,
+Mv = 1
+Bv
+Bv
+X
+b=1
+ϕbϕ⊤
+b ∈Rd×d,
+(40)
+and
+Liso =
+X
+v
+ 
+∥¯ϕv∥2
+2 + λmom
+Mv −1
+dId
+
+2
+F
+!
+,
+(41)
+where λmom ≥0 is the second-moment weight and Id is the d × d identity. Under distributed training, Bv,
+P
+b ϕb, and P
+b ϕbϕ⊤
+b are all-reduced before the loss is evaluated.
+Gene-residual consistency.
+A field that depends on gene identity alone can make Eq. (39) small when
+most of a region survives. For each gene g, a running mean ¯zg ∈Rd of its target embeddings receives no
+gradient. It is updated over the complete crops of each step as ¯zg ←0.99 ¯zg + 0.01 ¯zξ
+g, where ¯zξ
+g is the mean
+target embedding of gene g in the step, and is filled directly at the gene’s first observation. For a valid
+composition region A, let ¯zθ
+A,v and ¯zξ
+A = RAyA be the unnormalized means of the online embeddings over IA,v
+and of the target embeddings over IA, and let ¯zgene
+A,v and ¯zgene
+A
+be the means of ¯zgi over the same transcripts.
+The residual term
+Lres =
+X
+v
+P
+A∈Qcomp
+v
+ωA
+ ¯zθ
+A,v −¯zgene
+A,v
+
+−sg
+ ¯zξ
+A −¯zgene
+A
+2
+2
+max
+P
+A∈Qcomp
+v
+ωA, ϵ
+	
+(42)
+26
+
+
+asks the part of the regional mean that gene identity does not explain to agree between the view and
+the complete crop.
+A gene-only field has no such residual in the view and is penalized by the whole
+gene-unexplained part of the target. The hinge
+Lfloor =
+X
+v
+max{0, ν⋆−qv},
+qv =
+P
+A∈Qcomp
+v
+ωA∥¯zθ
+A,v −¯zgene
+A,v ∥2
+2
+P
+A∈Qcomp
+v
+ωA∥¯zθ
+A,v∥2
+2
+,
+ν⋆= 0.15,
+(43)
+excludes the solution in which both fields reduce to the running gene means.
+Abundance heads.
+Lcounts =
+1
+|V| |Jc|
+X
+v∈V
+X
+ℓ∈Jc
+
+CE
+ pA, bpc(¯zθ
+A,v)
+
+Aℓ,v ,
+Lctx =
+1
+|V| |Jx|
+X
+v∈V
+X
+ℓ∈Jx
+
+CE
+ pa(ℓ)(A), bpℓ(¯zθ
+A,v)
+
+A0,v .
+(44)
+For a target gene-frequency histogram p and a predicted distribution bp, the normalized cross entropy is
+CE(p, bp) = −PG
+g=1 p(g) log bp(g)/ log G. The brackets denote the transcript-count-weighted mean over sampled
+valid tiles.
+Three linear heads, used only during training, decode the mean online embedding of a tile into the relative
+transcript abundances for the two abundance losses, Eq. (44). Lcounts uses the tiles of levels Jc = {0, 1} (16
+and 32 µm, the scale of a cell). It predicts each tile’s own gene histogram pA from ¯zθ
+A,v, the unnormalized
+mean of the embeddings of its transcripts that survive masking in view v, with one head shared by both
+levels. Lctx uses the leaf tiles and predicts the histograms of the level-2 and level-3 tiles that contain each (64
+and 128 µm, Jx = {2, 3}), with one head for each of the two levels. Aℓ,v holds at most 1,024 random level-ℓ
+tiles per crop, and each tile is weighted by its surviving transcripts in the means of Eq. (44), which run over
+views, levels and tiles. Every histogram is taken from the complete crop, so the heads must also predict
+the genes and transcripts hidden from the view. Each head is one linear map W•x + b• on the section’s
+genes with the section’s gene frequency πs as a prior, bp•(g | x) ∝πs(g) exp(W•x + b•)g. The cross entropy is
+divided by log G with G = 45 104. The three heads add 138.7M training-only parameters and are discarded
+after training. The deployed encoder is unchanged.
+Complete objective and update.
+The training objective is
+L = Lpred + λfieldLfield + λisoLiso + λcountsLcounts + λctxLctx
++ λres min
+
+1,
+t
+10 000
+
+Lres + λfloorLfloor,
+(45)
+with coefficients λfield = 0.5, λiso = 0.25, λcounts = 4, λctx = 2, λres = 0.5 and λfloor = 0.05 for the evaluated
+model (Table 9). At each optimizer step, the target encoder first processes the complete crops under stop-
+gradient and forms the regional targets. The online encoder then processes both corrupted views, after which
+gradients are clipped and θ, ϕ, ψ are updated. Finally, the target encoder is updated as
+ξ ←mtξ + (1 −mt)θ,
+(46)
+where mt ∈[0, 1) follows the EMA schedule in Table 7. The predictor and decoder are discarded after
+pretraining. Downstream experiments use the online encoder.
+C.9 Sampling training crops
+A pass over a section translates the regular grid of width-W windows by one random two-dimensional offset
+and visits each occupied shifted-grid window once. A window is eligible when its transcript density exceeds
+the training floor. If an eligible window contains n > nmax transcripts, where nmax ∈N is the segment-specific
+cap, transcript i carries a fixed pseudorandom ui ∈[0, 1) and is retained when
+ui ∈[or, or + f) mod 1,
+f = nmax
+n
+,
+or = frac(rφ + os),
+φ =
+√
+5 −1
+2
+.
+(47)
+Here r ∈N is the section-offering index and os ∈[0, 1) is a fixed section-specific offset. The offset advances
+across repeated visits so that dense windows do not repeatedly expose the same subset of transcripts. The
+same retained subset is used to construct the complete crop and both corrupted views.
+27
+
+
+Sections are visited according to the curriculum of Appendix F.1. The crop density threshold, global batch
+size, stage-dependent sampling exponent, and cap used by the baseline run are reported there and in Table 7.
+C.10 Whole-section inference
+A complete section is encoded with overlapping square windows of width W. Let minf be the physical context
+margin and sinf = W −2minf the stride. For section origin (x0, y0) ∈R2, transcript i is owned by window
+k(i) =
+xpos
+i
+−x0
+sinf
+
+,
+ypos
+i
+−y0
+sinf
+
+∈Z2.
+(48)
+Each transcript is stored once, from its owner window, while the overlapping window provides context.
+Windows above the inference transcript cap are encoded with a deterministic uniform subsample, and the
+radius-capped k-NN graph is constructed deterministically. Regional states that cross window boundaries are
+summed before the final normalization in Eq. (12). The baseline margin, stride, and transcript cap are listed
+in Table 6.
+D
+Public pretraining corpus
+Laminar is pretrained on 632 imaging-based spatial transcriptomics sections from 76 public studies, comprising
+22,158,504,713 detected transcripts and 96,776,773 vendor-segmented cells. Cell counts are reported to describe
+the corpus but cell segmentations are not encoder inputs. The corpus contains molecule-resolved in situ data
+only. The 10x Genomics contribution consists of 14 Xenium sections and one Atera whole-transcriptome
+section. No Visium or dissociated Chromium data are included. Table 3 summarizes the sources, and Table 5
+lists every study.
+Table 3
+Public pretraining corpus by repository. Sections are physical tissue sections and are the sampling unit during
+pretraining. Transcript and cell totals are after corpus preprocessing.
+Repository
+Studies
+Sections
+Tx (109)
+Cells (106)
+Licence / terms
+NCBI GEO
+42
+357
+13.521
+41.161
+repository terms
+BioImage Archive
+7
+208
+4.602
+41.607
+CC0 or CC BY 4.0
+Zenodo
+13
+51
+2.181
+9.241
+CC BY 4.0
+figshare
+1
+1
+0.036
+0.155
+CC BY 4.0
+10x Genomics
+13
+15
+1.819
+4.612
+CC BY 4.0
+Total
+76
+632
+22.159
+96.777
+D.1 Acquisition and preprocessing
+For pretraining we use the molecule-level transcript table from each section and pass only gene identity and
+physical coordinates to the encoder. Morphology images, cell-by-gene matrices, pathology annotations, and
+cell segmentations are not used. Duplicate republications are counted once. Gene identifiers are standardized
+to approved HGNC symbols and control probes are removed. When a transcript-quality field is available,
+transcripts with quality below 20 are discarded. Coordinates remain in the physical units supplied by the assay.
+Repository access, archive handling, gene-symbol harmonization, and storage are described in Appendix G.9.
+D.2 Corpus inclusion and held-out cohorts
+We include imaging-based spatial transcriptomics sections with molecule-level transcript tables after removing
+duplicate records and cohorts reserved for evaluation or model selection. We also exclude 66 public sections
+whose mean occupied-grid density is below 3,000 transcripts per 192 µm grid cell, which is too sparse for
+the pretraining crop sampler. Evaluation, checkpoint-selection, visualization, and monitoring cohorts are
+removed by accession or section identifier before the pretraining manifest is built.
+28
+
+
+Table 4
+Cohorts excluded from pretraining. The colored use tag distinguishes transfer evaluation, label-free checkpoint
+selection, qualitative visualization, and training monitoring. Public accessions are shown where applicable.
+Cohort
+Accession / source
+Description
+Use
+Lung fibrosis
+GSE250346; HEST-1k
+20 Xenium sections from 15 donors
+transfer evaluation
+HEST-1k Xenium
+HEST-1k
+59 annotated sections from 13 organs
+transfer evaluation
+Breast cancer block
+GSE243280;
+HEST-1k / CAMEO-Breast
+4 sections from one tissue block
+transfer evaluation
+Meningioma
+microarray
+in-house
+14 slides; 11 retained for transfer tasks
+transfer evaluation
+Anchor regions
+in-house
+5 held-out microarray regions
+checkpoint selection
+Atera cervical
+carcinoma
+10x Genomics Atera
+preview dataset
+1 whole-transcriptome FFPE section
+visualization
+Validation sections
+public; excluded from corpus
+by density criterion
+15 sections
+monitoring
+D.3 Per-study inventory
+Table 5 lists every study and the sections, transcripts, and cells that entered pretraining. Platform labels
+follow the released panel associated with each section. Studies spanning both panel classes are marked “v1
+and 5K”. Tissue labels follow repository metadata or the study title, and a dash denotes metadata unavailable
+at the study level.
+Table 5
+Every study in the public pretraining corpus. Studies are grouped by host, and the group heading gives the
+licence. Platforms are Xenium v1, Xenium Prime 5K and Atera WTA. Transcripts are given in millions and cells in
+thousands. 10x Genomics sections are listed by their resource identifier, which is also the file prefix of the downloaded
+bundle, and the three human brain preview datasets share one row.
+Accession
+Platform
+Tissue
+Sections Tx (M) Cells (k)
+NCBI GEO, repository terms
+GSE315435
+Prime 5K
+kidney, developing
+11
+3,047.6
+3,034.6
+GSE290468
+v1 and 5K
+–
+51
+2,892.0
+6,264.7
+GSE260452
+v1
+brain, ependymoma
+56
+1,219.1
+5,916.0
+GSE317381
+Prime 5K
+brain; ovary
+4
+1,049.3
+532.0
+GSE316917
+v1
+brain, glioblastoma
+9
+604.4
+2,276.1
+GSE328422
+Prime 5K
+breast; lymph node
+5
+543.0
+1,047.6
+GSE335898
+v1
+brain
+11
+504.4
+966.4
+GSE326837
+Prime 5K
+synovium
+9
+443.4
+609.6
+GSE296852
+v1
+urethra
+4
+331.5
+2,874.0
+GSE300147
+v1
+head and neck
+18
+327.6
+1,183.7
+GSE313662
+Prime 5K
+pancreas
+6
+268.8
+970.6
+GSE299207
+v1 and 5K
+bone marrow
+22
+264.4
+2,126.7
+GSE335761
+v1
+lung
+14
+263.5
+2,819.7
+GSE319763
+Prime 5K
+lung
+3
+232.4
+1,021.5
+GSE325489
+v1
+brain, nucleus accumbens
+3
+218.8
+587.8
+GSE291246
+v1
+lymph node
+16
+195.5
+1,768.1
+GSE290041
+v1
+–
+9
+125.7
+722.4
+GSE326660
+v1
+skin, Merkel cell carcinoma
+6
+119.4
+681.5
+GSE286964
+v1
+skin
+2
+95.4
+285.1
+GSE319771
+v1
+heart
+9
+94.1
+723.3
+GSE305629
+v1
+bladder
+2
+81.3
+786.3
+GSE307661
+v1
+bone marrow
+3
+59.0
+290.1
+GSE326753
+Prime 5K
+–
+4
+51.3
+239.9
+GSE302642
+v1
+brain, glioma
+6
+47.5
+134.3
+GSE315295
+Prime 5K
+skin
+11
+45.9
+145.3
+GSE320142
+v1
+ovary; lung
+2
+45.9
+465.6
+GSE302264
+v1
+kidney
+4
+41.6
+374.6
+GSE312420
+v1 and 5K
+intestine
+10
+37.7
+353.3
+GSE341250
+v1
+–
+2
+34.8
+149.8
+GSE271936
+v1
+brain, glioma
+2
+29.2
+150.8
+GSE333685
+Prime 5K
+coronary artery
+1
+28.0
+49.6
+29
+
+
+Table 5, continued
+Accession
+Platform
+Tissue
+Sections Tx (M) Cells (k)
+GSE285158
+Prime 5K
+–
+3
+25.5
+206.3
+GSE336556
+v1
+lung
+8
+24.0
+329.2
+GSE319755
+v1
+lung
+2
+22.2
+156.7
+GSE310386
+v1
+heart
+5
+21.1
+106.0
+GSE322974
+Prime 5K
+bone marrow
+1
+19.0
+75.2
+GSE324934
+v1
+head and neck,
+organotypic culture
+6
+17.1
+132.4
+GSE306150
+v1
+aorta
+5
+16.0
+251.6
+GSE313090
+v1
+lung
+1
+13.8
+255.1
+GSE293970
+v1
+synovium
+2
+8.3
+27.2
+GSE302502
+v1
+brain, glioma
+7
+5.7
+40.2
+GSE315246
+v1
+artery
+2
+5.3
+30.0
+EBI BioImage Archive, CC0 or CC BY 4.0
+S-BIAD3618
+v1
+lung
+30
+1,651.9
+30,546.1
+S-BIAD3788
+v1 and 5K
+skin
+125
+996.1
+2,831.0
+S-BIAD2208
+v1
+colorectum
+19
+908.3
+4,387.5
+S-BIAD3797
+Prime 5K
+lung
+17
+456.0
+1,685.6
+S-BIAD3103
+v1 and 5K
+thyroid
+9
+392.2
+1,073.2
+S-BIAD1093
+v1
+brain, medulloblastoma
+5
+175.5
+1,015.0
+S-BIAD2214
+Prime 5K
+skin
+3
+21.8
+68.6
+Zenodo, CC BY 4.0
+zenodo.18000256
+v1 and 5K
+breast; colorectum; lung; lymph
+node; ovary
+10
+1,003.3
+3,164.8
+zenodo.20199229
+v1
+bladder; breast; colorectum; lung;
+lymph node; ovary
+6
+238.8
+2,689.6
+zenodo.15393965
+v1
+brain
+4
+159.3
+242.7
+zenodo.11534381
+v1
+brain, caudate and putamen
+3
+134.9
+256.1
+zenodo.15838935
+v1
+small intestine
+8
+111.1
+885.1
+zenodo.15395905
+v1
+brain
+2
+83.2
+225.7
+zenodo.11612060
+v1
+brain, caudate and putamen
+2
+82.2
+200.5
+zenodo.11615246
+v1
+brain, caudate and putamen
+1
+72.9
+133.1
+zenodo.17155546
+v1
+lung, postnatal
+5
+72.7
+817.0
+zenodo.15396670
+v1
+brain
+1
+70.0
+162.9
+zenodo.11609973
+v1
+brain, caudate and putamen
+1
+67.3
+144.5
+zenodo.17508360
+v1
+skin
+4
+49.8
+228.9
+zenodo.15186190
+v1
+brain
+4
+35.2
+90.3
+figshare, CC BY 4.0
+figshare.30415409
+v1
+liver
+1
+36.2
+155.1
+10x Genomics datasets, CC BY 4.0
+WTA_Preview_FFPE_Breast_Cancer
+Atera WTA breast
+1
+624.3
+170.1
+Xenium_Prime_Human_Ovary_Cancer_FF
+Prime 5K
+ovary
+1
+343.0
+200.9
+Xenium_V1_Human_Ovary_Cancer_FF
+v1
+ovary
+1
+167.8
+205.0
+Xenium_Prime_Human_Lung_Cancer_FFPE
+Prime 5K
+lung
+1
+149.4
+278.1
+Xenium_Prime_Ovarian_Cancer_FFPE_XRrun
+Prime 5K
+ovary
+1
+120.5
+406.6
+Xenium_Prime_Cervical_Cancer_FFPE
+Prime 5K
+cervix
+1
+89.6
+837.0
+Xenium_Prime_Breast_Cancer_FFPE
+Prime 5K
+breast
+1
+80.2
+683.8
+Xenium_Preview_Human_Lung_Cancer_
+With_Add_on_2_FFPE
+v1
+lung
+1
+67.3
+530.9
+Xenium_V1_Human_Kidney_FFPE_Protein_updated
+v1
+kidney
+1
+62.9
+465.2
+Xenium_V1_FFPE_Human_Brain_{Alzheimers,
+Glioblastoma, Healthy}_With_Addon
+v1
+brain
+3
+33.3
+110.2
+Xenium_V1_Human_Lung_Cancer_FFPE
+v1
+lung
+1
+30.9
+278.4
+Xenium_V1_hLung_cancer_section
+v1
+lung
+1
+25.8
+150.2
+Xenium_Preview_Human_Non_diseased_
+Lung_With_Add_on_FFPE
+v1
+lung
+1
+24.0
+295.8
+E
+Baseline model configuration
+Tables 6 and 7 summarize the baseline encoder and pretraining configuration. Stage-dependent sampling
+values are given in Appendix F.
+30
+
+
+Table 6
+Encoder architecture of the baseline model. Thin spaces separate thousands in parameter counts. Dimensions
+refer to the online encoder. Predictor modules are used only during pretraining. Table 9 gives the training configuration
+of the evaluated model.
+Symbol
+Quantity
+Baseline value
+Input and local graph
+G
+gene-embedding rows
+45 104
+dg
+gene-embedding width
+128
+knn
+maximum k-NN neighbors per transcript
+8
+r0
+molecular-graph radius
+15 µm
+Lloc
+residual GATv2 layers
+3
+dh
+local graph width
+1 024 (8 × 128 heads)
+du,h, du,x, dtile
+local-context, direct-gene, concatenated widths
+896, 128, 1 024
+Spatial hierarchy
+W, s0, L
+crop width, leaf-tile width, hierarchy levels
+1 024 µm, 16 µm, 7
+K
+summary tokens per occupied tile
+4
+dtile
+hierarchy token width
+1 024
+H
+attention heads (head width)
+16 (64)
+Pℓ
+PMA blocks per level
+1 at ℓ= 0; 2 otherwise
+Dnat
+neighborhood-attention blocks per level
+4
+rN
+neighborhood radius
+1 tile
+Transcript readout
+Jout
+hierarchy levels read per transcript
+{0, 1, 2}
+Kmax
+i
+maximum hierarchy keys per transcript
+48
+d
+transcript-field dimension
+1 024
+Pretraining-only predictor
+dp
+predictor width
+384
+Pϕ
+predictor blocks
+8
+Hp
+predictor attention heads
+6
+hψ
+decoder hidden/output widths
+1 024, 1 024, 1 024
+Parameter counts
+encoder total
+95 057 920
+pretraining-only modules
+20 663 296
+encoder + pretraining modules
+115 721 216
+Weight decay excludes biases, normalization parameters, embeddings, one-dimensional parameters, and PMA
+seed vectors. Gradients of the local graph layers and the remainder of the network are clipped separately. A
+step with a non-finite gradient is skipped together with its EMA update.
+F
+Pretraining
+Table 9 is the training recipe of the evaluated model. Appendices F.1 to F.3 describe the staged curriculum
+and selection procedure of the training code. Appendix F.4 gives the one-stage recipe of the evaluated model.
+F.1 Curriculum and sampling
+Pretraining uses four curriculum stages. Stage 1 trains for 800 steps on the public Atera whole-transcriptome
+FFPE breast-cancer section. Stage 2 adds the remaining 14 10x Genomics sections, all Xenium, for 2,500
+steps. Stage 3 trains for 4,000 steps on the other 617 public sections, and Stage 4 samples the complete
+632-section corpus. Each sampling track stays on one section for four consecutive steps, and every optimizer
+step combines two tracks. Studies are traversed round-robin, with section multiplicity proportional to nα
+cells
+using α = 0, 0.3, 0.3, 0.5 in Stages 1–4. In Stage 3, 15% of episodes replay a section from Stage 2.
+Crops are sampled as in Appendix C.9, with a density floor of 10,486 transcripts per 1,024 µm crop. Windows
+above the execution cap use the rotating subsampling rule in Eq. (47). The cap limits memory use without
+changing which windows are selected. The final recorded 40 GB segment used nmax = 123,000 transcripts per
+crop. By the selected checkpoint, sampled windows had offered 1.382 × 1011 transcripts, of which 1.847 × 1010
+were processed after capping. The median optimizer step processed 941,538 transcripts.
+31
+
+
+Table 7
+Pretraining settings of the baseline model. Symbols are defined in Appendix C.8. Prediction levels are weighted
+equally (αℓ= 1), so the factor is omitted from Eq. (37). Table 9 gives the training configuration of the evaluated model.
+Quantity
+Baseline value
+Corruption and region sampling
+spatial-mask rectangles per crop
+8
+rectangle geometric-mean side
+64–512 µm
+rectangle aspect ratio
+1/2–2
+removed transcript fraction, spatial view
+0.25–0.75
+removed observation fraction, gene view
+0.10–0.40
+minimum retained fraction
+0.15
+prediction regions per level and crop, Qpred
+8
+composition regions per level and crop, Qcomp
+160
+query-side cap, bmax
+512 µm
+crop margin for region centers, mcrop
+256 µm
+spatial-view visibility threshold, τ
+0.9
+coherence exponent, β
+1
+coherence-weight ramp, Tω
+10 000 steps
+vMF concentration, κ0
+2 560
+Objective
+field-composition coefficient, λfield
+0.5
+isotropy coefficient, λiso
+0.25
+second-moment coefficient, λmom
+1
+Optimization
+optimizer
+AdamW, β = (0.9, 0.98), ϵ = 10−8
+peak learning rate
+4.3 × 10−5
+linear warmup
+1 000 steps
+weight decay
+0.04 on matrix weights
+global-norm clipping
+1.0 local layers; 5.0 remainder
+EMA momentum
+0.996 →0.999 over 100 000 steps
+global batch
+8 crops
+numerical precision
+bfloat16 autocast; FP32 normalizations
+random seed
+0
+Table 8
+Pretraining throughput by curriculum stage. Values are medians over measurements logged every 50 optimizer
+steps. “Model time” is forward/backward/optimizer time, and loader wait is the remaining fraction of step wall time
+spent waiting for the input pipeline.
+Stage
+Steps
+Tx/crop
+Step (s)
+Model (s)
+Loader wait
+Peak GB
+1
+0–800
+149 986
+34.7
+32.1
+10.3%
+37.8
+2
+800–3 300
+226 255
+28.0
+27.5
+1.3%
+34.9
+3
+3 300–7 300
+122 952
+20.5
+20.4
+0.03%
+38.9
+4
+7 300–10 000
+112 649
+19.3
+19.2
+0.03%
+38.9
+F.2 Hardware and throughput
+Training used NVIDIA A100-SXM4 (40 GB), L40S (45 GB), and H200 (141 GB) GPUs under distributed
+data parallelism. The global batch was fixed at eight crops and isotropy statistics were synchronized across
+GPUs. Up to the baseline checkpoint, accumulated optimizer-step time was 111.6 h, and the median step
+took 27.2 s (10th–90th percentile: 16.8–75.9 s). The molecular graph is constructed on GPU, and gradient
+checkpointing is used in both the local graph layers and the spatial hierarchy. Table 8 reports stage-level
+throughput and memory.
+F.3 Checkpoint selection
+Because the target encoder moves during training, we do not use the training loss for checkpoint selection.
+Instead, every 500 steps we compute a label-free anchor score on 16 fixed crops from the five anchor regions in
+Table 4. For each crop, the transcripts are split at random into two halves and each half is pooled into 25µm
+bins with at least 8 transcripts. The score is the mean cosine between paired bins of the two halves minus the
+mean cosine after the bins are re-paired at random, averaged over crops. The score uses no biological label or
+downstream probe. The baseline checkpoint is the one with the highest anchor score, 0.256, reached at step
+32
+
+
+10,000 of a run that stopped at 10,300. A teacher-referenced loss on the 15 held-out validation sections of
+Table 4 was logged every 100 steps for monitoring and took no part in selection.
+F.4 Reported run
+The evaluated model uses the modules and parameters of Table 6 and the corpus of Appendix D, with the
+changes and the training recipe of Table 9. Three linear heads, used only in training, decode a tile’s mean
+embedding into relative transcript abundances for the two losses supervising local and enclosing regions
+(Appendix C.8). The coherence weight is off (ωA = 1), and prediction is supervised at levels 0 to 4. The
+gene embedding table is initialized from gene co-occurrence programs (PPMI-SVD), computed on the 632
+pretraining sections of Appendix D. Sixteen rectangles of 16 to 48 µm join the eight 64 to 512 µm rectangles
+of the spatial view, so that masks also target cell-sized regions. Transcript density is varied across crops,
+and each transcript reads levels 0 to 3. Training runs in one stage for one full pass over the corpus. The
+reported checkpoint is the last of this run. We chose it among the candidate checkpoints of this recipe by the
+number of top-three places across tasks on the benchmark, counted for Laminar and for cell-pooled Laminar
+(Appendix I). The standings do not depend on this choice. Every candidate ranks first by mean rank, with
+and without region composition. Each of the eight candidates also has the highest Elo of the 15 methods.
+Table 9
+Training recipe of the evaluated model. The deployed encoder has 95.1M parameters, and the heads that predict
+relative transcript abundances are used only in training. Notation follows Appendix C.8.
+setting
+evaluated model
+Architecture
+Readout levels Jout
+0, 1, 2, 3 (16 to 128 µm)
+Training-only modules
+159.4M, including three abundance heads dropped at inference
+Objective
+Loss
+Lpred + .5Lfield + .25Liso + 4Lcounts + 2Lctx + λresLres + .05Lfloor,
+with λres ramping to .5 over 10k steps
+Supervised levels ℓ
+0 to 4
+Coherence weight
+off, ωA = 1
+Regions per level
+Qcomp = 64
+Training
+Schedule
+one stage, no replay
+Length
+90k steps, one full pass over the corpus
+Batch
+4 crops from 4 sections
+Learning rate
+5 × 10−5 with 4k warm-up steps, ×10 for the gene table and heads
+EMA mt
+.996 to .9995 over 8k steps
+Gene table Mgene
+initialized from co-occurrence programs (PPMI-SVD)
+Spatial masks
+8 rectangles of 64 to 512 µm and 16 rectangles of 16 to 48 µm
+Transcript density
+25 to 100% of the cap, drawn at random on 3 of 4 rounds
+Crop margin
+128 µm
+Checkpoint
+last of the run, chosen among candidate checkpoints that all rank first
+G
+Transfer evaluation
+All pretrained encoders are frozen during evaluation, and only the common probe in Appendix G.4 is
+optimized. We define the tasks first, followed by representation construction, probe fitting, fold construction,
+and metrics. Comparator checkpoints and software sources are listed in Appendix G.2.
+G.1 Tasks and data
+The spatial support in the main results table refers to the biological scale of the prediction target, not
+necessarily the unit on which the metric is computed. Cell type and gene imputation are cell-level tasks.
+Pathology region and breast niche are multicellular targets evaluated cell-wise. Region composition is
+evaluated on 200 µm tiles, and the meningioma endpoints are evaluated on tissue cores.
+Cell type.
+The 59 annotated sections of HEST-1k [32] contribute at most 16,384 cells each. Labels are the
+six major classes of the released annotation (270,697 malignant, 174,060 lymphoid, 216,657 mesenchymal,
+176,242 myeloid, 157,747 epithelial and 103,210 endothelial cells). Quality-control calls and unresolved
+doublet calls are excluded upstream. We evaluate two fixed 20-fold section partitions, giving 40 held-out
+fold evaluations.
+33
+
+
+Table 10
+Downstream tasks and primary metrics. Folds hold out sections, or slides for the microarray. “Scored unit” is
+the unit on which the metric is computed, and “Fold evals.” is the number of scored held-out evaluations after class
+eligibility is applied. The lung-fibrosis and breast-cancer sections are among the 59 HEST-1k sections.
+Task
+Cohort
+Scored unit
+Units Fold evals. Scored output
+Primary metric
+Cell type
+HEST-1k, 59 sections /
+13 organs
+cell
+1 098 613
+40 6 classes
+chance-corrected BA
+Gene imputation
+lung fibrosis, 5 sections /
+5 donors
+cell
+146 056
+5 149–158 genes/fold profile cosine
+Pathology region
+lung fibrosis, 20 sections /
+15 donors
+cell
+231 546
+20 22/25 classes
+chance-corrected BA
+Region composition
+lung fibrosis, 20 sections
+200 µm tile
+935
+20 339 genes/fold
+profile cosine
+Breast niche
+one breast-cancer block,
+4 sections
+cell
+11 579
+4 2/10 classes
+chance-corrected BA
+WHO grade
+meningioma microarray,
+11 slides
+core
+300
+11 3 classes
+chance-corrected BA
+Methylation subclass same 11 slides
+core
+298
+10 5 classes
+chance-corrected BA
+Gene imputation.
+Five sections of the lung fibrosis cohort (NCBI857, 859, 861, 867 and 880, one donor
+each) hold out between 163 and 168 genes each, and every method is re-encoded with the held-out genes
+removed from that section’s input. Because the held-out sets differ between sections, the probe for held-out
+section E predicts only genes of E that at least one training section also held out, and a training cell
+contributes to a gene’s loss only if that gene was hidden from the encoder for that cell. This leaves 149–158
+scored genes per fold. Cells need at least five visible transcripts. The target is the cell’s composition over the
+scored genes. Counts baselines use the 320-gene common candidate set with each cell’s own held-out genes
+set to zero. BANKSY is excluded because its feature width differs between sections after gene removal.
+Pathology region.
+The 20 lung fibrosis sections carry 25 region classes drawn by pathologists on the
+registered H&E images and transferred to cells by the source study [33]. The task scores 231,546 annotated
+cells. Twenty-two of the 25 labels satisfy the scorable-class criterion in at least one held-out fold.
+Region composition.
+For each of 935 held-out 200 µm tiles, with at most 100 tiles per section and centers
+at least 400 µm apart, the input support is the surrounding 3 × 3 tile ring without the center, excluding cells
+within 15 µm of the center tile. The target is the measured composition of the center tile over 339 scored
+genes. Each method constructs its input representation from the surrounding ring according to its readout in
+Appendix G.3. Two model-free controls are also scored, one predicting the training-fold mean composition
+for every held-out tile and one copying the measured composition of the surrounding ring, which score .876
+and .963. Each section is encoded once in full, so the ring embeddings can carry context from the center tile.
+In a pre-registered control, each test tile and its 15 µm margin are removed and the surrounding window is
+re-encoded. Paired over 20 folds, Laminar’s score changes by −.0010 (p = .18), and the ring embeddings
+keep a median cosine of .9994 to the standard encoding. The two model-free controls are reference values
+for the task and are not ranked with the 15 methods. Region composition remains a diagnostic of spatial
+smoothness because copying the surrounding ring achieves .963.
+Breast niche.
+Cells of the four sections TENX94–TENX97 of one breast cancer block [34] take the
+CAMEO-Breast [35] niche label of the nearest annotated cell within 2.0 µm. Only two of ten classes (947 and
+10,632 cells) occur in all four sections. The task is reported as a diagnostic because all four sections come
+from one tissue block and therefore do not provide a donor-disjoint transfer test.
+Meningioma microarray.
+Tumor cores come from 11 of 14 in-house tissue-microarray slides. Three slides
+were excluded because fewer than 60% of their transcripts matched an annotated cell. A transcript joins
+the core of its nearest annotated cell within 25 µm. WHO grade contains 112 grade-2, 155 grade-1, and 33
+grade-3 cores. Methylation subclass contains ben-1 (72), ben-2 (89), ben-3 (45), Int-A (62), and mal (30)
+cores. The methylation labels come from DNA methylation arrays, an assay independent of the transcript
+input. WHO grade has 11 scored slide folds. Methylation subclass has 10 because one held-out slide contains
+fewer than two scorable classes for this endpoint.
+34
+
+
+Table 11
+Comparator checkpoints and software. “Source” identifies the exact public artifact used for the frozen
+representation or the package used for methods fitted on the evaluation cohort.
+Model
+Source
+Pretraining / fitting
+d
+Nicheformer
+HF theislab/Nicheformer; model.safetensors
+SpatialCorpus-110M
+512
+scGPT-spatial
+figshare 28356068; best_model.pt
+30M profiles, 821 slides
+512
+TERRA-96
+HF lotfollahi-lab/TERRA-96M;
+model_checkpoint.pt
+HST-Corpus, 96M cells
+384
+TERRA-112
+HF lotfollahi-lab/TERRA-112M
+HST-Corpus, 112M cells
+384
+UCE-4L
+GitHub snap-stanford/UCE; Figshare file
+42706576, 4layer_model.torch
+CELLxGENE, 36M cells
+1 280
+Novae
+HF MICS-Lab/novae-human-0
+30M cells, 18 tissues
+64
+SToFM
+GitHub PharMolix/SToFM; checkpoint link in the
+official README
+SToCorpus-88M
+256
+SToFM-CE
+same release; cell-encoder module only
+same
+256
+AnyGraph
+released code and weights [38]
+graph foundation model, zero-shot
+not stated
+scVI
+scvi-tools 1.3.3
+fitted on evaluation cohort
+30
+BANKSY
+prabhakarlab/Banksy_py
+fitted per section
+1 425–54 090
+CellCharter
+cellcharter 0.3.7
+fitted per section
+40
+G.2 Comparator models
+Table 11 lists the checkpoint or software source used for each comparator. Frozen pretrained models use
+released checkpoints without representation fitting on the evaluation cohort. scVI, BANKSY, and CellCharter
+are reported separately as evaluation-fit methods. Raw counts and PCA-64 are non-pretrained baselines. For
+tasks other than gene imputation, frozen comparator embeddings are computed once per section and cached
+at cell level. Gene imputation reconstructs every representation from inputs with the fold-specific held-out
+genes removed. If a method does not provide an embedding for a task, that entry is left missing rather than
+replaced by a different readout.
+The comparators are Nicheformer [14], scGPT-spatial [36], TERRA [15], UCE [37], Novae [18], SToFM [19],
+AnyGraph [38], scVI [39], BANKSY [40] and CellCharter [41]. We use each model’s released inference
+path and its own readout. Nicheformer uses the mean over the 1,497 last-layer token slots, scGPT-spatial
+uses the released gene-mean readout, UCE uses the released four-layer checkpoint, and Novae uses the
+cell-neighborhood representation without its prototype head. AnyGraph, a zero-shot graph foundation model,
+is evaluated with the same probe on the benchmark’s cell graphs with its own heads. scVI was fitted without
+task labels on the evaluation cells of each cohort. On HEST-1k, section was used as the batch key and
+donor as a categorical covariate, with 7 training epochs. BANKSY concatenates a cell’s expression with
+its neighborhood mean and an azimuthal Gabor filter. On the 18,030-gene meningioma panel this gives
+54,090 columns. BANKSY and CellCharter were fitted inside each evaluation section and cannot cross a
+fold boundary.
+G.3 Representation construction
+Laminar fields.
+For all tasks except gene imputation, each section is encoded once with the frozen online
+encoder using the windowed inference of Appendix C.10. Gene imputation is the exception. Each of its five
+sections is re-encoded after that section’s held-out genes have been removed from the input.
+Laminar and cell-level comparators.
+A cell is the set of transcripts carrying one vendor cell identifier.
+Laminar represents each cell by the regional embedding Φ(c) of its transcripts, Eq. (12). Cells with fewer
+than three encoded transcripts are dropped. Laminar represents each task unit by its regional embedding Φ
+(Eq. 3). The stored transcript sums of the unit’s cells are added and normalized once. The unit is the labeled
+cell for cell type, gene imputation and pathology region. For breast niche it is the 64µm niche around the
+labeled cell, formed by every encoded cell whose centroid lies within 32µm of it. This is the scale of the
+label, since a CAMEO-Breast niche is a 59 µm box whose cells all inherit its class. For region composition
+the unit is the surrounding ring, and for WHO grade and methylation subclass it is the core. The cell-level
+comparison methods produce no transcript vectors to sum. They use the labeled cell’s vector on the four
+tasks scored per cell and, on region composition and the tissue cores, the unweighted mean of the included
+ℓ2-normalized cell vectors, with no second normalization. Region composition applies this rule to cells in
+the surrounding ring defined in Appendix G.1. Segmentation enters Laminar only through this evaluation
+35
+
+
+readout and never through the encoder. Appendix I scores Laminar with the comparators’ cell pooling and
+with a sum over every encoded transcript of the unit.
+G.4 Probe
+Every method, baseline and control is scored with the same probe,
+h(x) = W2 GELU
+ W1(x −µtr)/σtr + b1
+
++ b2,
+W1 ∈R256×d,
+(49)
+where µtr and σtr are the per-dimension mean and standard deviation of the training fold, with σtr clipped below
+at 10−6 and frozen during fitting. Weights and biases start from the uniform draw on (−1/
+√
+fan-in, 1/
+√
+fan-in)
+that PyTorch uses for linear layers. The probe is trained for 2,000 steps with AdamW [42] at learning rate
+10−3 and weight decay 10−4, a cosine schedule to zero, and gradient clipping at norm 1. It uses no dropout,
+no validation split and no early stopping. Each step draws a batch with replacement from the training fold.
+The batch size B = min(1024, minf ntr
+f ) is shared by all folds of a task, so every fold receives the same number
+of gradient samples. For efficiency, folds of a task are fit in one batched module with a leading fold dimension.
+Parameters are not shared across folds. Every fold is fit from three initializations with head seeds 0, 1, and 2.
+Two further probes serve as controls in Appendices J and P. The linear probe [66] is a single linear layer trained
+with the optimizer, step budget, batch size, class weights and loss of the probe above. The early-stopped
+MLP probe is the probe above with early stopping on held-out sections. For fold f, the sections of the next
+fold form a validation set that is scored every 100 steps, training stops after five scores without improvement,
+and the best-scoring state is used.
+Classification uses cross-entropy with the class weights
+wc =
+ntr
+|Ctr| ntr
+c
+for c ∈Ctr,
+wc = 0 otherwise,
+(50)
+where ntr
+c counts the training units of class c, ntr all training units, and Ctr the classes present in the training
+fold. The predicted class of a held-out unit is the argmax of the softmax restricted to the scorable classes of
+its fold (Appendix G.5), so prediction and truth range over the same class set.
+Regression targets are compositions. A unit u with counts cug over the genes Gu observed for it has target
+tug = cug/ P
+g′∈Gu cug′. The loss is the squared error averaged over the scored (unit, gene) entries. For gene
+imputation these are the entries of genes hidden from the encoder for that unit (Appendix G.1).
+Inputs wider than 4,096 dimensions, which occur only for BANKSY and the raw-count baseline, first pass
+through a fixed sparse Achlioptas projection to 4,096 dimensions [43]. Projection entries are
+√
+3, 0, and
+−
+√
+3 with probabilities 1/6, 2/3, and 1/6, scaled by 1/
+√
+4096. The random seed is the input width, and the
+projection is independent of data, labels, and folds.
+G.5 Section-level folds and scorable classes
+All splits hold out entire tissue sections, or entire slides for the meningioma microarray. They are therefore
+section-disjoint rather than generally donor-disjoint. The breast-niche task is the clearest exception to a
+specimen-level interpretation because its four sections come from one tissue block. For cell type, pathology
+region, region composition, and breast niche, 33%, 42%, 37%, and 100% of held-out section evaluations,
+respectively, have a donor represented in the corresponding training fold. Gene imputation uses five sections
+from five donors. For meningioma, 263 of 265 donors occur on only one slide, so holding out slides nearly
+separates patients.
+When the requested number of folds is at least the number of sections, leave-one-section-out folds are used.
+Otherwise, sections are assigned to folds while balancing the class distribution
+min
+X
+c
+sdf
+nc,f
+nc
+
+,
+(51)
+where nc,f is the number of units of class c assigned to fold f and nc is its total count.
+36
+
+
+For classification, a class is scorable in fold f if it contains at least 20 training units and at least 5 held-out
+units. A fold is scored only when at least two classes are scorable. These thresholds avoid class-balanced
+scores supported by essentially no examples on either side of the split. For the cell-type task, two deterministic
+balanced 20-fold partitions are evaluated, giving 40 held-out fold evaluations. Pathology region and region
+composition use 20 section-held-out evaluations, breast niche uses four, and gene imputation uses five. WHO
+grade uses 11 slide-held-out folds. Methylation subclass has 10 scored folds because one slide fold contains
+fewer than two scorable classes. Table 10 summarizes the resulting counts.
+G.6 Metrics and aggregation
+Metrics are computed separately in each held-out fold after restricting classification to the fold’s scorable
+class set Cf. Classification tasks are imbalanced and the number of scorable classes can differ between folds,
+so the primary score is chance-corrected balanced accuracy (the “adjusted” balanced accuracy implemented
+by scikit-learn). Let C ∈NK×K be the confusion matrix for K = |Cf| classes, with rows denoting true classes
+and columns predictions. For class c, recall and precision are
+Rc =
+Ccc
+P
+j Ccj
+,
+Pc =
+Ccc
+P
+i Cic
+,
+(52)
+with F1c = 2PcRc/(Pc + Rc) when Pc + Rc > 0. Balanced accuracy and its chance-corrected form are
+BAf = 1
+K
+K
+X
+c=1
+Rc,
+BAadj
+f
+= BAf −1/K
+1 −1/K
+.
+(53)
+Uniform random guessing has expectation 0 on this scale and perfect classification has value 1. We also report
+unadjusted balanced accuracy, macro F1
+1
+K
+P
+c F1c, ordinary accuracy P
+c Ccc/ P
+ij Cij, and the multiclass
+Matthews correlation coefficient
+MCC =
+cs −P
+k pktk
+p
+(s2 −P
+k p2
+k) (s2 −P
+k t2
+k)
+,
+(54)
+where c = P
+k Ckk, s = P
+ij Cij, tk = P
+j Ckj, and pk = P
+i Cik. For probabilistic predictions we also
+report one-vs-rest average precision (AP). For class c, APc = P
+n(Rc,n −Rc,n−1)Pc,n over successive score
+thresholds. Macro AP is K−1 P
+c APc, while micro AP pools all held-out (u, c) pairs before computing the
+same quantity. Classification metrics use scikit-learn 1.9.1 (balanced_accuracy_score(adjusted=True),
+f1_score(average="macro"), accuracy_score, matthews_corrcoef, and average_precision_score).
+For composition regression, negative predictions are clipped and each prediction is renormalized,
+pug =
+max(ˆyug, 0)
+P
+g′ max(ˆyug′, 0).
+(55)
+The primary metric is the per-unit profile cosine
+cosu =
+⟨pu, tu⟩
+∥pu∥2∥tu∥2
+,
+(56)
+because the targets are nonnegative compositions and the evaluation concerns relative profile shape rather
+than total mass. Within each fold, the primary regression statistic is the median cosu over held-out units.
+We also report per-unit Spearman correlation, RMSEu = [G−1 P
+g(pug −tug)2]1/2, and
+R2
+u = 1 −
+P
+g(pug −tug)2
+P
+g(tug −¯t tr
+g )2 ,
+(57)
+where ¯t tr is the training-fold mean composition. The analogous Pearson correlation, Spearman correlation,
+RMSE, and R2 are also computed per gene across held-out units. Genes with zero held-out variance are
+omitted from correlation summaries. Correlations use SciPy 1.18.1 and RMSE uses scikit-learn 1.9.1. The
+out-of-sample R2 in Eq. (57) is computed directly because its denominator is centered at the training-fold
+mean rather than the held-out mean.
+37
+
+
+Each probe is fitted from three initialization seeds. Within a fold, metric values are averaged across the
+three seeds. Across folds we report the median, which limits the influence of a single atypical tissue section,
+together with the sample standard deviation across fold estimates, using denominator nf −1 for nf scored
+folds, as a descriptive measure of between-section heterogeneity. The evaluation output additionally stores
+the interquartile range, minimum, maximum, every per-fold value, and every secondary metric above. Fold
+standard deviation is not interpreted as a standard error because training sets overlap across folds. Mean
+rank is computed across the seven primary task columns, with ties assigned their average rank. Lower mean
+rank is better.
+Elo.
+For each task and each pair of methods, every held-out fold scored for both methods is one game, won
+by the method with the higher fold score, and a tie counts as half a win for each. The games of a pair on one
+task have a total weight of one. On gene imputation and region composition, and for AnyGraph on every task,
+each pair plays one game on the task medians. A Bradley–Terry model [26] is fitted to all games with 0.05
+pseudo-games per pair, and its strengths π are expressed on the Elo scale [27] as 1500 + 400 log10(πm/πraw),
+which places raw counts at 1500.
+Statistical tests.
+All tests are two-sided and paired over held-out folds. On a task, two methods, or an
+ablation and its control, are compared by a Wilcoxon signed-rank test [67]. Gene imputation and breast
+niche have only five and four folds and use a paired t test. The size of a difference is reported as the
+Hodges–Lehmann shift [68], the median of all pairwise averages of the paired fold differences. Across tasks,
+Laminar is compared with another method by the permutation test of Appendix P, and an ablation with its
+control by the Stouffer Z of Appendix H.2. Whenever several comparisons are made together, for example
+the 13 comparators on a task or the ten ablations, their p values are adjusted by the Benjamini–Hochberg
+procedure [45], and a result is called significant when its adjusted p < .05.
+G.7 Controls and baselines
+Raw counts are library-size normalized to the median library size and log-transformed. On the tissue-core
+tasks they are summed over each core before normalization, so this baseline is itself a pooled readout. PCA-64
+fits 64 components on the training fold and applies the fitted transform to the held-out fold. A label-permuted
+control fits each method’s own features to labels permuted within folds, with one initialization. Units whose
+features are not finite are dropped and counted. A method losing more than 15% of a task’s units, or 5% for
+gene imputation, is not scored on that task.
+G.8 Compute for encoding and scoring
+Encoding is performed independently by tissue section on a single GPU. For the 59 HEST-1k cell-typing
+sections, Laminar encodes 1.75×109 transcripts in 12.92 h of aggregate section wall time (37,707 transcripts/s),
+and the median peak GPU allocation is 11.1 GB. Probe fitting is inexpensive relative to encoding. Across
+method–task pairs, wall time ranges from 63 s to 7,831 s. Table 12 summarizes the measured cohort-level costs.
+Table 12
+Measured Laminar encoding cost. Dashes mark quantities not required for the reported throughput comparison.
+Cohort
+Encoded data
+GPU
+Wall time
+Tx/s
+HEST-1k
+23 sections
+A100 40 GB
+–
+23 280
+HEST-1k
+36 sections
+L40S 45 GB
+–
+43 036
+HEST-1k, total
+59 sections; 1.75 × 109 transcripts
+mixed
+12.92 h
+37 707
+Meningioma microarray
+11 slides
+–
+26–46 min/slide
+–
+Breast block
+4 sections
+–
+15 min/section
+–
+G.9 Code, software, and data handling
+Training, encoding, and probe fitting use Python 3.10, PyTorch 2.5.1 with CUDA 12.1, and PyTorch Geometric
+2.6.1. Classification metrics use scikit-learn 1.9.1 (https://scikit-learn.org/stable/), and correlation
+metrics use SciPy 1.18.1 (https://docs.scipy.org/doc/scipy/). Variational baselines use scvi-tools
+1.3.3 and CellCharter uses version 0.3.7.
+38
+
+
+Public transcript tables are resolved from NCBI GEO, the EBI BioImage Archive, Zenodo, figshare, and
+the 10x Genomics dataset catalogue. When a repository provides both CSV and Parquet representations,
+the compact molecule-level table is used. Archive members are retrieved directly when possible and checked
+against the repository-provided byte count or archive checksum. Gene symbols are harmonized to approved
+HGNC symbols [69] using the HGNC alias and previous-symbol tables. Ambiguous aliases map to an
+unknown token. Three non-biological rows (padding, mask, unknown) complete the G = 45 104 lookup table.
+Preprocessed sections are stored as memory-mapped coordinate/gene arrays indexed by a coarse spatial grid
+for crop retrieval. These storage and retrieval choices do not change the model input, which remains only
+(pi, gi).
+Public comparator artifacts are taken from the sources in Table 11.
+Nicheformer is loaded from
+theislab/Nicheformer on Hugging Face, scGPT-spatial uses Figshare record 28356068 (best_model.pt),
+TERRA uses the released Hugging Face bundles, UCE uses the four-layer checkpoint from snap-stanford/UCE
+(Figshare file 42706576), and Novae uses MICS-Lab/novae-human-0. For SToFM we use the two-module
+checkpoint (cell encoder and SE(2)-Transformer) linked from the official PharMolix/SToFM README, and
+get_embeddings.py defines the released loading path for both modules. Each benchmark output stores
+the task definition, probe configuration, scoring configuration, and per-fold metric values used to produce
+the tables.
+H
+Ablations
+H.1 Protocol
+Each ablation changes one component of the reported model and is trained from scratch on the full public
+corpus with the recipe of Table 9. Its control is trained in exactly the same way, with the same seed (the
+control of the flat ViT also leaves out the one head that the flat ViT lacks, Table 13). All models are evaluated
+at 10k steps with the probe, folds and metrics of Appendix G, on all seven tasks (Table 13). Three ablations
+(no hierarchy readout, graph only and no field-composition loss) were run with two seeds, and we report the
+mean over the two pairs of ablation and control.
+Table 13
+Ablations. Each ablation applies the stated intervention to the reported model and is compared with a
+matched control (Appendix H.1). The ablations are listed in the order of the rows of Figure 6a.
+Ablation
+Intervention
+no hierarchy readout
+transcripts read the molecular graph only, and the hierarchy is kept and trained by the
+prediction branch
+graph only, no hierarchy
+the molecular graph is kept, the readout is Wrui, and the quadtree is neither read
+nor supervised
+flat ViT, no hierarchy
+128 µm patches with four levels and full self-attention over all patch tokens at every
+level [46], one register token [70], no neighborhood attention, the molecular graph kept,
+compared with the model without the head for the enclosing relative abundances, which
+it also lacks
+tile tokens, no transcript readout
+each transcript receives Wo applied to the layer-normalized mean of the K tokens of its
+16 µm tile a(0)
+i
+, so all transcripts of a tile share one embedding
+gene identity only, no tissue context
+per-transcript linear layers replace GATv2 and the readout is Wrui, so zi is a function of
+gene identity alone
+frozen random gene table
+the gene embedding table is drawn at random and never updated
+genes shuffled
+gene labels are permuted among the transcripts of each training crop, which keeps
+positions and crop composition and removes the spatial arrangement of genes
+no field-composition loss
+λfield = 0
+no abundance heads
+λcounts = λctx = 0, so neither loss that predicts relative transcript abundances is used
+no isotropy term
+λiso = 0
+H.2 Testing
+For each ablation and task, we pair the fold scores of the ablation with those of its control and test the
+difference as in Appendix G.6. Cell type has two fold partitions, which are combined by an intersection-union
+test [71], that is, by taking the larger of the two p values. A change on a single task is called significant when
+its adjusted p < .05 and it is larger than the difference between two controls that differ only in their seed.
+39
+
+
+These changes carry an asterisk in Figure 6a. For the three ablations with two seed pairs, the test uses the
+pooled folds.
+To summarize an ablation over the seven tasks, we combine its task tests into one Stouffer Z [72]. The
+two-sided p value of task t becomes a signed normal score zt = sign(∆t) Φ−1(1 −pt/2), where ∆t is the shift
+on that task and Φ the standard normal distribution function, and Z = P
+t wtzt/(P
+t w2
+t )1/2, where wt is the
+square root of the number of paired folds. The p value of Z is adjusted over the ten ablations. The combined
+change is called significant when its adjusted p < .05 and |Z| exceeds its value between two controls with
+different seeds (1.96). All ten ablations lower the combined score, and each significantly lowers at least one
+task (Figure 6).
+Two ablations were repeated with further seeds, which Figure 6 does not include. Pooled over three seed
+pairs, graph only lowers pathology region by .022 (16 of 20 folds lower, adjusted p = .012), and it is lower in
+each pair. With donors held out it is lower by .021 (13 of 15 folds). In the third pair it also lowers region
+composition by .025 on all 20 folds. Pooled over two seed pairs, gene identity only lowers pathology region by
+.044 (18 of 20 folds lower, adjusted p = 1.9 × 10−5). Appendix O tests the role of gene positions in the frozen
+reported model.
+The losses hold with longer training. At 18k steps under the same protocol, the combined seven-task score is
+significantly lower without the abundance heads and with genes shuffled (Z = −3.49 and −2.98, adjusted
+p = .002 and .006), with WHO grade lower by .180 and .179. The cell-type loss with tile tokens (−.109) and
+the pathology-region loss with gene identity only (−.042, adjusted p = .001) persist as well.
+I
+Readout controls
+Cell pooling.
+The comparators produce one embedding per cell. They use it directly on the four tasks
+scored per cell and average the cell embeddings of the unit on region composition and the tissue cores
+(Appendix G.3). To separate the field from the way it is read, we also score Laminar under the same protocol.
+Each cell is read from the field, and the cell vectors are aggregated as for the comparators. With CU the cells
+the comparators use for a task unit U,
+¯Φ(U) =
+1
+|CU|
+X
+c∈CU
+Φ(c).
+(58)
+We call this cell-pooled Laminar. On the tasks scored per cell it equals Laminar, except on breast niche,
+where it reads the labeled cell and Laminar reads the 64 µm niche. Laminar has the higher median on the
+four tasks where the two differ, .897 against .891 on region composition, .708 against .706 on breast niche,
+.454 against .421 on WHO grade and .541 against .501 on methylation subclass.
+Table 14 ranks cell-pooled Laminar in place of Laminar among the 14 other methods of Table 1. It has
+the best mean rank of the 15 methods (2.86 against 5.43 for scGPT-spatial) and the highest Elo (1647
+against 1630). In the combined test of Appendix P it is significantly above 12 of the 13 comparators, all but
+scGPT-spatial, and no comparator is significantly above it. It also keeps the best mean rank under the linear
+probe (4.57) and the early-stopped MLP probe (3.57), with donors held out (3.86 against 4.86) and without
+region composition (3.17). The ablations and the other architectures give the same picture under cell pooling.
+All ten ablations lower the combined seven-task score, and at 30k steps the cell-pooled Laminar control has
+the highest Elo of the four architectures of Appendix M (1690 against 1672 for PTv3), with all four rated
+above every published method. The same field therefore ranks first when it is pooled like a cell model, so the
+standing in Table 1 does not come from the readout alone.
+Regions that cross cell boundaries.
+In the benchmark, the embedding of a unit is built from the cells
+inside it, so transcripts that fall outside any segmented cell are left out. As a check on the four tasks whose
+units span several cells, we summed every transcript whose position falls inside the unit, whether or not it
+is assigned to a cell. The scores change by −.006 on region composition, +.002 on WHO grade and +.001
+on methylation subclass, none of them significantly (p ≥.33), and by +.004 on breast niche (mean over
+four folds). Reading a region by position alone therefore gives the same scores to within .006, without any
+cell segmentation.
+40
+
+
+Table 14
+Benchmark with cell-pooled Laminar. Layout as in Table 1. Entries are the median over held-out folds ± the
+SD of fold scores. Cell-pooled Laminar (Eq. 58) is ranked in place of Laminar among the 14 other methods, with its
+rank as a superscript and its Elo fitted in that ranking.
+HEST-1k, 13 organs
+lung fibrosis
+breast cancer
+meningioma TMA
+59 sections
+20 sections
+4 sections
+11 slides
+method
+unit
+cell
+gene
+pathology
+region
+breast
+WHO
+methylation
+mean
+Elo
+type
+imputation
+region
+composition
+niche
+grade
+subclass
+rank ↓
+↑
+pretrained on a tissue embedding field
+Cell-pooled Laminar transcript
+.7012±.09
+.6843±.08
+.4052±.21
+.8911±.03
+.7063±.22
+.4213±.22
+.5016±.24
+2.861
+16471
+pretrained on cells
+scGPT-spatial
+cell
+.733±.09
+.721±.07
+.369±.20
+.824±.08
+.696±.19
+.314±.22
+.431±.23
+5.43
+1630
+SToFM-CE
+cell
+.697±.09
+.669±.09
+.392±.19
+.821±.06
+.566±.18
+.193±.16
+.477±.22
+7.14
+1508
+Nicheformer
+cell
+.688±.08
+.664±.08
+.373±.19
+.811±.05
+.660±.21
+.133±.20
+.507±.21
+7.93
+1514
+UCE-4L
+cell
+.694±.09
+.686±.07
+.350±.19
+.802±.05
+.609±.19
+.308±.22
+.391±.20
+8.43
+1486
+pretrained on cell neighborhoods
+TERRA-96
+cell + neighbors
+.679±.11
+.632±.08
+.343±.21
+.810±.06
+.729±.29
+.248±.21
+.438±.23
+8.00
+1508
+TERRA-112
+cell + neighbors
+.677±.10
+.606±.08
+.384±.21
+.834±.05
+.703±.23
+.128±.27
+.460±.23
+8.07
+1525
+Novae
+cell graph
+.373±.08
+.611±.09
+.305±.22
+.862±.04
+.794±.13
+.154±.24
+.460±.15
+8.79
+1472
+SToFM
+cell + context
+.640±.10
+.658±.09
+.316±.22
+.801±.04
+.542±.19
+.194±.14
+.471±.22
+10.43
+1433
+graph foundation model, zero-shot
+AnyGraph
+graph
+.390±.10
+.591±.10
+.320±.21
+.766±.06
+.669±.17
+.350±.16
+.540±.18
+8.79
+1443
+fitted on the evaluation sections
+scVI
+all cells
+.674±.09
+.521±.11
+.432±.20
+.779±.05
+.694±.13
+.327±.19
+.518±.20
+7.29
+1474
+BANKSY
+per section
+.688±.12
+–
+.299±.23
+.733±.05
+.686±.12
+.239±.17
+.529±.21
+9.25
+1462
+CellCharter
+per section
+.152±.07
+.509±.11
+.105±.26
+.820±.05
+.029±.05
+.165±.16
+.300±.19
+12.86
+1230
+no model
+Raw counts
+none
+.698±.10
+.208±.04
+.371±.19
+.780±.07
+.663±.20
+.450±.19
+.540±.23
+6.86
+1500
+Counts PCA-64
+none
+.698±.10
+.208±.04
+.398±.19
+.780±.07
+.665±.19
+.448±.16
+.480±.20
+7.07
+1465
+J
+Benchmark statistics
+Figure 13 gives the statistics behind Table 1. On a given task, Laminar’s median exceeds another method’s
+in 91 of 97 cases (14 other methods on seven tasks, BANKSY on six), and no published method outranks
+Laminar on more than two tasks. Laminar keeps the best mean rank under a linear probe (3.79) and under
+an early-stopped MLP probe (3.21). Without region composition, Laminar keeps the best mean rank over
+the remaining six tasks (2.00 against 5.67 for scGPT-spatial) and the highest Elo.
+The paired tests cover 13 comparators. AnyGraph is ranked in Table 1 and is not part of these tests. With
+Benjamini–Hochberg correction within each task, Laminar is significantly above six comparators on pathology
+region (adjusted p ≤.020), raw counts among them, and above nine on WHO grade, scGPT-spatial among
+them. Across the five classification tasks, scGPT-spatial on cell type is the only method significantly above
+it. On pathology region, the paired shift of Laminar over raw counts is +.045 (adjusted p = .020), and
+against scVI, which is fitted on the evaluation sections, it is −.003. On WHO grade and methylation subclass
+Laminar has the highest median of the 15 methods, and no comparator is significantly above it. Appendix P
+combines the seven tasks in one test per comparator.
+By the three scales of Figure 5b, Laminar’s mean rank is 2.50, 2.00 and 1.00, and scGPT-spatial’s is 1.00,
+5.67 and 9.50. By these scales Laminar places second, first and first of the 15 methods, and every other
+method places seventh or lower at one of them. At the multicellular scale Laminar is significantly above
+scGPT-spatial (adjusted p < .01), and no comparator is significantly above it there or on the tissue cores.
+K
+Robustness to rotations, reflection and grid shifts
+We re-encoded every benchmark section with the frozen encoder after each of six transformations of the input
+(rotations by 90◦and 180◦, a reflection, and shifts of 64, 128 and 192 µm against the tile grid) and refitted the
+probe for each. None of the 36 paired score changes on six tasks is significant (all adjusted p ≥.38, adjusted
+over the six tasks of a transformation, Figure 14). The largest change on a task lies between .001 (cell type,
+region composition) and .029 (WHO grade), which is 1% to 13% of the between-fold SD of that task. Breast
+niche has only four folds, and no transformation lowers its score.
+41
+
+
+1400
+1500
+1600
+1700
+Elo (raw counts = 1500)
+Laminar
+scGPT-spatial
+TERRA-112
+Nicheformer
+SToFM-CE
+TERRA-96
+Raw counts
+UCE-4L
+scVI
+Novae
+Counts PCA-64
+BANKSY
+AnyGraph
+SToFM
+CellCharter
+1674
+1631
+1525
+1514
+1506
+1505
+1500
+1485
+1473
+1470
+1464
+1461
+1435
+1430
+1228
+1
+5
+10
+15
+rank, seven tasks
+1–3
+1–13
+3–15
+5–14
+4–13
+2–12
+2–13.5
+2–14
+1–13
+1–14
+3–13.5
+4–15
+2.5–14
+6–14
+6–15
+Elo rating
+1
+5
+10
+15
+rank
+Laminar
+scGPT-spatial
+TERRA-112
+rank ≤ 3
+cell
+type
+gene
+imput.
+path.
+region
+region
+comp.
+breast
+niche
+WHO
+grade
+methyl.
+subclass
+cell
+multicellular
+tissue core
+Rank by task
+cell
+multicellular
+tissue core
+cell
+type
+gene
+imput.
+path.
+region
+region
+comp.
+breast
+niche
+WHO
+grade
+methyl.
+subclass
+mean
+rank
+tasks at
+rank 1
+tasks at
+rank ≤ 3
+Laminar
+2
+3
+2
+1
+3
+1
+1
+1.86
+3
+7
+tissue embedding field
+scGPT-spatial
+1
+1
+8
+4
+5
+6
+13
+5.43
+2
+2
+SToFM-CE
+5
+4
+4
+5
+13
+11
+8
+7.14
+0
+0
+Nicheformer
+7.5
+5
+6
+7
+11
+14
+6
+8.07
+0
+0
+UCE-4L
+6
+2
+9
+9
+12
+7
+14
+8.43
+0
+1
+cell
+TERRA-96
+9
+7
+10
+8
+2
+8
+12
+8.00
+0
+1
+TERRA-112
+10
+9
+5
+3
+4
+15
+10.5
+8.07
+0
+1
+Novae
+14
+8
+13
+2
+1
+13
+10.5
+8.79
+1
+2
+SToFM
+12
+6
+12
+10
+14
+10
+9
+10.43
+0
+0
+cell neigh-
+borhoods
+AnyGraph
+13
+10
+11
+14
+8
+4
+2.5
+8.93
+0
+1
+graph
+scVI
+11
+11
+1
+13
+6
+5
+5
+7.43
+1
+1
+BANKSY
+7.5
+n/a
+14
+15
+7
+9
+4
+9.42
+0
+0
+CellCharter
+15
+12
+15
+6
+15
+12
+15
+12.86
+0
+0
+fitted on
+evaluation
+sections
+Raw counts
+3.5
+13.5
+7
+11.5
+10
+2
+2.5
+7.14
+0
+2
+Counts PCA-64
+3.5
+13.5
+3
+11.5
+9
+3
+7
+7.21
+0
+2
+no
+model
+Rank by pretraining unit
+mean rank by probe
+Laminar
+best
+other
+1.86
+5.43
+benchmark probe
+3.79
+5.57
+linear probe
+3.21
+5.57
+early-stopped MLP probe
+task subsets (≥ 4 tasks) with best mean rank
+64 of 64
+method and task pairs with higher median
+91 of 97
+single-task tests, significantly higher / lower
+19 / 1
+combined test, significantly higher
+12 of 13
+bootstrap refits with highest Elo
+99.9%
+cell
+multi-
+cellular
+tissue
+core
+mean rank by scale
+rank
+of 15
+Laminar
+2.50
+2.00
+1.00
+2, 1, 1
+scGPT-spatial
+1.00
+5.67
+9.50
+1, 4, 7
+TERRA-112
+9.50
+4.00
+12.75
+11, 2, 14
+rank
+1
+2
+3
+4 to 7
+≥ 8
+Sensitivity analysis
+a
+b
+c
+d
+Figure 13
+Laminar has the best mean rank across tasks, probes and task subsets. Laminar is the blue circle, scGPT-spatial
+red, TERRA-112 green, and other methods gray. (a) Elo fit of the 15 methods. Arrows mark ratings below 1400.
+In 2,000 bootstrap refits that resample the folds of each pair and task, Laminar has the highest rating in 99.9%.
+AnyGraph contributes one game per method and task. The adjacent rank distributions show the seven-task range
+(line), interquartile range (box), median (tick) and numerical range. BANKSY is evaluated on six tasks. (b) Rank by
+task. The red line identifies scGPT-spatial, the gray band marks ranks 1 to 3, and the rules under the task names give
+the scale (the mean rank per scale is in Figure 5b). (c) Task ranks grouped by the units used in pretraining. Seven
+of the eight models pretrained on cells or cell neighborhoods rank best at their pretraining scale and fall to 12th or
+lower on another task. This grouping is descriptive. (d) Laminar’s mean rank and the best mean rank of another
+method under the benchmark probe (15 methods) and under the linear and early-stopped MLP probes (14 methods,
+AnyGraph not ranked). Below are the number of subsets of four or more tasks in which Laminar has the best mean
+rank, the number of method and task pairs in which its median is higher, the paired tests on the five classification
+tasks in which it is significantly higher or lower (adjusted within each task, 13 comparisons per task), the comparators
+it is significantly above in the combined test of Appendix P, and the share of bootstrap refits in which it has the
+highest Elo. The last block gives the mean rank at each scale and the rank of that mean among the 15 methods.
+42
+
+
+−.09
+0
+.09
+cell type
+largest change .001
+adjusted p ≥ .58
+rotation 90°
+rotation 180°
+reflection
+shift 128 µm, grid-aligned
+shift 64 µm, off-grid
+shift 192 µm, off-grid
+−.08
+0
+.08
+gene
+imputation
+largest change .002
+adjusted p ≥ .49
+−.21
+0
+.21
+pathology
+region
+largest change .007
+adjusted p ≥ .49
+−.03
+0
+.03
+region
+composition
+largest change .001
+adjusted p ≥ .74
+−.23
+0
+.23
+WHO grade
+largest change .029
+adjusted p ≥ .38
+−.23
+0
+.23
+methylation
+subclass
+largest change .016
+adjusted p ≥ .50
+Change in score by transformation
+Change in score
+Figure 14
+Input rotations, reflection and grid shifts produce no significant change in downstream scores. Every benchmark
+section was re-encoded with the frozen encoder under six pre-registered transformations. Probes were refitted for each
+encoding. Dots give the change in Laminar’s score against the benchmark encoding on six tasks, paired over folds
+(Hodges–Lehmann shift). The gray band spans one between-fold SD of the scores on either side of zero. Above each
+panel are the largest change and the smallest adjusted p value of the task’s six paired tests. No change is significant
+(all 36 adjusted p ≥.38).
+L
+Donor-held-out evaluation
+For cell type and pathology region the benchmark also defines folds that hold out whole donors (two partitions
+of 20 donor-grouped folds for cell type and one fold per donor for pathology region), and every method has
+scores on them. The two tissue-core tasks already hold out donors, because 263 of 265 donors have all their
+cores on one slide (Appendix G.5).
+When these donor-held-out folds replace the standard folds of the two tasks, Laminar keeps the best mean
+rank of the 15 methods (2.86 against 4.86 for scGPT-spatial) and the highest Elo, and in the combined test
+of Appendix P it stays significantly above 12 of the 13 comparators. On pathology region Laminar stays in
+the top three (median .358), behind scVI (.371), which is fitted on the evaluation sections, and TERRA-112
+(.366). No method is significantly above it, and it is significantly above SToFM and CellCharter (adjusted
+p = .006 and p < .001). On cell type, scGPT-spatial remains the only method significantly above Laminar,
+as with the standard folds. Graph only still lowers pathology region in 13 of 15 donors (Appendix H.2).
+M
+Tissue embedding fields with other architectures
+To test tissue embedding fields independently of our architecture, we replace the neighborhood attention
+inside the spatial hierarchy with OctFormer [47], PTv3 [48] or Erwin [49]. The molecular graph, the rest of
+the hierarchy, the transcript readout, the objectives and the training data are unchanged. The replacement
+blocks use the authors’ implementations, treat 16 µm tiles as points and match Laminar’s parameter count
+within 3%. Each model is evaluated after the same 30k training steps as a separately trained Laminar control.
+All four architectures are rated above every published method by Elo, and the Laminar control has the
+highest Elo of the four (Table 15). Over the seven tasks combined, each replacement scores below the Laminar
+control, significantly so for OctFormer (Z = −2.82, Figure 15b).
+Table 15
+OctFormer, PTv3 or Erwin in place of the neighborhood attention of the hierarchy. The Laminar control and every
+replacement rank above every published method by Elo. The four architectures are ranked together with the 14 other
+methods of Table 1, and Elo is one fit. Entries, superscripts and shading follow Table 1, with ranks among these
+18 methods.
+cell
+gene
+pathology
+region
+breast
+WHO
+methylation
+Elo
+type
+imputation
+region
+composition
+niche
+grade
+subclass
+↑
+Laminar control
+.7033±.09
+.6675±.08
+.4321.5±.21
+.8911±.03
+.7274±.21
+.4005±.24
+.5256.5±.28
+16801
+OctFormer
+.67911.5±.09
+.6675±.09
+.4005±.21
+.8863±.03
+.7076±.21
+.4521±.26
+.5901±.29
+16483
+PTv3
+.7062±.09
+.6675±.08
+.4243.5±.21
+.8784±.03
+.7165±.20
+.4174±.28
+.5592±.28
+16502
+Erwin
+.68110±.09
+.6667±.08
+.4243.5±.21
+.8892±.03
+.7572±.22
+.3836±.35
+.5256.5±.28
+16454
+scGPT-spatial, highest-ranked published method
+.7331±.09
+.7211±.07
+.36911±.20
+.8247±.08
+.6968±.19
+.3149±.22
+.43116±.23
+16305
+43
+
+
+cell
+multicellular
+tissue core
+cell
+type
+gene
+imput.
+path.
+region
+region
+comp.
+breast
+niche
+WHO
+grade
+methyl.
+subclass
+with OctFormer
+−.002
+−.005
+−.009
+−.006* −.017
++.008
+−.028
+with PTv3
++.001
++.002
++.003
+−.010* −.009
++.026
+.000
+with Erwin
+−.002
+−.005
++.010
+−.002
++.011
+−.064
+−.009
+−2.82*
+−0.97
+−0.99
+seven
+tasks, Z
+1400
+1500
+1600
+1700
+Elo (raw counts = 1500)
+Laminar
+with PTv3
+with OctFormer
+with Erwin
+scGPT-spatial
+SToFM-CE
+TERRA-112
+Nicheformer
+10 other methods
+1680
+1650
+1648
+1645
+1630
+1528
+1520
+1517
+a Elo at 30k steps
+b Change in score
+Figure 15
+At 30k steps Laminar has the highest Elo of the four architectures. Laminar, OctFormer, PTv3 and Erwin
+share the tissue-field objective, input graph, data and 30k-step training budget. (a) Estimated Elo ratings of the
+four architectures and the 14 other methods of Table 1 in one fit (the four architectures blue, scGPT-spatial red,
+TERRA-112 green, the ten lowest-rated methods in one row, and an arrow for a rating below 1400). (b) Paired
+task-score differences of each replacement minus the Laminar control (Hodges–Lehmann shift over folds, which can
+differ from the difference of the medians in Table 15), shaded on one scale, blue for a lower score with the replacement
+and orange for a higher one, with the combined Stouffer Z. An asterisk marks a significant difference. This analysis
+uses checkpoints at the same training step for all architectures.
+N
+Pretraining data and the benchmark standing
+To see how the standing depends on the amount of pretraining, we scored nine checkpoints of four control
+runs of the recipe of Table 9. Each run was trained from scratch on the public corpus of Appendix D, with
+two seeds on each of two GPU types, and its checkpoints stop at 6k, 10k, 18k, 30k and 60k steps, that
+is, after .07 to .67 passes over the corpus. Each checkpoint is ranked in place of Laminar among the 13
+comparators of Table 1 other than AnyGraph, by mean rank over the seven tasks (Table 16, which reports
+every scored checkpoint of these runs). From 10k steps on, about a ninth of one pass, every checkpoint ranks
+first. A further run of the same recipe on a random quarter of the corpus sections (158 of 632, 31M cells) also
+ranks first of the 15 methods of Table 1 at 10k steps, by mean rank (3.86) and by Elo (1652). None of these
+checkpoints was a candidate for the reported checkpoint (Appendix F.4).
+Table 11 gives the pretraining corpus of each comparator as its authors describe it. The published check-
+points pretrained on the largest corpora, 88M to 112M cells as their authors report, are Nicheformer on
+SpatialCorpus-110M [14], TERRA-96 and TERRA-112 on HST-Corpus [15], and SToFM and its cell encoder
+SToFM-CE on SToCorpus-88M [19]. All five rank below scGPT-spatial, which was pretrained on 30M profiles,
+by mean rank in Table 1 (8.07, 8.00, 8.07, 10.43 and 7.14 against 5.43) and by Elo.
+Laminar’s pretraining corpus contains none of the 70 evaluation sections. These are the 59 HEST-1k sections,
+which include the 20 lung-fibrosis and the 4 breast sections, and the 11 meningioma slides. We checked every
+section of the corpus against every evaluation section by accession, by sample identifier and by per-gene
+transcript counts. The published pretraining lists of several comparators, in contrast, name evaluation sections
+(Table 17). scGPT-spatial’s list names at least 45 of the 59 HEST-1k sections, among them at least 19 of the
+20 lung-fibrosis sections, and TERRA-112’s list names 36. No list contains the meningioma slides, which are
+unpublished. We report these counts as a property of the benchmark and draw no conclusion from them
+about the scores of any model.
+The baseline checkpoint had processed 18.5 billion transcripts, in larger batches over fewer steps, and the
+reported checkpoint processed 22.4 billion, 1.2 times as many. At 10k steps the recipe of Table 9 has processed
+2.5 billion transcripts, and each of the four 10k control checkpoints ranks first (Table 16). With the corpus
+and the 10k steps fixed, the matched controls of Figure 6 rank first of the 15 methods by mean rank, and
+removing or replacing any one of the ten components lowers the combined score (Appendix H).
+44
+
+
+Table 16
+Control runs by amount of pretraining. Nine checkpoints of four control runs of the recipe of Table 9, each run
+trained from scratch on the public corpus. Rows with the same seed and GPU type descend from one run. Passes are
+the transcripts seen in training divided by the 22.2 billion transcripts of the corpus. Each checkpoint is ranked in
+place of Laminar among the 13 comparators of Table 1 other than AnyGraph, and its place among these 14 methods
+by mean rank over the seven tasks is given.
+Seed
+GPU
+Steps
+Passes
+Place
+1
+L40S
+6k
+.07
+1st
+2
+L40S
+6k
+.07
+2nd
+1
+H200
+10k
+.11
+1st
+2
+H200
+10k
+.11
+1st
+1
+L40S
+10k
+.11
+1st
+2
+L40S
+10k
+.11
+1st
+1
+L40S
+18k
+.20
+1st
+1
+H200
+30k
+.34
+1st
+1
+H200
+60k
+.67
+1st
+Table 17
+Evaluation sections named in each model’s published pretraining list. Counts of the benchmark’s evaluation
+sections that each model’s authors list among its pretraining data, retrieved in November 2026. For scGPT-spatial,
+TERRA and Novae a section is counted when the list names it by 10x dataset name or GEO sample. aThe training
+subset follows the authors’ held-out split, and the count depends on whether one pancreas section is held out. bThe list
+covers all released Novae models. cIdentified by exact cell count in the released corpus files, a lower bound. UCE-4L is
+pretrained on dissociated cells only.
+Model
+HEST-1k sections (of 59)
+of which lung fibrosis (of 20)
+Meningioma slides (of 11)
+Laminar
+0
+0
+0
+scGPT-spatial
+≥45
+≥19
+0
+TERRA-112
+36
+0
+0
+TERRA-96a
+32 or 33
+0
+0
+Novaeb
+32
+0
+0
+Nicheformerc
+≥11
+0
+0
+SToFM, SToFM-CEc
+≥5
+0
+0
+O
+Shuffling gene positions at test time
+We permuted gene identities among the transcripts inside each r × r µm square of every encoding window.
+This keeps the number of transcripts of each gene in every square and destroys the arrangement of genes
+inside it. We re-encoded the benchmark sections with the frozen reported model and scored pathology region
+as in the benchmark over 20 folds. Each value of r is paired over folds against an encoding with r = .01 µm,
+which resamples the transcript graph in the same way and leaves the labels essentially unchanged. The test
+was pre-registered.
+At r = 16 µm, about one cell, the score changes by −.0006 and is lower in 11 of 20 folds (adjusted p = .84,
+Wilcoxon signed-rank). At 64 µm it changes by −.024 and is lower in 16 of 20 folds (adjusted p = .012). At
+256 µm it changes by −.111 and is lower in 19 of 20 folds (adjusted p < .001). Resampling the transcript
+graph alone changes the score by −.0007 (p = .47). The pathology-region score of the frozen field therefore
+depends on where genes sit relative to each other above the scale of one cell, with the gene counts of every
+square held fixed.
+P
+Combined test over the seven tasks
+To compare two methods over all seven tasks at once, we standardize the Wilcoxon signed-rank statistic of their
+paired fold differences within each task and add these statistics with equal weight per task, S = T −1/2 PT
+t=1 zt
+for T tasks. The reference distribution of S comes from 100,000 random sign flips of the fold differences
+within tasks, which is what S would look like if the two methods were exchangeable on every fold. With b
+the number of flips whose |S| is at least the observed one, the two-sided p value is (1 + b)/100,001, adjusted
+over the 13 comparators. Laminar is significantly above 12 of the 13 comparators (adjusted p < .01), all but
+45
+
+
+scGPT-spatial, and no comparator is significantly above it (Table 18). A two-sided sign test on the number
+of paired folds in which Laminar has the higher score gives the same 12 comparators (adjusted p ≤.003),
+also under the linear probe and the early-stopped MLP probe. scGPT-spatial is pretrained on cells, and its
+published pretraining list names at least 45 of the 59 HEST-1k evaluation sections, while Laminar’s corpus
+contains none (Table 17). Over the five tasks at the multicellular and tissue-core scales, the same test gives
+S = +3.49 for Laminar against scGPT-spatial (adjusted p < .001).
+Table 18
+Combined paired test over the seven tasks. S is the sum over tasks of the standardized signed-rank statistic of
+Laminar minus the comparator, divided by the square root of the number of tasks, so that each task has equal weight
+whatever its number of folds. The p value is two-sided, from 100,000 sign flips within tasks, and adjusted over the 13
+comparators. aBANKSY has no gene-imputation score, and its test combines the other six tasks. AnyGraph is ranked
+in Table 1 and is not part of this test.
+Comparator
+S
+Adjusted p
+CellCharter
++8.35
+<.001
+SToFM
++6.53
+<.001
+Novae
++5.98
+<.001
+UCE-4L
++4.63
+<.001
+TERRA-112
++4.47
+<.001
+SToFM-CE
++4.43
+<.001
+TERRA-96
++4.28
+<.001
+Counts PCA-64
++4.00
+<.001
+BANKSYa
++3.99
+<.001
+Nicheformer
++3.84
+<.001
+scVI
++3.70
+<.001
+Raw counts
++2.67
+.008
+scGPT-spatial
++0.72
+.48
+46
