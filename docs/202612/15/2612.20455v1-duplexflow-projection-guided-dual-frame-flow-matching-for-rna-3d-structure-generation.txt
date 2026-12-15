@@ -1,0 +1,727 @@
+Title: DuplexFlow: Projection-Guided Dual-Frame Flow Matching for RNA 3D Structure Generation
+
+URL Source: https://arxiv.org/pdf/2612.20455v1
+
+Published Time: Tue, 15 Dec 2026 03:12:15 GMT
+
+Number of Pages: 12
+
+Markdown Content:
+# DuplexFlow: Projection-Guided Dual-Frame Flow Matching for RNA 3D Structure Generation 
+
+# Yujing Bian 
+
+ybian3@ncsu.edu Department of Electrical and Computer Engineering North Carolina State University Raleigh, North Carolina, USA 
+
+# Kaixiong Zhou 
+
+kzhou22@ncsu.edu Department of Electrical and Computer Engineering North Carolina State University Raleigh, North Carolina, USA 
+
+## Abstract 
+
+RNA 3D structure generation requires jointly modeling global backbone organization and local backbone–nucleobase geome-try. Existing frame-based generators commonly represent each nucleotide with a single backbone frame, leaving nucleobase place-ment to template-based downstream reconstruction. We introduce DuplexFlow, a sequence-free flow-matching model that represents each nucleotide with an absolute backbone frame and a nucleobase frame defined relative to it, thereby explicitly generating nucleobase translation and orientation. Its dual-stream SE (3)-equivariant de-noiser maintains specialized backbone and nucleobase states and exchanges information through local geometric message passing. DuplexFlow also incorporates local physical guidance without an auxiliary projection loss. During denoising, a fixed geometric operator corrects selected bond lengths and angles at adjacent nucleotide linkages. The induced coordinate changes are encoded as features and supplied to subsequent geometric message passing, allowing the network to refine its prediction using structured local feedback rather than treating projection as final postprocessing. We evaluate unconditional generation for RNAs of 40–150 nu-cleotides. Under a matched backbone-level protocol, the default Du-plexFlow model increases scTM validity from 0.358 to 0.454, a 26.8% relative improvement, and reduces mean MolProbity clashscore from 29.28 to 17.49, a 40.3% reduction, relative to RNA-FrameFlow. An expanded-neighborhood variant further increases scTM validity to 0.533, but with lower diversity and novelty, indicating a trade-off between designability and structural coverage. For full-atom evaluation, RNA-FrameFlow uses backbone-conditioned template reconstruction, whereas DuplexFlow instantiates nucleobases using their generated positions and orientations. Under these respective reconstruction pipelines, DuplexFlow reduces mean full-atom clash-score from 169.52 to 106.99 (36.9%) and gRNAde perplexity from 1.627 to 1.551 (4.7%). These trends remain stable across 50–100 inte-gration steps, and ablations show that projection feedback improves designability and steric quality beyond postprocessing alone. 
+
+## Keywords 
+
+RNA structure generation, flow matching, geometric deep learning, SE(3)-equivariant networks 
+
+## 1 Introduction 
+
+RNA molecules adopt intricate three-dimensional conformations that enable catalysis, molecular recognition, regulation, and as-sembly [18, 45]. Generating realistic RNA structures is therefore important for exploring RNA structural space and designing molecules with desired functions, including engineered nanos-tructures and therapeutic molecules [12, 20, 54]. Despite recent progress in biomolecular generative modeling, RNA structure generation remains particularly challenging. Its global fold is formed by a flexible sugar–phosphate backbone, whereas local organization and tertiary packing strongly depend on the positions and orientations of nucleobases. These two geometric levels are inseparable: a plausible backbone does not necessarily imply plau-sible nucleobase stacking, nucleobase pairing, glycosidic geometry, or backbone–nucleobase steric compatibility, and the two must be modeled jointly. Most frame-based RNA generative models represent each nu-cleotide using a single rigid frame associated with its backbone [3]. Although this representation naturally supports SE (3)-equivariant geometric modeling, it leaves nucleobase geometry implicit. Nucle-obase atoms must either be reconstructed from a fixed template or introduced through a downstream procedure that does not partici-pate in generation. Consequently, a model may produce structures that appear reasonable according to backbone-level metrics while containing poorly oriented nucleobases, incompatible local geome-try, or severe clashes after full-atom reconstruction. This creates a mismatch between the geometry represented by the generative model and the geometry that ultimately determines whether its output corresponds to a physically plausible RNA structure. Moving beyond backbone-only generation requires addressing two related problems. First, the generative representation must explicitly capture both the global backbone organization and the lo-cal placement of nucleobases. Directly predicting two independent absolute frames, however, introduces redundant global degrees of freedom and obscures the local relationship between the backbone and its attached nucleobase. Second, local phosphodiester-linkage violations should be able to influence the generative prediction it-self. Existing approaches commonly introduce additional geometry or clash losses, whose relative weights require careful tuning, or ap-ply relaxation and projection only after sampling. Auxiliary losses provide indirect supervision, whereas post-generation correction can modify the final structure but does not inform the model where its intermediate prediction violates local RNA geometry. We present DuplexFlow, a sequence-free flow-matching frame-work for joint RNA backbone and nucleobase geometry generation. DuplexFlow represents each nucleotide using two coupled rigid frames: an absolute backbone frame and a nucleobase frame param-eterized relative to the backbone. The backbone frame describes the global sugar–phosphate scaffold, while the relative nucleobase frame captures local base attachment and orientation. The corre-sponding absolute nucleobase position and orientation are recov-ered by composing the backbone and relative nucleobase frames. arXiv:2612.20455v1 [cs.CV] 13 Dec 2026 KDD ’27, August 1–5, 2027, San Jose, CA, USA Yujing Bian and Kaixiong Zhou 
+
+This parameterization separates global backbone placement from local backbone–nucleobase geometry and allows both components to be modeled explicitly throughout generation. DuplexFlow evolves the coupled frames from noise using a dual-stream SE (3)-equivariant denoiser that maintains specialized back-bone and nucleobase representations while exchanging local geo-metric information between them. To incorporate physical infor-mation without an additional steric loss, the model uses projection feedback: it decodes a provisional prediction, applies a fixed cor-rection toward locally consistent phosphodiester geometry, and incorporates the resulting coordinate changes into edge represen-tations used for geometric message passing. The final backbone frames, relative nucleobase frames, and nucleotide torsions are de-coded into explicit RNA atomic coordinates. DuplexFlow remains sequence-free during generation; nucleotide identities are intro-duced only for downstream sequence design and sequence-specific atomic reconstruction. An overview of DuplexFlow architecture and generation pipeline is shown in Figure 1. Our main contributions are as follows: 
+
+• We introduce a coupled dual-frame representation for RNA structure generation that explicitly models the global back-bone scaffold together with the relative position and orienta-tion of each nucleobase, bridging backbone-level generation and nucleobase-aware atomic reconstruction. 
+
+• We develop a dual-stream SE (3)-equivariant flow denoiser that maintains specialized backbone and nucleobase repre-sentations while allowing geometric information to propa-gate between them throughout generation. 
+
+• We propose a geometric projection-feedback mechanism that converts coordinate changes from a fixed local linkage correction into edge features, allowing physical information to guide message passing without introducing an additional projection loss. 
+
+• We evaluate DuplexFlow through backbone-level generation, local geometric validity, and sequence-specific atomic recon-struction, together with controlled analyses of the separate latent representations, geometric neighborhood size, and projection feedback. 
+
+## 2 Related Work 
+
+RNA structure generation. RNA modeling has progressed from fragment assembly and physics-inspired sampling to learning-based structure prediction and generation [5, 13, 30, 41, 44, 49]. Recent generative methods use autoregressive, diffusion, or flow-based formulations [3, 25, 29, 35, 43]. RNA-FrameFlow generates one backbone frame per nucleotide and reconstructs nucleobases down-stream [3], whereas DuetRNA jointly models sequence and coupled sugar and nucleobase frames [29]. 
+
+Geometric generative modeling. Diffusion and flow matching support biomolecular generation over coordinates and rigid trans-formations [7, 32, 50, 55]. Equivariant neural networks preserve consistency under global rigid transformations through geometric message passing and attention [17, 24, 27, 39]. Rigid frames provide a compact representation of molecular position and orientation, while local geometric neighborhoods focus message passing on spatially relevant interactions [47, 55]. 
+
+Physical guidance and validation. Molecular generators com-monly incorporate physical information through constrained pa-rameterizations, auxiliary objectives, guidance, or post-generation relaxation [11, 21, 53]. For RNA, backbone-level similarity alone does not characterize nucleobase placement, local linkage geometry, or atomic steric compatibility. These properties can be examined using established RNA conformational criteria and MolProbity val-idation after atomic reconstruction [9, 37, 52]. Further discussion is provided in Appendix A. 
+
+## 3 Preliminaries 
+
+Backbone and nucleobase representation of RNA tertiary struc-ture. An RNA structure comprises an ordered chain of 𝑁 nu-cleotides, where 𝑁 denotes the chain length. We represent the structure as a geometric graph 𝐺 = (𝑉 , 𝐸 ), where 𝑉 is the node set and 𝐸 is the edge set. Each nucleotide contributes one backbone node and one nucleobase node. Three edge types connect these nodes: backbone edges encode chain connectivity and local back-bone geometry, nucleobase edges encode relative proximity and orientation, and cross-type edges encode backbone-to-nucleobase attachment and geometric compatibility. This representation pre-serves the distinct roles of backbone and nucleobase geometry while allowing information to pass between them. To assign three-dimensional geometry to these nodes, we as-sociate each node with a rigid coordinate frame. For nucleotide 
+
+𝑖 , let 𝑇 bone  
+
+> 𝑖
+
+∈ SE (3) denote its absolute backbone frame and let 
+
+𝑇 base  
+
+> 𝑖
+
+∈ SE (3) denote its absolute nucleobase frame. Here, SE (3) is the three-dimensional special Euclidean group, which represents a rigid transformation composed of a rotation and a translation. We parameterize the nucleobase pose in the coordinate system of its backbone: 
+
+𝑇 base  
+
+> 𝑖
+
+=(︂ 𝑇 bone 
+
+> 𝑖
+
+)︂ 
+
+> −1
+
+𝑇 base  
+
+> 𝑖
+
+. (1) Here, 𝑇 base  
+
+> 𝑖
+
+∈ SE (3) denotes the backbone-relative nucleobase frame. Its absolute pose is recovered as 𝑇 base  
+
+> 𝑖
+
+= 𝑇 bone  
+
+> 𝑖
+
+𝑇 base  
+
+> 𝑖
+
+. For either frame type 𝑎 ∈ { bone , base }, the corresponding rigid trans-formation has the homogeneous form 
+
+𝑇 𝑎 𝑖 =[︃ 𝑅 𝑎 𝑖 𝑡 𝑎 𝑖 
+
+0T 1]︃ ∈ R4×4,
+
+where 𝑅 𝑎 𝑖 ∈ SO (3) is the rotation of frame type 𝑎 , 𝑡 𝑎 𝑖 ∈ R3 is its translation, 0 ∈ R3 is the zero vector, and SO (3) denotes the three-dimensional special orthogonal group. Separating the abso-lute backbone pose from the relative nucleobase pose allows the model to organize the global RNA scaffold while explicitly retain-ing local nucleobase attachment and orientation. Thus, one RNA conformation is represented as 𝑥 = (( 𝑇 bone  
+
+> 𝑖
+
+,𝑇 base  
+
+> 𝑖
+
+)) 𝑁 𝑖 =1.
+
+Problem definition. Consider a training dataset of clean RNA structures. For a clean frame state 𝑥 1, let 𝑥 𝑡 denote its corrupted state at flow time 𝑡 ∈ [ 0, 1]. We train a model 𝑓 𝜃 , where 𝜃 denotes its parameters, to predict the clean structure: ˆ︁ 
+
+𝑥 1 = 𝑓 𝜃 (𝑥 𝑡 , 𝑡 ), (2) where ˆ︁ 𝑥 1 is the predicted clean frame state. The model also predicts the nucleotide torsions required for atomic reconstruction. 
+
+Flow matching. Flow matching uses different procedures for learn-ing and generation: training samples intermediate states directly, DuplexFlow: Projection-Guided Dual-Frame Flow Matching for RNA 3D Structure Generation KDD ’27, August 1–5, 2027, San Jose, CA, USA Projection-Derived Edge Feedback   
+
+> grey dashed: raw · gold: projected
+> residue j-1 C3ʹ C4ʹ O3ʹ
+> residue j
+> C5ʹ
+> Projected O5’ Raw O5’ Projected P Raw P Raw OP1 Raw OP2 Projected OP1 Projected OP2
+> Geometric Message Passing Dual-Stream Equivariant Denoising
+> Geometric Aggregation
+> Backbone Invariant Point A1en2on Base Equivariant Attention
+> cross-stream attention
+> global self-attention + feed-forward transition global self-attention + feed-forward transition
+> Clean RNA Tertiary Structure
+> BASE STREAM BACKBONE STREAM
+> Frames Updated
+> Interpolate with Noise
+> Noise corrupted RNA Tertiary Structure
+> Inference Stage
+
+𝑇 !"=
+
+𝑅 !" 𝑡 !"
+
+0# 1 
+
+> 𝑎 ∈ 𝑏𝑎𝑐𝑘𝑏𝑜𝑛𝑒, 𝑛𝑢𝑐𝑙𝑒𝑜𝑏𝑎𝑠𝑒
+> R: rotation t: translation
+
+Figure 1: Overview of DuplexFlow. DuplexFlow evolves coupled backbone and nucleobase frames from noise. Local projection corrections augment edge features for dual-stream geometric message passing, and iterative frame updates produce the RNA structure. 
+
+while sampling integrates the learned flow from noise to structured data [3, 32]. 
+
+i) Training process: For each clean state 𝑥 1, we sample a flow time 𝑡 
+
+and construct 𝑥 𝑡 by interpolating between a random frame state 𝑥 0
+
+and 𝑥 1. In 𝑥 0, translations follow a centered Gaussian distribution and rotations follow an isotropic distribution on SO (3). Transla-tion paths are defined in Euclidean space, while rotation paths follow geodesics on SO (3). Given 𝑥 𝑡 and 𝑡 , the model predicts the clean state according to Eq. (2). Training supervises the predicted backbone and nucleobase frames, with additional supervision on reconstructed geometry and torsions. Objective details are provided in Appendix B. 
+
+ii) Sampling process: Generation starts from a random frame state 
+
+𝑥 0 for a requested RNA length. The learned flow is then integrated from 𝑡 = 0 to 𝑡 = 1. At each numerical step, 𝑓 𝜃 predicts the clean structure from the current state 𝑥 𝑡 , and the frame translations and rotations are advanced toward this prediction using Euclidean and geodesic updates, respectively. Repeating these updates transforms the initial random frames into the final RNA geometry. 
+
+## 4 Method 
+
+RNA-FrameFlow represents each nucleotide by a backbone frame and instantiates nucleobases during downstream reconstruction, leaving nucleobase placement outside the generative state [3]. Du-plexFlow addresses this limitation by jointly generating backbone and nucleobase frames within a sequence-free flow-matching frame-work. The method combines geometric projection feedback with a dual-stream equivariant graph neural network. Projection feedback decodes the model’s current prediction into local linkage atoms, es-timates the corresponding geometric corrections, and encodes them as pairwise feedback. The graph network then uses the augmented edge representations to exchange messages within and between backbone and nucleobase representations. 
+
+## 4.1 Geometric Projection Feedback 
+
+Frame predictions describe the pose of each nucleotide, but do not explicitly indicate whether two consecutive nucleotides form a plausible chemical linkage. At a flow timestep 𝑡 , we expose this missing information by asking a simple geometric question: how would the model’s current prediction need to move in order to better satisfy local phosphodiester geometry? 
+
+Local linkage projection. During an evaluation of 𝑓 𝜃 at timestep 𝑡 ,the network first forms a provisional structure estimate from the current state 𝑥 𝑡 . Its predicted backbone frames and torsions are decoded into the linkage-atom coordinates used by the projector. We denote these coordinates before projection by 𝐴 pred . For each consecutive pair of nucleotides (𝑖 − 1, 𝑖 ), a fixed geometric operator 
+
+Π adjusts the local linkage in three stages. It first regularizes the placement of O5 ′ 
+
+> 𝑖
+
+relative to the sugar of nucleotide 𝑖 , then places P𝑖 using both O3 ′  
+
+> 𝑖 −1
+
+and O5 ′ 
+
+> 𝑖
+
+, and finally moves OP1 𝑖 and OP2 𝑖 con-sistently with the updated phosphate geometry. These adjustments preserve the predicted local orientation where possible while mov-ing the selected bond lengths and angles toward reference RNA geometry [19, 37]. We denote the projected coordinates by 𝐴 proj 
+
+and the required coordinate correction by Δ𝐴 :
+
+𝐴 proj = Π(𝐴 pred ), Δ𝐴 = 𝐴 proj − 𝐴 pred . (3) KDD ’27, August 1–5, 2027, San Jose, CA, USA Yujing Bian and Kaixiong Zhou 
+
+Thus, each vector in Δ𝐴 specifies how one reconstructed atom would move under the local geometric correction. 
+
+Feedback to edge representations. The feedback is injected into the edge representations used by the denoiser, which are defined in detail in the next subsection. We convert Δ𝐴 into an explicit feature for each directed edge between consecutive nucleotides. For pair type 𝑘 , let 𝑧 𝑘 𝑖 𝑗 denote the embedding of an edge with receiver 𝑖 and source 𝑗 , where 𝑘 ∈ { backbone , base , cross }. Consider the linkage between nucleotides 𝑖 − 1 and 𝑖 . Let Q = {O5 ′, P, OP1 , OP2 } denote the four corrected atoms of nucleotide 𝑖 , and let Δ𝑎 𝑞 𝑖 ∈ R3 be the displacement of atom 𝑞 ∈ Q . For the edge 𝑧 𝑘 𝑖 −1,𝑖 , where nucleotide 𝑖 
+
+sends information to nucleotide 𝑖 −1, each displacement is expressed in the local backbone frame of source nucleotide 𝑖 :
+
+𝑢 𝑖 −1,𝑖 =[︃(︂ 𝑅 bone 
+
+> 𝑖
+
+)︂ 
+
+> T
+
+Δ𝑎 𝑞 𝑖 ]︃ 𝑞 ∈ Q 
+
+,𝑢 𝑖,𝑖 −1 =[︃(︂ 𝑅 bone  
+
+> 𝑖 −1
+
+)︂ 
+
+> T
+
+Δ𝑎 𝑞 𝑖 ]︃ 𝑞 ∈ Q 
+
+.
+
+(4) Here, 𝑅 bone  
+
+> 𝑖
+
+is the rotation of the backbone frame defined in Eq. (1), and 𝑢 𝑖 −1,𝑖 contains the four local three-dimensional displacements. For the reverse edge 𝑧 𝑘 𝑖,𝑖 −1, the same correction is expressed in the local backbone frame of source nucleotide 𝑖 − 1. This construction gives the two message directions distinct geometric descriptions. The complete edge feedback 𝑟 𝑖 𝑗 ∈ R22 concatenates four types of information: 
+
+𝑟 𝑖 𝑗 =[︂ 𝑢 𝑖 𝑗 ,(︁ ∥Δ𝑎 𝑞 𝑖 ∥2)︁ 𝑞 ∈ Q , Δ𝑑 𝑖 , 𝑠 𝑖 𝑗 ]︂ . (5) The first term contains the four local displacement vectors, giving 12 values. The second contains their four magnitudes. The vector 
+
+Δ𝑑 𝑖 ∈ R5 records how projection changes the C5 ′–O5 ′, O3 ′–P, P–O5 ′, P–OP1, and P–OP2 bond lengths. Finally, 𝑠 𝑖 −1,𝑖 = 1 and 
+
+𝑠 𝑖,𝑖 −1 = −1 distinguish the two edge directions. Finally, three separate MLPs map 𝑟 𝑖 𝑗 to the backbone, nucleobase, and cross-stream edge-embedding spaces. Each mapped feature is scaled according to the flow time and added to its original edge em-bedding. Only edges between consecutive nucleotides are modified, and the resulting embeddings are used for graph message passing. Further details are provided in Appendix D. 
+
+## 4.2 Dual-Stream Equivariant Denoiser 
+
+With this feedback available on the edge representations, 𝑓 𝜃 jointly refines backbone and nucleobase geometry through two interact-ing graph streams. We next describe how these streams represent the RNA, exchange local geometric information, and update the generated frames. 
+
+Node and edge representations. At timestep 𝑡 , the model assigns each nucleotide a backbone state and a nucleobase state, collected as 𝑆 bone , 𝑆 base ∈ R𝑁 ×𝐷 𝑠 . The two states use the same residue-index and flow-time information but are embedded separately so that they can specialize in the two geometries. For each edge type 𝑘 ,the edge embeddings form 𝑍 𝑘 = (𝑧 𝑘 𝑖 𝑗 )𝑁 𝑖,𝑗 =1 ∈ R𝑁 ×𝑁 ×𝐷 𝑧 . Each em-bedding combines the states of its receiver and source, their se-quence separation, and geometry that is invariant to a global rigid transformation. Backbone edges emphasize backbone proximity, nucleobase edges describe relative nucleobase position and plane orientation, and cross-stream edges encode backbone–nucleobase geometry. This construction follows the general principle of encod-ing molecular interactions with rigid-motion-consistent geometric features [17, 39]. The projection feedback is added before message aggregation. Complete edge features are provided in Appendix C. 
+
+KNN-based geometric message passing. At flow timestep 𝑡 , the two streams exchange geometric information using the current node states, edge embeddings, and frame geometry. For nucleotide 
+
+𝑖 , the backbone and nucleobase messages are            
+
+> 𝑚 bone
+> 𝑖 =∑︁
+> 𝑗 ∈N bone
+> 𝑖
+> 𝑀 bone ←bone
+> 𝑖 𝑗 +∑︁
+> 𝑗 ∈N base →bone
+> 𝑖
+> 𝑀 bone ←base
+> 𝑖 𝑗 ,𝑚 base
+> 𝑖 =∑︁
+> 𝑗 ∈N base
+> 𝑖
+> 𝑀 base ←base
+> 𝑖 𝑗 +∑︁
+> 𝑗 ∈N bone →base
+> 𝑖
+> 𝑀 base ←bone
+> 𝑖 𝑗 .(6)
+
+Here, 𝑀 𝑎 ←𝑏 𝑖 𝑗 is the learned contribution from source 𝑗 in stream 
+
+𝑏 to receiver 𝑖 in stream 𝑎 . The first term in each equation aggre-gates neighbors from the same stream, while the second carries information from the other stream. Each neighborhood is constructed at timestep 𝑡 from the current frame origins and contains the 𝐾 spatially nearest source frames of the specified type. Sequence-local residues satisfying |𝑖 − 𝑗 | ≤ 4are also retained. This construction follows geometric graph net-works that restrict message passing to local neighborhoods [47]. In our setting, it focuses each update on nearby frames rather than aggregating every distant pair. 
+
+State update and output. The model alternates message passing within and between the backbone and nucleobase streams to update their node and edge representations. The resulting representations update 𝑇 bone and 𝑇 base , allowing the two geometric components to be refined jointly. The final output of 𝑓 𝜃 is the predicted clean structure ˆ︁ 𝑥 1 = (( ˆ︁ 𝑇 bone  
+
+> 𝑖
+
+,ˆ︁ 𝑇 base  
+
+> 𝑖
+
+)) 𝑁 𝑖 =1 together with nucleotide torsions. 
+
+Training procedure. For each clean training structure 𝑥 1, we inde-pendently sample a flow time 𝑡 ∈ [ 𝑡 min , 1 − 𝑡 min ] and random initial frames 𝑥 0, where 𝑡 min > 0 excludes the numerical endpoints of the trajectory. Interpolating their translations and rotations with those of 𝑥 1 produces the noisy state 𝑥 𝑡 . Given (𝑥 𝑡 , 𝑡 ), the model constructs the projection feedback described above, incorporates it into the adjacent edge embeddings, and predicts ˆ︁ 𝑥 1 together with nucleotide torsions. Training compares the predicted and clean backbone and nucleobase frames, with additional supervision on reconstructed geometry and torsions. A new 𝑡 is sampled each time a structure is used, allowing the model to learn across the flow trajectory without unrolling all sampling steps during training. Complete objective definitions are given in Appendix B. 
+
+## 4.3 Sampling and Atomic Reconstruction 
+
+Starting from random frames, generation repeatedly evaluates 𝑓 𝜃 
+
+along the learned flow and decodes the resulting geometry into atomic coordinates. 
+
+Flow-based sampling. For a requested RNA with length 𝑁 , we initialize the backbone and nucleobase translations from centered Gaussian noise and their rotations from an isotropic distribution on SO (3). Let 𝑡 0 < 𝑡 1 < · · · < 𝑡 𝐿 = 1 be the integration times. At timestep 𝑡 𝑛 , 𝑓 𝜃 takes the current state 𝑥 𝑡 𝑛 , constructs the projection feedback described in Section 4.1, and predicts the clean structure ˆ︁ 
+
+𝑥 1 = 𝑓 𝜃 (𝑥 𝑡 𝑛 , 𝑡 𝑛 ). Using the frame notation introduced in Section 3, for 𝑎 ∈ { bone , base }, let 𝑡 𝑎 𝑖 (𝑡 𝑛 ) be the translation of nucleotide 𝑖 at the current flow time and let ˆ 𝑡 𝑎 𝑖 (1) be its predicted clean translation. DuplexFlow: Projection-Guided Dual-Frame Flow Matching for RNA 3D Structure Generation KDD ’27, August 1–5, 2027, San Jose, CA, USA 
+
+The linear-path Euler update is                   
+
+> 𝑡 𝑎 𝑖 (𝑡 𝑛 +1)=𝑡 𝑎 𝑖 (𝑡 𝑛 ) + 𝑡 𝑛 +1−𝑡 𝑛
+> 1−𝑡 𝑛 (︁ ˆ𝑡 𝑎 𝑖 (1) − 𝑡 𝑎 𝑖 (𝑡 𝑛 ))︁ .(7)
+
+Backbone and nucleobase translations follow the same update with their corresponding time schedules. The rotations 𝑅 𝑎 𝑖 (𝑡 𝑛 ) are up-dated toward their predicted clean values ˆ︁ 𝑅 𝑎 𝑖 (1) along geodesics on SO (3), using the rotational sampling schedule [3, 7]. Repeating these translation and rotation updates yields the final backbone frames, nucleobase poses, and nucleotide torsions. 
+
+Atomic reconstruction. The predicted frames and torsions are decoded into a sugar–phosphate backbone, and the predicted nucle-obase poses place nucleotide-specific templates to obtain an atomic structure. Since generation is sequence-free, we use gRNAde [25] to design a sequence for each generated structure. The resulting A, C, G, and U identities select the corresponding atomic templates, which are placed using the predicted nucleobase poses. 
+
+## 5 Experiments 
+
+We evaluate DuplexFlow with the following questions: (i) can coupled backbone and base generation preserve the backbone-level quality of a single-frame flow model; (ii) does explicit base-frame modeling improve physical validity and enable meaningful full-atom evaluation; (iii) how do the dual-stream architecture and projection-feedback mechanism contribute to generation quality; and (iv) how does geometric neighborhood size trade off locality, structural coverage, and designability? 
+
+## 5.1 Experimental Setup 
+
+Dataset. We follow the RNA-FrameFlow preprocessing protocol [3] and train on RNA-only homomeric structures from RNASolo [2] with lengths between 40 and 150 nucleotides. Each nucleotide is represented by coupled backbone and nucleobase frames together with torsion features. 
+
+Generation protocol. We evaluate unconditional generation for lengths from 40 to 150 nucleotides at intervals of 10. Unless other-wise specified, each method generates 20 structures per length using 100 integration steps and the same random seed. We additionally evaluate sampling with 50–100 integration steps. 
+
+Baselines. Our primary baseline is RNA-FrameFlow [3], which generates one backbone frame per nucleotide. We also evaluate controlled variants of DuplexFlow to study separate node repre-sentations, local KNN-masked communication, projection feedback, and neighborhood size. 
+
+Evaluation metrics. We measure structural coverage using diver-sity and novelty, and designability using gRNAde [25] inverse fold-ing followed by RhoFold [41] structure prediction. We report two separate designability rates: scRMSD validity, defined by scRMSD 
+
+≤ 5.5 Å, and scTM validity, defined by scTM ≥ 0.45. We assess steric validity with MolProbity clashscore [9, 52] and sequence compati-bility with gRNAde perplexity and token-level log-likelihood. Com-plete metric definitions and reconstruction protocols are provided in Appendix E. 
+
+Code availability. Our implementation and documentation are publicly available at https://github.com/Braylon0603/DuplexFlow. 
+
+## 5.2 Comparison with Single-Frame RNA Generation 
+
+Matched comparison with RNA-FrameFlow. We first compare DuplexFlow with RNA-FrameFlow under a matched 100-step proto-col. Table 1 reports structural coverage, self-consistency designabil-ity, and backbone steric quality. Novelty is one minus the mean nearest-reference PDBTM, so higher values are preferable. 
+
+Contextual comparison with prior work. Table 2 places Du-plexFlow alongside published inverse-folding-based evaluations of unconditional RNA generators. We keep this comparison separate from Table 1 because the reported benchmark uses an scRMSD threshold of 4.3 Å, rather than 5.5 Å, and evaluation details may differ across studies. These results therefore provide context rather than a strictly controlled ranking. Our primary conclusions rely on the matched comparison in Table 1. 
+
+Balancing designability and coverage. Under the matched pro-tocol, DuplexFlow with 𝐾 = 32 raises scTM validity from 0.358 to 0.454 and reduces mean backbone clashscore by 40.3%. Expanding the neighborhood to 𝐾 = 40 further improves scTM validity to 0.533, but lowers diversity and novelty. We therefore view 𝐾 = 32 as the more balanced setting, while 𝐾 = 40 prioritizes designability. 
+
+Sensitivity to the inference steps. To test whether the comparison depends on a particular sampling budget, Figure 2 varies the number of inference steps from 50 to 100. Both DuplexFlow settings retain higher scTM validity and lower clashscore than RNA-FrameFlow, and variation across step counts is smaller than the differences among model configurations. 
+
+Dependence on RNA length. We next stratify results by chain length in Figure 3. RNA-FrameFlow has higher short-chain scTM validity, whereas both DuplexFlow settings produce fewer back-bone clashes across the evaluated lengths. For medium and long RNAs, 𝐾 = 40 gives the strongest designability, suggesting that broader geometric context is particularly useful as chain length grows. The length-wise results suggest that the aggregate perfor-mance difference is not dominated by a single RNA length regime. 
+
+## 5.3 Physical Validity and Full-Atom Reconstruction 
+
+Evaluation setting. We assess physical validity first on a shared reconstructed backbone atom set and then after sequence-specific nucleobases are instantiated. For the full-atom comparison, gRNAde supplies nucleotide identities to both methods. RNA-FrameFlow uses backbone-conditioned reconstruction, whereas DuplexFlow uses its generated nucleobase positions and orientations; sampling and sequence-design settings are otherwise matched. This compar-ison evaluates the practical full-atom structures produced by each method’s available reconstruction pipeline, rather than isolating a shared nucleobase-placement procedure. 
+
+Steric quality after reconstruction. On the shared backbone atoms, DuplexFlow reduces the mean and median clashscores by 40.3% and 43.4%, respectively. Under the respective full-atom recon-struction pipelines, the mean clashscore is also 36.9% lower. The distributional view in Figure 4 indicates that this difference is not limited to a few samples. 
+
+Sequence compatibility. DuplexFlow lowers gRNAde perplexity by 4.6% and mean negative log-likelihood by 10.7%. These results KDD ’27, August 1–5, 2027, San Jose, CA, USA Yujing Bian and Kaixiong Zhou 
+
+Table 1: Unconditional RNA generation at 100 integration steps. Novelty is 1 − PDBTM ; validity thresholds are scRMSD ≤ 5.5 Åand scTM ≥ 0.45 . Bold and underlined values denote the best and second-best results. 
+
+Model Diversity ↑ Novelty (1 − PDBTM) ↑ scRMSD valid ↑ scTM valid ↑
+
+Backbone clashscore ↓
+
+RNA-FrameFlow 0.475 0.425 0.375 0.358 29.28 DuplexFlow ( 𝐾 = 32) 0.358 0.409 0.408 0.454 17.49 DuplexFlow ( 𝐾 = 40) 0.254 0.365 0.558 0.533 16.76 
+
+Table 2: Contextual comparison under inverse-folding evaluation. IF denotes inverse folding followed by forward folding. Validity thresholds are scRMSD ≤ 4.3 Å and scTM ≥ 0.45 ; novelty is 1 − PDBTM . Protocols differ across studies, and a dash denotes an unreported value. 
+
+Model Protocol Forward-fold model Steps scTM valid ↑
+
+(≥ 0.45) scRMSD valid ↑
+
+(≤ 4.3 Å) Diversity ↑
+
+Novelty ↑
+
+(1 − PDBTM) MMDiff (reported) [35] IF RhoFold 100 0.000 – – –RNA-FrameFlow (reported) [3] IF RhoFold 50 0.410 – 0.610 0.460 
+
+DuetRNA (reported) [29] IF RhoFold 100 0.487 0.338 0.268 0.368 RNA-FrameFlow (our evaluation) IF RhoFold 50 0.342 0.275 0.517 0.416 RNA-FrameFlow (our evaluation) IF RhoFold 100 0.358 0.304 0.475 0.425 DuplexFlow ( 𝐾 = 32) IF RhoFold 100 0.454 0.325 0.358 0.409 DuplexFlow ( 𝐾 = 40) IF RhoFold 100 0.533 0.396 0.254 0.365 
+
+are consistent with a benefit from generated nucleobase geome-try. Moreover, the remaining full-atom clashes show that atomic refinement is still needed. 
+
+Direct nucleobase geometry. To examine the geometry hidden by backbone-level metrics, we evaluate attachment, FR3D-annotated pairing and stacking [38], and sugar conformation in 240 structures per method. RNAfitme [4] provides a reconstruction control on the same DuplexFlow backbones and designed sequences: its nu-cleoside mode fixes selected sugar–phosphate atoms but rebuilds the remaining sugar and nucleobase atoms. We also measure 157 50 60 70 80 90 100 
+
+> Inference steps
+> 0.2 0.3 0.4 0.5
+> Score
+
+Diversity      
+
+> 50 60 70 80 90 100
+> Inference steps
+> 0.56 0.58 0.60 0.62 0.64
+> TM-score
+
+Nearest-PDB TM similarity      
+
+> 50 60 70 80 90 100
+> Inference steps
+> 0.30 0.35 0.40 0.45 0.50 0.55
+> Validity rate
+
+scTM validity ( 0.45 )     
+
+> 50 60 70 80 90 100
+> Inference steps
+> 0.35 0.40 0.45 0.50 0.55
+> Validity rate
+
+scRMSD validity ( 5.5 Å)      
+
+> 50 60 70 80 90 100
+> Inference steps
+> 0.25 0.30 0.35 0.40
+> Validity rate
+
+Strict scRMSD validity ( 4.0 Å)      
+
+> 50 60 70 80 90 100
+> Inference steps
+> 15 20 25 30
+> Mean clashscore
+
+MolProbity clashscore   
+
+> RNA-FrameFlow DuplexFlow K=32 DuplexFlow K=40
+
+Figure 2: Generation metrics across 50–100 integration steps. DuplexFlow: Projection-Guided Dual-Frame Flow Matching for RNA 3D Structure Generation KDD ’27, August 1–5, 2027, San Jose, CA, USA 
+
+Table 3: Physical validity and sequence compatibility at 100 integration steps. Values are mean (median); full-atom clashscore includes reconstructed nucleobases. 
+
+Model Backbone clashscore ↓
+
+Full-atom clashscore ↓
+
+gRNAde PPL ↓
+
+Log-likelihood per token ↑
+
+RNA-FrameFlow + reconstruction 29.28 (25.52) 169.52 (164.56) 1.627 (1.641) −0.478 ( −0.495) DuplexFlow ( 𝐾 = 32) 17.49 (14.44) 106.99 (104.16) 1.551 (1.521) −0.427 (−0.419 )
+
+Table 4: Nucleobase geometry after sequence-specific reconstruction. Bold marks the closest value to the experimental reference for each scalar component. RNA-FF denotes RNA-FrameFlow; Exp. denotes the experimental reference. 
+
+Metric RNA-FF DuplexFlow RNAfitme Exp. C1 ′–N length (Å) 1.472 1.550 1.484 1.475 O4 ′–C1 ′–N angle ( ◦) 108.0 110.0 112.0 108.9 cWW 𝑑 /𝜃 6.51/14.5 6.27/ 11.8 6.37 /18.7 6.36/12.9 Adjacent /nt 0.847 0.792 0.769 0.731 Adjacent 𝑑 /𝜃 4.17/12.0 4.21/10.1 4.27/14.8 4.22/10.3 Adjacent ℎ/ℓ (Å) 3.67/1.86 3.60 /2.12 3.63/ 2.13 3.46/2.30 Nonlocal /nt 0.295 0.308 0.264 0.359 Nonlocal 𝑑 /𝜃 5.43/11.4 5.25 /8.9 5.27/ 12.9 5.15/13.6 Nonlocal ℎ/ℓ (Å) 3.02/4.41 3.34/3.98 3.26/4.00 3.35/3.89 C3 ′-endo (%) 91.9 87.8 75.4 80.6 C2 ′-endo (%) 5.7 11.4 5.0 11.9 
+
+experimental RNASolo RNAs from sequence and structural clusters absent from training. These references span 151–300 nt rather than 40–150 nt, so their geometry is descriptive, not a length-matched benchmark. Here, N is the glycosidic nitrogen (N9 for purines, N1 for pyrim-idines). For annotated contacts, 𝑑 /𝜃 gives the base-centroid distance (Å) and acute base-normal angle (degrees), and ℎ/ℓ gives vertical and lateral offsets. Adjacent and nonlocal stacking have sequence separation 1 and > 1, respectively; /nt denotes contacts per nu-cleotide. Contact geometry is the median of per-structure medians among contact-positive structures; other entries are means across structures. 
+
+Reference-like interactions and remaining limitations. In Ta-ble 4, DuplexFlow is closest to the reference on 9 of 16 scalar compo-nents, including cWW orientation, adjacent stacking distance and orientation, nonlocal stacking offsets, and the C2 ′-endo fraction. These results support plausible generated nucleobase interaction ge-ometry, not native-pose accuracy. RNA-FrameFlow better matches attachment geometry, partly reflecting its template-constrained re-construction rather than learned nucleobase placement. RNAfitme is also closer on some components and rebuilds sugars as well as bases. DuplexFlow’s attachment length still needs refinement, and cWW density remains below the reference (0.073 versus 0.268 pairs/nt). 
+
+## 5.4 Projection Feedback Improves Geometric Refinement 
+
+To determine whether projection is useful as learned feedback rather than only as deterministic cleanup, Table 5 compares no projection, postprocessing-only projection, and projection feedback. All variants use 𝐾 = 32 and the same evaluation protocol. 40 60 80 100 120 140150 
+
+> Target length (nt)
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Validity rate
+
+scTM validity ( 0.45 )     
+
+> 40 60 80 100 120 140150
+> Target length (nt)
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Validity rate
+
+scRMSD validity ( 5.5 Å)      
+
+> 40 60 80 100 120 140150
+> Target length (nt)
+> 10 20 30 40
+> Mean clashscore
+
+MolProbity clashscore  
+
+> RNA-FrameFlow DuplexFlow
+
+Figure 3: Generation metrics by target RNA length at 100 integration steps, with 20 structures per length. KDD ’27, August 1–5, 2027, San Jose, CA, USA Yujing Bian and Kaixiong Zhou RNA-FrameFlow DuplexFlow 020 40 60 80 100 120 MolProbity clashscore 
+
+> 29.28 17.49
+
+Matched backbone 
+
+> RNA-FrameFlow DuplexFlow 50 100 150 200 250 300 MolProbity clashscore
+> 169.52 106.99
+
+Full-atom reconstruction 
+
+> RNA-FrameFlow DuplexFlow 1.2 1.4 1.6 1.8 2.0 2.2 2.4 2.6 gRNAde perplexity
+> 1.63 1.55
+
+Sequence compatibility 
+
+Figure 4: Distributions of physical-validity and sequence-compatibility metrics. Diamonds mark means, white circles mark medians, and thick bars show interquartile ranges. Table 5: Comparison of projection feedback with no projection and postprocessing-only correction. 
+
+Variant scTM valid ↑
+
+scRMSD valid ↑
+
+Clash mean ↓
+
+Clash median ↓
+
+No projection feedback 0.375 0.342 25.68 21.78 Postprocess only 0.329 0.333 23.77 19.86 Projection feedback 0.458 0.408 17.49 14.44 0.075 0.100 0.125 0.150 0.175 0.200 0.225         
+
+> Mean absolute error (Å) O3'-P P-O5'
+> -24.0% -22.9%
+> Bond-length deviations
+> 4.4 4.5 4.6 4.7 4.8 4.9 5.0 5.1
+> Mean absolute error (degrees) C3'-O3'-P C5'-O5'-P
+> +1.0% -2.3%
+> Bond-angle deviations
+> No projection feedback Projection feedback
+
+Figure 5: Local geometric deviations with and without projection feedback. Dumbbells connect means, whiskers show 95% confidence intervals, and near-zero template-constrained quantities are omitted. 
+
+Feedback beyond postprocessing. Postprocessing alone modestly lowers clashscore but does not improve designability. When the same correction is encoded for learned refinement, scTM valid-ity rises from 0.375 to 0.458 and mean clashscore falls by 31.9%. The joint improvement supports exposing geometric errors to the model rather than correcting only the final coordinates. The postprocessing-only variant separates the deterministic effect of the projector from the effect of making the correction visible to the network. 
+
+Local effect of geometric feedback. Figure 5 further localizes this effect at the bond and angle level. Projection feedback mainly re-duces phosphodiester linkage-distance errors and suppresses large angular violations. 
+
+## 5.5 Controlled Architectural Ablations 
+
+We examine frame parameterization, separate latent states, feedback content, and the amount of geometric context available to each node. 
+
+Matched frame and feedback controls. Table 6 extends the shared-state comparison with absolute-frame and raw-geometry controls, using fixed epoch-159 checkpoints. The absolute-frame variant changes nucleobase parameterization and its correspond-ing corruption, updates, and supervision while retaining the architecture, projection feedback, data, and training budget. The raw-geometry variant retains the same number of trunk evalua-tions and feedback capacity but supplies unprojected provisional geometry instead of projection corrections. 
+
+Relative frames and projection information. Relative frames improve scTM validity over the absolute-frame control by 14.2 per-centage points and reduce mean clashscore by 32.1%, with lower diversity and novelty. Against the raw-geometry control, projection feedback improves scTM validity by 4.6 percentage points and low-ers clashscore by 9.7%, with modest scRMSD changes and slightly lower coverage. Thus, projection information adds a benefit beyond additional trunk calls, although the projection operator itself adds computational overhead. 
+
+Role of separate latent states. Both variants retain dual frames. Separate states raise scTM validity from 0.358 to 0.458, diversity from 0.246 to 0.358, and novelty from 0.392 to 0.409. The shared-state variant has lower clashscore, so the benefit is improved designability and coverage rather than uniformly better steric quality. 
+
+Neighborhood comparison. Holding the remaining architecture fixed, Table 7 compares fully connected communication with KNN-masked neighborhoods for 𝐾 ∈ { 16 , 24 , 32 , 40 }.
+
+Effect of neighborhood size. The sweep reveals a quality–coverage trade-off: 𝐾 = 40 gives the strongest designability, whereas 𝐾 = 24 gives the highest diversity. We use 𝐾 = 32 as the default because it improves scTM validity over fully connected communication while retaining moderate diversity and comparable steric quality. 
+
+## 5.6 Qualitative Analysis and Case Studies 
+
+We complement aggregate metrics with representative structures spanning the evaluated length range. 
+
+Selection protocol. Short-, medium-, and long-chain examples are chosen by a fixed ranking based on scTM, scRMSD, and clashscore rather than by visual inspection. DuplexFlow: Projection-Guided Dual-Frame Flow Matching for RNA 3D Structure Generation KDD ’27, August 1–5, 2027, San Jose, CA, USA 
+
+Table 6: Controlled frame, latent-state, and feedback ablations. All variants use 𝐾 = 32 , 100 sampling steps, and the same 343 novelty references. Metrics follow Table 1; clashscore is the mean on shared backbone atoms. Percentage-point changes use unrounded rates.                               
+
+> Model Diversity ↑Novelty ↑scRMSD valid ↑scTM valid ↑Clashscore ↓
+> Absolute frames + projection 0.588 0.436 0.313 0.317 25.76 Shared residue state + projection 0.246 0.392 0.354 0.358 15.60
+> Relative frames + raw geometry 0.375 0.411 0.400 0.413 19.37 DuplexFlow 0.358 0.409 0.408 0.458 17.49
+
+Table 7: Fully connected and KNN-masked communication across neighborhood sizes.                                                         
+
+> Model variant Diversity ↑Novelty (1 −PDBTM) ↑scRMSD valid ↑scTM valid ↑Clash mean ↓Clash median ↓
+> Fully connected 0.417 0.387 0.363 0.371 16.80 13.09 KNN, 𝐾 =16 0.375 0.422 0.379 0.379 18.15 14.14 KNN, 𝐾 =24 0.567 0.460 0.300 0.267 16.17 12.61
+> KNN, 𝐾 =32 0.358 0.409 0.408 0.458 17.49 14.44 KNN, 𝐾 =40 0.254 0.365 0.558 0.533 16.76 12.81
+
+Figure 6: Selected examples at (a) 50, (b) 110, and (c) 120 nt. Teal shows generated backbones and orange shows refolded structures; (d) is the full-atom reconstruction of (c). 
+
+Agreement across RNA lengths. The generated and refolded back-bones preserve similar global organization in all three examples, and panel (d) illustrates full-atom reconstruction from the generated nucleobase poses. These cases complement, but do not establish, native nucleobase-pose, pairing, or stacking accuracy. A represen-tative failure case is provided in Appendix F. 
+
+## 6 Limitations and Ethical Considerations 
+
+Limitations. DuplexFlow represents each nucleotide using rigid backbone and base frames rather than directly generating all atoms. Consequently, full-atom quality still depends on sequence-conditioned reconstruction, and the remaining clashscores indicate that further atomic refinement is needed. In addition, the fixed operator corrects only selected bond lengths and angles around the linkage between adjacent nucleotides; it does not model solvent, ions, base-pairing energies, or other long-range interactions. Our experiments are limited to computational evaluation of RNA chains between 40 and 150 nucleotides; broader structural classes and experimental validation remain necessary. 
+
+Ethical Considerations. We use publicly available structural data and no personal or human-subject information. Although RNA gen-eration may support therapeutic and biological research, it also has potential dual-use risks. We therefore recommend that downstream synthesis and experimental testing follow institutional biosafety review and applicable regulations. 
+
+## 7 Conclusion 
+
+We introduced DuplexFlow, a flow-matching model that jointly generates coupled RNA backbone and nucleobase frames. This rep-resentation moves beyond backbone-only generation by making nucleobase placement part of the generative state rather than a downstream reconstruction detail. In the balanced 𝐾 = 32 config-uration, DuplexFlow improves backbone designability and steric quality while retaining moderate structural coverage. More broadly, the results suggest that explicit backbone–nucleobase coupling is a useful step toward physically aware RNA structure generation. Future work will extend the framework toward direct all-atom generation, richer physical constraints, and conditional sequence-structure design. 
+
+## 8 Generative AI Usage 
+
+Generative AI tools were used to support code development, code refactoring, and language editing during manuscript preparation. All AI-assisted text and code were reviewed by the authors. The authors are responsible for the scientific content of the paper, includ-ing the study design, experiments, analyses, and reported results. 
+
+## Acknowledgments 
+
+We thank the anonymous reviewers for their constructive feedback, which helped improve this paper. This work was supported in part by the National Science Foundation (NSF) under Grants CNS-2431516 and IIS-2551751, and by the National Institutes of Health (NIH) under Grant 1OT2OD038051-01. KDD ’27, August 1–5, 2027, San Jose, CA, USA Yujing Bian and Kaixiong Zhou 
+
+## References 
+
+[1] Josh Abramson, Jonas Adler, Jack Dunger, Richard Evans, Tim Green, Alexander Pritzel, et al. 2024. Accurate Structure Prediction of Biomolecular Interactions with AlphaFold 3. Nature 630, 8016 (2024), 493–500. doi:10.1038/s41586-024-07487-w [2] Bartosz Adamczyk, Maciej Antczak, and Marta Szachniuk. 2022. RNAsolo: A Repository of Cleaned PDB-Derived RNA 3D Structures. Bioinformatics 38, 14 (2022), 3668–3670. doi:10.1093/bioinformatics/btac386 [3] Rishabh Anand, Chaitanya K. Joshi, Alex Morehead, Arian Rokkum Jamasb, Charles Harris, Simon V. Mathis, Kieran Didi, Rex Ying, Bryan Hooi, and Pietro Liò. 2025. RNA-FrameFlow: Flow Matching for De Novo 3D RNA Backbone Design. Transactions on Machine Learning Research (2025). https://openreview. net/forum?id=wOc1Yx5s09 [4] Maciej Antczak, Tomasz Zok, Maciej Osowiecki, Mariusz Popenda, Ryszard W. Adamiak, and Marta Szachniuk. 2018. RNAfitme: A Webserver for Modeling Nucleobase and Nucleoside Residue Conformation in Fixed-Backbone RNA Struc-tures. BMC Bioinformatics 19, 1, Article 304 (2018), 12 pages. doi:10.1186/s12859-018-2317-9 [5] Michal J. Boniecki, Grzegorz Lach, Wayne K. Dawson, Konrad Tomala, Pawel Lukasz, Tomasz Soltysinski, Kristian M. Rother, and Janusz M. Bujnicki. 2016. Sim-RNA: A Coarse-Grained Method for RNA Folding Simulations and 3D Structure Prediction. Nucleic Acids Research 44, 7 (2016), e63. doi:10.1093/nar/gkv1479 [6] Michael M. Bronstein, Joan Bruna, Yann LeCun, Arthur Szlam, and Pierre Van-dergheynst. 2017. Geometric Deep Learning: Going Beyond Euclidean Data. IEEE Signal Processing Magazine 34, 4 (2017), 18–42. doi:10.1109/MSP.2017.2693418 [7] Ricky T. Q. Chen and Yaron Lipman. 2024. Flow Matching on General Geometries. In International Conference on Learning Representations . https://openreview.net/ forum?id=g7ohDlTITL [8] Ricky T. Q. Chen, Yulia Rubanova, Jesse Bettencourt, and David K. Duvenaud. 2018. Neural Ordinary Differential Equations. In Advances in Neural Information Processing Systems , Vol. 31. https://proceedings.neurips.cc/paper/2018/hash/ 69386f6bb1dfed68692a24c8686939b9-Abstract.html [9] Vincent B. Chen, W. Bryan Arendall, Jeffrey J. Headd, Daniel A. Keedy, Robert M. Immormino, Gary J. Kapral, Laura W. Murray, Jane S. Richardson, and David C. Richardson. 2010. MolProbity: All-Atom Structure Validation for Macromolecular Crystallography. Acta Crystallographica Section D 66, 1 (2010), 12–21. doi:10. 1107/S0907444909042073 [10] Mary C. Clay, Laura R. Ganser, Dawn K. Merriman, and Hashim M. Al-Hashimi. 2017. Resolving Sugar Puckers in RNA Excited States Exposes Slow Modes of Repuckering Dynamics. Nucleic Acids Research 45, 14 (2017), e134. doi:10.1093/ nar/gkx525 [11] Gabriele Corso, Hannes Stärk, Bowen Jing, Regina Barzilay, and Tommi S. Jaakkola. 2023. DiffDock: Diffusion Steps, Twists, and Turns for Molecu-lar Docking. In International Conference on Learning Representations . https: //openreview.net/forum?id=kKF8_K-mBbS [12] Tulsi Ram Damase, Roman Sukhovershin, Christian Boada, Francesca Taraballi, Roderic I. Pettigrew, and John P. Cooke. 2021. The Limitless Future of RNA Therapeutics. Frontiers in Bioengineering and Biotechnology 9 (2021), 628137. doi:10.3389/fbioe.2021.628137 [13] Rhiju Das and David Baker. 2007. Automated De Novo Prediction of Native-Like RNA Tertiary Structures. Proceedings of the National Academy of Sciences 104, 37 (2007), 14664–14669. doi:10.1073/pnas.0703836104 [14] Justas Dauparas, Ivan Anishchenko, Nathaniel Bennett, Hua Bai, Robert J. Ragotte, Lukas F. Milles, et al. 2022. Robust Deep Learning-Based Protein Sequence Design Using ProteinMPNN. Science 378, 6615 (2022), 49–56. doi:10.1126/science.add2187 [15] Jiahe Du, Kaixiong Zhou, Xinyu Hong, Zhaozhuo Xu, Jinbo Xu, and Xiao Huang. 2025. Retrieval Augmented Zero-Shot Enzyme Generation for Specified Sub-strate. In Proceedings of the 42nd International Conference on Machine Learn-ing (Proceedings of Machine Learning Research, Vol. 267) . PMLR, 14719–14734. https://proceedings.mlr.press/v267/du25i.html [16] Keyu Duan, Zirui Liu, Peihao Wang, Wenqing Zheng, Kaixiong Zhou, Tianlong Chen, Xia Hu, and Zhangyang Wang. 2022. A Compre-hensive Study on Large-Scale Graph Training: Benchmarking and Rethinking. In Advances in Neural Information Processing Systems ,Vol. 35. https://proceedings.neurips.cc/paper_files/paper/2022/hash/ 23ee05bf1f4ade71c0f8f5ca722df601-Abstract-Datasets_and_Benchmarks.html [17] Fabian B. Fuchs, Daniel E. Worrall, Volker Fischer, and Max Welling. 2020. SE(3)-Transformers: 3D Roto-Translation Equivariant Attention Networks. In Advances in Neural Information Processing Systems , Vol. 33. https://proceedings.neurips. cc/paper/2020/hash/15231a7ce4ba789d13b722cc5c955834-Abstract.html [18] Laura R. Ganser, Megan L. Kelly, Daniel Herschlag, and Hashim M. Al-Hashimi. 2019. The Roles of Structural Dynamics in the Cellular Functions of RNAs. Nature Reviews Molecular Cell Biology 20, 8 (2019), 474–489. doi:10.1038/s41580-019-0136-0 [19] Anke Gelbin, Bohdan Schneider, Lester Clowney, Shu-Hsin Hsieh, Wilma K. Olson, and Helen M. Berman. 1996. Geometric Parameters in Nucleic Acids: Sugar and Phosphate Constituents. Journal of the American Chemical Society 118, 3 (1996), 519–529. doi:10.1021/ja9528846 [20] Dongran Han, Xiaodong Qi, Cameron Myhrvold, Bei Wang, Mingjie Dai, Shuox-ing Jiang, Maxwell Bates, Yan Liu, Byoungkwon An, Fei Zhang, Hao Yan, and Peng Yin. 2017. Single-Stranded DNA and RNA Origami. Science 358, 6369 (2017), eaao2648. doi:10.1126/science.aao2648 [21] Emiel Hoogeboom, Víctor Garcia Satorras, Clément Vignac, and Max Welling. 2022. Equivariant Diffusion for Molecule Generation in 3D. In Proceedings of the 39th International Conference on Machine Learning (Proceedings of Machine Learning Research, Vol. 162) . 8867–8887. https://proceedings.mlr.press/v162/ hoogeboom22a.html [22] John B. Ingraham, Max Baranov, Zak Costello, Karl W. Barber, Wujie Wang, Ahmed Ismail, et al. 2023. Illuminating Protein Space with a Programmable Generative Model. Nature 623, 7989 (2023), 1070–1078. doi:10.1038/s41586-023-06728-8 [23] Mingyu Jin, Haochen Xue, Zhenting Wang, Boming Kang, Ruosong Ye, Kaixiong Zhou, Mengnan Du, and Yongfeng Zhang. 2024. ProLLM: Protein Chain-of-Thoughts Enhanced LLM for Protein-Protein Interaction Prediction. In Conference on Language Modeling . https://openreview.net/forum?id=2nTzomzjjb [24] Bowen Jing, Stephan Eismann, Patricia Suriana, Raphael John Lamarre Town-shend, and Ron Dror. 2021. Learning from Protein Structure with Geomet-ric Vector Perceptrons. In International Conference on Learning Representations .https://openreview.net/forum?id=1YLJDvSx6J4 [25] Chaitanya K. Joshi, Arian Rokkum Jamasb, Ramon Viñas Torné, Charles Harris, Simon V. Mathis, Alex Morehead, Rishabh Anand, and Pietro Liò. 2025. gRNAde: Geometric Deep Learning for 3D RNA Inverse Design. In International Conference on Learning Representations . https://openreview.net/forum?id=lvw3UgeVxS [26] Xin Juan, Kaixiong Zhou, Ninghao Liu, Tianlong Chen, and Xin Wang. 2024. Molecular Data Programming: Towards Molecule Pseudo-labeling with System-atic Weak Supervision. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition . 308–318. doi:10.1109/CVPR52733.2024.00037 [27] John Jumper, Richard Evans, Alexander Pritzel, Tim Green, Michael Figurnov, Olaf Ronneberger, et al. 2021. Highly Accurate Protein Structure Prediction with AlphaFold. Nature 596, 7873 (2021), 583–589. doi:10.1038/s41586-021-03819-2 [28] Rohith Krishna, Jue Wang, Woody Ahern, Pascal Sturmfels, Preetham Venkatesh, Indrek Kalvet, et al. 2024. Generalized Biomolecular Modeling and Design with RoseTTAFold All-Atom. Science 384, 6693 (2024), eadl2528. doi:10.1126/science. adl2528 [29] Junzhe Li, Lijian Peng, Yuhao Li, Yize Zhou, Hanqun Cao, Cheng Tan, and Shengchao Liu. 2026. Base-and-Sugar Dual-Frame Flow Matching for RNA Co-Design. In ICML Workshop on Generative and Agentic AI for Biology . https: //openreview.net/forum?id=61lWd2AwK6 [30] Yang Li, Chengxin Zhang, Chenjie Feng, Robin Pearce, P. Lydia Freddolino, and Yang Zhang. 2023. Integrating End-to-End Learning with Deep Geometrical Potentials for Ab Initio RNA Structure Prediction. Nature Communications 14 (2023), 5745. doi:10.1038/s41467-023-41303-9 [31] Yeqing Lin and Mohammed AlQuraishi. 2023. Genie: Generative Equivariant Networks for 3D Protein Design. In Proceedings of the 40th International Confer-ence on Machine Learning (Proceedings of Machine Learning Research, Vol. 202) .20978–21002. https://proceedings.mlr.press/v202/lin23a.html [32] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. 2023. Flow Matching for Generative Modeling. In International Conference on Learning Representations . https://openreview.net/forum?id=PqvMRDCJT9t [33] Zirui Liu, Shengyuan Chen, Kaixiong Zhou, Daochen Zha, Xiao Huang, and Xia Hu. 2023. RSC: Accelerate Graph Neural Networks Training via Randomized Sparse Computations. In Proceedings of the 40th International Conference on Machine Learning (Proceedings of Machine Learning Research, Vol. 202) . PMLR, 21951–21968. https://proceedings.mlr.press/v202/liu23ad.html [34] Zirui Liu, Kaixiong Zhou, Zhimeng Jiang, Li Li, Rui Chen, Soo-Hyun Choi, and Xia Hu. 2023. DSpar: An Embarrassingly Simple Strategy for Efficient GNN Training and Inference via Degree-Based Sparsification. Transactions on Machine Learning Research (2023). https://openreview.net/forum?id=SaVEXFuozg [35] Alex Morehead, Jeffrey A. Ruffolo, Aadyot Bhatnagar, and Ali Madani. 2024. Towards Joint Sequence-Structure Generation of Nucleic Acid and Protein Com-plexes with SE(3)-Discrete Diffusion. arXiv preprint arXiv:2401.06151 (2024). https://arxiv.org/abs/2401.06151 [36] Mariusz Popenda, Marta Szachniuk, Maciej Antczak, Katarzyna J. Purzycka, Piotr Lukasiak, Natalia Bartol, Jacek Blazewicz, and Ryszard W. Adamiak. 2012. Automated 3D Structure Composition for Large RNAs. Nucleic Acids Research 40, 14 (2012), e112. doi:10.1093/nar/gks339 [37] Jane S. Richardson, Bohdan Schneider, Laura W. Murray, Gary J. Kapral, Robert M. Immormino, Jeffrey J. Headd, David C. Richardson, et al. 2008. RNA Backbone: Consensus All-Angle Conformers and Modular String Nomenclature. RNA 14, 3 (2008), 465–481. doi:10.1261/rna.657708 [38] Michael Sarver, Craig L. Zirbel, Jesse Stombaugh, Ali Mokdad, and Neocles B. Leontis. 2008. FR3D: Finding Local and Composite Recurrent Structural Motifs in RNA 3D Structures. Journal of Mathematical Biology 56, 1–2 (2008), 215–252. doi:10.1007/s00285-007-0110-x DuplexFlow: Projection-Guided Dual-Frame Flow Matching for RNA 3D Structure Generation KDD ’27, August 1–5, 2027, San Jose, CA, USA 
+
+[39] Víctor Garcia Satorras, Emiel Hoogeboom, and Max Welling. 2021. E(n) Equivari-ant Graph Neural Networks. In Proceedings of the 38th International Conference on Machine Learning (Proceedings of Machine Learning Research, Vol. 139) . 9323–9332. https://proceedings.mlr.press/v139/satorras21a.html [40] Kristof Schütt, Oliver Unke, and Michael Gastegger. 2021. Equivariant Message Passing for the Prediction of Tensorial Properties and Molecular Spectra. In 
+
+Proceedings of the 38th International Conference on Machine Learning (Proceedings of Machine Learning Research, Vol. 139) . 9377–9388. https://proceedings.mlr. press/v139/schutt21a.html [41] Tao Shen, Zhihang Hu, Siqi Sun, Di Liu, Felix Wong, Jiuming Wang, Jiayang Chen, et al. 2024. Accurate RNA 3D Structure Prediction Using a Language Model-Based Deep Learning Approach. Nature Methods 21, 12 (2024), 2287–2298. doi:10.1038/s41592-024-02487-0 [42] Dong Shu, Bingbing Duan, Kai Guo, Kaixiong Zhou, Jiliang Tang, and Mengnan Du. 2025. Aligning Large Language Models and Geometric Deep Models for Protein Representation. Patterns 6, 5, Article 101227 (2025). doi:10.1016/j.patter. 2025.101227 [43] Sumit Tarafder and Debswapna Bhattacharya. 2026. RNAbpFlow: Base Pair-Augmented SE(3) Flow Matching for Conditional RNA 3D Structure Generation. 
+
+Nature Methods 23, 7 (2026), 1349–1358. doi:10.1038/s41592-026-03128-4 [44] Raphael J. L. Townshend, Stephan Eismann, Andrew M. Watkins, Ramya Rangan, Masha Karelina, Rhiju Das, and Ron O. Dror. 2021. Geometric Deep Learning of RNA Structure. Science 373, 6558 (2021), 1047–1051. doi:10.1126/science.abe5650 [45] Quentin Vicens and Jeffrey S. Kieft. 2022. Thoughts on How to Think (and Talk) about RNA Structure. Proceedings of the National Academy of Sciences 119, 17 (2022), e2112677119. doi:10.1073/pnas.2112677119 [46] Wenkai Wang, Chenjie Feng, Renmin Han, Ziyi Wang, Lisha Ye, Zongyang Du, Hong Wei, Fa Zhang, Zhenling Peng, and Jianyi Yang. 2023. trRosettaRNA: Automated Prediction of RNA 3D Structure with Transformer Network. Nature Communications 14 (2023), 7266. doi:10.1038/s41467-023-42528-4 [47] Yue Wang, Yongbin Sun, Ziwei Liu, Sanjay E. Sarma, Michael M. Bronstein, and Justin M. Solomon. 2019. Dynamic Graph CNN for Learning on Point Clouds. 
+
+ACM Transactions on Graphics 38, 5 (2019), 1–12. doi:10.1145/3326362 [48] Yili Wang, Kaixiong Zhou, Ninghao Liu, Ying Wang, and Xin Wang. 2024. Efficient Sharpness-Aware Minimization for Molecular Graph Transformer Models. In 
+
+International Conference on Learning Representations . https://openreview.net/ forum?id=Od39h4XQ3Y [49] Andrew Martin Watkins, Ramya Rangan, and Rhiju Das. 2020. FARFAR2: Im-proved De Novo Rosetta Prediction of Complex Global RNA Folds. Structure 28, 8 (2020), 963–976.e6. doi:10.1016/j.str.2020.05.011 [50] Joseph L. Watson, David Juergens, Nathaniel R. Bennett, Brian L. Trippe, Jason Yim, Helen E. Eisenach, et al. 2023. De Novo Design of Protein Structure and Function with RFdiffusion. Nature 620, 7976 (2023), 1089–1100. doi:10.1038/ s41586-023-06415-8 [51] Xiangyu Wen, Yujing Bian, Hengrui Gu, and Kaixiong Zhou. 2026. GALS-Fold: Geometry-Aware Long-Short RNA Inverse Folding with Linear Scaling. In Pro-ceedings of the 32nd ACM SIGKDD Conference on Knowledge Discovery and Data Mining . Association for Computing Machinery, New York, NY, USA, 12372–12383. https://openreview.net/forum?id=bKr8uT3lbI [52] Christopher J. Williams, Jeffrey J. Headd, Nigel W. Moriarty, Michael G. Prisant, Lizbeth L. Videau, Lindsay N. Deis, Vishal Verma, Daniel A. Keedy, Bradley J. Hintze, Vincent B. Chen, et al. 2018. MolProbity: More and Better Reference Data for Improved All-Atom Structure Validation. Protein Science 27, 1 (2018), 293–315. doi:10.1002/pro.3330 [53] Minkai Xu, Lantao Yu, Yang Song, Chence Shi, Stefano Ermon, and Jian Tang. 2022. GeoDiff: A Geometric Diffusion Model for Molecular Conformation Generation. In International Conference on Learning Representations . https://openreview.net/ forum?id=PzcvxEMzvQC [54] Joseph D. Yesselman, Daniel Eiler, Erik D. Carlson, Michael R. Gotrik, Anne E. d’Aquino, Alexandra N. Ooms, Wipapat Kladwang, Paul D. Carlson, Xuesong Shi, David A. Costantino, Daniel Herschlag, Julius B. Lucks, Michael C. Jewett, Jeffrey S. Kieft, and Rhiju Das. 2019. Computational Design of Three-Dimensional RNA Structure and Function. Nature Nanotechnology 14, 9 (2019), 866–873. doi:10.1038/s41565-019-0517-8 [55] Jason Yim, Brian L. Trippe, Valentin De Bortoli, Emile Mathieu, Arnaud Doucet, Regina Barzilay, and Tommi Jaakkola. 2023. SE(3) Diffusion Model with Applica-tion to Protein Backbone Generation. In Proceedings of the 40th International Con-ference on Machine Learning (Proceedings of Machine Learning Research, Vol. 202) .40001–40039. https://proceedings.mlr.press/v202/yim23a.html 
+
+## A Additional Related Work 
+
+RNAComposer and trRosettaRNA illustrate template-based assem-bly and learning-based RNA prediction [36, 46]; broader biomolec-ular predictors include AlphaFold 3 and RoseTTAFold All-Atom [1, 28]. Geometric foundations include equivariant graph represen-tations [6, 40], continuous neural dynamics [8], and protein gen-eration with Genie and Chroma [22, 31]. ProteinMPNN provides a complementary example of structure-conditioned sequence de-sign [14], while RNA sugar-pucker analysis motivates evaluating more than global fold similarity [10]. 
+
+## B Implementation and Hyperparameters 
+
+Architecture and optimization. Table 8 specifies the default 𝐾 =
+
+32 configuration. Backbone and nucleobase states use separate parameters. Each edge MLP has three 128-dimensional layers, ReLU after the first two, and output layer normalization. 
+
+Table 8: Default architecture and training configuration. 
+
+Setting Value Node / edge dimension 256 / 128 Endpoint / relative-index dimension 64 / 64 Denoising blocks 6Backbone IPA heads / hidden dimension 8 / 128 IPA query-key / value points 8 / 12 Transformer layers / heads per stream 2 / 4 Cross-stream heads / query-key / value 4 / 64 / 64 Neighbors / retained sequence window 32 / |𝑖 − 𝑗 | ≤ 4Distance bins / range (Å) 22 / [10 −3, 20 ]
+
+Optimizer / learning rate AdamW / 10 −4
+
+Maximum batch size / gradient clipping 28 / 1.0 Training epochs 200 
+
+Time scaling and losses. Training samples 𝑡 ∈ [0.01 , 0.99 ].The gate 𝑔 (𝑡 ) = clip (𝑡, 0, 1) scales nucleobase within-stream messages, incoming cross-stream messages, and relative-frame increments, but not backbone updates. Feedback uses 𝜆 (𝑡 ) = 𝑡 ;projection and feedback strengths are both 1.0. Backbone transla-tion/rotation loss weights are 2/1; relative-frame, auxiliary, torsion, and base/backbone–base pair-distance losses have unit weights. Co-ordinate auxiliaries apply only at 𝑡 > 0.25, with decoded backbone coordinates and all-pair distances scaled by 0.1. Sequence, explicit steric-repulsion, and projection-residual losses are not used. 
+
+Controlled variants. The absolute-frame control changes nucle-obase parameterization and its associated corruption, updates, and supervision. The shared-state control retains both frames but ties their node representations. The raw-geometry control retains the trunk-call count and feedback capacity but replaces projection cor-rections with provisional geometry. Other settings remain matched, except for the explicitly varied component. 
+
+## C Pair Features and Neighborhoods 
+
+Let 𝑏 𝑖 , 𝑎 𝑖 be the backbone and absolute-base origins, 𝑛 𝑖 the third absolute-base rotation axis, and 𝑢 (𝑥, 𝑦 ) = (𝑦 − 𝑥 )/∥ 𝑦 − 𝑥 ∥2. Here 
+
+𝐷 (𝑥, 𝑦 ) denotes a 22-bin distance encoding over [10 −3, 20 ] Å, and 
+
+𝑏 sc  
+
+> 𝑖
+
+is the self-conditioned backbone origin. The geometric edge KDD ’27, August 1–5, 2027, San Jose, CA, USA Yujing Bian and Kaixiong Zhou 
+
+features are 
+
+𝑔 bone  
+
+> 𝑖 𝑗
+
+= [𝐷 (𝑏 𝑖 , 𝑏 𝑗 ), 𝐷 (𝑏 sc  
+
+> 𝑖
+
+, 𝑏 sc  
+
+> 𝑗
+
+), 𝐷 (𝑏 𝑖 , 𝑎 𝑗 ),𝑛 ⊤ 
+
+> 𝑗
+
+𝑢 (𝑎 𝑗 , 𝑏 𝑖 )] ,𝑔 base  
+
+> 𝑖 𝑗
+
+= [𝐷 (𝑎 𝑖 , 𝑎 𝑗 ), 𝐷 (𝑎 𝑖 , 𝑏 𝑗 ), 𝑛 ⊤ 
+
+> 𝑖
+
+𝑛 𝑗 ,𝑛 ⊤ 
+
+> 𝑖
+
+𝑢 (𝑎 𝑖 , 𝑎 𝑗 ), 𝑛 ⊤ 
+
+> 𝑗
+
+𝑢 (𝑎 𝑗 , 𝑎 𝑖 ), 𝑛 ⊤ 
+
+> 𝑖
+
+𝑢 (𝑎 𝑖 , 𝑏 𝑗 )] ,𝑔 cross  
+
+> 𝑖 𝑗
+
+= [𝐷 (𝑏 𝑖 , 𝑎 𝑗 ), 𝐷 (𝑎 𝑖 , 𝑏 𝑗 ),𝑛 ⊤ 
+
+> 𝑗
+
+𝑢 (𝑎 𝑗 , 𝑏 𝑖 ), 𝑛 ⊤ 
+
+> 𝑖
+
+𝑢 (𝑎 𝑖 , 𝑏 𝑗 )] .
+
+(8) Each vector is concatenated with 64-dimensional projections of both endpoint states and a 64-dimensional encoding of 𝑖 − 𝑗 , giving raw dimensions 192 + ( 3 × 22 + 1) = 259, 192 + ( 2 × 22 + 4) =
+
+240, and 192 + ( 2 × 22 + 2) = 238, respectively. Within-stream edges use states from the same stream; cross-stream edges use backbone and base states. Base self-conditioning adds a learned projection of the pairwise six-dimensional SE (3) log map. Each receiver independently selects 𝐾 nearest sources of each frame type, retaining sequence-local and self edges. The cross-stream tensor uses the union of both directed masks. Masks from the noisy frame origins are reused for the provisional and feedback-guided predictions; pair tensors remain dense. 
+
+## D Local Projection and Feedback 
+
+Correction operator. For adjacent nucleotides (𝑖 −1, 𝑖 ), the operator regularizes C4 ′ 
+
+> 𝑖
+
+–C5 ′ 
+
+> 𝑖
+
+–O5 ′ 
+
+> 𝑖
+
+while preserving its azimuthal direction. Two candidate phosphate positions, constructed from O3 ′  
+
+> 𝑖 −1
+
+and O5 ′ 
+
+> 𝑖
+
+, are averaged with coefficient 0.5. The OP1 /OP2 offsets are transported between the raw and corrected phosphate frames and rescaled. Table 9 lists the reference geometry. This local regularizer does not enforce pairing, stacking, solvent, ions, or tertiary contacts. 
+
+Table 9: Reference bond lengths and angles for local correction.                               
+
+> Quantity Target
+> 𝑑 (C5 ′,O5 ′)1.424 Å
+> 𝑑 (O3 ′
+> 𝑖 −1,P𝑖 )1.606 Å
+> 𝑑 (P,O5 ′)1.593 Å
+> 𝑑 (P,OP1 /OP2 )1.485 Å
+> ∠(C4 ′,C5 ′,O5 ′)111 .5◦
+> ∠(C3 ′,O3 ′,P)120 .04 ◦
+> ∠(C5 ′,O5 ′,P)120 .80 ◦
+
+Feedback encoding. Let 𝑄 𝑖 collect the coordinates of O5 ′ 
+
+> 𝑖
+
+, P 𝑖 , OP1 𝑖 ,and OP2 𝑖 . Their projection displacements are Δ𝑄 𝑖 = 𝑄 proj  
+
+> 𝑖
+
+− 𝑄 raw  
+
+> 𝑖
+
+.Using backbone rotations 𝑅 𝑖 and vectorization vec, the two directed feedback features are 
+
+𝑢 fb   
+
+> 𝑖 −1,𝑖
+
+= [vec (𝑅 ⊤ 
+
+> 𝑖
+
+Δ𝑄 𝑖 ), ∥Δ𝑄 𝑖 ∥2,atom , Δℓ𝑖 , +1],𝑢 fb   
+
+> 𝑖,𝑖 −1
+
+= [vec (𝑅 ⊤ 
+
+> 𝑖 −1
+
+Δ𝑄 𝑖 ), ∥Δ𝑄 𝑖 ∥2,atom , Δℓ𝑖 , −1]. (9) The terms contain 12 displacement components, four displacement norms, five bond-length changes Δℓ𝑖 (the four bond types in Table 9, counting P–OP1 and P–OP2 separately), and one direction sign, totaling 22 values. Nonadjacent edges receive zero feedback. The provisional prediction and projection are detached. Three learned adapters augment the edge types; the final prediction restarts from the original noisy node/frame states, with shared network parame-ters. Only the final prediction propagates gradients. Local-frame displacement components encode direction; their norms encode magnitude. Bond-length changes identify violated constraints, and the sign distinguishes sequence direction. Projected coordinates supply feedback features only and never replace the generated structure. 
+
+## E Evaluation and Reconstruction Protocol 
+
+Unless specified otherwise, each method generates 20 structures at each length 40 , 50 , . . . , 150, with 100 integration steps and seed 123. Diversity is the qTMclust cluster count at threshold 0.45 divided by the sample count. Each structure’s PDBTM is its maximum US-align TM-score against the reference set; novelty is 1 − mean (PDBTM ).gRNAde designs a sequence and RhoFold predicts its fold; validity rates use scRMSD ≤ 5.5 Å and scTM ≥ 0.45 separately. MolProbity counts severe overlaps per 1,000 atoms. Backbone evaluation uses identical atom sets; full-atom evaluation uses sequence-specific re-construction with generated base poses for DuplexFlow and single-frame reconstruction for RNA-FrameFlow. We report means and medians. Sequence perplexity is the exponential of the negative mean gRNAde log-likelihood per nucleotide. These compatibility measures do not establish experimental folding or function. 
+
+Direct nucleobase geometry. FR3D contact geometry uses me-dians of per-structure medians over contact-positive structures; attachment and pucker metrics use means. Adjacent stacks have sequence separation one; nonlocal stacks have larger separations. RNAfitme rebuilds sugars and bases on the same backbones and se-quences while fixing selected sugar–phosphate atoms, so it is not a base-only control. The 157 experimental references exclude training clusters but span 151–300 nt. Their comparison is descriptive, not length-matched, and assesses plausibility rather than native-pose accuracy. 
+
+## F Additional Qualitative Analysis 
+
+Figure 7 shows global-topology disagreement after inverse folding (scTM 0.134; scRMSD 23.06 Å), illustrating remaining long-range modeling and refinement needs. 
+
+Figure 7: A 110-nt failure case: generated backbone (teal) and refolded structure (orange).

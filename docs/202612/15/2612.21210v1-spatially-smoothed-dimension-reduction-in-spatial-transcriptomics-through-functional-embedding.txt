@@ -1,0 +1,2920 @@
+Spatially Smoothed Dimension Reduction in Spatial
+Transcriptomics Through Functional Embedding
+Chengyu Du1*†, Zirui Li1†, Boyi Guo2,3, Ruoqing Zhu1*
+1Department of Statistics, University of Illinois Urbana-Champaign, Champaign, 61820,
+Illinois, United States.
+2Department of Population Health Sciences, Division of Biostatistics, University of Utah,
+Salt Lake City, 84108, Utah, United States.
+3Department of Biomedical Engineering, University of Utah, Salt Lake City, 84108,
+Utah, United States.
+*Corresponding author(s). E-mail(s): cd29@illinois.edu; rqzhu@illinois.edu;
+†These authors contributed equally to this work.
+Abstract
+Background: Spatial transcriptomics profiles gene expression alongside physical tissue coordinates,
+yet standard dimension reduction methods such as principal component analysis rely solely on the
+single expression matrix. Leaving spatial information unmodeled exposes the resulting embeddings
+to measurement noise and abrupt local fluctuations, obscuring smooth biological variation across
+tissue.
+Results: We present Spatially Smoothed Dimension Reduction (SSDr), a regularized framework
+that models gene expression through low-rank factorization while enforcing smoothness over spatial
+coordinates. We first formulate SSDr-F, which represents spot embeddings using a Gaussian-kernel
+expansion with a reproducing kernel Hilbert space (RKHS) penalty under squared Frobenius loss.
+Building on this framework, we develop SSDr-NN, which generalizes the principle to Poisson count
+modeling via a neural coordinate map with weighted spatial smoothing. In two simulation scenar-
+ios with 200 replicates each, SSDr-NN achieved mean adjusted Rand indices of 0.942 and 0.990 and
+the lowest proportion of spatially discordant labels among compared methods. Across 12 human
+dorsolateral prefrontal cortex (DLPFC) Visium sections, SSDr generated spatially coherent embed-
+dings (mean Moran’s I of about 0.99, compared with 0.96 for SpatialPCA and 0.60 for PCA) that
+reflected layer structure. Furthermore, we extend the methodology to Joint SSDr-F, which integrates
+multi-sample datasets through shared feature loadings, enabling direct cross-sample comparisons of
+spatial expression architecture.
+Conclusions: SSDr yields smooth, low-dimensional representations for single- and multi-sample
+spatial transcriptomic analyses and is implemented in the open-source R package ssdr, available at
+https://github.com/ChengyuRicardoDu/SSDr.
+Keywords: Spatial transcriptomics, Dimension reduction, Spatial smoothing, Low-rank modeling,
+Reproducing kernel Hilbert space
+1
+arXiv:2612.21210v1  [stat.ME]  13 Dec 2026
+
+
+1 Introduction
+Spatial transcriptomics enables the simultaneous quantification of gene expression and histolog-
+ical coordinates, mapping molecular heterogeneity directly onto tissue architecture [1–4]. Due
+to high dimensionality, sparsity, and substantial technical noise [5], spatial transcriptomic work-
+flows typically rely on dimension reduction as an essential preprocessing step for downstream
+visualization, spatial domain segmentation, and cell-type mapping. Standard techniques such as
+principal component analysis (PCA) summarize expression variation purely in transcriptomic
+space without incorporating spatial coordinates [6]. Consequently, spatially adjacent spots with
+similar biological information can be mapped far apart, producing fragmented representations
+that obscure continuous tissue structures.
+To mitigate these limitations, existing spatial methods integrate coordinate information
+at various analytical stages. Spatial clustering algorithms like BayesSpace incorporate spatial
+proximity through Markov random fields to regularize domain labels [7]. Graph-based models,
+including SpaGCN and SpaceFlow, construct spatial neighborhood graphs to jointly model gene
+expression, physical location, and histological images [8, 9]. Latent-factor frameworks such as
+SpatialPCA, MEFISTO, and non-negative spatial factorization utilize Gaussian process priors
+to model spatial dependencies among latent components [10–12]. Our objective is to develop a
+unified framework that directly couples low-rank representation learning with functional spatial
+penalties.
+We introduce Spatially Smoothed Dimension Reduction (SSDr), a spatially regularized
+dimension-reduction framework for estimating smooth, informative spot embeddings. The Frobe-
+nius formulation (SSDr-F) extends low-rank matrix approximation under squared Frobenius loss
+by expressing spot embeddings via a Gaussian-kernel expansion and controlling functional com-
+plexity with a reproducing kernel Hilbert space (RKHS) penalty [13–16]. To accommodate raw
+unique molecular identifier (UMI) count distributions, the neural count formulation (SSDr-NN)
+models expression via Poisson regression with a log link, leveraging a neural coordinate map to
+capture complex spatial trends alongside a weighted pairwise graph penalty to enforce spatial
+smoothness. Additionally, we extend the framework to Joint SSDr-F, which integrates multi-
+sample sections by estimating shared feature loadings while maintaining sample specific spatial
+embeddings.
+We benchmark SSDr across two simulation scenarios and 12 human dorsolateral prefrontal
+cortex (DLPFC) Visium sections [17], demonstrating its capacity to reconstruct layered cortical
+architecture, enforce spatial smoothness, and facilitate comparative multi-sample analyses.
+2 Methods
+2.1 Overview of the SSDr framework
+SSDr models spot embeddings as functional representations over the spatial coordinates. SSDr-
+F achieves this through a low-rank matrix decomposition penalized by RKHS norms. SSDr-NN
+addresses raw count data directly by embedding a Poisson generalized linear model within a
+neural coordinate architecture. Both formulations enforce spatial smoothness while preserving
+biological heterogeneity.
+2.2 Frobenius formulation of SSDr (SSDr-F)
+SSDr-F incorporates spatial regularization into the classical low-rank matrix approximation
+framework underlying truncated Singular Value Decomposition (SVD). Let X ∈Rn×p denote
+a feature matrix measured across n spatial spots and p features. For a target rank r, SSDr-F
+models X as
+X ≈UΣV ⊤,
+2
+
+
+where U ∈Rn×r represents the spatial spot embedding, Σ ∈Rr×r is a diagonal matrix of
+component scale factors, and V ∈Rp×r contains feature loadings.
+To parameterize spatial dependence, let zi ∈Rd denote the rescaled spatial coordinates of
+spot i. We construct an n × n Gaussian kernel matrix K with entries
+Kij = exp
+(︃
+−∥zi −zj∥2
+2
+2σ2
+)︃
+,
+where the bandwidth parameter σ dictates the characteristic spatial scale of coordinate inter-
+actions. Each component function uk(·) belongs to the RKHS HK associated with kernel K
+[13–16]. By the representer theorem, the embedding matrix can be parameterized as a linear
+expansion of kernel basis functions:
+uk(zi) =
+n
+∑︂
+j=1
+KijAjk,
+U = KA,
+where A ∈Rn×r represents the coefficient matrix to be estimated. This kernel parameterization
+allows U to capture non-linear continuous spatial structures while maintaining a low-rank linear
+decomposition for expression features.
+Substituting U = KA yields the SSDr-F optimization objective:
+min
+A,Σ,V L(A, Σ, V ) = 1
+np⃦⃦
+X −KAΣV ⊤⃦⃦
+2
+F + λ
+n tr(A⊤KA),
+λ ≥0,
+(1)
+where the first term penalizes the mean squared reconstruction error of X, and the second term
+regularizes the functional complexity of the embedding via the sum of squared RKHS norms,
+tr(A⊤KA) = ∑︁r
+k=1∥uk∥2
+HK. Larger values of λ give smoother embeddings.
+Model parameters are estimated by alternating minimization, updating the kernel coeffi-
+cients and feature loadings sequentially in blocks. At each iteration, the kernel coefficients A
+are updated conditionally, followed by a least-squares update of the feature loadings V , whose
+columns are then rescaled to unit norm with the scale factors absorbed into Σ. Algorithm 1 sum-
+marizes the optimization sequence and convergence criteria. Detailed mathematical derivations
+and parameter implementation details are provided in Supplementary Material, Sections S1.1,
+S5.1, and S5.2.1.
+2.3 Neural count formulation of SSDr (SSDr-NN)
+To account for the discrete, non-negative nature and overdispersion of raw sequencing data
+without prior normalization transforms, SSDr-NN integrates neural spatial coordinate mapping
+directly into a Poisson regression framework. Let X ∈Nn×p
+0
+denote the raw UMI count matrix
+for n spots across p selected features, and let S ∈Rn×d represent the spatial coordinates.
+Spatial coordinates are min–max rescaled to [0, 1]d, denoted as ˜S. An uncentered continuous
+spot representation Uraw ∈Rn×r is generated by a multi-layer perceptron (MLP) fθ : Rd →Rr
+parameterized by weights θ:
+Uraw = fθ( ˜S).
+To ensure model identifiability, SSDr-NN imposes zero-mean constraints on the parameter
+space: spot embeddings U, gene loadings V , and baseline main effects (α and β) are centered
+across their respective dimensions. These constraints uniquely separate additive spot and gene
+main effects from structured latent variation. Under this parameterization, the Poisson log-mean
+model is specified as:
+Xij ∼Poisson(µij),
+log µij = ηij = b0 + αi + βj + (UΣV ⊤)ij,
+(2)
+3
+
+
+Algorithm 1 SSDr-F fitting procedure
+Input: Feature matrix X ∈Rn×p; spatial coordinates S ∈Rn×d; rank r; bandwidth σ;
+smoothness weight λ; maximum number of iterations T; relative tolerance τ
+Output: Spot embedding U, feature loadings V and scale matrix Σ
+1: Rescale S and construct the Gaussian kernel K
+2: Initialize V and Σ from the rank-r SVD of X; set Lbest ←∞
+3: for t = 1, . . . , T do
+4:
+A ←0, R ←X
+5:
+for k = 1, . . . , r do
+▷update kernel coefficients
+6:
+Solve
+(︁
+ΣkkK + λp Σ−1
+kk In
+)︁
+A·k = RV·k for A·k
+7:
+R ←R −(KA·k) ΣkkV ⊤
+·k
+8:
+end for
+9:
+Z ←KAΣ, V ←X⊤Z (Z⊤Z)−1
+▷update loadings
+10:
+for k = 1, . . . , r do
+▷normalize loadings
+11:
+ck ←∥V·k∥2, V·k ←V·k/ck, Σkk ←ckΣkk
+12:
+end for
+13:
+Lt ←L(A, Σ, V ) in Eq. (1)
+14:
+if Lt ≥Lbest or (Lbest −Lt)/Lbest < τ then
+15:
+break
+▷keep the previously accepted fit
+16:
+end if
+17:
+( ˆ︁A, ˆ︁Σ, ˆ︁V ) ←(A, Σ, V ), Lbest ←Lt
+18: end for
+19: return U = K ˆ︁A, V = ˆ︁V , Σ = ˆ︁Σ
+where b0 ∈R represents the global intercept, αi accounts for spot-specific sequencing depth
+variations, βj reflects baseline gene expression abundance, and UΣV ⊤models low-rank, spatially
+structured interactions.
+Parameter estimation minimizes the negative Poisson log-likelihood combined with a graph-
+based spatial smoothness penalty. The negative log-likelihood is expressed as:
+LNLL = 1
+np
+n
+∑︂
+i=1
+p
+∑︂
+j=1
+(µij −Xijηij) .
+Smoothness is enforced via a Gaussian spatial weight matrix W ∈Rn×n. Based on normalized
+coordinates ˜S, pairwise weights are defined as:
+˜︂
+Wij =
+⎧
+⎨
+⎩
+exp
+(︂
+−∥˜Si∗−˜Sj∗∥2
+2
+2σ2
+nb
+)︂
+,
+i̸ = j,
+0,
+i = j,
+Wij =
+˜︂
+Wij
+∑︁n
+ℓ=1 ˜︂
+Wiℓ
+,
+where σnb controls the spatial neighborhood bandwidth. The complete SSDr-NN objective
+function combines likelihood minimization with weighted pairwise smoothing:
+Psmooth(U) = 1
+n
+n
+∑︂
+i=1
+n
+∑︂
+j=1
+Wij∥Ui∗−Uj∗∥2
+2,
+F = LNLL + λsmoothPsmooth(U),
+λsmooth ≥0,
+(3)
+where λsmooth regulates the strength of spatial smoothness relative to count reconstruction. The
+non-convex objective F is optimized using the Adam optimizer [18] (Supplementary Material,
+Section S1.2 and Algorithm S2).
+4
+
+
+3 Results
+3.1 Simulation studies
+We evaluated spatial domain recovery across two simulation settings designed to test robustness
+under distinct noise structures and domain topologies. Scenario 1 evaluated domain recovery
+under fixed domain geometry with independent negative binomial noise, whereas Scenario 2
+evaluated performance under flexible spatial boundaries with resampled empirical expression
+matrices.
+3.1.1 Scenario 1: Negative binomial simulation with a fixed domain layout
+We simulated a 50 × 50 spatial grid (n = 2,500 spots) partitioned into seven distinct vertical
+domains with sharp expression boundaries. A total of p = 300 features were generated: each
+domain contained 15 specific marker genes with a mean count of 2 within the domain and 1
+elsewhere, while non-marker genes maintained a constant mean count of 1. Counts were indepen-
+dently sampled from a negative binomial distribution with a size parameter of 0.5 to introduce
+substantial overdispersion.
+3.1.2 Scenario 2: DLPFC expression resampling with variable domain layouts
+To reflect the complex expression variance and spatial geometry of biological tissue, Scenario 2
+resampled empirical expression profiles from a reference pool of 2,500 Visium spots across 500
+highly variable genes from human DLPFC data [17]. For each simulated dataset, domain bound-
+aries were dynamically generated on a 50 × 50 grid by stochastically perturbing four domain
+centers corresponding to Layer 1, Layer 3, Layer 5, and white matter. For each synthetic
+spot, its 500-gene count profile was sampled with replacement from reference spots within the
+corresponding domain.
+3.1.3 Evaluation protocol
+Each simulation scenario comprised 40 pilot datasets for hyperparameter selection and 200
+independent evaluation datasets. SSDr-F and SSDr-NN were benchmarked against standard
+non-spatial PCA, as well as spatial methods SpatialPCA and BayesSpace. Spatial domains
+were inferred via k-means clustering on embeddings for PCA, SSDr-F, and SSDr-NN, whereas
+SpatialPCA and BayesSpace were executed according to their published pipelines.
+Clustering performance was quantified using three complementary metrics: Adjusted Rand
+Index (ARI) to measure partition accuracy against ground truth labels; Spatial Chaos score
+(CHAOS) to evaluate spatial dispersion within identified clusters [10]; and Percentage of Abnor-
+mal Spots (PAS) to quantify local label heterogeneity (defined as the proportion of spots whose
+label differs from at least six of their ten nearest spatial neighbors). Boxplots summarizing met-
+ric distributions across 200 replicates are presented in Figure 1, with numerical means and 95%
+bootstrap confidence intervals reported in Supplementary Material, Table S1.
+3.1.4 Simulation results
+Across both simulation benchmarks, both SSDr formulations demonstrated robust spa-
+tial domain recovery and continuous spatial smoothing (Figure 1; Supplementary Material,
+Table S1). In Scenario 1, both formulations effectively reconstructed the simulated domain
+boundaries from discrete counts, with SSDr-NN achieving a mean ARI of 0.942 (mean PAS =
+0.406%) and SSDr-F achieving a mean ARI of 0.777 (mean PAS = 2.82%). The strong perfor-
+mance of SSDr-NN in this scenario reflects the natural alignment between its Poisson likelihood
+and the discrete, overdispersed count data.
+In Scenario 2, both SSDr formulations consistently captured dynamic domain boundaries
+across varying spatial layouts, yielding mean ARIs of 0.945 for SSDr-F and 0.990 for SSDr-
+NN. Notably, both formulations achieved domain concordance comparable to SpatialPCA while
+5
+
+
+substantially reducing local label discordance (low PAS scores), demonstrating their ability to
+delineate clear spatial boundaries without over smoothing spatial transitions.
+Scenario 1
+Ground truth
+PCA
+SSDr−F
+SSDr−NN
+SpatialPCA
+BayesSpace
+ARI
+0.2
+0.4
+0.6
+0.8
+1.0
+SSDr−F
+SSDr−NN
+Spatial
+PCA
+Bayes
+Space
+CHAOS
+0.070
+0.072
+0.074
+0.076
+SSDr−F
+SSDr−NN
+Spatial
+PCA
+Bayes
+Space
+PAS (%) · log scale
+0.1
+1
+10
+SSDr−F
+SSDr−NN
+Spatial
+PCA
+Bayes
+Space
+Scenario 2
+Ground truth
+PCA
+SSDr−F
+SSDr−NN
+SpatialPCA
+BayesSpace
+ARI
+0.6
+0.7
+0.8
+0.9
+1.0
+SSDr−F
+SSDr−NN
+Spatial
+PCA
+Bayes
+Space
+CHAOS
+0.0695
+0.0700
+0.0705
+0.0710
+0.0715
+SSDr−F
+SSDr−NN
+Spatial
+PCA
+Bayes
+Space
+PAS (%) · log scale
+0.1
+1
+10
+SSDr−F
+SSDr−NN
+Spatial
+PCA
+Bayes
+Space
+Fig. 1 Spatial domain recovery in two simulation scenarios. Top, Scenario 1; bottom, Scenario 2. Maps show the
+true domains and the domains inferred by each method for one randomly selected evaluation replicate. Boxplots show ARI
+(higher is better), CHAOS and PAS (lower is better) across 200 evaluation replicates per scenario.
+3.2 Real data application
+To evaluate performance on biological tissue with established anatomical structures, we analyzed
+12 human dorsolateral prefrontal cortex (DLPFC) Visium sections spanning three neurotypical
+adult donors [17]. Expert manual histological annotations of cortical layers (Layers 1–6) and
+white matter served as the benchmark reference.
+6
+
+
+3.2.1 Spatial organization of single-sample SSDr embeddings
+In representative section 151673, embeddings from SSDr-F and SSDr-NN reflected the anatom-
+ical layer structure (Figure 2). Uniform Manifold Approximation and Projection (UMAP)
+projections [19] showed smooth transitions that followed the cortical layers, and Gaussian
+mixture model clustering [20] recovered the main layer boundaries of the manual annotation
+(Supplementary Material, Section S5.3).
+PCA
+SSDr-F
+SSDr-NN
+SpatialPCA
+UMAP 1
+UMAP 2
+GMM-EEE
+Fig. 2 Spatial organization of embeddings in DLPFC section 151673. For PCA, SSDr-F, SSDr-NN and Spa-
+tialPCA, figure shows the first and second UMAP coordinates of each spot and the Gaussian mixture model clusters.
+Across all 12 sections, SSDr embeddings were more spatially coherent than those of the other
+methods: the mean Moran’s I of the first five components was 0.99 for both SSDr-F and SSDr-
+NN, compared with 0.96 for SpatialPCA and 0.60 for PCA (Supplementary Material, Table S3;
+component-wise values for section 151673 in Table S4). Clustering accuracy against the manual
+annotation was similar for SSDr-F and SpatialPCA (mean ARI 0.43 for SSDr-F and 0.45 for
+SpatialPCA), whereas SSDr-NN was less accurate on average (0.36) and varied more across
+sections. Between the two SSDr formulations, SSDr-NN exhibited higher structural concordance
+with annotated layers in sections 151508, 151509, and 151675, whereas SSDr-F yielded superior
+layer separation in sections 151669 and 151672 (Supplementary Material, Figures S1–S3).
+3.3 Joint SSDr-F: a multi-sample extension
+Multi-sample spatial transcriptomic studies require dimension reduction frameworks capable
+of identifying shared biological variation while preserving sample-specific spatial topographies.
+Joint SSDr-F addresses this by learning a common feature loading matrix V across multiple tis-
+sue sections, leveraging shared transcriptomic structure to enhance signal detection in individual
+samples while allowing each section to retain a unique spatial embedding Us.
+7
+
+
+3.3.1 Model
+Consider S related samples, where Ys ∈Rns×p denotes the feature matrix for sample s containing
+ns spots measured across p shared features. For a target rank r, Joint SSDr-F factorizes each
+sample matrix as:
+Ys ≈1nsm⊤
+s + UsV ⊤,
+1⊤
+nsUs = 0,
+V ⊤V = Ir.
+(4)
+Here, ms ∈Rp represents the sample-specific mean expression vector, V ∈Rp×r is the shared
+loading matrix constrained by V ⊤V = Ir, and Us ∈Rns×r denotes the sample-specific spatial
+embedding. The centering constraint 1⊤
+nsUs = 0 isolates spatial variation from sample base-
+line shifts, while the column orthogonality of V permits Us to directly capture sample-specific
+component amplitudes without requiring a separate scale matrix Σ.
+Let Ms = Ins −n−1
+s 1ns1⊤
+ns denote the spot centering operator. We model spatial varia-
+tion within sample s on centered features Xs = MsYs via the kernel expansion Us = KsAs,
+where Ks = Ms ˜︁KsMs is the centered Gaussian kernel matrix. Joint SSDr-F minimizes the joint
+regularized objective:
+J ({As}S
+s=1, V ) = 1
+S
+S
+∑︂
+s=1
+{︃1
+nsp⃦⃦
+Xs −KsAsV ⊤⃦⃦
+2
+F + λ
+ns
+tr(A⊤
+s KsAs)
+}︃
+,
+V ⊤V = Ir.
+(5)
+By averaging loss functions across samples, Joint SSDr-F assigns equal weight to each tissue
+section during shared feature space estimation. The optimal coefficient matrices As can be
+expressed analytically as functions of V , reducing objective (5) to an efficient global eigenvalue
+problem for ˆ︁V , from which sample embeddings ˆ︁Us are subsequently recovered (Supplementary
+Material, Section S1.3 and Algorithm S3).
+3.3.2 Shared-axis analysis of DLPFC sections
+When applied across the 12 DLPFC sections, Joint SSDr-F projected the samples into a shared
+factor space (Figure 3; Supplementary Material, Figures S4–S6). Inferred components recovered
+cortical laminar patterns that corresponded to reference layer annotations across donors. By
+enforcing shared loading directions, Joint SSDr-F facilitates quantitative comparison of spatial
+patterns and signal intensities across samples.
+4 Discussion
+SSDr provides a flexible, mathematically grounded framework for spatially regularized dimension
+reduction in spatial transcriptomics. By coupling low-rank matrix factorizations with continu-
+ous spatial regularization—either via RKHS kernel expansions (SSDr-F) or neural coordinate
+mappings (SSDr-NN)—SSDr generates embeddings that preserve anatomical organization while
+suppressing technical noise.
+Our benchmark evaluations highlight distinct practical advantages for each formulation.
+SSDr-F offers closed-form conditional updates and computational convergence, rendering it
+highly effective for normalized expression matrices or reduced principal component repre-
+sentations. In contrast, SSDr-NN operates directly on raw UMI counts within a Poisson
+likelihood framework, providing robustness in settings with overdispersion or non-Gaussian count
+distributions, as evidenced by its performance in Scenario 1 simulations.
+Furthermore, Joint SSDr-F addresses a key challenge in multi-sample spatial analysis by
+projecting disparate tissue sections onto a shared feature loading space. Because the loadings
+are estimated from all sections together, Joint SSDr-F can borrow strength across replicates,
+which may help recover spatial patterns that are weak in any single section.
+This study has several limitations. First, SSDr was evaluated only on Visium data, and real-
+data benchmarking was limited to the DLPFC; its behavior on higher-resolution or single-cell
+8
+
+
+Reference
+Component 1
+Component 2
+Component 3
+Component 4
+Component 5
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+Fig. 3 Joint SSDr-F analysis of the 12 DLPFC sections. Rows show sections 151508, 151669, and 151673 from top
+to bottom. Columns show the manual layer annotation followed by the five Joint SSDr-F components.
+platforms (e.g., Visium HD, Slide-seq, Xenium) remains to be assessed. Second, the Gaussian
+kernel imposes a single smoothing scale across the tissue and may attenuate small structures or
+boundaries. Finally, non-convex objective of SSDr-NN led to more variable performance accuracy
+across sections.
+Future methodological work can build on the structural flexibility of the SSDr framework.
+First, the parameterization of the penalty weight (λ) and spatial bandwidth (σ) provides gran-
+ular control over spatial smoothing scales. This functional formulation naturally extends to
+alternative spatial representations, such as anisotropic kernels, thin-plate splines, or graph-based
+kernels, to capture non-stationary spatial processes and irregular tissue geometries. Second,
+because SSDr extracts the primary smooth spatial signal into a low-rank representation, the
+residual matrix R = X −ˆ︁
+X contains the variation that is not explained by smooth tissue-scale
+structure. Analyzing these residuals provides a principled avenue for downstream spatial anal-
+ysis, enabling the identification of localized microenvironmental variations or residual spatially
+variable genes that operate independently of tissue architecture.
+5 Conclusions
+SSDr bridges low-rank representation learning and spatially regularized modeling for spatial
+transcriptomics. Through its Frobenius (SSDr-F), neural count (SSDr-NN), and multi-sample
+(Joint SSDr-F) formulations, the framework produces smooth, biologically interpretable spot
+embeddings. All proposed methods are implemented in the open-source R package ssdr to
+support downstream spatial transcriptomic analyses.
+9
+
+
+Supplementary information.
+The Supplementary Material, including supplementary meth-
+ods, tables and figures, follows the main manuscript.
+Acknowledgements.
+The authors thank the Lieber Institute for Brain Development for making
+the human dorsolateral prefrontal cortex (DLPFC) Visium dataset publicly available through
+the spatialLIBD resource [17].
+Declarations
+Funding.
+This work was not supported by any specific funding source.
+Competing interests.
+The authors declare that they have no competing interests.
+Data availability.
+The human DLPFC Visium data analyzed in this study are publicly available
+through the spatialLIBD resource (https://research.libd.org/spatialLIBD/).
+Code
+availability.
+The
+ssdr
+R
+package
+is
+available
+at
+https://github.com/
+ChengyuRicardoDu/SSDr. Scripts that reproduce all simulations and figures are available at
+https://github.com/ChengyuRicardoDu/SSDr-analysis.
+Author contribution.
+C.D. and Z.L. developed the methodology and implemented the soft-
+ware. C.D. conducted the real data experiments and simulation studies. Z.L. derived the
+mathematical formulations. B.G. provided guidance on spatial transcriptomics analysis. R.Z.
+conceived and supervised the project. C.D. and Z.L. wrote the manuscript. All authors reviewed
+and approved the final manuscript.
+References
+[1] Dries R, Zhu Q, Dong R, et al. Giotto: a toolbox for integrative analysis and visualization
+of spatial expression data. Genome Biol. 2021;22:78.
+[2] Asp M, Bergenstr˚ahle J, Lundeberg J. Spatially resolved transcriptomes—next generation
+tools for tissue exploration. BioEssays. 2020;42:e1900221.
+[3] Moses L, Pachter L. Museum of spatial transcriptomics. Nat Methods. 2022;19:534–546.
+[4] Rao A, Barkley D, Fran¸ca GS, et al.
+Exploring tissue architecture using spatial
+transcriptomics. Nature. 2021;596:211–220.
+[5] Longo SK, Guo MG, Ji AL, et al. Integrating single-cell and spatial transcriptomics to
+elucidate intercellular tissue dynamics. Nat Rev Genet. 2021;22:627–644.
+[6] Hao Y, Hao S, Andersen-Nissen E, et al. Integrated analysis of multimodal single-cell data.
+Cell. 2021;184:3573–3587.e29.
+[7] Zhao E, Stone MR, Ren X, et al.
+Spatial transcriptomics at subspot resolution with
+BayesSpace. Nat Biotechnol. 2021;39:1375–1384.
+[8] Hu J, Li X, Coleman K, et al. SpaGCN: integrating gene expression, spatial location and
+histology to identify spatial domains and spatially variable genes by graph convolutional
+network. Nat Methods. 2021;18:1342–1351.
+[9] Ren H, Walker BL, Cang Z, et al. Identifying multicellular spatiotemporal organization of
+cells with SpaceFlow. Nat Commun. 2022;13:4076.
+[10] Shang L, Zhou X. Spatially aware dimension reduction for spatial transcriptomics. Nat
+Commun. 2022;13:7203.
+10
+
+
+[11] Velten B, Braunger JM, Argelaguet R, et al. Identifying temporal and spatial patterns of
+variation from multimodal data using MEFISTO. Nat Methods. 2022;19:179–186.
+[12] Townes FW, Engelhardt BE. Nonnegative spatial factorization applied to spatial genomics.
+Nat Methods. 2023;20:229–238.
+[13] Aronszajn N. Theory of reproducing kernels. Trans Am Math Soc. 1950;68:337–404.
+[14] Wahba G. Spline Models for Observational Data. Philadelphia, PA: Society for Industrial
+and Applied Mathematics; 1990.
+[15] Sch¨olkopf B, Smola AJ. Learning with Kernels: Support Vector Machines, Regularization,
+Optimization, and Beyond. Cambridge, MA: MIT Press; 2001.
+[16] Hofmann T, Sch¨olkopf B, Smola AJ.
+Kernel methods in machine learning.
+Ann Stat.
+2008;36:1171–1220.
+[17] Maynard KR, Collado-Torres L, Weber LM, et al.
+Transcriptome-scale spatial gene
+expression in the human dorsolateral prefrontal cortex. Nat Neurosci. 2021;24:425–436.
+[18] Kingma DP, Ba J.
+Adam: a method for stochastic optimization.
+In: 3rd International
+Conference on Learning Representations (ICLR 2015). San Diego, CA; 2015. Available from:
+https://arxiv.org/abs/1412.6980.
+[19] McInnes L, Healy J, Saul N, et al. UMAP: Uniform Manifold Approximation and Projection.
+J Open Source Softw. 2018;3:861.
+[20] Scrucca L, Fop M, Murphy TB, et al.
+mclust 5: clustering, classification and density
+estimation using Gaussian finite mixture models. R J. 2016;8:289–317.
+11
+
+
+Supplementary Material for:
+Spatially Smoothed Dimension Reduction in Spatial Transcriptomics
+Through Functional Embedding
+Chengyu Du1,†,∗, Zirui Li1,†, Boyi Guo2,3 and Ruoqing Zhu1,∗
+1Department of Statistics, University of Illinois Urbana-Champaign, Champaign, IL 61820, USA
+2Department of Population Health Sciences, Division of Biostatistics,
+University of Utah, Salt Lake City, UT 84108, USA
+3Department of Biomedical Engineering, University of Utah, Salt Lake City, UT 84108, USA
+†The first two authors contributed equally.
+∗Corresponding author: cd29@illinois.edu; rqzhu@illinois.edu.
+S1
+Supplementary Methods
+S1.1
+Frobenius Formulation of SSDr (SSDr-F)
+SSDr-F takes as input a feature matrix X ∈Rn×p and the tissue coordinates S ∈Rn×d of
+the same n spots. SSDr-F fits all supplied values under squared Frobenius loss and represents
+each component by a Gaussian kernel expansion over tissue coordinates. To make the band-
+width σ comparable across tissues, we first rescale all coordinates with a single global min–max
+transformation:
+ziq = Siq −smin
+smax −smin
+,
+smin = min
+i,q Siq,
+smax = max
+i,q Siq,
+(S1)
+and constructs the symmetric Gaussian kernel
+Kij = exp
+(︃
+−∥zi −zj∥2
+2
+2σ2
+)︃
+.
+(S2)
+For a target rank r, let A ∈Rn×r contain the kernel coefficients and define the spot em-
+bedding as U = KA. Let V ∈Rp×r denote the feature-loading matrix and let Σ ∈Rr×r be a
+diagonal component-scale matrix. SSDr-F estimates these quantities by minimizing
+L(A, Σ, V ) = 1
+np⃦⃦⃦
+X −KAΣV ⊤⃦⃦⃦
+2
+F + λ
+n tr(A⊤KA).
+(S3)
+We minimize Eq. (S3) by block coordinate descent. V and Σ are initialized from the rank-r
+SVD of X; each outer iteration then updates the kernel coefficients one component at a time,
+in the order k = 1, . . . , r, starting from A = 0 and residual R1 = X. Let vk = V·k and dk = Σkk.
+The SVD initialization gives v⊤
+k vk = 1, and this unit norm is restored after each nonzero loading
+update. With V and Σ fixed, the kth coefficient update uses
+ℓk(ak) = 1
+np⃦⃦⃦
+Rk −dk(Kak)v⊤
+k⃦⃦⃦
+2
+F + λ
+na⊤
+k Kak.
+(S4)
+Because K is symmetric and v⊤
+k vk = 1, its gradient is
+∇akℓk(ak) = 2
+npK
+(︁
+−dkRkvk + d2
+kKak + λp ak
+)︁
+.
+(S5)
+S-1
+
+
+Setting the parenthesized term to zero gives the update equation
+(︁
+dkK + λp d−1
+k In
+)︁
+ak = Rkvk.
+(S6)
+After solving for ak, set A·k = ak and update the residual:
+Rk+1 = Rk −(Kak)(dkv⊤
+k ).
+(S7)
+After these updates for k = 1, . . . , r, the embedding is U = KA.
+With A and Σ fixed, define Z = KAΣ. The conditional least-squares problem for V has the
+normal equations
+M = Z⊤Z = Σ⊤A⊤K⊤KAΣ,
+B = X⊤Z = X⊤KAΣ,
+V M = B.
+(S8)
+After solving V M = B, we normalize each column of V and absorb its norm into Σ using
+ck = ∥V·k∥2,
+V·k ←V·k/ck,
+Σkk ←ckΣkk,
+(S9)
+whenever ck > 0.
+After each outer iteration we reevaluate the objective in Eq. (S3). We stop when the objective
+no longer decreases or its relative decrease falls below τ, and return the last fit accepted before
+stopping. Algorithm S1 summarizes the complete procedure, and Supplementary Section S5.2.1
+reports the parameter settings.
+S1.2
+Neural Count Formulation of SSDr (SSDr-NN)
+SSDr-NN models each count with a Poisson log-linear model and uses a small neural network
+to map tissue coordinates to the spot embedding. Let X ∈Nn×p
+0
+contain the observed UMI
+counts for n spots and p genes, and let S ∈Rn×d contain the corresponding tissue coordinates.
+Each coordinate column is min–max normalized to [0, 1], giving ˜︁S. A multilayer perceptron
+fθ : Rd →Rr, with L ReLU hidden layers of width h and a linear output layer, maps the
+normalized coordinates to
+Uraw = fθ(˜︁S) ∈Rn×r.
+(S10)
+The log mean combines a global intercept, learned spot and gene effects, and structured
+variation across spots and genes. Let b0 ∈R be the global intercept, and let Vraw ∈Rp×r,
+αraw ∈Rn, βraw ∈Rp, and ω ∈Rr denote unconstrained model parameters. To make these
+terms identifiable, we center the spot-level and gene-level parameters:
+H = In −1
+n1n1⊤
+n ,
+J = Ip −1
+p1p1⊤
+p ,
+U = HUraw,
+V = JVraw,
+α = Hαraw,
+β = Jβraw,
+Σ = diag {exp(ω1), . . . , exp(ωr)} .
+(S11)
+These projections center each column of U across spots and each column of V across genes, and
+the exponential keeps the diagonal of Σ positive; α and β likewise sum to zero:
+1⊤
+n α = 0,
+1⊤
+p β = 0.
+These quantities define the linear predictor and Poisson mean:
+η = b01n1⊤
+p + α1⊤
+p + 1nβ⊤+ UΣV ⊤,
+µ = exp(η),
+Xij ∼Poisson(µij),
+i = 1, . . . , n,
+j = 1, . . . , p,
+(S12)
+S-2
+
+
+where the exponential is applied elementwise. The centering constraints give
+1
+pη1p = b01n + α,
+1
+nη⊤1n = b01p + β.
+(S13)
+Under this decomposition, b0 is the overall mean log expression, αi absorbs differences in
+sequencing depth between spots, βj captures each gene’s baseline abundance, and UΣV ⊤carries
+the spatially structured variation that remains.
+After omitting the count-dependent term log(Xij!), the average negative log-likelihood is
+LNLL = 1
+np
+n
+∑︂
+i=1
+p
+∑︂
+j=1
+(µij −Xijηij) .
+(S14)
+The smoothness term gives greater weight to embedding differences between spatially close
+spots. Using the normalized coordinates, SSDr-NN constructs
+˜︂
+Wij =
+⎧
+⎪
+⎪
+⎪
+⎨
+⎪
+⎪
+⎪
+⎩
+exp
+⎛
+⎜
+⎝−⃦⃦⃦
+˜︁Si· −˜︁Sj·⃦⃦⃦
+2
+2
+2σ2
+nb
+⎞
+⎟
+⎠,
+i̸ = j,
+0,
+i = j,
+Wij =
+˜︂
+Wij
+∑︁n
+ℓ=1 ˜︂
+Wiℓ
+.
+(S15)
+The spatial bandwidth σnb > 0 dictates the distance decay rate of coordinate interactions.
+Because W is row-normalized, each spot is pulled toward a weighted average of its neighbors.
+The resulting weighted pairwise penalty is
+Psmooth(U) = 1
+n
+n
+∑︂
+i=1
+n
+∑︂
+j=1
+Wij ∥Ui· −Uj·∥2
+2 .
+(S16)
+SSDr-NN minimizes
+F = LNLL + λsmoothPsmooth(U),
+λsmooth ≥0.
+(S17)
+The smoothness weight λsmooth controls the strength of spatial regularization.
+SSDr-NN jointly estimates the coordinate network and the remaining model parameters with
+full-batch Adam. During training, we keep the current parameters as the best fit whenever the
+objective improves on the previous best by more than the tolerance. Training stops after P
+consecutive epochs without such an improvement or after T epochs, and returns the retained
+fit. Algorithm S2 gives the exact stopping criterion and fitting sequence; Supplementary Sec-
+tion S5.2.2 reports the numerical settings.
+S1.3
+Joint SSDr-F for Multiple Samples
+Joint SSDr-F extends SSDr-F to several tissue sections measured on the same features. The
+loading matrix V is shared across sections while each section keeps its own spatial embedding.
+S1.3.1
+Shared-Loading Model
+Let s = 1, . . . , S index the samples. For sample s, let Ys ∈Rns×p contain numeric input features
+and let Cs ∈Rns×d contain the corresponding tissue coordinates. For each sample s, rows of
+Ys and Cs refer to the same spots, and column j of every Ys refers to the same feature on a
+common scale.
+For a target rank r, Joint SSDr-F models the feature matrix for sample s as
+Ys ≈1nsm⊤
+s + UsV ⊤,
+1⊤
+nsUs = 0,
+V ⊤V = Ir,
+(S18)
+S-3
+
+
+where ms ∈Rp is the vector of feature means in sample s, Us ∈Rns×r is its spatial embedding,
+and V ∈Rp×r is the feature loading matrix shared across samples. The constraint 1⊤
+nsUs = 0
+centers each column of Us across spots. The orthonormality constraint V ⊤V = Ir fixes the scale
+of the shared loading directions, so component amplitudes are carried by Us without a separate
+diagonal scale matrix.
+The feature-mean vector ms and the corresponding centering matrix Ms are given by
+ms = 1
+ns
+Y ⊤
+s 1ns,
+Ms := Ins −1
+ns
+1ns1⊤
+ns.
+(S19)
+The centered feature matrix is then
+Xs := MsYs = Ys −1nsm⊤
+s ,
+1⊤
+nsXs = 0.
+(S20)
+S1.3.2
+Construction of the Joint Objective
+Let ˜︁csi denote the spatial coordinates of spot i after applying the same coordinate transformation
+within each sample. The transformation used for the DLPFC analysis is given in Eq. (S38). We
+construct a Gaussian kernel for each sample with a common bandwidth σ > 0 and center its
+rows and columns so that Us satisfies the centering constraint in Eq. (S18):
+˜︁Ks,ij = exp
+(︄
+−∥˜︁csi −˜︁csj∥2
+2
+2σ2
+)︄
+,
+Ks = Ms ˜︁KsMs.
+(S21)
+The spatial embedding is parameterized as
+Us = KsAs,
+As ∈Rns×r.
+(S22)
+Because Ms1ns = 0, kernel centering implements the zero-mean spatial constraint in Eq. (S18):
+Ks1ns = 0,
+1⊤
+nsKs = 0,
+1⊤
+nsUs = 0.
+(S23)
+With one smoothness weight λ > 0, Joint SSDr-F minimizes
+J ({As}S
+s=1, V ) = 1
+S
+S
+∑︂
+s=1
+{︃1
+nsp⃦⃦⃦
+Xs −KsAsV ⊤⃦⃦⃦
+2
+F
++ λ
+ns
+tr(A⊤
+s KsAs)
+}︃
+,
+V ⊤V = Ir.
+(S24)
+The normalization factors 1/(nsp) and 1/ns scale the sample-specific loss terms relative to
+spot and feature dimensions, while the outer coefficient 1/S ensures equal contribution across
+all tissue sections.
+S1.3.3
+Solution of the Joint Objective
+We solve Eq. (S24) in two stages. First, for a fixed V , we minimize separately over each sample-
+specific coefficient matrix As and express the fitted embeddings as functions of V . We then
+substitute these solutions into the joint objective, leaving an optimization problem in V alone.
+For fixed V , the objective separates over samples. Omitting the common factor 1/S, the
+subproblem for sample s is
+Js(As | V ) =
+1
+nsp⃦⃦⃦
+Xs −KsAsV ⊤⃦⃦⃦
+2
+F + λ
+ns
+tr(A⊤
+s KsAs).
+(S25)
+S-4
+
+
+Using V ⊤V = Ir and differentiating with respect to As gives
+∇AsJs =
+2
+nspKs {(Ks + pλIns)As −XsV } = 0.
+(S26)
+Set ρ = pλ. Since ρ > 0 and Ks is positive semidefinite, Ks + ρIns is invertible. One minimizing
+representative and its fitted embedding are
+A∗
+s = (Ks + ρIns)−1XsV,
+U∗
+s = KsA∗
+s
+= Ks(Ks + ρIns)−1XsV
+= SsXsV,
+Ss := Ks(Ks + ρIns)−1.
+(S27)
+Expanding the sample-specific criterion and then substituting Eq. (S27) gives
+nsp Js(As | V ) =⃦⃦⃦
+Xs −KsAsV ⊤⃦⃦⃦
+2
+F + ρ tr(A⊤
+s KsAs)
+= ∥Xs∥2
+F −2 tr(V ⊤X⊤
+s KsAs)
++ tr
+{︂
+A⊤
+s Ks(Ks + ρIns)As
+}︂
+,
+nsp Js(A∗
+s | V ) = ∥Xs∥2
+F −tr(V ⊤X⊤
+s KsA∗
+s)
+= ∥Xs∥2
+F −tr(V ⊤X⊤
+s SsXsV ).
+(S28)
+Using the identities (Ks+ρIns)A∗
+s = XsV and KsA∗
+s = SsXsV gives the profiled sample criterion
+in Eq. (S28). The criterion depends on V only through X⊤
+s SsXs, which suggests defining the
+following sample-level and pooled operators in feature space:
+Hs := 1
+ns
+X⊤
+s SsXs,
+H := 1
+S
+S
+∑︂
+s=1
+Hs = 1
+S
+S
+∑︂
+s=1
+1
+ns
+X⊤
+s SsXs.
+(S29)
+Both Hs and H are positive semidefinite and act in feature space. For a unit feature direction
+v,
+v⊤Hsv = 1
+ns
+(Xsv)⊤Ss(Xsv),
+v⊤Hv = 1
+S
+S
+∑︂
+s=1
+v⊤Hsv.
+(S30)
+Substituting the sample-specific solutions into the joint objective gives
+J ({A∗
+s}S
+s=1, V ) = 1
+S
+S
+∑︂
+s=1
+1
+nsp∥Xs∥2
+F −1
+p tr(V ⊤HV ).
+(S31)
+The first term does not depend on V . Hence the shared loading matrix and the corresponding
+fitted embeddings satisfy
+ˆ︁V ∈arg max
+V ⊤V =Ir
+tr(V ⊤HV ),
+ˆ︁Us = SsXs ˆ︁V ,
+s = 1, . . . , S.
+(S32)
+To identify the maximizer in Eq. (S32), write H = QΓQ⊤, where Q = (q1, . . . , qp) is or-
+thogonal and Γ = diag(γ1, . . . , γp), with γ1 ≥· · · ≥γp. For any feasible V , let Z = Q⊤V ,
+so Z⊤Z = Ir. If wj = ∥Zj·∥2
+2, then ZZ⊤is an orthogonal projector of rank r, and therefore
+0 ≤wj ≤1 and ∑︁p
+j=1 wj = r. Hence
+tr(V ⊤HV ) = tr(Z⊤ΓZ) =
+p
+∑︂
+j=1
+γjwj ≤
+r
+∑︂
+j=1
+γj.
+S-5
+
+
+The upper bound is attained by V = Qr = (q1, . . . , qr). We therefore take ˆ︁V = Qr and obtain
+ˆ︁Us from Eq. (S32).
+Forming the full ns×ns kernel is costly for large sections, so the package can replace each Ks
+with a centered Nystr¨om approximation [7] (Algorithm S3); the derivation above is otherwise
+unchanged.
+S2
+Simulation Studies
+We designed two complementary scenarios. Scenario 1 tests recovery of sharp boundaries from
+heavily overdispersed synthetic counts, and Scenario 2 tests irregular boundaries using real
+DLPFC expression profiles. Both use a 50 × 50 lattice with n = 2,500 spots, and spot i has raw
+coordinates zi = (ci, ri), where ci, ri ∈{1, . . . , 50} denote its column and row indices.
+S2.1
+Scenario 1: Negative binomial simulation with a fixed domain layout
+The lattice was divided into seven column-wise domains. For spot i, the domain label was
+qi = 1 +
+⌊︃7(ci −1)
+50
+⌋︃
+,
+qi ∈{1, . . . , 7}.
+The simulated expression matrix contained p = 300 genes: 15 marker genes for each of the seven
+domains and 195 non-marker genes. For each spot and gene, we sampled the count independently
+from a negative binomial distribution,
+Xig ∼NB(µig, ϕ),
+Var(Xig) = µig +
+µ2
+ig
+ϕ ,
+with size parameter ϕ = 0.5. For a marker gene g assigned to domain ℓ(g),
+µig =
+{︄
+µ1,
+qi = ℓ(g),
+µ0,
+qi̸ = ℓ(g),
+µ0 = 1,
+µ1 = 2.
+For non-marker genes, µig = µ0 for all spots.
+S2.2
+Scenario 2: DLPFC expression resampling with variable domain layouts
+We generated new spatial layouts and assigned each spot a count profile drawn from a fixed
+pool of annotated human dorsolateral prefrontal cortex (DLPFC) Visium spots [2]. The pool
+contained 2,500 spots and 500 highly variable genes: 350 spots from each of Layer1–Layer6 and
+400 white matter (WM) spots. The four simulated domains corresponded to
+D = {Layer1, Layer3, Layer5, WM}.
+For each simulated dataset, we started with four Voronoi seeds at
+(12.5, 12.5),
+(37.5, 12.5),
+(12.5, 37.5),
+(37.5, 37.5),
+corresponding respectively to Layer1, Layer3, Layer5, and WM. To vary the boundary geom-
+etry across replicates, we shifted each seed coordinate by an independent Uniform(−2.5, 2.5)
+perturbation. Each spot was assigned to the nearest perturbed seed,
+qi = arg min
+a∈D ∥zi −sa∥2
+2.
+For each simulated spot with qi = a, we sampled one reference spot labeled a, with replacement,
+and used its complete 500-gene count vector.
+S-6
+
+
+S2.3
+Analysis pipelines and tuning
+We applied PCA, SpatialPCA, BayesSpace, SSDr-F, and SSDr-NN to each simulated dataset
+and evaluated how well the resulting spot clusters recovered the simulated spatial domains.
+All methods used the true number of simulated domains: seven in Scenario 1 and four in
+Scenario 2. We used k-means for PCA, SSDr-F, and SSDr-NN and Louvain clustering with
+spatial refinement for SpatialPCA [6]. For BayesSpace, we followed the MCMC spatial clustering
+procedure described by Zhao et al. [8]. Supplementary Table S2 reports the settings used for
+each method.
+For each method with tuning parameters, we chose the setting with the highest mean ARI on
+40 pilot datasets per scenario and fixed it for the 200 evaluation datasets, which were generated
+independently of the pilot data.
+S3
+Evaluation Metrics
+We use metrics that capture complementary aspects of performance. The Adjusted Rand Index
+(ARI) measures agreement with the reference labels, whereas the spatial chaos score (CHAOS)
+and the Percentage of Abnormal Spots (PAS) measure the spatial coherence of the clusters.
+Moran’s I evaluates spatial autocorrelation in the embeddings.
+Adjusted Rand Index (ARI; higher is better).
+Let {U1, . . . , UR} be the reference parti-
+tion and {V1, . . . , VC} the predicted one. With nij = |Ui ∩Vj|, ai = ∑︁
+j nij, bj = ∑︁
+i nij, and
+n = ∑︁
+ij nij, the adjusted Rand index of Hubert and Arabie [1] is
+ARI =
+∑︁
+ij
+(︁nij
+2
+)︁
+−
+[︂∑︁
+i
+(︁ai
+2
+)︁∑︁
+j
+(︁bj
+2
+)︁]︂
+/
+(︁n
+2
+)︁
+1
+2
+[︂∑︁
+i
+(︁ai
+2
+)︁
++ ∑︁
+j
+(︁bj
+2
+)︁]︂
+−
+[︂∑︁
+i
+(︁ai
+2
+)︁∑︁
+j
+(︁bj
+2
+)︁]︂
+/
+(︁n
+2
+)︁,
+ARI equals 1 for identical partitions and has expected value 0 under random partitioning with
+fixed cluster sizes.
+Spatial CHAOS score (lower is better).
+We calculate CHAOS using the definition im-
+plemented in SpatialPCA [6]. Let zi = (zi1, zi2)⊤denote the spatial coordinates of spot i, and
+let ˆ︁ci denote its inferred cluster label. Each coordinate dimension is standardized across the N
+spots:
+˜︁zid = zid −zd
+sd
+,
+zd = 1
+N
+N
+∑︂
+i=1
+zid,
+s2
+d =
+1
+N −1
+N
+∑︂
+i=1
+(zid −zd)2 ,
+d ∈{1, 2}.
+For an inferred cluster g, define Cg = {i : ˆ︁ci = g}. The contribution of spot i is
+di =
+⎧
+⎨
+⎩
+min
+j∈Cˆ︁ci\{i} ∥˜︁zi −˜︁zj∥2 ,
+|Cˆ︁ci| ≥2,
+0,
+|Cˆ︁ci| = 1.
+The CHAOS score is
+CHAOS = 1
+N
+N
+∑︂
+i=1
+di.
+S-7
+
+
+Percentage of Abnormal Spots (PAS; lower is better).
+Following Shang and Zhou [6],
+let N10(i) denote the ten nearest spots to i, measured from the original spatial coordinates and
+excluding i. A spot is classified as abnormal when at least six of these neighbours have a different
+inferred label:
+PAS = 100
+N
+N
+∑︂
+i=1
+I
+⎧
+⎨
+⎩
+∑︂
+j∈N10(i)
+I (ˆ︁cj̸ = ˆ︁ci) ≥6
+⎫
+⎬
+⎭.
+Moran’s I.
+For each method, we calculated global Moran’s I [4] separately for the first five
+embedding columns. Let eℓ∈Rn denote component ℓ, and define its centred values as
+zℓ= eℓ−1⊤
+n eℓ
+n
+1n.
+Matching the hexagonal Visium layout, we connected each spot to its six nearest neighbors, sym-
+metrized the edge set, and row-standardized the resulting matrix. The row sums are therefore
+one and ∑︁
+i,j wij = n. For column ℓ, Moran’s I is
+Iℓ= z⊤
+ℓWzℓ
+z⊤
+ℓzℓ
+,
+ℓ= 1, . . . , 5.
+Mean Moran’s I was calculated as the arithmetic mean of I1, . . . , I5 for each embedding (Sup-
+plementary Table S3); component-wise values for section 151673 are given in Supplementary
+Table S4.
+Simulation summaries.
+Mean ARI, CHAOS and PAS are reported with 95% percentile
+bootstrap confidence intervals (Supplementary Table S1). For each scenario, we resampled the
+200 evaluation datasets with replacement 2,000 times, using the same resamples across methods.
+S-8
+
+
+S4
+Algorithms
+Algorithm S1 Detailed SSDr-F fitting procedure
+Input: input matrix X ∈Rn×p, spatial coordinates S ∈Rn×d, rank r, kernel bandwidth σ,
+smoothness weight λ, maximum iterations T, tolerance τ, optional double-centering flag c.
+Output: fitted embedding U, loadings V, scale matrix Σ, best objective value, and mean
+squared reconstruction error.
+1: Apply global min–max rescaling to the coordinates and construct the Gaussian kernel K.
+2: if c is true then
+3:
+Replace X and K by the double-centered matrices in Eq. (S39).
+4: end if
+5: Compute the rank-r SVD of X and initialize V and Σ from the SVD.
+6: Set Lbest ←∞.
+7: for t = 1, . . . , T do
+8:
+Set A ←0 and R1 ←X.
+9:
+for k = 1, . . . , r do
+10:
+Set dk ←Σkk and vk ←V·k.
+11:
+Solve for ak:
+(︁
+dkK + λp d−1
+k In
+)︁
+ak = Rkvk.
+12:
+Set A·k ←ak and
+Rk+1 ←Rk −(Kak)(dkv⊤
+k ).
+13:
+end for
+14:
+Set U ←KA.
+15:
+Set Z ←KAΣ, M ←Z⊤Z, and B ←X⊤Z.
+16:
+Solve VM = B for V.
+17:
+for k = 1, . . . , r do
+18:
+Set ck ←∥V·k∥2.
+19:
+if ck > 0 then
+20:
+V·k ←V·k/ck and Σkk ←ckΣkk.
+21:
+end if
+22:
+end for
+23:
+Evaluate Lnew ←L(A, Σ, V ) using Eq. (S3).
+24:
+if Lnew ≥Lbest then
+25:
+break
+26:
+end if
+27:
+if Lbest < ∞and (Lbest −Lnew)/|Lbest| < τ then
+28:
+break
+29:
+end if
+30:
+Store the current U, V, and Σ as the best state.
+31:
+Set Lbest ←Lnew.
+32: end for
+33: Restore the best stored U, V, and Σ.
+34: Compute Erec ←∥X −UΣV⊤∥2
+F /(np) for the best state.
+35: return the best stored U, V, Σ, Lbest, and Erec.
+S-9
+
+
+Algorithm S2 SSDr-NN fitting procedure
+Input: count matrix X ∈Nn×p
+0
+, spatial coordinates S ∈Rn×d, rank r, neural-network width
+h and depth L, smoothness weight λsmooth, spatial-weight bandwidth σnb, Adam learning
+rate, maximum epochs T, patience P, improvement threshold τ.
+Output: fitted spot embedding U, feature loadings V, positive component scales (Σ11, . . . , Σrr),
+and retained objective value Fbest.
+1: Normalize each coordinate column of S to obtain ˜︁S.
+2: Construct W using Eq. (S15).
+3: Initialize fθ, Vraw, ω, b0, αraw, and βraw.
+4: Set Fbest ←∞, clear the checkpoint, and set c ←0.
+5: for t = 1, . . . , T do
+6:
+Compute the model quantities in Eqs. (S11) and (S12).
+7:
+Evaluate Ft and retain U, V, and the component scales from this pre-update evaluation.
+8:
+Compute the gradients of Ft and apply one Adam update.
+9:
+if Ft is finite and (the checkpoint is empty or Ft < Fbest −τ(1 + |Fbest|)) then
+10:
+Store the retained fitted quantities as the checkpoint.
+11:
+Set Fbest ←Ft and c ←0.
+12:
+else
+13:
+Set c ←c + 1.
+14:
+end if
+15:
+if c ≥P then
+16:
+break
+17:
+end if
+18: end for
+19: if the checkpoint is empty then
+20:
+Terminate with an error because no finite objective was obtained.
+21: end if
+22: Retrieve the fitted quantities stored in the checkpoint.
+23: Apply the deterministic sign convention to paired columns of U and V.
+24: return the checkpointed U, V, component scales (Σ11, . . . , Σrr), and Fbest.
+S-10
+
+
+Algorithm S3 Joint SSDr-F fitting procedure
+Input: feature-aligned matrices {Ys ∈Rns×p}S
+s=1, matched spatial coordinates {Cs}S
+s=1, and
+rank r.
+Common kernel bandwidth σ, smoothness weight λ, and an exact dense or Nystr¨om
+kernel solver.
+Output: sample means { ˆ︁ms}S
+s=1, sample-specific embeddings {ˆ︁Us}S
+s=1.
+Shared loading matrix ˆ︁V .
+1: Set ρ ←pλ and use one kernel solver for all samples.
+2: for s = 1, . . . , S do
+3:
+Set ˆ︁ms ←n−1
+s Y ⊤
+s 1ns and Xs ←Ys −1ns ˆ︁m⊤
+s .
+4:
+Apply the within-sample coordinate transformation to Cs.
+5:
+Construct and center the selected Gaussian-kernel representation using σ.
+6:
+Evaluate ˜︁
+Xs ←SsXs and set Hs ←n−1
+s X⊤
+s ˜︁
+Xs.
+7: end for
+8: Set H ←S−1 ∑︁S
+s=1 Hs.
+9: Let ˆ︁V contain the leading r orthonormal eigenvectors of H.
+10: for s = 1, . . . , S do
+11:
+Set ˆ︁Us ←˜︁
+Xs ˆ︁V .
+12: end for
+13: return { ˆ︁ms, ˆ︁Us}S
+s=1 and ˆ︁V .
+S5
+Parameter Settings and Implementation Details
+S5.1
+Data Preprocessing
+Single-section DLPFC analyses.
+The reported single-section DLPFC SSDr-F analysis used
+the top 2,000 highly variable genes (HVGs), Seurat log-normalization with scale factor 10,000,
+ScaleData, and the top 15 principal components. The DLPFC SSDr-NN fits used raw UMI
+counts for 1,000 HVGs selected within each section, without log-normalization or PCA.
+S5.1.1
+Joint SSDr-F Analysis of the DLPFC Sections
+Sample and feature processing.
+The joint analysis included all 47,681 spots within the
+tissue from the 12 DLPFC sections, including 352 spots without manual layer labels. All count
+matrices contained the same G0 = 33,538 genes in the same order, identified by unique Ensembl
+IDs. Let Nsig denote the raw count for gene g at spot i in sample s. The library size was
+calculated over this full gene set before feature selection, and each count was transformed as
+ℓsi =
+G0
+∑︂
+g=1
+Nsig,
+Zsig = log
+(︃
+1 + 104Nsig
+ℓsi
+)︃
+.
+(S33)
+All retained spots satisfied ℓsi > 0.
+Within each section, genes were ranked by standardized variance using variance-stabilizing
+transformation. These ranks were converted to percentile scores and averaged across samples to
+select the top 2,000 consensus highly variable genes.
+Common-PCA input construction.
+Let Gs ∈Rns×G denote the resulting spot-by-gene
+log-normalized matrix for the G = 2,000 selected genes. Define the retained-gene mean by
+µs = 1
+ns
+G⊤
+s 1ns.
+(S34)
+S-11
+
+
+Each section was treated as one analysis unit when constructing the common feature basis.
+Using the centering matrix Ms in Eq. (S19), the pooled feature scales were
+d2
+g = 1
+S
+S
+∑︂
+s=1
+∥MsGs,·g∥2
+2
+ns −1
+,
+D = diag(d1, . . . , dG).
+(S35)
+The retained genes satisfied dg > 10−10 maxh dh, and the same matrix D was applied to all
+samples.
+The common PCA loading matrix is obtained from the pooled within-sample covariance
+CPCA = 1
+S
+S
+∑︂
+s=1
+1
+ns −1
+(︁
+MsGsD−1)︁⊤(︁
+MsGsD−1)︁
+.
+(S36)
+Let L ∈RG×p contain the leading p orthonormal eigenvectors of CPCA. Applying L to every
+sample gives
+Ys = GsD−1L,
+ms = 1
+ns
+Y ⊤
+s 1ns = L⊤D−1µs,
+MsYs = MsGsD−1L.
+(S37)
+The covariance in Eq. (S36) uses within-sample deviations, while Ys retains the projected sample
+mean. Joint SSDr-F was fitted to p = 15 common-PC scores in the DLPFC analysis. The same
+equal-section averaging rule is used here and in the Joint criterion in Eq. (S24).
+Spatial coordinates.
+The spatial inputs were the full-resolution pixel coordinates, with
+pixel column as the horizontal coordinate and pixel row as the vertical coordinate. Let cs =
+n−1
+s
+∑︁ns
+i=1 csi denote the coordinate centroid. Within each section, the coordinates were centered
+and divided isotropically by their largest axis range,
+˜︁csi = csi −cs
+as
+,
+as = max
+q=1,...,d
+{︃
+max
+i
+csiq −min
+i
+csiq
+}︃
+.
+(S38)
+This rescaling allows a common kernel bandwidth to be used across tissue sections of different
+sizes.
+S5.2
+Hyperparameter Specification
+S5.2.1
+SSDr-F
+SSDr-F has three hyperparameters: the embedding rank r, Gaussian kernel bandwidth σ, and
+smoothness weight λ. If λ is not supplied, the package uses a data-dependent default. Let sr
+denote the rth singular value, equivalently the smallest retained singular value, of the matrix
+used for fitting, and let K denote the corresponding kernel. The default is
+λdefault = 0.1
+0.9
+s2
+r
+np tr(K).
+At SVD initialization, the kth coefficient update contains skK + (λp/sk)In, where sk is the
+corresponding retained singular value. Using ¯κ = tr(K)/n as a scalar reference for the kernel
+scale gives
+λdefaultp/sk
+sk¯κ
+= 0.1
+0.9
+(︃sr
+sk
+)︃2
+.
+Tying λ to sr gives the weakest retained component a modest amount of smoothing, while
+stronger components, with larger sk, are smoothed proportionally less.
+S-12
+
+
+The reported SSDr-F simulation analyses and DLPFC section comparison used this default
+rule. In the DLPFC analysis, rank was fixed at five and the Gaussian bandwidth at 0.15 for all
+12 sections; the realized value of λdefault was therefore determined separately from each section’s
+input matrix. The alternating fitting procedure used at most 100 outer iterations and a relative
+tolerance of 10−2.
+Optional double-centering.
+SSDr-F can fit either the supplied feature matrix and Gaussian
+kernel or their doubly centered counterparts. When center = TRUE, the centered matrices are
+Xc = HXJ,
+Kc = HKH,
+H = In −1
+n1n1⊤
+n ,
+J = Ip −1
+p1p1⊤
+p .
+(S39)
+The matrices Xc and Kc then replace X and K before SVD initialization, calculation of the
+data-dependent default λ, and model fitting.
+This transformation removes row and column
+means from the feature matrix and centers the kernel across spots; consequently, each column of
+KcA has zero mean across spots. The reported single-sample SSDr-F analyses used the supplied
+feature matrices and uncentered Gaussian kernels directly (center = FALSE).
+S5.2.2
+SSDr-NN
+Supplementary Table S2 lists the SSDr-NN settings used in the simulations. For the DLPFC
+analysis, all 12 sections used 1,000 highly variable genes, rank r = 5, σnb = 0.05, λsmooth = 0.01,
+two hidden layers of width 64 with ReLU activation, and an Adam learning rate of 0.01. Training
+used at most 2,000 epochs, patience 50, and improvement threshold 10−5. Because the SSDr-NN
+objective is non-convex, we fitted each section from three random initializations and kept the
+fit with the lowest penalized objective.
+S5.2.3
+Joint SSDr-F
+The reported DLPFC fit used rank r = 5, common bandwidth σ = 0.10, and common smooth-
+ness weight λ = 1. With p = 15 common-PC features, the ridge parameter was ρ = pλ = 15.
+The model retained the sample-specific feature means, centered each spatial kernel, and used the
+Nystr¨om solver with 200 landmarks per sample. Spectral truncation used a relative tolerance of
+10−10. Algorithm S3 summarizes the fitting procedure.
+S5.3
+Clustering and visualization of DLPFC embeddings
+To assess laminar organization, we fitted Gaussian mixture models to the original PCA, SSDr-F,
+SSDr-NN and SpatialPCA embeddings. The EEE model in mclust [5] uses a full covariance
+matrix shared across clusters, allowing correlations among embedding dimensions. The number
+of clusters matched the available reference categories: five for sections 151669–151672 and seven
+for the remaining sections.
+• PCA: counts were log-normalized to a library size of 10,000; the top 2,000 variable genes
+were scaled, and Seurat::RunPCA produced 15 principal-component scores.
+• SpatialPCA: the SpatialPCA R package [6] used 3,000 spatially variable genes, 20 spatial
+components, and a package-selected kernel bandwidth.
+In section 151510, we excluded one spot because it was missing from the SpatialPCA em-
+bedding.
+UMAP display for section 151673.
+For display only, the SSDr-F, SSDr-NN and Spa-
+tialPCA projections were aligned to the PCA projection by Procrustes alignment over spots.
+S-13
+
+
+S6
+Supplementary Tables
+Supplementary Table S1: Spatial domain recovery across 200 evaluation datasets per scenario. Entries
+are means with 95% bootstrap confidence intervals.
+Scen.Method
+ARI
+CHAOS
+PAS (%)
+1
+PCA
+0.0100
+(0.00961–0.0104)
+0.103
+(0.1029–0.1031)
+98.6
+(98.6–98.7)
+SpatialPCA
+0.939
+(0.938–0.941)
+0.0701
+(0.0700–0.0702)
+1.76
+(1.71–1.81)
+BayesSpace
+0.731
+(0.715–0.747)
+0.0721
+(0.0719–0.0723)
+3.65
+(3.49–3.81)
+SSDr-F
+0.777
+(0.769–0.785)
+0.0699
+(0.0698–0.0700)
+2.82
+(2.69–2.95)
+SSDr-NN
+0.942
+(0.938–0.945)
+0.0693
+(0.0693–0.0694)
+0.406
+(0.384–0.429)
+2
+PCA
+0.456
+(0.454–0.458)
+0.0767
+(0.0766–0.0768)
+21.0
+(20.7–21.2)
+SpatialPCA
+0.989
+(0.988–0.990)
+0.0695
+(0.06945–0.06953)
+0.560
+(0.532–0.590)
+BayesSpace
+0.970
+(0.962–0.977)
+0.0701
+(0.0700–0.0702)
+1.04
+(0.958–1.13)
+SSDr-F
+0.945
+(0.943–0.946)
+0.0694
+(0.0694–0.0695)
+1.68
+(1.63–1.72)
+SSDr-NN
+0.990
+(0.989–0.991)
+0.0693
+(0.06929–0.06931)
+0.239
+(0.224–0.253)
+Supplementary Table S2: Method-specific analysis settings for the single-sample simulation study.
+Method
+Input and preprocessing
+Method fitting and clustering
+PCA
+Seurat-equivalent normalization and
+scaling with scale.factor = 10000 and
+scale.max = 10.
+Exact 15-component PCA followed by k-means
+with nstart = 20 and iter.max = 100.
+SpatialPCA
+[6]
+CreateSpatialPCAObject(gene.type =
+"custom").
+kerneltype = "gaussian"; bandwidthtype =
+"SJ" (Sheather–Jones); sparseKernel = FALSE;
+fast = FALSE; SpatialPCnum = 20; maxiter =
+300; Louvain clustering with knearest = 50,
+followed by refine cluster 10x(shape =
+"square").
+BayesSpace [8]
+spatialPreprocess(platform = "ST",
+n.HVGs = min(2000, p), n.PCs = 15,
+log.normalize = TRUE, skip.PCA =
+FALSE).
+spatialCluster(use.dimred = "PCA", d = 7,
+init.method = "mclust", model = "t",
+precision = "equal", gamma = 3, beta =
+0.01, nrep = 10000, burn.in = 1000, thin
+= 100); posterior-modal spatial.cluster
+labels.
+SSDr-F,
+Scenario 1
+Normalization to the dataset median
+library size; log(1 + x); gene-wise
+centering and sample-SD scaling; exact
+15-component PCA.
+rank = 7; bandwidth = 0.15; lambda = NULL;
+center = FALSE; max iter = 100; tol = 0.01;
+k-means with nstart = 20 and iter.max =
+100.
+SSDr-F,
+Scenario 2
+Normalization to a library size of
+10,000; log(1 + x); gene-wise centering
+and sample-SD scaling; scaled values
+capped at 10; exact 15-component PCA.
+rank = 7; bandwidth = 0.10; lambda = NULL;
+center = FALSE; max iter = 100; tol = 0.01;
+k-means with nstart = 20 and iter.max =
+100.
+SSDr-NN
+No normalization or PCA preprocessing.
+Rank 5, two hidden layers, learning rate 0.005,
+patience 50, and tolerance 10−5. Scenario 1 used
+λsmooth = 0.005, σnb = 0.10, width 128, and at
+most 500 epochs; Scenario 2 used 0.03, 0.20,
+width 64, and at most 1,200 epochs. k-means
+with nstart = 20 and iter.max = 100.
+S-14
+
+
+Supplementary Table S3: DLPFC embedding and clustering metrics, reported as means (standard de-
+viations) across 12 sections. ARI, PAS and CHAOS were calculated from GMM-EEE labels. For each
+section, the Moran’s I summary is the arithmetic mean of the values for the first five embedding columns.
+Method
+Moran’s I
+ARI
+PAS (%)
+CHAOS
+PCA
+0.603 (0.053)
+0.385 (0.106)
+24.301 (6.358)
+0.0655 (0.0032)
+SSDr-F
+0.989 (0.002)
+0.431 (0.119)
+1.475 (0.352)
+0.0584 (0.0029)
+SSDr-NN
+0.988 (0.020)
+0.364 (0.149)
+1.198 (0.473)
+0.0583 (0.0028)
+SpatialPCA
+0.960 (0.010)
+0.446 (0.100)
+2.519 (0.903)
+0.0588 (0.0032)
+Supplementary Table S4: Component-wise Moran’s I for the first five embedding columns in DLPFC
+section 151673.
+Method
+Column 1 Column 2 Column 3 Column 4 Column 5 Mean
+PCA
+0.908
+0.551
+0.797
+0.583
+0.496
+0.667
+SSDr-F
+0.995
+0.982
+0.991
+0.985
+0.986
+0.988
+SSDr-NN
+0.991
+0.992
+0.995
+0.993
+0.996
+0.993
+SpatialPCA
+0.990
+0.972
+0.941
+0.883
+0.930
+0.943
+S-15
+
+
+S7
+Supplementary Figures
+Reference
+SSDr-F
+SSDr-NN
+151507
+151508
+151509
+151510
+Supplementary Figure S1: SSDr-F and SSDr-NN clustering results in DLPFC sections 151507–151510.
+S-16
+
+
+Reference
+SSDr-F
+SSDr-NN
+151669
+151670
+151671
+151672
+Supplementary Figure S2: SSDr-F and SSDr-NN clustering results in DLPFC sections 151669–151672.
+S-17
+
+
+Reference
+SSDr-F
+SSDr-NN
+151673
+151674
+151675
+151676
+Supplementary Figure S3: SSDr-F and SSDr-NN clustering results in DLPFC sections 151673–151676.
+S-18
+
+
+Reference
+Component 1
+Component 2
+Component 3
+Component 4
+Component 5
+151507
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+151508
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+151509
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+151510
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+Supplementary Figure S4: Joint SSDr-F embeddings in DLPFC sections 151507–151510.
+S-19
+
+
+Reference
+Component 1
+Component 2
+Component 3
+Component 4
+Component 5
+151669
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+151670
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+151671
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+151672
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+L3
+L4
+L5
+L6
+WM
+Supplementary Figure S5: Joint SSDr-F embeddings in DLPFC sections 151669–151672.
+S-20
+
+
+Reference
+Component 1
+Component 2
+Component 3
+Component 4
+Component 5
+151673
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+151674
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+151675
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+151676
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+Supplementary Figure S6: Joint SSDr-F embeddings in DLPFC sections 151673–151676.
+S-21
+
+
+References
+[1] Hubert L, Arabie P. Comparing partitions. J Classif 1985;2:193–218.
+[2] Maynard KR, Collado-Torres L, Weber LM et al. Transcriptome-scale spatial gene expression
+in the human dorsolateral prefrontal cortex. Nat Neurosci 2021;24:425–436.
+[3] McInnes L, Healy J, Saul N et al. UMAP: Uniform Manifold Approximation and Projection.
+J Open Source Softw 2018;3:861.
+[4] Moran PAP. Notes on continuous stochastic phenomena. Biometrika 1950;37:17–23.
+[5] Scrucca L, Fop M, Murphy TB et al. mclust 5: clustering, classification and density estima-
+tion using Gaussian finite mixture models. R J 2016;8:289–317.
+[6] Shang L, Zhou X. Spatially aware dimension reduction for spatial transcriptomics. Nat Com-
+mun 2022;13:7203.
+[7] Williams CKI, Seeger M. Using the Nystr¨om method to speed up kernel machines. In: Leen
+TK, Dietterich TG, Tresp V (eds), Advances in Neural Information Processing Systems 13.
+Cambridge, MA: MIT Press, 2001, 682–688.
+[8] Zhao E, Stone MR, Ren X et al. Spatial transcriptomics at subspot resolution with BayesS-
+pace. Nat Biotechnol 2021;39:1375–1384.
+S-22

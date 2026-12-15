@@ -1,0 +1,1648 @@
+Title: Causal Discovery with Metadata-Informed Latent Types
+
+URL Source: https://arxiv.org/pdf/2612.20973v1
+
+Published Time: Tue, 15 Dec 2026 04:01:25 GMT
+
+Number of Pages: 34
+
+Markdown Content:
+# Causal Discovery with Metadata-Informed Latent Types 
+
+Philippe Brouillard 1,2 Alexandre Drouin 2,3 Dhanya Sridhar 1,2 1Université de Montréal 
+
+> 2
+
+Mila - Quebec AI Institute 
+
+> 3
+
+ServiceNow Research 
+
+## Abstract 
+
+Causal discovery seeks to recover causal structure from data but the underlying graph is typically identifiable only up to its Markov equivalence class. Yet real-world systems often exhibit redundancy, where groups of variables share similar causal roles. We introduce a Bayesian causal discovery framework that leverages variable-level metadata to infer latent types and constrain causal interac-tions across variables. We model causal graphs as type-consistent DAGs and propose t-DiBS, a fully differentiable method that jointly learns vari-able types, graph structure, and metadata repre-sentations. Our approach enables principled un-certainty quantification and integrates expressive neural models for metadata. We provide theoretical results showing that, under structured assumptions, metadata combined with typing can improve iden-tifiability beyond classical limits. Empirically, we demonstrate improved performance over standard causal discovery methods on synthetic and pseudo-real datasets, with detailed analysis demonstrat-ing the benefit of joint type and structure learning. These results establish metadata-driven typing as a principled approach to identifiable causal discov-ery. 
+
+## 1 INTRODUCTION 
+
+Causal reasoning lies at the core of scientific inquiry and human cognition. Despite being challenging, identifying causal relations is commonly performed by humans even in extremely low-data regimes [Kemp et al., 2010]. Humans routinely exploit prior causal knowledge to infer new causal relations: by reasoning through analogy based on similarities between entities [Zhu and Gopnik, 2023] or between causal relations themselves [Walker and Gopnik, 2014, Rett et al., 2021, 2022], and by efficiently acquiring new causal knowl-edge through informative interventions and well-chosen questions [Goddu and Walker, 2020, Lapidow et al., 2023]. This hints at the fact that in many real-world problems, there is a structure that can be leveraged to infer causal relations. By contrast, in the field of causal discovery, where algo-rithms aim to infer causal relations from data, the systematic reuse of prior knowledge or external information remains rare. In its most general form, causal discovery is funda-mentally challenging: the space of possible graphs grows super-exponentially with the number of variables, and even with infinite data, the true causal graph is generally identifi-able only up to a Markov equivalence class. To address iden-tifiability, prior work has introduced strong assumptions, such as restrictive functional forms of the causal mecha-nisms (e.g., Gaussian models with equal variance [Peters and Bühlmann, 2014] or additive noise models [Hoyer et al., 2008]). While these assumptions are mathematically conve-nient, they rarely reflect the structure of real-world systems. In this work, we seek to narrow this gap by developing a causal discovery framework that leverages metadata to exploit structures present in real-world systems. Real-world causal discovery problems rarely correspond to the fully unconstrained setting in which any DAG is equally plausible a priori. Instead, they arise from systems shaped by physical constraints, such as biological evolution, which impose regularities on their causal structure. One such regu-larity, which appears ubiquitously across complex systems, is redundancy: multiple variables implement similar or over-lapping causal mechanisms. Redundancy naturally emerges because it confers robustness, adaptability, and fault tol-erance. This is a well-documented feature of biological, genomic, and neural systems [Edelman and Gally, 2001, Wagner, 2005, Whitacre, 2010, Sporns and Betzel, 2016], and is also reflected in network-level properties such as repeated motifs and scale-free organization [Albert et al., 2000, Albert and Barabási, 2002, Siegenfeld and Bar-Yam, 2020]. Crucially, redundancy implies that variables are not independent causal entities, but instead belong to a smaller arXiv:2612.20973v1 [cs.LG] 13 Dec 2026 number of latent groups that share similar causal roles. From a causal discovery perspective, this observation is central: when variables can be grouped into redundant classes with similar causal behavior, the effective complexity of the dis-covery and the identifiability problem are substantially re-duced [Brouillard et al., 2022]. While these latent groups are not directly observed, they are often reflected in metadata (e.g., textual descriptions of variables) that capture shared function. For example, in gene regulatory network inference, metadata could be the DNA sequence itself, gene annotations (e.g., Gene Ontology [Consortium, 2004]) or even biological knowledge from the scientific literature [Poon et al., 2014, Song and Chen, 2009]. Metadata, therefore, provides a means to infer group mem-bership and exploit this structure during causal discovery. The idea that causal variables belong to latent types that constrain their interactions has appeared across disciplines. In cognitive science, humans are thought to learn abstract categories and their relations in order to efficiently infer causal structure [Kemp et al., 2010]. In the context of causal discovery, Brouillard et al. [2022] demonstrated that assum-ing known types can dramatically reduce the equivalence class of admissible causal graphs. However, this approach relied on the strong assumption that types are provided a priori; in this work, we instead propose to infer them from metadata In this work, we relax this assumption by treating types as la-tent and inferring them from metadata associated with each variable. We propose a Bayesian causal discovery method that simultaneously learns variable types and the causal graph by leveraging metadata. The Bayesian formulation naturally accommodates prior knowledge and enables prin-cipled uncertainty quantification over both types and graphs. Moreover, the proposed method is fully differentiable, al-lowing the use of expressive models to learn representations of metadata. 
+
+Contributions :• We propose a differentiable Bayesian causal discovery method that jointly infers latent variable types and the causal graph (Section 4). • We show that our type-based generative process en-ables leveraging metadata and yields identifiability guarantees (Section 5). • We demonstrate the value of our approach through diverse empirical studies on synthetic and pseudo-real data (Section 6). 
+
+## 2 BACKGROUND 
+
+In this section, we briefly present causal models, causal discovery and Bayesian causal discovery. 
+
+Causal Bayesian network. A causal Bayesian net-work (CBN) is constituted of a random vector X =(X1, · · · , X d) and directed acyclic graph (DAG) G =(V, E ) where |V | = d [Peters et al., 2017]. Furthermore, the joint distribution of X is Markov to the DAG G leading to the following factorization of the joint: 
+
+p(X) = 
+
+> d
+
+∏︂ 
+
+> i=1
+
+p(Xi | pa Gi ) (1) where pa Gi are the random variables that are parents of Xi
+
+in the DAG G. The directed edges in G have a causal seman-tics: an edge Xj → Xi indicates that Xj is a direct cause of Xi, and the conditional distribution represents the causal mechanism by which Xi is generated from its parents. 
+
+Causal discovery. The task of causal discovery consists of learning a DAG ˆG directly from a dataset D. Causal dis-covery is a particularly challenging task since, even with infinite data, the graph is only recoverable up to its Markov Equivalence Class (MEC). Two DAGs belong to the same MEC if they encode the same set of conditional indepen-dence relations. Equivalently, they share the same skeleton (underlying undirected graph) and the same v-structures (colliders of the form X → Z ← Y where X and Y are not adjacent) [Verma and Pearl, 1990]. As in our proposed framework, additional assumptions on the generative pro-cess can alleviate the identifiability problem by shrinking the equivalence class. Causal discovery methods are often broadly described in two main categories: constraint-based methods that rely on conditional independence tests and score-based methods that search for the DAG maximizing a score such as the like-lihood. The method that we propose falls into the category of score-based methods and adopts a Bayesian formulation, enabling joint inference over graph structure, latent types, and model parameters. 
+
+Bayesian causal discovery. Compared to classical point estimate methods, Bayesian causal discovery [Friedman and Koller, 2003] is an approach that can naturally deal with uncertainty by estimating the posterior distribution over DAGs which has the form: 
+
+p(G | D ) ∝ p(D | G)p(G). (2) This allows us to estimate expectations of the form: 
+
+Ep(G|D )[f (G)] (3) where f can be any function of interest. If f (G) is the likelihood p(D | G), then this amounts to Bayesian model averaging. More generally, this framework naturally extends to latent-variable settings, where one seeks joint posterior inference over graph structure and additional unobserved quantities. In our setting, this corresponds to jointly inferring the causal graph and latent variable types from observational data and metadata. 
+
+## 3 SETTING 
+
+In this section, we explicitly present our typing assumption and the generative model that we assume. 
+
+3.1 TYPING ASSUMPTIONS 
+
+Motivated by the observation that real-world systems often exhibit redundancy where multiple variables share simi-lar causal roles, we assume that causal variables can be grouped into a finite number of latent types. Variables of the same type are assumed to participate in causal relations in a consistent manner, inducing structural regularities in the underlying causal graph. Formally, we consider directed acyclic graphs augmented with types. Each variable Xi is assigned a type ti ∈ T , and causal relations are constrained at the level of types: for any pair of distinct types ti, t j ∈ T , causal edges may exist in only one direction between variables of these types. This induces a t-DAG, in which the directionality between types is shared across all variables belonging to those types. We define more formally t-DAGs in Def 1. 
+
+Definition 1 (t-DAG) . A t-DAG is a directed acyclic graph 
+
+G = ( V, E ) together with a type assignment T : V → T ,where |T | = k, satisfying the following properties: 1. ( Type consistency ) For any two distinct types ti, t j ∈T , all edges between variables of type ti and variables of type tj have the same direction. 2. ( No intra-type edges ) If T (u) = T (v), then neither 
+
+(u, v ) nor (v, u ) belongs to E.3. ( Acyclic type graph ) The induced graph on types is acyclic. This graph is defined by an edge ti → tj
+
+whenever there exists u → v with T (u) = ti and 
+
+T (v) = tj .
+
+A similar type-consistency assumption was previously shown to substantially reduce the size of the equivalence class and can lead to identifiability when types are known [Brouillard et al., 2022]. In our setting, however, types are la-tent and inferred jointly with the causal graph using variable-level metadata, allowing the model to discover redundant structure directly from data. In Figure 1.b we show an example of a t-DAG where the different colors represent the type of the variable. It respects type consistency since the orientation between distinct types is the same: both X2, X3 are causes of X4. Furthermore, metadata is associated to each variable as we will describe in the next section.  
+
+> (a) Data generating process (b) t-DAG with metadata
+
+Figure 1: In a), generative model plate diagram with ob-served variables X, M (shaded) and latent variables S, T ,
+
+Θ, Ψ. In b), example t-DAG where node colors indicate latent types and Mi denotes the metadata of Xi.
+
+3.2 GENERATIVE MODEL 
+
+We assume a generative model that reflects our typing as-sumption. We assume the following factorization of the joint distribution p(M , X, S, T , Θ, Ψ) (see Figure 1.a): 
+
+p(·) = p(S)p(T )p(Ψ | T )p(Θ | S, T )
+
+· p(M | T , Ψ)p(X | S, T , Θ) (4) where: 
+
+p(M | T , Ψ) = 
+
+> d
+
+∏︂ 
+
+> i=1
+
+p(Mi | Ti, Ψ) (5) 
+
+p(X | S, T , Θ) = 
+
+> n
+
+∏︂ 
+
+> i=1
+> d
+
+∏︂ 
+
+> j=1
+
+p(︂ X(i) 
+
+> j
+
+| S, T , Θ)︂ . (6) The observed variables are X ∈ Rd, the causal variables, and M ∈ Rd×m, the metadata related to each variable. The other variables are Θ, the parameters defining the re-lations between the different causal variables, Ψ, the pa-rameters defining the functional form of the metadata, and 
+
+S, T refers to the skeleton of the graph and the types of each variable. Together, S and T fully specify the DAG 
+
+G between the variables X and encode the typing as-sumption. In Figure 1.b, we show an example of a dataset 
+
+D = {(( x(j) 
+
+> i
+
+)nj=1 , m i)}di=1 generated by this process that contain metadata. More precisely, G has a factorization, in terms of S and T ,that enforce type-consistency: 
+
+G := S ⊙ (T U T ′) (7) where ⊙ is the elementwise product, the symmetric matrix 
+
+S ∈ { 0, 1}d×d represents the skeleton of the graph, the matrix U ∈ { 0, 1}k×k is a strictly upper triangular matrix and the matrix T ∈ { 0, 1}d×k represent the assignment of each node to a type: Tij = 1 ⇐⇒ the type of Xi is tj . In a sense, T encodes both the types and the causal order among types. This parametrization enforces type-consistency by construction: U is strictly upper triangular, which defines an acyclic ordering over types and thus, for any pair of distinct types ta, t b, edges may only exist in one direction between them. The likelihood model is a CBN given by: 
+
+p(X | G, Θ) = 
+
+> d
+
+∏︂ 
+
+> i=1
+
+pi(Xi | pa G 
+
+> i
+
+; Θ). (8) In our experiments, each conditional pi follows a normal distribution with the parameters given by NN i(X ⊙ G)
+
+where NN is a neural network parameterized by Θi.Finally, the metadata follows a distribution that depends on its type and is parametrized by Ψ, i.e., Mi ∼ P (Mi |
+
+Ti, Ψ). In the synthetic experiments, we assume the genera-tive model of metadata to be a transformation of a Gaussian mixture model (GMM): 
+
+p(M | T , Ψ) = 
+
+> d
+
+∏︂ 
+
+> i=1
+
+gΨ(N (μTi , ΣTi )) (9) where μ ∈ Rm and Σ ∈ Rm×m. Finally, the types follow 
+
+T ∼ Cat (π) where π is a vector of probability of each type (i.e., ∑︁ i πi = 1 ) and the skeleton S is defined as 
+
+S := ˆST + ˆS where ˆSij ∼ Bern (p), ∀i > j .
+
+## 4 METHOD 
+
+Our goal is to recover the causal graph G from observational data X and variable-level metadata M . Under our formula-tion, this amounts to jointly inferring the graph skeleton S
+
+and the type assignments T , since together they fully spec-ify G. To this end, we introduce t-DiBS, a differentiable Bayesian causal discovery method that jointly infers causal structure and latent variable types from data and metadata. The method builds on the differentiable Bayesian structure learning framework DiBS from Lorch et al. [2021], but ex-tends it to support typed causal graphs and metadata-driven inference. 
+
+4.1 PARAMETRIZATION 
+
+To enable differentiable inference over discrete graph struc-ture and variable types, we follow Lorch et al. [2021] and Hägele et al. [2023] and introduce continuous latent vari-ables ˜S and ˜T that parameterize, respectively, the graph skeleton S and type assignments T . This continuous re-laxation enables a fully differentiable variational approach for joint inference over graph structure, latent types, and model parameters. We describe below the resulting gener-ative parametrization. In the following section, we present a framework which allows us to approximate the posterior using Stein Variational Gradient Descent (SVGD) [Liu and Wang, 2016]. The complete generative model is represented in Figure 1.a (with the continuous latent variables in grey) and leads to the following factorization of p(M , X, Θ, Ψ, S, T , ˜S, ˜T ):
+
+p(·) = p( ˜S)p(S | ˜S)p( ˜T )p(T | ˜T )p(Ψ | T )
+
+· p(M | T , Ψ)p(X | Θ, S, T )p(Θ | S, T ). (10) 
+
+Generative model of the skeleton S:
+
+pα(S | ˜S) = ∏︂ 
+
+> i<j
+
+Bern (︂ Sij ; σα( ˜Sij ))︂ , (11) where σα(·) is the sigmoid function with inverse tempera-ture α. The prior p( ˜S) is: 
+
+p( ˜S) ∝∏︂ 
+
+> i<j
+
+N ( ˜Sij ; 0 , σ 2˜S )
+
+⏞ ⏟⏟ ⏞
+
+> inference stability
+
+. (12) Finally, a sparsity prior can be used, for example, for Erd˝ os-Rényi graph we can use p(S) ∝ qb(1 − q)(d
+
+> 2
+
+)−b where q
+
+is the probability of adding an edge to the skeleton and 
+
+b := ∑︁ i<j Sij .
+
+Generative model of types :
+
+pγ (T | ˜T ) = 
+
+> d
+
+∏︂ 
+
+> i=1
+
+pγ (Ti | ˜Ti) (13) where ˜Ti ∈ Rk and Ti | ˜Ti ∼ Cat (softmax γ ( ˜T )) with γ as the inverse of the temperature of the softmax. As our type prior, we use a Dirichlet prior to encourage sharp one-hots: 
+
+p( ˜T ) ∝
+
+> d
+
+∏︂ 
+
+> i=1
+
+Dir (ηi; ζ)
+
+⏞ ⏟⏟ ⏞
+
+> sharp onehot
+> k
+
+∏︂ 
+
+> j=1
+
+N ( ˜Tij | 0, σ 2˜T )
+
+⏞ ⏟⏟ ⏞
+
+> inference stability
+
+, (14) where ηi = softmax γ ( ˜Ti) and every ζi < 1 corresponds to having a probability distribution where most of the mass is around the vertices of the simplex. 
+
+4.2 INFERENCE 
+
+In this section, we describe how posterior inference over discrete structure (graph and types) can be carried out via our continuous relaxation. In Proposition 1, we show that expectations under the discrete posterior can be equivalently expressed as expectations over the relaxed continuous pos-terior. The derivation is provided in Appendix A.1. 
+
+Proposition 1. Following the proposed generative model, the expectation Ep(S,T ,Θ,Ψ|D )[f (S, T , Θ, Ψ)] with dis-crete variable is equal to: 
+
+Ep( ˜S, ˜T ,Θ,Ψ|D )[︄ 
+
+Ep(S| ˜S),p (T | ˜T )[wf (S, T , Θ, Ψ)] 
+
+Ep(S| ˜S),p (T | ˜T )[w]]︄ (15) where w := p(X | Θ, S, T )p(M | T , Ψ)p(Θ |
+
+S, T )p(Ψ | T ).
+
+We perform posterior inference of p(S, T , Θ, Ψ | D ) using Stein Variational Gradient Descent (SVGD) [Liu and Wang, 2016], which approximates the posterior with a set of inter-acting particles. Each particle is driven toward high-density regions of the posterior by the score function ∇ log p(·),while a kernel-based repulsive term encourages diversity among particles. See Appendix B.1 for a more detailed explanation of this method and Appendix B.2 for our com-plete algorithm. In proposition 2, we provide a tractable expression for one of the scores used by SVGD under our generative model. See Appendix A.2 for the derivation and the scores of ˜T , Θ, and Ψ.
+
+Proposition 2. The score of the log-posterior 
+
+∇ ˜S log p( ˜S, ˜T , Θ, Ψ | D ) is equal to: 
+
+∇ ˜S log p( ˜S) + ∇ ˜S Ep(S| ˜S),p (T | ˜T )[w]
+
+Ep(S| ˜S),p (T | ˜T )[w] (16) 
+
+with w as defined in Proposition 1. 
+
+To estimate the numerator of Eq. 16, which takes the gra-dient w.r.t. the same parameters of the expectation, one can estimate by the Monte Carlo method using Reinforce [Williams, 1992] or the Gumbel-softmax estimator [Jang et al., 2017, Maddison et al., 2017]. We show in Ap-pendix A.4 the derivation for both of these methods. 
+
+Annealing. Both for the skeleton and the types, the in-verse temperatures α and γ are gradually increased during training progressively concentrating probability mass on discrete structures. In the limit α, γ → ∞ , the sigmoid and softmax converge to hard thresholding and one-hot assign-ments, respectively, recovering discrete graph skeletons and type labels while allowing smooth optimization throughout inference. In Proposition 3, we show how expectations un-der the relaxed posterior converge to expectations under the discrete posterior. 
+
+Proposition 3. Let α and γ denote the inverse temperatures of the Bernoulli and categorical relaxations for the skeleton and types, respectively. As α, γ → ∞ , we have that 
+
+Ep(S,T ,Θ,Ψ|D )[f (S, T , Θ, Ψ)] →
+
+Ep( ˜S, ˜T ,Θ,Ψ|D )[f (S∞( ˜S), T∞( ˜T ), Θ, Ψ)] 
+
+where S∞( ˜S)ij := 1 ˜Sij >0 and T∞( ˜T )i := onehot (︂ arg max j ˜Tij )︂ .
+
+## 5 THEORETICAL RESULTS 
+
+In this section, we characterize the class of t-DAGs, show-ing that it is a restricted space of DAGs, and we prove that metadata under the typing assumption can lead to the identi-fiability of the causal graph. 
+
+5.1 CHARACTERIZATION OF T-DAGS 
+
+We begin by characterizing the class of graphs induced by the typing assumption. Intuitively, assigning variables to k
+
+latent types imposes a global ordering over types, which in turn bounds the length of any causal path. Formally, Proposition 4 shows that the space of t-DAGs with k types is equivalent to the union of DAGs with height at most k (the height of a DAG is the length of its longest directed path). In other words, rather than allowing arbitrar-ily long causal chains, typing restricts graphs to at most k
+
+levels of causal depth. 
+
+Proposition 4 (Equivalence to bounded-height DAGs) . Let 
+
+Gd(ℓ) and Gkd be the sets of all DAGs of height ℓ and t-DAGs with d vertices and k types. Then, Gkd = k−1⋃︁ 
+
+> ℓ=0
+
+Gd(ℓ).
+
+Proposition 5 further shows that, for fixed k, the fraction of such t-DAGs among all DAGs converges to zero as the number of variables grows. In other words, the typing as-sumption drastically shrinks the hypothesis space in high dimensions, providing intuition for why it can lead to im-proved identifiability. 
+
+Proposition 5 (Limits of the cardinality, t-DAG vs DAG) .
+
+The ratio |G kd ||G d| converges to 0 when d → ∞ and k is fixed. 
+
+We also performed empirical validation in Appendix C.3 and give additional comparison to a similar class of low-rank DAGs from Lopez et al. [2022]. If we assume that the types are known, then the typing as-sumption leads to an equivalence class that is much smaller than the classical Markov Equivalence Class [Brouillard et al., 2022]. As an example, in Fig 2.a, the t-DAG is identi-fiable: the left component is orientable from its v-structure and Meek’s laws [Meek, 1995] and, since the types are known, the right component is also orientable. However, when the types are unknown, this result does not apply, and we cannot identify the graph. We now show that metadata provides the additional signal needed to recover both types and causal structure. 
+
+5.2 IDENTIFIABILITY OF THE T-DAG 
+
+In this section, we show that the combination of typing and metadata can improve identifiability beyond classical Markov equivalence. While prior work assumed types to be known [Brouillard et al., 2022], we establish that latent types inferred from metadata are sufficient to recover the full causal graph in large systems. To study this setting, we consider a random sequence of growing t-DAGs defined in Def 2 (similar to the process from Brouillard et al. [2022]), which models the incremental (a) t-DAG (b) Metadata 
+
+Figure 2: In a), an example of a t-DAG that is only iden-tifiable when type information is incorporated. In b), an example of metadata distributions where information from the MEC is necessary to correctly infer the underlying types. addition of variables while preserving the underlying type structure. 
+
+Definition 2 (Random sequence of growing t-DAG) . We define a random sequence of t-DAGs (GTd 
+
+> d
+
+)∞ 
+
+> d=0
+
+with 
+
+GTd 
+
+> d
+
+= ( Vd, E d) and |Vd| = d, such that GT0 
+
+> 0
+
+= ( ∅, ∅).Each new t-DAG GTd 
+
+> d
+
+in the sequence is obtained from 
+
+GTd−1 
+
+> d−1
+
+as follows: Create a new vertex vd and sample its type t from a categorical distribution with probabilities 
+
+p1, ..., p k. Let Vd = Vd−1⋃︁ {vd}. Let Td(vd) = t and 
+
+Td(vj ) = Td−1(vj ), ∀vj ∈ V d−1; To obtain Ed, for ev-ery vertex vi ∈ Vd−1, add the edge (vi, v d) to Ed−1 with probability pTd(vi),T d(vd).
+
+As the t-DAGs considered grow larger, the probability of them containing full-length oriented path in their MEC grows exponentially fast. 
+
+Theorem 1 (Probability of oriented full-length path). 
+
+Let (GTd 
+
+> d
+
+)d≥0 be a random sequence of growing t-DAGs with k types, type DAG of height ℓ, with pi ∈ (0 , 1) and 
+
+pij ∈ (0 , 1) . Assume the type DAG has a single component. Let C be the indicator that the MEC of GTd 
+
+> d
+
+contains an oriented path of length ℓ. Then as d increases: 
+
+P (C = 0 | d) ≤ O(d) · e−dr (17) 
+
+where r = − 1 
+
+> ℓ
+
+ln( α∗) > 0 and α∗ ∈ (0 , 1) depends only on {pi} and {pij } (defined in the proof). 
+
+Intuitively, Theorem 1 shows that as the graph grows, the Markov equivalence class contains long oriented paths that reveal the ordering between types with high probability. In particular, P (C = 1) → 1 exponentially fast as d →∞. These paths provide anchor points that allow types to be inferred from metadata. Once types are identified on these oriented paths, the learned metadata-to-type mapping generalizes to the remaining variables, enabling recovery of the full type assignment and, in turn, orientation of all inter-type edges. 
+
+Theorem 2 (Identifiability with metadata). Assume that (i) the data-generating graph is a t-DAG with fixed k types, (ii) the metadata are i.i.d. conditioned on type and uniquely identify types, and (iii) the Markov equivalence class is re-covered. Then, with probability approaching one as d → ∞ ,the causal graph G is identifiable from the joint distribution 
+
+p(X, M ).
+
+Proof sketch. The proof proceeds in three steps, exploiting the interplay between the graph structure and the metadata. • Since we assumed that the MEC is recovered, under the growing t-DAG sequence, the MEC will include ori-ented paths of length ℓ as d → ∞ by Thm 1, yielding anchor vertices at each of the ℓ heights. • Assuming metadata are i.i.d. per type, these anchors provide labeled samples whose number grows with 
+
+d. Standard learning arguments then allow learning a metadata-to-layer classifier with vanishing error. • Applying this classifier to all vertices assigns each to a layer. By type-consistency, all inter-layer edges are oriented according to the layer ordering, yielding recovery of the full graph G.In Appendix D, we provide the proofs and also empirical validation of these results. We note that, in parallel to our identifiability result, under some stronger assumptions on the distribution of the meta-data, other existing identifiability results can be applied. Namely, in Appendix D.3, we discuss how metadata gener-ated by a GMM or a GMM transformed by piecewise linear functions can be identified. 
+
+5.3 PARTIAL IDENTIFIABILITY UNDER METADATA COARSENING 
+
+In practice, metadata may be informative without uniquely identifying types. For example, two types might have meta-data coming from the same distribution. Formally, we define an equivalence relation on types: ti ∼ tj if their metadata distributions are indistinguishable. The recoverable structure is then captured by the quotient DAG : the graph obtained by collapsing each equivalence class to a single node and inheriting the edges between classes. 
+
+Proposition 6 (Partial identifiability under coarsening) .
+
+Identifiability holds at the quotient level: edges between variables whose aggregate types are distinguishable are oriented beyond the MEC, while edges within an aggre-gate class are oriented only to the extent permitted by v-structures. The quotient is well-defined as a DAG only when no type outside an equivalence class lies on a directed path between two types within it. 
+
+We provide a proof in Appendix D.1.3. In the extreme case where all types are indistinguishable, identifiability reverts to that of the MEC. An empirical validation in Appendix F.4 confirms that t-DiBS degrades gracefully when metadata is completely uninformative rather than failing catastrophi-cally. 
+
+## 6 EXPERIMENTS 
+
+We compare the performance of t-DiBS to several different causal discovery methods that do not leverage metadata in-formation. We first evaluate on a wide range of synthetic datasets, then conduct a targeted analysis of metadata’s con-tribution to joint inference. Finally, we consider a pseudo-real task where types and metadata are well defined. The code for t-DiBS is available on this Github repo. 
+
+6.1 SYNTHETIC DATASETS 
+
+We first compare t-DiBS to t-DiBS without metadata (t-DiBS--), the type-agnostic algorithm DiBS [Lorch et al., 2021], PC [Spirtes et al., 2000], GSP [Solus et al., 2021], and GES [Chickering, 2002] on synthetic datasets with d = 20 
+
+variables, k = {2, 5} types, and either linear or nonlinear mechanisms. We also included d = 50 variables for lin-ear mechanisms. To generate these datasets, we followed the generating process from Section 3 and Def 2 (see Ap-pendix E.1) and generated n = 500 samples per dataset. We report in Appendix F.2 and G.1 the hyperparameters used for t-DiBS and the baselines, respectively. For t-DiBS, most hyperparameters follow the original DiBS work. We also detail the baselines’ implementation, including the nonpara-metric DAG bootstrap used to obtain a likelihood from PC, GSP, and GES’s output graphs. In Fig 3 and 4, we report for (d = 50 , k = 5 , linear) and ( d = 20 , k = 2 , nonlinear) the expected Structural Hamming Distance ( E-SHD) and the negative log-likelihood on unseen interventional distribution (I-NLL); see Appendix F.1 for an explanation of these met-rics and Appendix F.3 for the full results. Overall, t-DiBS achieves the best performance. While t-DiBS without meta-data often has a good performance, t-DiBS with metadata is slightly better, showing that the performance is not solely explained by the structure induced by the typing assumption. In Appendix F.5, we also compare the performance to the method typed-PC [Brouillard et al., 2022] that has access to the ground-truth information. Overall, the gap between t-DiBS and this privileged method remains small. 
+
+6.2 DETAILED ANALYSIS 
+
+In the following section, we inspect more closely some properties of learning types from metadata. Specifically, we show that (i) metadata-driven typing is particularly benefi-cial when the vanilla MEC is large, but the typed MEC is small, (ii) jointly learning types and causal structure outper-forms two-stage approaches based on metadata clustering followed by causal discovery, and (iii) learned type repre-sentations enable effective transfer across related graphs. b-PC b-GSP b-GES DiBS t-DiBS-- t-DiBS       
+
+> 510 15 20 25 30 35 40
+> E-SHD ( )
+> b-PC b-GSP b-GES DiBS t-DiBS-- t-DiBS
+> 3000 4000 5000 6000 7000 8000
+> I-NLL ( )
+
+Figure 3: Performance of different causal discovery methods on 10 synthetic datasets with 20 variables, 2 types, and nonlinear mechanisms. b-PC b-GSP b-GES DiBS t-DiBS-- t-DiBS       
+
+> 150 200 250 300
+> E-SHD ( )
+> b-PC b-GSP b-GES DiBS t-DiBS-- t-DiBS
+> 7000 7500 8000 8500 9000 9500 10000
+> I-NLL ( )
+
+Figure 4: Performance of different causal discovery methods on 10 synthetic datasets with 50 variables, 5 types, and linear mechanisms. We report the expected number of reversed edges, as this metric is more informative than SHD in our setting: SHD is strongly affected by sparsity regularization and can therefore obscure differences in edge orientation performance. 
+
+Leveraging Metadata for Identifiability. While the ex-periments of Section 6 show that using metadata can be advantageous for recovering the causal graph, we more ex-plicitly look at this by comparing performance on t-DAGs where the difference between the size of the MEC and the t-MEC is large. When graphs are dense, both the MEC and the t-MEC are small, since the large number of v-structures strongly constrains edge orientations. The left panel of Figure 5 compares DiBS and t-DiBS on t-DAGs that are not identifiable without metadata. As ex-pected, t-DiBS with metadata significantly outperforms t-DiBS without metadata. This confirms that incorporating type information effectively reduces ambiguity and can im-prove causal recovery. 
+
+Joint Learning of Types and Graph Structure is Advan-tageous. In this second study, we demonstrate that jointly learning types and the causal graph is superior to a two-stage approach in which clustering is applied first to the metadata, followed by causal discovery. We consider a synthetic dataset with three latent types, where the metadata are generated from a mixture of four Gaussians (instead of three). Thus, one of the types has two corresponding components as shown in Fig 2.b. A clustering algorithm applied to the metadata alone would successfully recover the four Gaussian components, but cannot, by any means, determine which components correspond to the same type. However, by using the information in the MEC, we can recover the mapping of metadata to types. As shown in the middle panel of Figure 5, t-DiBS correctly recovers the underlying types and achieves a substantially lower SHD. This illustrates that learning types jointly with the causal graph provides additional structural constraints that cannot be recovered by clustering alone. Overall, this experiment highlights the synergy between type inference and causal discovery in t-DiBS. 
+
+Transfer Learning via Type Representations. In the final study, we investigate how learning types in t-DiBS facilitates transfer learning across graphs. We first train t-DiBS on a t-DAG. We then apply the model to a new t-DAG that shares the same mapping from metadata to types but contains no 
+
+v-structures. Crucially, we reuse the learned parameter Ψ
+
+while re-learning the causal graph. As shown in the right panel of Figure 5, the pretrained model achieves significantly fewer reversed edges (close to zero) compared to training t-DiBS from scratch. A closer inspection reveals that, without pretraining, t-DiBS correctly recovers the types but fails to orient edges between them. In contrast, the pretrained model successfully transfers the learned type structure, enabling accurate causal recovery even in the absence of strong structural cues. This result highlights the benefit of disentangling type learning from graph learning and demonstrates the potential of t-DiBS for transfer across related causal systems. Taken together, these experiments demonstrate that metadata-driven typing consistently improves causal recov-ery and that joint inference is key to realizing this benefit. No Metadata Metadata 0246810   
+
+> E-REV No Metadata Metadata 0510 15 20 No Pretraining Pretrained 0246810 12 14
+
+Figure 5: Experiments reporting the number of reversed edges. Left: identifiability gain from metadata on sparse graphs. Middle: joint learning versus two-stage clustering. 
+
+Right: transfer learning via pretrained type representations. 
+
+6.3 PSEUDO-REAL DATASET 
+
+In this section, we analyze the performance of t-DiBS on a dataset generated by the neuropathic pain simulator from Tu et al. [2019]: a simulator that was fine-tuned to a real-world dataset from Zhang et al. [2016]. The generated dataset con-tains 222 binary variables forming a graph with 770 edges. The graph structure is particularly interesting in light of the typing assumption, as it can be partitioned into three types: pathophysiologies, patterns, and symptoms (See Fig. 2 of Tu et al. [2019] (27 pathophysiologies, 52 patterns, 143 symptoms)). As metadata, we use embeddings from a lan-guage model of the textual description of each variable (e.g., “Injury at the transition of the skull and neck”). Since our implementation operates on continuous data, we generated linear data using the graph structure (and the metadata) of Tu et al. [2019]. In Appendix E.2, we present the codebook used for the metadata and provide all experimental details.               
+
+> Method F1 (↑)
+> t-DiBS 0.523 ±0.032
+> t-DiBS-- (no metadata) 0.486 ±0.034
+> PC 0.210 ±0.012
+> GSP 0.030 ±0.006
+
+Table 1: Performance on the pseudo-real datasets. In Table 1, we report the F1 score averaged over 10 instanti-ations of the dataset. The two t-DiBS variants substantially outperform PC and GSP. More importantly, t-DiBS has a better performance than t-DiBS-- (no metadata), demon-strating the benefit of leveraging metadata. The modest gap between the two methods suggests that the graph structure is already largely identifiable from the modular typing alone, with metadata providing an additional but incremental gain. GES was excluded due to its long compute time and DiBS due to issues with the acyclicity constraint (See App F.2). Additionally, Tu et al. [2023] applied an LLM-based causal discovery approach to a subset of the causal edges in this dataset, achieving an F1 score of 0.21, well below t-DiBS (0.523). This shows that, at least for this dataset, integrating metadata inference directly into structure learning is more effective than relying on language models alone. Overall, this experiment demonstrates that t-DiBS general-izes beyond GMM-generated metadata to realistic textual embeddings, and that our typing assumptions arise naturally in real-world structured domains. 
+
+## 7 RELATED WORK 
+
+Typed causal discovery. The most directly related work is Brouillard et al. [2022], which introduced the typing assumption for causal discovery and showed that known types can dramatically reduce the Markov equivalence class. Our work builds on this foundation but relaxes the strong assumption that types are provided a priori: we instead treat types as latent and infer them jointly with the causal graph using variable-level metadata. 
+
+Latent variable groupings in graphical models. Another group of works considers settings closely related to our notion of types, where variables are grouped into latent classes that influence their probabilistic dependencies. Early examples include the hierarchical Bayesian approaches of Mansinghka et al. [2006], Kemp et al. [2006], and Kemp et al. [2010], which jointly infer class assignments and graph structure using MCMC-based inference. While conceptually related, these methods do not leverage external metadata, and their reliance on sampling limits scalability to medium-scale graphs. More distantly related are works that exploit known parameter symmetries or groupings in Gaussian graphical models to improve estimation efficiency [Højs-gaard and Lauritzen, 2008, Wu and Drton, 2023, Makam et al., 2023, Boege et al., 2024], though these assume linear mechanisms and a known grouping structure. 
+
+Latent causal variable models. A related but distinct line of work models latent variables as unobserved causal nodes added to the graph. RLCD [Dong et al., 2024] and its non-linear extension [Prashant et al., 2025] recover such latent nodes from observational data by exploiting rank deficiency of the covariance matrix, requiring each latent variable to have at least two pure observed children and a strict layered hierarchy between latent nodes. This is fundamentally dif-ferent from our setting: in t-DiBS, types are structural con-straints on observed variables rather than additional graph nodes, and type-consistency restricts edge directions be-tween groups of observed variables without inducing the information bottleneck that underlies rank deficiency. 
+
+Low-rank and global structural assumptions. Other ap-proaches focus on global structural properties of real-world graphs, such as scale-free or hub-dominated architectures. These graphs admit low-rank representations of the adja-cency matrix, which have been exploited to improve scala-bility and sample efficiency [Lopez et al., 2022, Fang et al., 2023, Dong and Sebag, 2022]. While effective in large dimensions, such assumptions encode global regularities rather than semantic or type-based constraints tied to indi-vidual variables. 
+
+Probabilistic relational models. Probabilistic Relational Models and their causal extensions assume the existence of multiple entity types and describe causal relations at the level of a relational template graph [Maier et al., 2013, Sal-imi et al., 2020]. Our setting can be viewed as a degenerate case with a single entity type; however, unlike relational models, our goal is to infer variable types from metadata rather than assuming them. 
+
+Language models for causal discovery. Recent work has explored the use of large language models to perform causal discovery using textual descriptions of causal variables [Choi et al., 2022, Ban et al., 2023, Kıcıman et al., 2024, Long et al., 2023, Abdulaal et al., 2024, Busch et al., 2025], which instantiates a specific form of metadata, namely un-structured text. A key distinction is that in these methods, semantic information is treated as a static prior and is not revised in light of the learned causal structure, whereas our method jointly infers latent variable types and graph struc-ture from data and metadata simultaneously. As a result, LLM-based approaches cannot exploit feedback between the emerging causal structure and the grouping of variables. Furthermore, these methods typically do not provide iden-tifiability guarantees, whereas our framework comes with theoretical guarantees on graph recovery. 
+
+## 8 DISCUSSION 
+
+We proposed t-DiBS, a Bayesian causal discovery frame-work that leverages metadata to infer latent variable types and constrain causal structure. By explicitly modeling redun-dancy through typing, our approach substantially reduces the effective hypothesis space and can improve identifiabil-ity beyond classical Markov equivalence. We provide the-oretical guarantees showing that, under some assumptions on metadata, the true causal graph becomes identifiable in large systems, and empirically demonstrate consistent gains over type-agnostic methods. Our experiments highlight a genuine complementarity be-tween structure and metadata: causal constraints help dis-ambiguate metadata groupings, while metadata helps orient otherwise ambiguous edges. This bidirectional interaction underscores the importance of joint inference. The transfer learning result further suggests that learned type represen-tations encode reusable causal knowledge that generalizes across systems sharing the same underlying type structure. While t-DiBS degrades gracefully when metadata is uninfor-mative (reverting to MEC-level identifiability as shown in Section 6.2), misleading metadata poses a more fundamen-tal challenge. When the groupings implied by metadata do not respect the partial order of the true type DAG (i.e., the induced coarsening does not yield a valid quotient DAG), type-consistency constraints may actively misdirect edge orientations. Developing robustness to such misspecification remains an important direction for future work. A natural next step is to apply this framework to domains that exhibit strong redundancy and rich side information, such as gene regulatory network inference, where metadata may include DNA sequences or gene annotations. Future work could also explore scalability to larger graphs and extensions for active learning settings. Overall, this work illustrates how metadata-driven typing offers a principled path toward more identifiable and reusable causal discovery. Author Contributions 
+
+PB conceptualized the method, developed the theory, im-plemented the codebase, ran the experiments, and wrote the paper. AD and DS supervised the project and provided feedback on the manuscript. 
+
+Acknowledgements 
+
+PB acknowledges the support of the Natural Sciences and Engineering Research Council of Canada (NSERC). DS ac-knowledges support from NSERC Discovery Grant RGPIN-2023-04869, and a Canada-CIFAR AI Chair. This research was enabled in part by computing resources and support provided by Mila – Quebec AI Institute. 
+
+References 
+
+Ahmed Abdulaal, Adamos Hadjivasiliou, Nina Montana-Brown, Tiantian He, Ayodeji Ijishakin, Ivana Drobn-jak, Daniel Castro, and Daniel Alexander. Causal mod-elling agents: Causal graph discovery through synergis-ing metadata-and data-driven reasoning. In International Conference on Learning Representations , volume 2024, pages 57559–57610, 2024. Raj Agrawal, Chandler Squires, Karren Yang, Karthikeyan Shanmugam, and Caroline Uhler. Abcd-strategy: Bud-geted experimental design for targeted causal structure discovery. In The 22nd International Conference on Artifi-cial Intelligence and Statistics , pages 3400–3409. PMLR, 2019. Réka Albert and Albert-László Barabási. Statistical mechan-ics of complex networks. Reviews of modern physics , 74 (1):47, 2002. Réka Albert, Hawoong Jeong, and Albert-László Barabási. Error and attack tolerance of complex networks. nature ,406(6794):378–382, 2000. Taiyu Ban, Lyuzhou Chen, Derui Lyu, Xiangyu Wang, and Huanhuan Chen. Causal structure learning supervised by large language model. arXiv preprint arXiv:2311.11689 ,2023. Tobias Boege, Kaie Kubjas, Pratik Misra, and Liam So-lus. Colored gaussian dag models. arXiv preprint arXiv:2404.04024 , 2024. Philippe Brouillard, Perouz Taslakian, Alexandre Lacoste, Sébastien Lachapelle, and Alexandre Drouin. Typing assumptions improve identification in causal discovery. In Conference on Causal Learning and Reasoning , pages 162–177. PMLR, 2022. Florian Peter Busch, Moritz Willig, Florian Guldan, Kristian Kersting, and Devendra Singh Dhami. Tagged for direc-tion: Pinning down causal edge directions with precision. 
+
+arXiv preprint arXiv:2506.19459 , 2025. David Maxwell Chickering. Optimal structure identification with greedy search. Journal of machine learning research ,3(Nov):507–554, 2002. Kristy Choi, Chris Cundy, Sanjari Srivastava, and Stefano Ermon. Lmpriors: Pre-trained language models as task-specific priors. In NeurIPS 2022 Foundation Models for Decision Making Workshop , 2022. Gene Ontology Consortium. The gene ontology (go) database and informatics resource. Nucleic acids re-search , 32(suppl_1):D258–D261, 2004. Shuyu Dong and Michèle Sebag. From graphs to dags: a low-complexity model and a scalable algorithm. In Joint European Conference on Machine Learning and Knowl-edge Discovery in Databases , pages 107–122. Springer, 2022. Xinshuai Dong, Biwei Huang, Ignavier Ng, Xiangchen Song, Yujia Zheng, Songyao Jin, Roberto Legaspi, Peter Spirtes, and Kun Zhang. A versatile causal discovery framework to allow causally-related hidden variables. In 
+
+International Conference on Learning Representations ,volume 2024, pages 43084–43118, 2024. Dorit Dor and Michael Tarsi. A simple algorithm to con-struct a consistent extension of a partially oriented graph. 
+
+Technicial Report R-185, Cognitive Systems Laboratory, UCLA , page 45, 1992. Gerald M Edelman and Joseph A Gally. Degeneracy and complexity in biological systems. Proceedings of the na-tional academy of sciences , 98(24):13763–13768, 2001. Paul Erdos, Alfréd Rényi, et al. On the evolution of random graphs. Publ. math. inst. hung. acad. sci , 5(1):17–60, 1960. Zhuangyan Fang, Shengyu Zhu, Jiji Zhang, Yue Liu, Zhi-tang Chen, and Yangbo He. On low-rank directed acyclic graphs and causal structure learning. IEEE Transactions on Neural Networks and Learning Systems , 2023. Nir Friedman and Daphne Koller. Being bayesian about net-work structure. a bayesian approach to structure discov-ery in bayesian networks. Machine learning , 50:95–125, 2003. Nir Friedman, Moises Goldszmidt, and Abraham Wyner. Data analysis with bayesian networks: A bootstrap ap-proach. In Proceedings of the Fifteenth Conference on Uncertainty in Artificial Intelligence (UAI) , pages 196– 205, 1999. Mariel Goddu and Caren M Walker. Certain to be surprised: A preference for novel causal outcomes develops in early childhood. In CogSci , 2020. Alexander Hägele, Jonas Rothfuss, Lars Lorch, Vig-nesh Ram Somnath, Bernhard Schölkopf, and Andreas Krause. Bacadi: Bayesian causal discovery with unknown interventions. In International Conference on Artificial In-telligence and Statistics , pages 1411–1436. PMLR, 2023. Søren Højsgaard and Steffen L Lauritzen. Graphical gaus-sian models with edge and vertex symmetries. Journal of the Royal Statistical Society Series B: Statistical Method-ology , 70(5):1005–1027, 2008. Patrik Hoyer, Dominik Janzing, Joris M Mooij, Jonas Peters, and Bernhard Schölkopf. Nonlinear causal discovery with additive noise models. Advances in neural information processing systems , 21, 2008. Eric Jang, Shixiang Gu, and Ben Poole. Categorical repa-rameterization with gumbel-softmax. In International Conference on Learning Representations (ICLR) , 2017. Charles Kemp, Joshua B Tenenbaum, Thomas L Griffiths, Takeshi Yamada, and Naonori Ueda. Learning systems of concepts with an infinite relational model. In AAAI ,volume 3, page 5, 2006. Charles Kemp, Noah D Goodman, and Joshua B Tenenbaum. Learning to learn causal models. Cognitive Science , 34 (7):1185–1243, 2010. Emre Kıcıman, Robert Ness, Amit Sharma, and Chenhao Tan. Causal reasoning and large language models: Open-ing a new frontier for causality. Transactions on Machine Learning Research , 2024. Bohdan Kivva, Goutham Rajendran, Pradeep Ravikumar, and Bryon Aragam. Identifiability of deep generative models without auxiliary information. Advances in Neu-ral Information Processing Systems , 35:15687–15701, 2022. Elizabeth Lapidow, Amberley R Stein, and Caren M Walker. Children use causality to guide question asking. In Pro-ceedings of the Annual Meeting of the Cognitive Science Society , volume 45, 2023. Qiang Liu and Dilin Wang. Stein variational gradient de-scent: A general purpose bayesian inference algorithm. 
+
+Advances in neural information processing systems , 29, 2016. Stephanie Long, Alexandre Piché, Valentina Zantedeschi, Tibor Schuster, and Alexandre Drouin. Causal discovery with language models as imperfect experts. In ICML 2023 Workshop on Structured Probabilistic Inference & Generative Modeling (SPIGM) , 2023. Romain Lopez, Jan-Christian Hütter, Jonathan Pritchard, and Aviv Regev. Large-scale differentiable causal dis-covery of factor graphs. Advances in Neural Information Processing Systems , 35:19290–19303, 2022. Lars Lorch, Jonas Rothfuss, Bernhard Schölkopf, and An-dreas Krause. Dibs: Differentiable bayesian structure learning. Advances in Neural Information Processing Systems , 34:24111–24123, 2021. Chris J Maddison, Andriy Mnih, and Yee Whye Teh. The concrete distribution: A continuous relaxation of discrete random variables. In International Conference on Learn-ing Representations (ICLR) , 2017. Marc Maier, Katerina Marazopoulou, David Arbour, and David Jensen. A sound and complete algorithm for learn-ing causal models from relational data. In Proceedings of the Twenty-Ninth Conference on Uncertainty in Artificial Intelligence (UAI) , pages 371–380, 2013. Visu Makam, Philipp Reichenbach, and Anna Seigal. Sym-metries in directed gaussian graphical models. Electronic Journal of Statistics , 17(2):3969–4010, 2023. Vikash Mansinghka, Charles Kemp, Thomas Griffiths, and Joshua Tenenbaum. Structured priors for structure learn-ing. In Proceedings of the Twenty-Second Conference on Uncertainty in Artificial Intelligence (UAI) , pages 324– 331, 2006. Geoffrey J McLachlan, Sharon X Lee, and Suren I Rath-nayake. Finite mixture models. Annual review of statistics and its application , 6(1):355–378, 2019. Christopher Meek. Causal inference and causal explana-tion with background knowledge. In Proceedings of the Eleventh Conference on Uncertainty in Artificial Intelli-gence (UAI) , pages 403–410, 1995. OpenAI. Gpt-4 technical report. Technical report, OpenAI, 2023. URL https://cdn.openai.com/papers/ gpt-4.pdf .Jonas Peters and Peter Bühlmann. Identifiability of gaussian structural equation models with equal error variances. 
+
+Biometrika , 101(1):219–228, 2014. Jonas Peters, Dominik Janzing, and Bernhard Schölkopf. 
+
+Elements of causal inference: foundations and learning algorithms . The MIT press, 2017. Hoifung Poon, Chris Quirk, Charlie DeZiel, and David Heckerman. Literome: Pubmed-scale genomic knowl-edge base in the cloud. Bioinformatics , 30(19):2840– 2842, 2014. Parjanya Prashant, Ignavier Ng, Kun Zhang, and Biwei Huang. Differentiable causal discovery for latent hier-archical causal models. In International Conference on Learning Representations , volume 2025, pages 31850– 31875, 2025. Alexandra Rett, Jamie Amemiya, Micah Goldwater, and Caren M Walker. Children’s use of causal structure when making similarity judgments. In Proceedings of the An-nual Meeting of the Cognitive Science Society , volume 43, 2021. Alexandra Rett, Micah Goldwater, and Caren M Walker. Children’s recognition of shared causal structure in me-chanical systems. In Proceedings of the Annual Meeting of the Cognitive Science Society , volume 44, 2022. Babak Salimi, Harsh Parikh, Moe Kayali, Lise Getoor, Sudeepa Roy, and Dan Suciu. Causal relational learning. In Proceedings of the 2020 ACM SIGMOD international conference on management of data , pages 241–256, 2020. Alexander F Siegenfeld and Yaneer Bar-Yam. An intro-duction to complex systems science and its applications. 
+
+Complexity , 2020(1):6105872, 2020. Liam Solus, Yuhao Wang, and Caroline Uhler. Consistency guarantees for greedy permutation-based causal inference algorithms. Biometrika , 108(4):795–814, 2021. Yong-Ling Song and Su-Shing Chen. Text mining biomedi-cal literature for constructing gene regulatory networks. 
+
+Interdisciplinary Sciences: Computational Life Sciences ,1:179–186, 2009. Peter Spirtes, Clark N Glymour, and Richard Scheines. Cau-sation, prediction, and search . MIT press, 2000. Olaf Sporns and Richard F Betzel. Modular brain networks. 
+
+Annual review of psychology , 67:613–640, 2016. Ruibo Tu, Kun Zhang, Bo Bertilson, Hedvig Kjellstrom, and Cheng Zhang. Neuropathic pain diagnosis simulator for causal discovery algorithm evaluation. Advances in Neural Information Processing Systems , 32, 2019. Ruibo Tu, Chao Ma, and Cheng Zhang. Causal-discovery performance of chatgpt in the context of neuropathic pain diagnosis. arXiv preprint arXiv:2301.13819 , 2023. Laurens Van der Maaten and Geoffrey Hinton. Visualizing data using t-sne. Journal of machine learning research , 9 (11), 2008. Tom S Verma and Judea Pearl. On the equivalence of causal models. In Proceedings of the Sixth Conference on Un-certainty in Artificial Intelligence (UAI) , pages 220–227, 1990. Andreas Wagner. Distributed robustness versus redundancy as causes of mutational robustness. Bioessays , 27(2): 176–188, 2005. Caren M Walker and Alison Gopnik. Toddlers infer higher-order relational principles in causal learning. Psychologi-cal science , 25(1):161–169, 2014. James M Whitacre. Degeneracy: a link between evolvability, robustness and complexity in biological systems. Theo-retical Biology and Medical Modelling , 7(1):6, 2010. Ronald J Williams. Simple statistical gradient-following algorithms for connectionist reinforcement learning. Ma-chine learning , 8(3):229–256, 1992. Jun Wu and Mathias Drton. Partial homoscedasticity in causal discovery with linear models. IEEE Journal on Selected Areas in Information Theory , 2023. Cheng Zhang, Hedvig Kjellström, Carl Henrik Ek, and Bo Bertilson. Diagnostic prediction using discomfort drawings with ibtm. In Machine Learning for Healthcare Conference , pages 226–238. PMLR, 2016. Kun Zhang, Jonas Peters, Dominik Janzing, and Bernhard Schölkopf. Kernel-based conditional independence test and application in causal discovery. In Proceedings of the Twenty-Seventh Conference on Uncertainty in Artificial Intelligence (UAI) , pages 804–813, 2011. Rebecca Zhu and Alison Gopnik. Preschoolers and adults learn from novel metaphors. Psychological Science , 34 (6):696–704, 2023. SUPPLEMENTARY MATERIAL A DERIVATIONS OF THE MAIN RESULTS 
+
+A.1 DERIVATION OF THE LATENT POSTERIOR 
+
+In this section, we show the derivation of the posterior expectation with the continuous latent from Prop 1: 
+
+Proposition 1. Following the proposed generative model, the expectation Ep(S,T ,Θ,Ψ|D )[f (S, T , Θ, Ψ)] with discrete variable is equal to: 
+
+Ep( ˜S, ˜T ,Θ,Ψ|D )[︄ 
+
+Ep(S| ˜S),p (T | ˜T )[wf (S, T , Θ, Ψ)] 
+
+Ep(S| ˜S),p (T | ˜T )[w]]︄ (15) 
+
+where w := p(X | Θ, S, T )p(M | T , Ψ)p(Θ | S, T )p(Ψ | T ).
+
+We obtain an equivalent expectation written as a normalized inner expectation. 
+
+Ep(S,T ,Θ,Ψ|M ,X)[f (S, T , Θ, Ψ)] = =∑︂ 
+
+> S,T
+
+∫︂ Θ,Ψ
+
+p(Θ, Ψ, S, T | M , X)f (Θ, Ψ, S, T ) dΘ dΨ
+
+=∑︂ 
+
+> S,T
+
+∫︂ Θ,Ψ
+
+p(Θ, Ψ, S, T , M , X)f (Θ, Ψ, S, T )
+
+p(M , X) dΘ dΨ
+
+=∑︂ 
+
+> S,T
+
+∫︂ Θ,Ψ∫︂ ˜S, ˜T
+
+p(Θ, Ψ, S, T , ˜S, ˜T , M , X)f (Θ, Ψ, S, T )
+
+p(M , X) dΘ dΨ d ˜S d ˜T
+
+(we introduced the latent ˜S, ˜T )
+
+=∑︂ 
+
+> S,T
+
+∫︂ Θ,Ψ∫︂ ˜S, ˜T
+
+p( ˜S)p(S | ˜S)p( ˜T )p(T | ˜T )p(Ψ | T )p(M | T , Ψ)p(X | Θ, S, T )p(Θ | S, T )f (Θ, Ψ, S, T )
+
+p(M , X) dΘ dΨ d ˜S d ˜T
+
+(we expanded the joint distribution) 
+
+=∑︂ 
+
+> S,T
+
+∫︂ Θ,Ψ∫︂ ˜S, ˜T
+
+p(Θ, Ψ, ˜S, ˜T | M , X)p(S | ˜S)p(T | ˜T )p(Ψ | T )p(M | T , Ψ)p(X | Θ, S, T )p(Θ | S, T )f (Θ, Ψ, S, T )
+
+p(Θ, Ψ, M , X | ˜S, ˜T )
+
+(we used the fact that p(M , X) = p(Θ, Ψ, M , X | ˜S, ˜T )/p (Θ, Ψ, ˜S, ˜T | M , X)p( ˜S)p( ˜T ))
+
+=Ep( ˜S, ˜T ,Θ,Ψ|D )[︄∑︁ S,T p(S | ˜S)p(T | ˜T )p(Ψ | T )p(M | T , Ψ)p(X | Θ, S, T )p(Θ | S, T )f (Θ, Ψ, S, T )
+
+p(Θ, Ψ, M , X | ˜S, ˜T )]︄ 
+
+=Ep( ˜S, ˜T ,Θ,Ψ|D )[︄∑︁ S,T p(S | ˜S)p(T | ˜T )p(Ψ | T )p(M | T , Ψ)p(X | Θ, S, T )p(Θ | S, T )f (Θ, Ψ, S, T )∑︁  
+
+> S,T
+
+p(Θ, Ψ, M , X, S, T | ˜S, ˜T )]︄ 
+
+(by the law of total probability) 
+
+=Ep( ˜S, ˜T ,Θ,Ψ|D )[︄∑︁ S,T p(S | ˜S)p(T | ˜T )p(Ψ | T )p(M | T , Ψ)p(X | Θ, S, T )p(Θ | S, T )f (Θ, Ψ, S, T )∑︁  
+
+> S,T
+
+p(S | ˜S)p(T | ˜T )p(Ψ | T )p(M | T , Ψ)p(X | Θ, S, T )p(Θ | S, T )]︄ 
+
+(expansion of the denominator following our generative model) 
+
+=Ep( ˜S, ˜T ,Θ,Ψ|D )[︄ 
+
+Ep(S| ˜S),p (T | ˜T )p(Ψ | T )p(M | T , Ψ)p(X | Θ, S, T )p(Θ | S, T )f (Θ, Ψ, S, T )
+
+Ep(S| ˜S),p (T | ˜T )p(Ψ | T )p(M | T , Ψ)p(X | Θ, S, T )p(Θ | S, T )]︄ 
+
+A.2 DERIVATION OF SCORES 
+
+Here are the derivation of the scores such as the one presented in Prop 2. Since they are highly similar, we only included comments for the first derivation. A.2.1 Score of ˜S and ˜T
+
+Proposition 2. The score of the log-posterior ∇ ˜S log p( ˜S, ˜T , Θ, Ψ | D ) is equal to: 
+
+∇ ˜S log p( ˜S) + ∇ ˜S Ep(S| ˜S),p (T | ˜T )[w]
+
+Ep(S| ˜S),p (T | ˜T )[w] (16) 
+
+with w as defined in Proposition 1. 
+
+Let S ˜S := ∇ ˜S log p( ˜S, ˜T , Θ, Ψ | M , X).
+
+S ˜S = ∇ ˜S log p( ˜S, ˜T , Θ, Ψ, M , X) − ∇ ˜S log p(M , X) (18) The last term is removed since it does not depend on ˜S:
+
+S ˜S = ∇ ˜S log p( ˜S, ˜T , Θ, Ψ, M , X) (19) 
+
+= ∇ ˜S log p( ˜S) + ∇ ˜S log p(Θ, Ψ, M , X | ˜S, ˜T ) (20) Using the fact that ∇x log f (x) = ∇xf (x)  
+
+> f(x)
+
+:
+
+S ˜S = ∇ ˜S log p( ˜S) + ∇ ˜S p(Θ, Ψ, M , X | ˜S, ˜T )
+
+p(Θ, Ψ, M , X | ˜S, ˜T ) (21) 
+
+= ∇ ˜S log p( ˜S) + ∇ ˜S∑︁ S,T p(Θ, Ψ, M , X | S, T )p(S | ˜S)p(T | ˜T )∑︁  
+
+> S,T
+
+p(Θ, Ψ, M , X | S, T )p(S | ˜S)p(T | ˜T ) (22) 
+
+= ∇ ˜S log p( ˜S) + ∇ ˜S Ep(S| ˜S),p (T | ˜T )[p(Θ, Ψ, M , X | S, T )] 
+
+Ep(S| ˜S),p (T | ˜T )[p(Θ, Ψ, M , X | S, T )] . (23) We show in the next section how this score can be approximated using samples using either reinforce or the Gumbel-softmax trick. Similarly, for the score of the types, let S ˜T := ∇ ˜T log p( ˜S, ˜T , Θ, Ψ | M , X). By using the same derivation technique, we get: 
+
+S ˜T = ∇ ˜T log p( ˜T ) + ∇ ˜T Ep(S| ˜S),p (T | ˜T )[p(Θ, Ψ, M , X | S, T )] 
+
+Ep(S| ˜S),p (T | ˜T )[p(Θ, Ψ, M , X | S, T )] . (24) 
+
+A.2.2 Score of parameters 
+
+For the score of parameters Θ, let SΘ := ∇Θ log p( ˜S, ˜T , Θ, Ψ | M , X).
+
+SΘ = ∇Θ log p( ˜S, ˜T , Θ, Ψ, M , X) − ∇ Θ log p(M , X) (25) 
+
+= ∇Θ log p( ˜S, ˜T , Θ, Ψ, M , X) (26) 
+
+= ∇Θ log p(Θ, Ψ, M , X | ˜S, ˜T ) (27) 
+
+= ∇Θp(Θ, Ψ, M , X | ˜S, ˜T )
+
+p(Θ, Ψ, M , X | ˜S, ˜T ) (28) 
+
+= ∇Θ∑︁ S,T p(Θ, Ψ, M , X | S, T )p(S | ˜S)p(T | ˜T )∑︁  
+
+> S,T
+
+p(Θ, Ψ, M , X | S, T )p(S | ˜S)p(T | ˜T ) (29) 
+
+= Ep(S| ˜S),p (T | ˜T )[∇Θp(Θ, Ψ, M , X | S, T )] 
+
+Ep(S| ˜S),p (T | ˜T )[p(Θ, Ψ, M , X | S, T )] . (30) The score of Ψ follows the same development. A.2.3 Score of priors 
+
+The score of the latent prior ∇ ˜S log p( ˜S) is: 
+
+∇ ˜S log p( ˜S) = ∇ ˜S log 
+
+⎛⎝∏︂ 
+
+> ij
+
+N ( ˜Sij ; 0 , σ 2˜S )
+
+⎞⎠ = − 1
+
+σ2˜S
+
+˜S. (31) The score of the latent prior ∇ ˜T log p( ˜T ) is: 
+
+∇ ˜T log p( ˜T ) = 
+
+> d
+
+∑︂ 
+
+> i=1
+> k
+
+∑︂ 
+
+> j=1
+
+(ξj − 1) ∇ ˜T log ηj − 1
+
+σ2˜T
+
+˜T , (32) where ηj = softmax γ ( ˜Tj ). In practice, we use a similar trick to Hägele et al. [2023] where we clip the values of η that are outside the range (1 e−8, 1e8).
+
+A.3 ANNEALING Proposition 3. Let α and γ denote the inverse temperatures of the Bernoulli and categorical relaxations for the skeleton and types, respectively. As α, γ → ∞ , we have that 
+
+Ep(S,T ,Θ,Ψ|D )[f (S, T , Θ, Ψ)] →
+
+Ep( ˜S, ˜T ,Θ,Ψ|D )[f (S∞( ˜S), T∞( ˜T ), Θ, Ψ)] 
+
+where S∞( ˜S)ij := 1 ˜Sij >0 and T∞( ˜T )i := onehot (︂ arg max j ˜Tij )︂ .Proof. The proof follows the annealing arguments of Lorch et al. [2021] and Hägele et al. [2023]. First, recall that from Proposition 1, we have 
+
+Ep(S,T ,Θ,Ψ|D )[f (S, T , Θ, Ψ)] = Ep( ˜S, ˜T ,Θ,Ψ|D )[︄ 
+
+Ep(S| ˜S),p (T | ˜T )wf (S, T , Θ, Ψ)
+
+Ep(S| ˜S),p (T | ˜T )w]︄ .
+
+As α, γ → ∞ , the sigmoid and softmax relaxations converge to hard thresholding and one-hot assignments, respectively, such that p(S | ˜S) and p(T | ˜T ) concentrate on deterministic limits S∞( ˜S) and T∞( ˜T ). Consequently, for any bounded function f , we have 
+
+Ep(S,T ,Θ,Ψ|D )[f (S, T , Θ, Ψ)] → Ep( ˜S, ˜T ,Θ,Ψ|D )[f (S∞( ˜S), T∞( ˜T ), Θ, Ψ)] (33) since the inner expectation of Proposition 1 converges to a single point and cancels out. 
+
+A.4 MONTE CARLO ESTIMATES 
+
+If the score function is used to approximate the numerator of Eq. 16, then we get: 
+
+∇ ˜T Ep(S| ˜S),p (T | ˜T )[p(Θ, Ψ, M , X | S, T )] = = ES∑︂ 
+
+> T
+
+∇ ˜T p(T | ˜T )p(Θ, Ψ, M , X | S, T ) (34) 
+
+= ES∑︂ 
+
+> T
+
+p(T | ˜T )∇ ˜T log p(T | ˜T )p(Θ, Ψ, M , X | S, T ) (35) 
+
+= ES,T[︂ p(Θ, Ψ, M , X | S, T )∇ ˜T log p(T | ˜T )]︂ (36) 
+
+≈
+
+> b
+
+∑︂ 
+
+> i,j
+
+p(Θ, Ψ, M , X | S(i), T (j))∇ ˜T log p(T (j) | ˜T ), (37) where b is the number of examples in a batch used to do the Monte Carlo estimation. To ensure numerical stability, in practice we estimate this using the logsumexp trick. If the Gumbel-softmax trick [Jang et al., 2017, Maddison et al., 2017] is used to approximate the numerator, then we get: 
+
+∇ ˜S Ep(S| ˜S),p (T | ˜T )[p(Θ, Ψ, M , X | S, T )] 
+
+≈ EL∼p(L),p (T | ˜T )[∇ ˜Gp(Θ, Ψ, M , X | f (L, ˜S), T )] (38) 
+
+= EL∼p(L),p (T | ˜T )[∇S p(Θ, Ψ, M , X | S, T )|S=f (L, ˜S)∇ ˜S f (L, ˜S)] (39) where f (L, ˜S) := σ(L + ˜S) and L ∼ Logistic (0 , 1) .
+
+## B STEIN VARIATIONAL GRADIENT DESCENT METHOD 
+
+B.1 BACKGROUND 
+
+The Stein Variational Gradient Descent (SVGD) [Liu and Wang, 2016] is a general algorithm to perform Bayesian inference. At a high level, the algorithm starts from a distribution q that it iteratively transforms to match a target distribution p. It uses a fixed set of particles that it iteratively moves following gradient descent updates. Relying on kernels k, it also repulses particles that are too close together, making sure that the different particles cover the target distribution and do not suffer from a mode collapse. Before presenting the actual algorithm, we present its theoretical foundation. 
+
+Stein’s identity. Let p(x) be a smooth (continuously differentiable) density and ϕ(x) a smooth vector function. Then, the Stein’s identity is: 
+
+Ex∼p[Apϕ(x)] = 0 (40) where Ap is the Stein operator that returns a zero mean function when x ∼ p:
+
+Ap := ∇x log p(x)ϕ(x)T + ∇xϕ(x). (41) 
+
+Stein’s discrepancy. From Stein’s identity, one can define a discrepancy between two distributions p and q using 
+
+Ex∼q [Apϕ(x)] . For different p and q, this will be different from 0. The Stein discrepancy is the maximum violation of the Stein’s identity: 
+
+D(q, p ) := max  
+
+> ϕ∈F
+
+{Ex∼q [trace (Apϕ(x))] } (42) 
+
+Kernelized Stein’s discrepancy. The set of functions F will greatly impact the computational tractability of the Stein discrepancy. The Kernelized Stein discrepancy lead to closed form solution by maximizing ϕ in the unit ball of a reproducing kernel Hilbert space (RKHS) H.
+
+D(q, p ) = max 
+
+> ϕ∈H
+
+{Ex∼q [trace (Apϕ(x)) st || ϕ|| H≤ 1}. (43) The optimal solution of Eq. 43 is, up to renormalization, given by: 
+
+ϕ∗
+
+> q,p
+
+(·) = Ex∼q [Apk(x, ·)] (44) where k is a kernel in the RKHS H.
+
+Link with KL. Let Q be the family of distributions defined as the smooth transform of q0 defined as: 
+
+T (x) = x + ηϕ∗(x). (45) Then, Liu and Wang [2016] show that ϕ∗ is the direction of the steepest descent of the KL divergence between p and q.
+
+SVGD algorithm. Based on their theoretical result, Liu and Wang [2016] have proposed the SVGD algorithm which consists of first sampling particles {x(k)}Ll=1 , according to some prior, and then iteratively applying this transformation: 
+
+x(l) 
+
+> t+1
+
+← x(l) 
+
+> t
+
++ ηϕ(x(l) 
+
+> t
+
+) (46) where the function ϕ is: 
+
+ϕ(·) = 1
+
+L
+
+> L
+
+∑︂ 
+
+> l=1
+
+[︁ 
+
+k(x(l) 
+
+> t
+
+, ·)∇x(l)
+
+> t
+
+log p(x(l) 
+
+> t
+
+) + ∇x(l)
+
+> t
+
+k(x(l) 
+
+> t
+
+, ·)]︁ . (47) The score ∇x(l)
+
+> t
+
+log p(x(l) 
+
+> t
+
+) drives the particle towards high-density regions of p while the term ∇x(l)
+
+> t
+
+k(x(l) 
+
+> t
+
+, ·) is a repulsive force pushing the particles away from each others. If η is sufficiently small, the particles will converge, i.e., the transform in Eq. 46 will be the identity. The key discovery behind the SVGD algorithm is that the transform ϕ in Eq. 47 is optimal to reduce the KL-divergence between p and q.
+
+B.2 ALGORITHM 
+
+In this section, we show in detail the SVGD algorithm used for our application. To simplify notation, we use {Ω(l)0 }Ll=1 := 
+
+{( ˜S(l), ˜T (l), Θ(l), Ψ(l))}Ll=1 as a way to represent the different particles succinctly. 
+
+Algorithm 1 t-DiBS with SVGD for inference of p(S, T , Θ, Ψ | D )
+
+Input: Dataset D, M , Kernel k, schedules for αt, β t, γ t and stepsize η
+
+Output: Set of particles {(S(l), T (l), Θ(l), Ψ(l))}Ll=1 
+
+1: Initialize a set of latent and parameter particles {Ω(l)0 }Ll=1 
+
+2: for t = 0 to T − 1 do 
+
+3: Estimate the score ∇ log p( ˜S, ˜T , Θ, Ψ | D ) for each particle 
+
+4: for particle l = 1 to L do 
+
+5: ˜S(l) 
+
+> t+1
+
+← ˜S(l) 
+
+> t
+
++ ηtϕ ˜S 
+
+> t
+
+(Ω(l) 
+
+> t
+
+)
+
+6: ˜T (l) 
+
+> t+1
+
+← ˜T (l) 
+
+> t
+
++ ηtϕ ˜T 
+
+> t
+
+(Ω(l) 
+
+> t
+
+)
+
+7: Θ(l) 
+
+> t+1
+
+← Θ(l) 
+
+> t
+
++ ηtϕΘ 
+
+> t
+
+(Ω(l) 
+
+> t
+
+)
+
+8: Ψ(l) 
+
+> t+1
+
+← Ψ(l) 
+
+> t
+
++ ηtϕΨ 
+
+> t
+
+(Ω(l) 
+
+> t
+
+)
+
+9: where ϕΘ 
+
+> t
+
+(·) := 1
+
+> M
+
+∑︁ Mm=1 [︂ k(Ω(m) 
+
+> t
+
+, ·)∇Θ(m)
+
+> t
+
+log p(Ω(m) 
+
+> t
+
+| D ) + ∇Θ(m)
+
+> t
+
+k(Ω(m) 
+
+> t
+
+, ·)]︂ 
+
+10: and ϕ ˜S 
+
+> t
+
+, ϕ ˜T 
+
+> t
+
+, ϕΨ 
+
+> t
+
+are similar to ϕΘ 
+
+> t
+
+but use ∇ ˜S(m)
+
+> t
+
+, ∇ ˜T (m)
+
+> t
+
+, ∇Ψ(m)
+
+> t
+
+11: end for 
+
+12: end for 
+
+13: return {(S∞( ˜S(l) 
+
+> T
+
+), T∞( ˜T (l) 
+
+> T
+
+), Θ(l) 
+
+> T
+
+, Ψ(l) 
+
+> T
+
+)}Ll=1 
+
+In our experiments, we use the additive RBF kernel for k presented in the next section. The specific hyperparameters used are described in Appendix F.2. 
+
+B.3 KERNEL 
+
+As Lorch et al. [2021] we use an additive RBF kernel for our SVGD implementation: 
+
+k(( ˜S, ˜T , Θ, Ψ), ( ˜S′, ˜T ′, Θ′, Ψ′)) := h ˜S exp (︄ − || ˜S − ˜S′|| 2
+
+2σ ˜S)︄ + h ˜T exp (︄ − || ˜T − ˜T ′|| 2
+
+2σ ˜T)︄ 
+
++ hΘ exp (︃ − || Θ − Θ′|| 2
+
+2σΘ)︃ + hΨ exp (︃ − || Ψ − Ψ′|| 2
+
+2σΨ)︃ ,
+
+where the h > 0 are scaling of each kernel and σ their bandwidth. a) b) c) Figure 6: In a), a representation of an inconsistent t-DAG (left) and its corresponding type graph (right). Here, colors represent types. Similarly, in b), a consistent t-DAG with its type DAG. In c), the minimal type DAG of the t-DAG in b. 
+
+## C THEORETICAL RESULTS ABOUT GRAPHS 
+
+C.1 DEFINITIONS 
+
+In this section, we provide additional definitions about t-DAGs and f-DAGs that will be useful for the theoretical results. 
+
+Definition 3 (Type graph) . For a given t-DAG Gkd , T , a type graph is a directed graph G = ( V, E ) with V = {t1, . . . , t k}
+
+and E is the set of all t-edges of Gkd , T (where ti → tj is a t-edge if there exists u → v in Gkd with T (u) = ti and 
+
+T (v) = tj ). 
+
+Definition 4 (Type DAG) . A type DAG is a type graph that is acyclic. 
+
+Definition 5 (Minimal type DAG) . Given a t-DAG Gkd , a minimal type DAG is defined as the type DAG with the minimal number of nodes ( |T ′| ≤ k) where T ′ is a partitioning of T such that the t-edges between the types T ′ are still type consistent. 
+
+We also define the notion of semantic layer in Def 6. Intuitively, semantic layers capture successive stages of causal influence: variables in higher layers can affect only variables in lower layers, while variables within the same layer do not causally interact. 
+
+Definition 6 (Semantic layers) . Let GT denote the type DAG of a t-DAG. The semantic layer of a type t is its height in GT ,defined as the length of the longest directed path ending at t. The semantic layer of a variable v is the layer of its type T (v).
+
+We show in Fig. 6 visual examples of the definition related to t-DAG. In Fig. 6a, we show an example of a DAG that is not type consistent with its corresponding type graph. It is inconsistent since, using T (v1) = ti and T (v2) = T (v3) = tj , both 
+
+E(ti, t j )̸ = ∅̸ = E(tj , t i). We show in Fig. 6b a consistent t-DAG with its corresponding type DAG. In Fig. 6c, we show the minimal type DAG for the t-DAG in b. In that case, the yellow and red types are binned together since they are in the same tier. We introduce the notion of height both for a specific vertex and for a DAG. 
+
+Definition 7 (Height of a vertex) . The height of a vertex, h(vi) ∈ N, is defined as the length of the longest directed path starting at vi.
+
+Definition 8 (Height of a DAG) . The height of a DAG G = ( V, E ) corresponds to the length of its longest path, i.e., 
+
+max i h(vi).
+
+We also introduce the notion of quotient graph and quotient DAG. We write [v] = {u ∈ V : u ∼ v} for the equivalence class of v under ∼.
+
+Definition 9 (Quotient graph) . Let G = ( V, E ) be a directed graph and ∼ an equivalence relation on V . The quotient graph 
+
+G/ ∼ is the directed graph with vertex set V / ∼ = {[v] : v ∈ V } and edge set 
+
+E/ ∼ = {([ u], [v]) : ∃ u′ ∈ [u], v ′ ∈ [v] s.t. (u′, v ′) ∈ E and [u]̸ = [ v]},
+
+where [v] denotes the equivalence class of v under ∼.a) b) c) Figure 7: Examples of a DAG (a) and two quotient graphs obtained by collapsing different equivalence classes. In (b), merging v1 and v2 respects the partial order of the DAG, yielding a valid quotient DAG. In (c), merging v1 and v3 violates the partial order ( v2 lies on a directed path between them) inducing a cycle in the quotient, thus failing to produce a DAG. 
+
+Definition 10 (Quotient DAG) . Let G = ( V, E ) be a DAG and ∼ an equivalence relation on V . The quotient graph 
+
+G/ ∼ is a quotient DAG if it is acyclic, i.e., if ∼ respects the partial order induced by G. This holds if and only if there is no equivalence class [v] such that a directed path exists from [v] to [v] in G/ ∼, or equivalently, if no vertex outside an equivalence class lies on a directed path between two vertices within it. 
+
+In Fig. 7, we illustrate the notion of quotient graph and DAG, showing examples of equivalence relations: one leading to a valid quotient DAG (Fig. 7.b) and another one that does not since its equivalence relation does not respect the partial order of G (Fig. 7.c). We also note that the type graph of a t-DAG G with type assignment T is precisely the quotient graph G/ ∼, where ∼ is the equivalence relation defined by u ∼ v ⇐⇒ T (u) = T (v). Consequently, the type DAG is a quotient DAG in the sense of Definition 10, and the metadata coarsening introduced in Proposition 6 generalizes the type graph construction: rather than collapsing by the true type assignment, it collapses by the coarser partition induced by indistinguishable metadata distributions. Finally, t-DAGs are closely related to factor DAGs (f-DAGs) introduced by Lopez et al. [2022], which represent causal structure using feature and factor nodes in a bipartite graph. 
+
+Definition 11 (f-DAG; from Lopez et al. [2022]) . Let V = {v1, . . . , v d} denote the set of feature vertices, and M =
+
+{m1, . . . , m k} the set of factor vertices. Let E be a set of directed edges, such that there are no edges between two nodes of same type. We define a Factor Directed Graph (f-DAG) as the bipartite graph F = ( V, M, E ).
+
+In the following sections, when we refer to t-DAGs we will by default assume that they are consistent t-DAGs having a type DAG. We denote Gd the set of DAGs and Gkd the set t-DAGs where d is the number of vertices and k ≤ d types. We also denote by Fkd the set of f-DAGs with d vertices and k modules. 
+
+C.2 RESULTS 
+
+In the following propositions, we present relations between the sets of DAGs, t-DAGs and f-DAGs. As a rough summary, the set of f-DAGs is a subset of t-DAGs which is a subset of DAGs (i.e., Fk−1 
+
+> d
+
+⊆ G kd ⊆ G d). We show also that t-DAGs with 
+
+k types are equivalent to DAGs of height k − 1. Finally, we show that, as the number of vertices increases and the number of types is fixed, the space of DAGs increases greatly compared to the space of t-DAGs, and similarly the space of t-DAGs increases greatly compared to the space of f-DAGs. 
+
+Proposition 7 (t-DAG vs DAG space) . Gkd ⊆ G d where the equality is reached if and only if k = d.Proof. By the definition of the t-DAGs, we know that it is always a DAG, i.e., Gkd ⊆ G d.If k < d , then Gkd is necessarily a strict subset of Gd. It is the case since, by the pigeonhole principle, at least two vertices have the same type and no edges can be added between them. Thus, the fully connected DAG is not included in Gkd .If k = d, then Gkd = Gd. It means that every G ∈ G d is also G ∈ G dd . It is clear that since each vertex has a different type, there is absolutely no constraint on the space of t-DAGs. Figure 8: Example of a t-DAG with k types that cannot be represented as a f-DAG with k-1 modules. Here, the colors represent types. 
+
+Proposition 4 (Equivalence to bounded-height DAGs) . Let Gd(ℓ) and Gkd be the sets of all DAGs of height ℓ and t-DAGs with d vertices and k types. Then, Gkd = k−1⋃︁ 
+
+> ℓ=0
+
+Gd(ℓ).Proof. (Gkd ⊆ k−1⋃︁ 
+
+> ℓ=0
+
+Gd(ℓ)). We first show that every t-DAG is a DAG with a maximum length of k − 1.By definition, a t-DAG is a DAG. Furthermore, its longest possible path is k − 1. To see this, by contradiction, let’s assume that there is G ∈ G kd with a height of ≥ k. A directed path of length k is constituted of k + 1 vertices. This implies that at least two nodes along the path have the same type. Thus, two variables are both the ancestor and the descendant of this type, which is in contradiction with the fact that the type DAG is acyclic. (Gkd ⊇ k−1⋃︁ 
+
+> ℓ=0
+
+Gd(ℓ)). We now show that every DAG with a maximum height of k − 1 have a t-DAG equivalent. Since the maximum height of the DAG is k − 1, each vertex has a height of k − 1 or less (i.e., h(vi) ≤ k − 1, ∀i). We can convert this DAG in a t-DAG with k types simply by assigning a different type for each possible height: T (vi) = th(vi).
+
+Proposition 8 (t-DAG vs f-DAG) . Fkd ⊆ G k+1  
+
+> d
+
+where the equality is only possible when d ∈ { k, k + 1 }.Proof. For every f-DAG G ∈ F kd , we can show how to convert it into a t-DAG with at most k + 1 types, thus showing that Fkd ⊆ G k+1  
+
+> d
+
+. Let {v1, . . . , v i1 }, m 1, {vi1+1 , . . . , v i2 }, m 2, . . . , m k, {vik +1 , . . . , v d} be an ordering of the vertices and the modules mi. We denote by Πi the vector of vertices directly preceding mi. A vertex of Πi can only be a parent to subsequent mj (j ≥ i), and it can only be a child to a previous mj (j < i ). Then, the vertices of each partition Πi can be assigned to the type ti. Here, since it is following a topological ordering, there is no possible cycle, and it is type consistent since members of a partition cannot cause each other, and they have a fixed directionality for every member of the other Πj .Thus, the f-DAG can be represented as a t-DAG. An alternative way to show this result would be to show that the space of f-DAGs is a subset of DAGs with maximal height k and thus, a subset of t-DAGs with k + 1 types. For the other direction, we can generate examples for d ≥ k + 2 where a t-DAG Gk+1  
+
+> d
+
+cannot be represented as a f-DAG F kd .We show a general example in Fig. 8. To generate this example, create a chain of length k − 1 formed of (v1, . . . , v k). Then, for vk+1 and vk+2 , simply add an edge between them. First, we show that this graph is part of the t-DAGs set. Assume that the type DAG is the chain (t1, . . . , t k). Then we can assign the following types to each vertex and be type-consistent: 
+
+T (vi) = ti, ∀i ≤ k, and T (vk+1 ) = t1, T (vk+2 ) = t2. On the other hand, no f-DAG with k − 1 modules exists. Assign a module for each vertex of the chain: vi → mi → vi+1 , ∀i ≤ k − 1. The last edge vk+1 → mk → vk+2 requires a new module mk, but all the k − 1 modules have already been assigned to the chain. 
+
+Proposition 9 (Cardinality of DAGs spaces) . For a fixed ordering σ, we have |G d(σ)| = 2 d(d−1) 2 and |G kd (σ)| ≤ kd ·2 (k−1) d22k .Proof. Suppose that we have a fixed ordering σ such that w.l.o.g. (v1, . . . , v d). With this ordering, every vertex vi can have outgoing edges to any vj with j > i , that is d − i possible edges. In total, there are ∑︁ di=1 (d − i) = ∑︁ d−1 
+
+> i=0
+
+i = d(d−1) 2
+
+possible edges. Since each edge is independently present or absent, there are 2 d(d−1) 2 possible DAGs with d vertices and ordering σ.For the t-DAGs, we will first show that |G kd (σ)| ≤ S(d, k ) · 2∑︁   
+
+> kl<j |Vl|| Vj|
+
+. We start by choosing a partitioning of the d
+
+vertices into k non-empty partitions V1, . . . , V k, where partition Vl corresponds to the set of vertices assigned to type tl.Since we assume that each type contains at least one variable, there are S(d, k ) such partitionings, where S denotes the Stirling number of the second kind. By the type-consistency constraint, edges can only go from a partition of lower index to one of higher index. For a single vertex in partition Vl, there are ∑︁ kj=l+1 |Vj | possible target vertices. Since each such edge is independently present or absent, the number of edge configurations originating from all vertices in Vl is 2|Vl|∑︁ kj=l+1 |Vj |.Multiplying over all partitions, the total number of edge configurations for a given partitioning is 2∑︁   
+
+> kl<j |Vl|| Vj|
+
+.In the following, we derive a looser but more interpretable upper bound. For the Stirling number, we use S(d, k ) ≤ kd, since 
+
+kd counts all functions from d elements to k labels (including those that leave some labels unused), whereas S(d, k ) counts only surjections up to label ordering. For the exponent, we show that: k∑︂ 
+
+> l<j
+
+|Vl|| Vj | ≤ 
+
+> k
+
+∑︂ 
+
+> l<j
+
+(︂ 
+
+dk)︂ 
+
+> 2
+
+= (k − 1) d2
+
+2k . (48) That is, the sum ∑︁ kl<j |Vl|| Vj | is maximized when all partitions have equal size. To see this, first note the identity: 
+
+> k
+
+∑︂ 
+
+> l<j
+
+|Vl|| Vj | = 12(︂(︂ 
+
+> k
+
+∑︂ 
+
+> l=1
+
+|Vl|)︂ 2
+
+−
+
+> k
+
+∑︂ 
+
+> l=1
+
+|Vl|2)︂ = 12(︂ d2 −
+
+> k
+
+∑︂ 
+
+> l=1
+
+|Vl|2)︂ , (49) where the last equality uses ∑︁ kl=1 |Vl| = d. This expression is maximized when ∑︁ kl=1 |Vl|2 is minimized. By Jensen’s inequality applied to the convex function x ↦ → x2:
+
+1
+
+k
+
+> k
+
+∑︂ 
+
+> l=1
+
+|Vl|2 ≥(︂ 1
+
+k
+
+> k
+
+∑︂ 
+
+> l=1
+
+|Vl|)︂ 2
+
+= d2
+
+k2 . (50) Therefore: k∑︂ 
+
+> l<j
+
+|Vl|| Vj | ≤ 12(︂ d2 − d2
+
+k)︂ = (k − 1) d2
+
+2k . (51) Combining both terms yields the upper bound kd · 2 (k−1) d22k .
+
+Proposition 5 (Limits of the cardinality, t-DAG vs DAG) . The ratio |G kd ||G d| converges to 0 when d → ∞ and k is fixed. Proof. To calculate the limit of the ratio, we will use an upper bound of |G kd | and a lower bound |G d|. Even if these bounds are quite loose, they are sufficient to show that the ratio converges to 0. We previously observed that, for a given ordering σ, |G kd (σ)| ≤ (︁ d+kk)︁ 2 (k−1) d22k . Thus, an upper bound of |G kd | is constructed simply by considering all the possible permutations of the different vertices, i.e., multiplying the previous bound by d!.
+
+|G kd ||G d| ≤ d!(︃ d + kk)︃ 2 d2(k−1) 2k 2− d(d+1) 2
+
+≤ (d + k)! 
+
+k! 2 d2(k−1) 2k − d(d+1) 2 .
+
+(52) We use the non-asymptotic version of the Stirling formula for the factorial terms: 
+
+|G kd ||G d| ≤√︁ 2π(d + k)( d+ke )d+k
+
+√2πk ( ke )k e 112( d+k) − 112 k+1 2 d2(k−1) 2k − d(d+1) 2
+
+≤ (d + k)d+k+ 12 2 d2(k−1) 2k − d(d+1) 2
+
+≤ (d + k)d+k+ 12 2− d22k + d
+
+> 2
+
+≤ exp (︂ (d + k + 12 ) log( d + k) + d
+
+2 log 2 − d2
+
+2k log 2 )︂ .
+
+(53) Since the d2 term dominates, the limit will converge to 0. 2 3 4 5 6 7  
+
+> Number of vertices
+> 10 2
+> 10 4
+> 10 6
+> 10 8
+> Number of graphs
+> DAGs t-DAGs f-DAGs 345
+> Number of vertices
+> 10 2
+> 10 3
+> 10 4
+> Number of graphs
+> DAGs t-DAGs f-DAGs
+
+Figure 9: Comparison of the size of the sets of DAGs, t-DAGs, and f-DAGs as the number of vertices increases. We use two fixed values for the number of types: on the left k = 2 and on the right k = 3 .
+
+Proposition 10 (Limits of the cardinality, t-DAG vs f-DAG) . The ratio |F kd |/|G k+1  
+
+> d
+
+| converges to 0 when d → ∞ and k is fixed. Proof. By Lopez et al. [2022], for a fixed ordering σ, |F kd (σ)| ≤ kd · 2dk , since each of the d feature vertices can be assigned to one of k modules ( kd choices) and each feature vertex can connect to each of the k modules ( 2dk edge configurations). For the lower bound, by Proposition 9, for any single ordering σ:
+
+|G k+1  
+
+> d
+
+(σ)| ≥ 2 k d 22( k+1) (54) since the uniform partition into k + 1 groups of size d/ (k + 1) yields k d 2 
+
+> 2( k+1)
+
+possible inter-group edges. Summing the f-DAG bound over all d! orderings: 
+
+|F kd ||G k+1  
+
+> d
+
+| ≤ d! · kd · 2dk 
+
+2 k d 22( k+1) 
+
+. (55) The numerator grows at most exponentially in d log d (since d! · kd · 2dk is bounded by eO(d log d)), while the denominator grows as 2Θ( d2). Since the d2 term in the exponent of the denominator dominates, the ratio converges to 0 as d → ∞ .
+
+C.3 EMPIRICAL VALIDATION 
+
+In Fig. 9, we empirically validate some of the previous results. We generated all possible t-DAGs and f-DAGs (making sure to not include duplicates). It shows for k = {2, 3} that |F k−1 
+
+> d
+
+| ≤ |G kd | ≤ |G d|. In particular, we can also observe the strict inequality |F k−1 
+
+> d
+
+| < |G kd | when d = k + 2 . It also corroborates that as d increases and k is fixed, the growth rate of DAGs, t-DAGs, and f-DAGs is of different orders. 
+
+## D IDENTIFIABILITY 
+
+In this section, we provide an identifiability result based on the interplay of the graph and the types. We first restate a general data generating process for the graphs and then we prove the main theorem. 
+
+Definition 2 (Random sequence of growing t-DAG) . We define a random sequence of t-DAGs (GTd 
+
+> d
+
+)∞ 
+
+> d=0
+
+with 
+
+GTd 
+
+> d
+
+= ( Vd, E d) and |Vd| = d, such that GT0 
+
+> 0
+
+= ( ∅, ∅). Each new t-DAG GTd 
+
+> d
+
+in the sequence is obtained from GTd−1
+
+> d−1
+
+as follows: Create a new vertex vd and sample its type t from a categorical distribution with probabilities p1, ..., p k. Let 
+
+Vd = Vd−1⋃︁ {vd}. Let Td(vd) = t and Td(vj ) = Td−1(vj ), ∀vj ∈ V d−1; To obtain Ed, for every vertex vi ∈ Vd−1, add the edge (vi, v d) to Ed−1 with probability pTd(vi),T d(vd).Figure 10: Example of a random sequence of growing t-DAGs. Assuming that there is 3 types (here denoted by colors), we can observe an oriented full-length path in the last step. In Fig. 10 we show an example of a possible sequence of growing t-DAGs. In the next section, we will first show that the probability of having a path of maximal length that is oriented in the MEC of the t-DAG grows exponentially fast to 1 as the graph grows with a fixed number of types. This allows us to find examples of metadata that belong to different types and also orient the minimal type DAG. With enough examples, it is then possible to learn a classifier that can infer the type of each vertex based on its metadata. From that, it is then possible to fully orient the rest of the graph. 
+
+D.1 THEORETICAL RESULTS D.1.1 Oriented Paths in t-DAGs 
+
+We first remind the reader that, as proved by Verma and Pearl [1990], two DAGs are Markov equivalent if and only if they have the same skeleton and the same v-structures. The idea of the following proof is that many v-structures naturally occur in a t-DAG since two nodes of the same type can’t cause each other. 
+
+Theorem 1 (Probability of oriented full-length path). Let (GTd 
+
+> d
+
+)d≥0 be a random sequence of growing t-DAGs with k
+
+types, type DAG of height ℓ, with pi ∈ (0 , 1) and pij ∈ (0 , 1) . Assume the type DAG has a single component. Let C be the indicator that the MEC of GTd 
+
+> d
+
+contains an oriented path of length ℓ. Then as d increases: 
+
+P (C = 0 | d) ≤ O(d) · e−dr (17) 
+
+where r = − 1 
+
+> ℓ
+
+ln( α∗) > 0 and α∗ ∈ (0 , 1) depends only on {pi} and {pij } (defined in the proof). Proof. Without loss of generality, label the types t1, . . . , t ℓ according to a topological ordering of the type DAG, so that 
+
+t1 is a root and edges between types go from lower to higher index. Fix ℓ and set m := ⌊d/ℓ ⌋. We partition the ordered vertices into ℓ consecutive blocks of size m.The proof proceeds in two stages. First, we orient a single edge using a v-structure at the root. Then, we extend this to a full-length path whose remaining edges are oriented by repeated application of Meek’s first rule [Meek, 1995]: if a → b − c
+
+and a, c are not adjacent, then b → c.
+
+Stage 1: Orienting the first edge via a v-structure. We require block 1 to contain at least two vertices of type t1, say va1
+
+and va′ 
+
+> 1
+
+, and block 2 to contain at least one vertex va2 of type t2 that is a child of both va1 and va′ 
+
+> 1
+
+. Since va1 and va′ 
+
+> 1
+
+share type t1, no edge exists between them (Definition 1, property 2), so va1 → va2 ← va′ 
+
+> 1
+
+is an unshielded collider. This orients the edge va1 → va2 in the MEC [Verma and Pearl, 1990]. 
+
+Stage 2: Extending the path via Meek’s rule. For each i = 3 , . . . , ℓ , we require block i to contain at least one vertex vai
+
+of type ti satisfying two conditions: 1. vai is a child of vai−1 (to extend the chain), and 2. vai is not adjacent to vai−2 (to enable Meek’s rule). Given the already-oriented edge vai−2 → vai−1 , condition 2 ensures that vai−2 → vai−1 − vai with vai−2 and vai
+
+non-adjacent, so Meek’s first rule forces the orientation vai−1 → vai .By induction, all edges in the path va1 → va2 → · · · → vaℓ are oriented in the MEC. 
+
+Events and failure probabilities. Define the following events on disjoint blocks: • A1: block 1 contains at least two vertices of type t1.• A2: block 2 contains at least one vertex of type t2 that is a child of both va1 and va′ 
+
+> 1
+
+.• Ai for 3 ≤ i ≤ ℓ: block i contains at least one vertex of type ti that is a child of vai−1 and is not adjacent to vai−2 .For A1: the number of type-t1 vertices in block 1 is Binomial( m, p 1), so: 
+
+Pr( ¯A1) ≤ (1 + m)(1 − p1)m−1. (56) For A2: each vertex independently fails to have type t2 and be a child of both va1 and va′ 
+
+> 1
+
+with probability 1 − p2 · p21,2, so: 
+
+Pr( ¯A2 | A1) ≤ (1 − p2 · p21,2)m. (57) For Ai with 3 ≤ i ≤ ℓ: each vertex independently succeeds with probability at least pi ·p(i−1) ,i ·(1 −p(i−2) ,i ), corresponding to receiving type ti (probability pi), being a child of vai−1 (probability p(i−1) ,i ), and not being a child of vai−2 (probability 
+
+1 − p(i−2) ,i ). These are independent since type assignment and individual edge formations are independent in the growing t-DAG process. Thus: 
+
+Pr( ¯Ai | A1, . . . , A i−1) ≤(︁ 1 − pi · p(i−1) ,i · (1 − p(i−2) ,i ))︁ m. (58) 
+
+Union bound. Let 
+
+α∗ := max (︂ 1 − p1, 1 − p2 · p21,2, max 
+
+> i≥3
+
+(︁ 1 − pi · p(i−1) ,i · (1 − p(i−2) ,i ))︁)︂ ∈ (0 , 1) . (59) Applying the union bound: 
+
+Pr( C = 0 | d) ≤ (1 + m)(1 − p1)m−1 + ( ℓ − 1)( α∗)m ≤ (ℓ + m)( α∗)m−1. (60) Since ℓ is fixed and m = ⌊d/ℓ ⌋, the prefactor (ℓ + m) = O(d) is polynomial while (α∗)m−1 decays exponentially: 
+
+Pr( C = 0 | d) ≤ O(d) · e−dr (61) where r := − 1 
+
+> ℓ
+
+ln( α∗) > 0. In particular, Pr( C = 1 | d) → 1 exponentially fast as d → ∞ .We note that this bound is conservative: in practice, convergence is faster because additional v-structures may form at intermediate steps of the chain, providing alternative orientations beyond those given by Meek’s rule. 
+
+Remark 1 (Number of oriented full-length paths) . The proof above establishes existence of at least one oriented path. In fact, the number of such paths grows polynomially. Let N denote the number of oriented full-length paths of length ℓ in the MEC. Any ordered ℓ-tuple (vi1 , . . . , v iℓ ) independently forms an oriented path with some constant probability c > 0
+
+(depending on pi, p ij , and the v-structure formation probability). Since there are (︁ dℓ)︁ = Θ( dℓ) such tuples, the expected number satisfies E[N ] = Ω( dℓ). A standard second-moment argument (using the fact that the number of overlapping tuple pairs is O(d2ℓ−1) while E[N ]2 = Ω( d2ℓ)) shows concentration around this mean. Thus, N = Θ( dℓ) with high probability, providing abundant examples of each type in known orientations for learning the metadata-to-type mapping in Theorem 2. 
+
+D.1.2 Identifiability with Metadata 
+
+Using the previous result, we now show that using the metadata, we can identify the t-DAG. 
+
+Theorem 2 (Identifiability with metadata). Assume that (i) the data-generating graph is a t-DAG with fixed k types, (ii) the metadata are i.i.d. conditioned on type and uniquely identify types, and (iii) the Markov equivalence class is recovered. Then, with probability approaching one as d → ∞ , the causal graph G is identifiable from the joint distribution p(X, M ).Proof. We assume throughout that the observational distribution identifies the Markov equivalence class (MEC) of the data-generating DAG G, i.e., its skeleton and v-structures Verma and Pearl [1990], and that G is a t-DAG with a type DAG of height ℓ.Step 1: Existence of an oriented full-length chain in the MEC. Consider the random sequence of growing t-DAGs as in Definition 2, where vertices are added sequentially with types drawn i.i.d. from a categorical distribution and edges are sampled according to type-dependent probabilities. By Theorem 1, assuming the type DAG has a single component and 
+
+pi ∈ (0 , 1) and pij ∈ (0 , 1) , the probability that the MEC contains an oriented path of length ℓ converges to 1 exponentially fast as the number of vertices d grows. 
+
+Step 2: Using oriented chains to obtain labeled metadata samples. Assume the metadata Mv are i.i.d. conditional on the latent type (or, more weakly, on the semantic layer induced by the minimal type DAG). Collect vertices appearing on oriented full-length paths; by Theorem 1 and Remark 1, the number of such paths (and thus the number of collected vertices per layer) grows rapidly with d.These vertices provide labeled examples {(Mv , layer( v)) } for each semantic layer. Standard learning-theoretic arguments (PAC generalization) imply that, with sufficiently many i.i.d. labeled examples and a hypothesis class of reasonable complexity, one can learn a classifier ˆf mapping metadata to layers with arbitrarily small error with high probability. 
+
+Step 3: Recovering layers and orienting all inter-layer edges. Apply ˆf to all vertices to assign each vertex to a semantic layer. Given correct layer assignments, all edges between distinct layers are oriented by the layer order (from higher layer to lower layer, or equivalently along the oriented chain direction), yielding an oriented type-level partial order. Because G is type-consistent, this orientation agrees with the true direction between any two layers, and hence all inter-layer edges in the skeleton are oriented correctly. 
+
+Conclusion. Combining Steps 1–3, we recover (with probability approaching 1 as d → ∞ ) the orientation of the full graph G from p(X, M ).We note that, while this theorem shows that the graph can be recovered, the types themselves can only be recovered up to their semantic layers. 
+
+Remark 2 (Extension to multi-component type DAGs) . The proof above assumes that the type DAG has a single component. When the type DAG consists of multiple connected components, the argument applies independently to each component. Specifically, Step 1 guarantees the existence of an oriented full-length path within each component, since Theorem 1 holds per-component under the same conditions pi ∈ (0 , 1) and pij ∈ (0 , 1) . Steps 2 and 3 then proceed component-wise: labeled metadata samples are collected separately for each component, a classifier ˆf is learned for each component’s semantic layers, and inter-layer edges within each component are oriented accordingly. Edges between variables belonging to different components are not constrained by the type ordering and remain oriented only to the extent permitted by the MEC. The conclusion therefore holds for each component independently, and the full graph G is recovered with probability approaching 
+
+1 as d → ∞ , provided each component receives a growing number of vertices. 
+
+D.1.3 Partial Identifiability under Metadata Coarsening 
+
+Finally, we discuss the case where the metadata can be less informative: the distributions of the metadata can be undistin-guishable between different types. 
+
+Proposition 6 (Partial identifiability under coarsening) . Identifiability holds at the quotient level: edges between variables whose aggregate types are distinguishable are oriented beyond the MEC, while edges within an aggregate class are oriented only to the extent permitted by v-structures. The quotient is well-defined as a DAG only when no type outside an equivalence class lies on a directed path between two types within it. Proof. Let G be the data-generating t-DAG with type assignment T into k types and type DAG GT of height ℓ. Let ∼
+
+be the equivalence relation with ti ∼ tj whenever the metadata distributions of ti and tj are indistinguishable. Write [t]
+
+for the class of t and ¯T (v) := [ T (v)] for the induced aggregate type assignment, and let ¯GT := GT /∼ be the quotient (Definition 9). We assume that ¯GT is a valid quotient DAG (Definition 10) and, as in Theorem 2, that the observational distribution identifies the MEC of G.
+
+Step 1 (Aggregate type-consistency). We first show that G is type-consistent with respect to ¯T on edges between distinct classes. Suppose two distinct classes [ta]̸ = [ tb] admitted edges in both directions, i.e. u → v and u′ → v′
+
+with ¯T (u) = ¯T (v′) = [ ta] and ¯T (v) = ¯T (u′) = [ tb]. Then ¯GT would contain both ([ ta], [tb]) and ([ tb], [ta]) , a 2-cycle, contradicting acyclicity. Hence all edges between any two distinct classes share a single direction, agreeing with the order of ¯GT . Edges may still occur within a class, between variables whose fine types were merged; these are treated separately below. 
+
+Step 2 (Anchored ordering of the aggregate types). By Theorem 1, with probability approaching one the MEC of G
+
+contains oriented paths of length ℓ, and by Remark 1 the number of such paths is Θ( dℓ). Each oriented edge of such a path that joins two distinct classes fixes their relative order in the MEC, and by Step 1 this order is shared by all edges between those classes. As in the proof of Theorem 2, this abundance of oriented paths reveals the order of the quotient type DAG ¯GT
+
+and supplies, for each aggregate semantic layer, a number of anchor vertices that grows with d. Since each aggregate class is a single node of ¯GT , it occupies a single semantic layer, so these anchors carry a well-defined aggregate-layer label. 
+
+Step 3 (Learning the metadata-to-class map and orienting inter-class edges). By definition of ∼, metadata are i.i.d. within a class and distinguishable across classes, hence uniquely identify the aggregate type (and, a fortiori, the aggregate layer). The anchors of Step 2 thus provide labeled samples {(Mv , ¯T (v)) } whose count grows with d, and standard PAC arguments yield a classifier ˆg from metadata to aggregate types with vanishing error with high probability. Applying ˆg to every vertex and orienting according to the recovered order of ¯GT (Step 1) orients all edges between distinct aggregate classes correctly, beyond what the MEC alone determines. 
+
+Remark 3 (Within-class edges and boundary cases) . An edge between two variables of the same aggregate class joins fine types that are metadata-indistinguishable, so the metadata carries no signal for its direction. Such edges are oriented only to the extent permitted by the recovered skeleton and v-structures, i.e. up to the within-class MEC. In the extreme case where every type is its own class ( ∼ is equality), then ¯GT = GT and the statement reduces to Theorem 2. If all types are indistinguishable, the quotient collapses to a single node, there are no inter-class edges, and the procedure adds nothing to the MEC. 
+
+D.2 EMPIRICAL VALIDATION 
+
+In Fig. 12.a, we provide an empirical validation of our theoretical result. We use a random sequence of growing t-DAG, as defined in Def. 2, with k = 3 , pi = 13 and pij = 0 .05 for every i, j . We report the number of vertices of each type that are part of oriented full-length paths. It can be interpreted as the number of training examples that can be used to train a model on the metadata. For large graphs, there are more than 100 examples for each type. We note that if p is relatively high, then the t-DAG becomes a single component with high probability. Similarly, for Erd˝ os–Rényi graphs, it has been observed that when p > 1/d the graph is a single component with high probability [Erdos et al., 1960]. We empirically show this phenomenon in Fig. 11. We note that when the graph is constituted of only one component, then it is identifiable even without knowing the types. V-structures are ubiquitously formed since vertices of the same type cannot be connected (in fact, for f-DAGs, the identifiability result of Lopez et al. [2022] relies on this fact). Besides a possible advantage in sample complexity, modelling with or without types leads to identifiability. In Fig. 12.b, we show an example for p = 0 .02 . When d is not too high, this leads to graphs with several components. We compare the MEC size to the equivalence class when using types. We consider that the graph is identifiable if there are at least 10 examples of each type. We can see that for a regime with a low p, this identifiability result can be more useful than the classical MEC. 
+
+D.3 OTHER SOURCES OF IDENTIFIABILITY 
+
+Under stronger assumptions on the distribution of the metadata, causal graphs can be identified without even relying on our theoretical results. For example, if the metadata M follows a Gaussian mixture model (GMM), then we can identify the type of each variable since the components of GMM are identifiable up to permutation [McLachlan et al., 2019]. Furthermore, if g is an affine transformation, this result still holds since a GMM with affine transform remains a GMM [McLachlan et al., 2019]. Recovering the types leads us back to the previous results regarding the identifiability of the graph. In general, we can also leverage identifiability results from the causal representation learning literature to recover the right latent space up to some benign transformations. As a specific case, if the metadata M follows a GMM transformed by a piecewise linear function f then we can leverage the identifiability results from Kivva et al. [2022] (See Theorems 3.9(c) and 3.10(d)). The latent space and the decoder function f are identifiable up to an affine transformation if the latent space is a GMM (even with an unknown number of components) and the function f is an injective piecewise affine function. (a) (b) 
+
+Figure 11: Number of components in the graph w.r.t. the probability of adding edges. In a), the number of vertices d varies, and k = 5 . In b), the number of types k varies and d = 20 . 
+
+> (a) (b)
+
+Figure 12: In a), number of vertices of each type that are part of an oriented full-length path w.r.t. the total number of vertices (for a total of 3 different types). In b), comparison of the size of the equivalence class whether types are considered (t-MEC) or not (MEC) where the number (2 , 3, 4) correspond to the number of types. 
+
+## E DATASET 
+
+E.1 SYNTHETIC DATASETS 
+
+All synthetic datasets are generated following this scheme: 1) the graph is sampled, 2) mechanisms are sampled and 3) data are sampled from the resulting model. 
+
+Graph Sampling. First, a type DAG Γ ∈ { 0, 1}k×k is sampled following: 
+
+Γ = P T U P (62) where P ∈ { 0, 1}k×k is a permutation matrix randomly sampled and: 
+
+Uij ={︄ Bern (p) if i < j 
+
+0 otherwise. (63) Then the type matrix T ∈ { 0, 1}d×k is sampled for each variable (by rejection sampling we ensure that each type has at least a variable associated to it): 
+
+T ∼ Cat (π). (64) Finally, the skeleton S ∈ { 0, 1}d×d is sampled: 
+
+Sij ={︄ Bern (pskel ) if i < j Sji otherwise. (65) Together, these variable induce a graph G := S ⊙ (T T Γ T ) that is, by construction, a consistent t-DAG. In our synthetic datasets, we use p = 1 , π = 1, p skel = 0 .3.
+
+Mechanisms sampling. For each variable, we sample the parameters of the function fi following the ordering of G:
+
+Xi = f (pa G 
+
+> i
+
+(X), ϵ i; θi). (66) For the linear function, we use: 
+
+Xi = θiX + ϵi (67) where the weight θij for entries of Gij ̸ = 0 are sampled as: 
+
+θij ∼ U ([ −1, −0.25] ∪ [0 .25 , 1]) . (68) For nonlinear functions, we use an additive noise model with neural networks: 
+
+Xi = NN( G:i ⊙ X; θi) + ϵi. (69) 
+
+Data and Metadata Sampling. Finally, the data is sampled by ancestral sampling, i.e., each variable is sampled following the topological ordering of G. For the synthetic datasets of the main experiments, we sample n = 500 examples. For the metadata, we use a Gaussian mixture model where each component corresponds to a type and m = 2 .
+
+E.2 PSEUDO-REAL DATASET 
+
+To generate the data, we used the same process as for the synthetic datasets (see App E.1) with the exception that we use the graph structure from Tu et al. [2019]. We generated 100 samples using linear mechanisms. For the metadata, we first extracted the variable names and their category from Tu et al. [2019] and generated short descriptions using NotebookLM with the article and the GitHub repo as context. We show in Table 2 the codebook that is used for the pseudo-real dataset. Finally, to get embeddings from the descriptions, we use the text-embedding-3-small 
+
+model via the OpenAI API [OpenAI, 2023]. It returns a 1536-dimensional embedding for each variable. We then use PCA to reduce the dimensionality to 50 and then t-SNE [Van der Maaten and Hinton, 2008] to further reduce it to 2 dimensions. Table 2: Codebook for the Neuropathic Pain Dataset.                                       
+
+> Variable Name Category Short Description
+> Craniocervical junction injury Pathophysiological Injury at the transition of the skull and neck. Discoligamentous injury C1-C2 Pathophysiological Injury to spinal disc or ligament at level C1-C2. Discoligamentous injury C2-C3 Pathophysiological Injury to spinal disc or ligament at level C2-C3. Discoligamentous injury C3-C4 Pathophysiological Injury to spinal disc or ligament at level C3-C4. Discoligamentous injury C4-C5 Pathophysiological Injury to spinal disc or ligament at level C4-C5. Discoligamentous injury C5-C6 Pathophysiological Injury to spinal disc or ligament at level C5-C6. Discoligamentous injury C6-C7 Pathophysiological Injury to spinal disc or ligament at level C6-C7. Discoligamentous injury C7-C8 Pathophysiological Injury to spinal disc or ligament at level C7-C8. Discoligamentous injury C8-T1 Pathophysiological Injury to spinal disc or ligament at level C8-T1. Discoligamentous injury T1-T2 Pathophysiological Injury to spinal disc or ligament at level T1-T2. Discoligamentous injury T2-T3 Pathophysiological Injury to spinal disc or ligament at level T2-T3. Discoligamentous injury T3-T4 Pathophysiological Injury to spinal disc or ligament at level T3-T4. Discoligamentous injury T4-T5 Pathophysiological Injury to spinal disc or ligament at level T4-T5. Discoligamentous injury T5-T6 Pathophysiological Injury to spinal disc or ligament at level T5-T6. Discoligamentous injury T6-T7 Pathophysiological Injury to spinal disc or ligament at level T6-T7. Discoligamentous injury T7-T8 Pathophysiological Injury to spinal disc or ligament at level T7-T8. Discoligamentous injury T8-T9 Pathophysiological Injury to spinal disc or ligament at level T8-T9. Discoligamentous injury T9-T10 Pathophysiological Injury to spinal disc or ligament at level T9-T10.
+
+Variable Name Category Short Description 
+
+Discoligamentous injury T10-T11 Pathophysiological Injury to spinal disc or ligament at level T10-T11. Discoligamentous injury T11-T12 Pathophysiological Injury to spinal disc or ligament at level T11-T12. Discoligamentous injury T12-L1 Pathophysiological Injury to spinal disc or ligament at level T12-L1. Discoligamentous injury L1-L2 Pathophysiological Injury to spinal disc or ligament at level L1-L2. Discoligamentous injury L2-L3 Pathophysiological Injury to spinal disc or ligament at level L2-L3. Discoligamentous injury L3-L4 Pathophysiological Injury to spinal disc or ligament at level L3-L4. Discoligamentous injury L4-L5 Pathophysiological Injury to spinal disc or ligament at level L4-L5. Discoligamentous injury L5-S1 Pathophysiological Injury to spinal disc or ligament at level L5-S1. Discoligamentous injury S1-S2 Pathophysiological Injury to spinal disc or ligament at level S1-S2. Left C2 Radiculopathy Pattern Dysfunction of the left C2 nerve root. Right C2 Radiculopathy Pattern Dysfunction of the right C2 nerve root. Left C3 Radiculopathy Pattern Dysfunction of the left C3 nerve root. Right C3 Radiculopathy Pattern Dysfunction of the right C3 nerve root. Left C4 Radiculopathy Pattern Dysfunction of the left C4 nerve root. Right C4 Radiculopathy Pattern Dysfunction of the right C4 nerve root. Left C5 Radiculopathy Pattern Dysfunction of the left C5 nerve root. Right C5 Radiculopathy Pattern Dysfunction of the right C5 nerve root. Left C6 Radiculopathy Pattern Dysfunction of the left C6 nerve root. Right C6 Radiculopathy Pattern Dysfunction of the right C6 nerve root. Left C7 Radiculopathy Pattern Dysfunction of the left C7 nerve root. Right C7 Radiculopathy Pattern Dysfunction of the right C7 nerve root. Left C8 Radiculopathy Pattern Dysfunction of the left C8 nerve root. Right C8 Radiculopathy Pattern Dysfunction of the right C8 nerve root. Left T1 Radiculopathy Pattern Dysfunction of the left T1 nerve root. Right T1 Radiculopathy Pattern Dysfunction of the right T1 nerve root. Left T2 Radiculopathy Pattern Dysfunction of the left T2 nerve root. Right T2 Radiculopathy Pattern Dysfunction of the right T2 nerve root. Left T3 Radiculopathy Pattern Dysfunction of the left T3 nerve root. Right T3 Radiculopathy Pattern Dysfunction of the right T3 nerve root. Left T4 Radiculopathy Pattern Dysfunction of the left T4 nerve root. Right T4 Radiculopathy Pattern Dysfunction of the right T4 nerve root. Left T5 Radiculopathy Pattern Dysfunction of the left T5 nerve root. Right T5 Radiculopathy Pattern Dysfunction of the right T5 nerve root. Left T6 Radiculopathy Pattern Dysfunction of the left T6 nerve root. Right T6 Radiculopathy Pattern Dysfunction of the right T6 nerve root. Left T7 Radiculopathy Pattern Dysfunction of the left T7 nerve root. Right T7 Radiculopathy Pattern Dysfunction of the right T7 nerve root. Left T8 Radiculopathy Pattern Dysfunction of the left T8 nerve root. Right T8 Radiculopathy Pattern Dysfunction of the right T8 nerve root. Left T9 Radiculopathy Pattern Dysfunction of the left T9 nerve root. Right T9 Radiculopathy Pattern Dysfunction of the right T9 nerve root. Left T10 Radiculopathy Pattern Dysfunction of the left T10 nerve root. Right T10 Radiculopathy Pattern Dysfunction of the right T10 nerve root. Left T11 Radiculopathy Pattern Dysfunction of the left T11 nerve root. Right T11 Radiculopathy Pattern Dysfunction of the right T11 nerve root. Left T12 Radiculopathy Pattern Dysfunction of the left T12 nerve root. Right T12 Radiculopathy Pattern Dysfunction of the right T12 nerve root. Left L1 Radiculopathy Pattern Dysfunction of the left L1 nerve root. Right L1 Radiculopathy Pattern Dysfunction of the right L1 nerve root. Left L2 Radiculopathy Pattern Dysfunction of the left L2 nerve root. Right L2 Radiculopathy Pattern Dysfunction of the right L2 nerve root. Left L3 Radiculopathy Pattern Dysfunction of the left L3 nerve root. Right L3 Radiculopathy Pattern Dysfunction of the right L3 nerve root. Left L4 Radiculopathy Pattern Dysfunction of the left L4 nerve root. Right L4 Radiculopathy Pattern Dysfunction of the right L4 nerve root. Left L5 Radiculopathy Pattern Dysfunction of the left L5 nerve root. Right L5 Radiculopathy Pattern Dysfunction of the right L5 nerve root. Left S1 Radiculopathy Pattern Dysfunction of the left S1 nerve root. Right S1 Radiculopathy Pattern Dysfunction of the right S1 nerve root. Left S2 Radiculopathy Pattern Dysfunction of the left S2 nerve root. Right S2 Radiculopathy Pattern Dysfunction of the right S2 nerve root. Ibs Symptom Irritable bowel-like discomfort related to T10-L2 nerve roots. Left neck problems Symptom Left-sided cervical discomfort. Neck pain Symptom General pain in the cervical region. Right neck Symptom Right-sided cervical discomfort. Left tinnitus Symptom Ringing in the left ear. Left eye problems Symptom Discomfort or visual issues with the left eye. Left ear problems Symptom Discomfort in the left ear. Right tinnitus Symptom Ringing in the right ear. Right eye problems Symptom Discomfort or visual issues with the right eye. Right ear problems Symptom Discomfort in the right ear. Headache Symptom General cranial pain. Left jaw problems Symptom Pain or dysfunction in the left jaw. Left forehead headache Symptom Pain in the left frontal head region. Mouth Symptom Oral discomfort. Forehead headache Symptom Pain in the frontal head region. Right headache Symptom Pain in the right head region. Right pta Symptom Pain threshold assessment finding on the right side. Variable Name Category Short Description 
+
+Pharyngeal discomfort Symptom Discomfort in the throat or pharynx. Right jaw trouble Symptom Pain or dysfunction in the right jaw. Back headache Symptom Pain at the posterior of the head. Right back headache pain Symptom Localized pain in the right posterior head. Left collarbone pain Symptom Discomfort in the left clavicle region. Right collarbone problems Symptom Discomfort in the right clavicle region. Central chest pain Symptom Midline thoracic pain. Left central chest pain Symptom Left-midline thoracic pain. Left central chest disorders Symptom Left-midline chest dysfunction. Right front axle problems Symptom Right anterior shoulder or axillary pain. Left shoulder impingement Symptom Left mechanical shoulder pain. Right shoulder impingement Symptom Right mechanical shoulder pain. Left shoulder problems Symptom General left shoulder dysfunction. Left shoulder trouble Symptom Left shoulder discomfort. Right shoulder problems Symptom General right shoulder dysfunction. Right shoulder trouble Symptom Right shoulder discomfort. Left upper arm discomfort Symptom Pain in the left brachial region. Left upper elbow pain Symptom Pain above the left elbow joint. Intracapular problems Symptom Pain between the shoulder blades. Left interscapular complaints Symptom Discomfort between left scapula and spine. Right intracapular trouble Symptom Discomfort between right scapula and spine. Left lateral elbow pain Symptom Outer left elbow pain. Left lateral arm discomfort Symptom Outer left arm pain. Right lateral elbow pain Symptom Outer right elbow pain. Left elbow problems Symptom General left elbow dysfunction. Right elbow trouble Symptom General right elbow dysfunction. Left arm Symptom Generalized pain in the left arm. Left thumbs up Symptom Pain or trouble in the left thumb. Right thumbs up Symptom Pain or trouble in the right thumb. Left wrist problems Symptom Left wrist joint discomfort. Right wrist problems Symptom Right wrist joint discomfort. Left lower arm disorders Symptom Left forearm pain or dysfunction. Right lower arm disorders Symptom Right forearm pain or dysfunction. Left hand problems Symptom General left hand discomfort. Right hand problems Symptom General right hand discomfort. Left bend of arm problems Symptom Pain in the left antecubital fossa. Right armband Symptom Tightness or pain around the right arm. Right bend of arm discomfort Symptom Pain in the right antecubital fossa. Left medial elbow problems Symptom Inner left elbow pain. Right medial elbow problems Symptom Inner right elbow pain. Left finger trouble Symptom Left digit pain or tingling. Right finger trouble Symptom Right digit pain or tingling. Left small finger trouble Symptom Left fifth digit discomfort. Right little finger trouble Symptom Right fifth digit discomfort. Left groin trouble Symptom Left inguinal region pain. Left medial groin disorders Symptom Inner left groin pain. Left lateral groin discomfort Symptom Outer left groin pain. Central groin disorders Symptom Midline inguinal pain. Right lateral groin discomfort Symptom Outer right groin pain. Right groin trouble Symptom Right inguinal region pain. Left adductor tendon Symptom Pain in the left inner thigh tendon. Right adductor tendonitis Symptom Inflammation of the right inner thigh tendon. Left hip disorders Symptom General left hip dysfunction. Left backache Symptom Left lumbar or general back pain. Backache Symptom General pain in the back. Left lumbago Symptom Lower back pain on the left side. Lumbago Symptom General lower back pain. Right lumbago Symptom Lower back pain on the right side. Left front thigh pain Symptom Anterior left thigh pain. Right front thigh pain Symptom Anterior right thigh pain. Right thigh problems Symptom General right thigh pain. Left leg problems Symptom General left leg discomfort. Left thigh pain Symptom General discomfort in the left thigh. Right leg problems Symptom General right leg discomfort. Right medial vadbesvär Symptom Inner right calf discomfort. Left pta Symptom Pain threshold assessment finding on the left side. Left hip joint Symptom Left hip joint-specific discomfort. Right hip trouble Symptom Right hip discomfort. Right hip arthritis Symptom Inflammatory-type pain in the right hip. Left medial knee joint disorder Symptom Inner left knee joint pain. Left front knee pain Symptom Anterior left knee discomfort. Right medial knee joint disorder Symptom Inner right knee joint pain. Right front knee pain Symptom Anterior right knee discomfort. Left shin Symptom Anterior left lower leg pain. Right shin Symptom Anterior right lower leg pain. Left lower leg problems Symptom General left lower leg discomfort. Left knee trouble Symptom General left knee joint pain. Right knee trouble Symptom General right knee joint pain. Variable Name Category Short Description 
+
+Left tåledbesvär Symptom Left toe joint complaints. Left big toe problems Symptom Left first digit discomfort. Right big toe problems Symptom Right first digit discomfort. Left foot pain Symptom General left foot discomfort. Left ankle trouble Symptom Left ankle joint pain. Right ankle trouble Symptom Right ankle joint pain. Left footstool trouble Symptom Pain in the dorsal left foot area. Right arch Symptom Pain in the arch of the right foot. Right morton trouble Symptom Nerve pain in the right toes. Right fainting Symptom Episode of fainting or lightheadedness. Left ischias Symptom Sciatic nerve pain on the left side. Right ischias Symptom Sciatic nerve pain on the right side. Left ham Symptom Left hamstring discomfort. Left obesity Symptom Localized swelling or tissue issues on the left side. Right ham Symptom Right hamstring discomfort. Left toe problems Symptom General left toe discomfort. Right foot pain Symptom General right foot discomfort. Right tear problems Symptom Discomfort in the right lower extremity. Right obesity Symptom Localized swelling or tissue issues on the right side. Right dorsal knee joint disorder Symptom Posterior right knee pain. Left dorsal knee joint disorder Symptom Posterior left knee pain. Left lateral knee pain Symptom Outer left knee pain. Right lateral knee pain Symptom Outer right knee pain. Left small toe trouble Symptom Left fifth toe discomfort. Left lateral foot disorders Symptom Outer left foot pain. Right lateral foot disorders Symptom Outer right foot pain. Right heel problems Symptom Right calcaneal discomfort. Calcaneal pain Symptom General heel pain. Left heel problems Symptom Left calcaneal discomfort. Coccydyni Symptom Tailbone pain. Left rear thigh pain Symptom Posterior left thigh pain. Right rear thigh pain Symptom Posterior right thigh pain. Left achilles problems Symptom Left Achilles tendon discomfort. Left achilles tendon Symptom Left Achilles tendon pain. Left achillodyni Symptom Specific left Achilles pain. Right achilles problems Symptom Right Achilles tendon discomfort. Right achilles tendency Symptom Sensitivity in the right Achilles tendon. Right achillodyni Symptom Specific right Achilles pain. Breast backache Symptom Pain in the thoracic back region. Chest discomfort Symptom General thoracic region discomfort. Left breast problems Symptom Left chest or breast area discomfort. Right breast problems Symptom Right chest or breast area discomfort. Toracal dysfunction Symptom Functional pain in the thoracic spine. Upper abdominal discomfort Symptom Pain in the upper abdominal quadrants. Lateral abdominal discomfort Symptom Pain in the side abdominal quadrants. Abdominal discomfort Symptom General pain in the abdominal area. Left lower abdominal discomfort Symptom Pain in the left lower abdominal quadrant. Lower abdominal discomfort Symptom General lower abdominal pain. 
+
+## F EXPERIMENTS 
+
+F.1 METRICS 
+
+E-SHD. To compare a learned graph G to a ground-truth graph G∗, the Structural Hamming Distance (SHD) is commonly used. This corresponds to the total number of missing, superfluous and reversed edges. When using a Bayesian causal discovery method, we get a posterior and then use the expected SHD as in Lorch et al. [2021]: 
+
+E-SHD (G∗) := Ep(G|D)[SHD (G, G∗)] (70) 
+
+I-NLL. For the interventional negative log-likelihood (I-NLL), we use: I-NLL := 1
+
+ntest 
+
+ntest ∑︂ 
+
+k=1 
+
+Ep(G,Θ|D )[NLL (pk, Dk
+
+test )] (71) where NLL (p, D) := −
+
+|D| ∑︂ 
+
+i=1 
+
+log p(x(i) | Θ, G). (72) F.2 HYPERPARAMETERS 
+
+Following the DiBS work [Lorch et al., 2021], we use the gradient descent method RMSProp with a learning rate of 0.005. We use 20 particles, 128 samples for Monte Carlo estimations, minibatches of 100 examples, and we run the method for 5000 iterations. When applied on nonlinear data, we use MLPs with 2 hidden layers of 5 units. For the schedules, we use αt := 0 .1 · t and γt := 0 .001 · t where t is the number of iteration. For the sharpening prior, we use ξ = 0 .1. For the bandwidths of the kernel, similar values to Lorch et al. [2021] were used, σG = 5 , σS = {5, 15 } (for d = {20 , 50 }
+
+respectively), and σT = 0 .01 . We upweight the metadata log-likelihood, log p(M | T), by a factor of 500 in the joint score function. This reweighting was found empirically to improve performance, as it prevents the metadata signal from being overwhelmed by the larger observational likelihood. Finally, for the sparsity prior, we use q = n·dd(d−1) /2 with n = {1, 2} for graphs of 50 and 20 variables, respectively. 
+
+Pseudo-real experiment. For t-DiBS and t-DiBS--, we only used one particle because of memory constraints. We did not include GES in the main results because the computation time exceeded 12 hours. We did not include DiBS since even after a hyperparameter search on the weight of the acyclicity constraint ( β = {1, 10 , 100 }) and tests with different initialization schemes, the returned graphs were either cyclic or empty. For the PC method, we tested with α = {0.05 , 0.001 , 0.0001 }
+
+and for GSP, α = {0.01 , 0.001 , 0.0001 }; we did not observe major changes for different values of these hyperparameters. 
+
+F.3 ADDITIONAL SYNTHETIC EXPERIMENTS 
+
+In this section, we report additional results on synthetic datasets. In Figure 13 and 14 we report performances on datasets with linear mechanisms with d = {20 , 50 } variables and in Fig 15, datasets with nonlinear mechanisms with d = 20 
+
+variables.        
+
+> (a) k= 2 types (b) k= 5 types
+
+Figure 13: Performance on linear synthetic datasets with d = 20 variables and k = {2, 5} types.        
+
+> (a) k= 2 types (b) k= 5 types
+
+Figure 14: Performance on linear synthetic datasets with d = 50 variables and k = {2, 5} types. 
+
+F.4 ROBUSTNESS TO UNINFORMATIVE METADATA 
+
+To assess behavior when metadata provides no type signal, we apply t-DiBS to the (d=50 , k =5) linear setting with metadata sampled from N (0 , I ) for all types. As shown in Table 3, performance degrades relative to informative metadata but remains comparable to type-agnostic baselines, confirming that t-DiBS recovers gracefully to MEC-level identifiability rather than failing catastrophically. (a) k = 2 types (b) k = 5 types 
+
+Figure 15: Performance on nonlinear synthetic datasets with d = 20 variables and k = {2, 5} types. Method SHD t-DiBS (uninformative metadata) 210 .4 ± 22 .9
+
+t-DiBS (metadata) 154 .0 ± 21 .9
+
+Table 3: Performance under uninformative metadata. 
+
+F.5 COMPARISON TO TYPED-PC 
+
+In this section, we evaluate t-DiBS against Typed-PC [Brouillard et al., 2022] on the synthetic experiments reported in the main text. We note here that Typed-PC assumes that ground-truth type assignments are known a priori. It should thus be considered as an upper bound on the performance since it has privileged access to the types. We modified Typed-PC by excluding intra-type edges, as is assumed in our setting. We use the majority variant (identified as best-performing in the original work) and use the Fisher and KCI conditional independence tests for linear and nonlinear settings, respectively. We use the implementation from https://github.com/ServiceNow/typed-dag .We report the results in Fig 16. Typed-PC achieves better SHD overall, which is expected since it operates with access to ground-truth type information that t-DiBS must infer from metadata. Interestingly, the gap between the two methods is vanishing on the larger dataset, underscoring that t-DiBS recovers competitive structure despite operating under a strictly weaker assumption. 
+
+## G METHODS 
+
+G.1 NONPARAMETRIC DAG BOOTSTRAP Method Implementation Link 
+
+GSP CausalDAG https://github.com/uhlerlab/causaldag 
+
+PC Causal-Learn https://github.com/py-why/ causal-learn 
+
+GES pgmpy https://pgmpy.org/structure_estimator/ ges.html 
+
+Table 4: Causal discovery methods and their publicly available implementations. We implement the nonparametric DAG bootstrap [Friedman et al., 1999] approach following the same procedure described in Agrawal et al. [2019] and also used in Lorch et al. [2021]. For each causal discovery method, we report in Table 4 the implementation used. Since these causal discovery methods output essential graph representing equivalence classes, we randomly sample a DAG for the learned class following the method described in Dor and Tarsi [1992]. To get a likelihood, we take the DAG outputted by the causal discovery methods and fit a model where each conditional is modeled by a neural network. For linear data, we use neural networks without hidden layer and for nonlinear data, we use 2 hidden layers of 5 units as used by the DiBS-like approaches. We train these models using gradient descent with the Adam optimizer. For PC, we use the Fisher Z test and the KCI test [Zhang et al., 2011] respectively for linear and nonlinear data. Similarly, Typed-PC t-DiBS  
+
+> 246810
+> SHD (  )
+> d=20, k=2 | non-linear
+> Typed-PC t-DiBS
+> 120 130 140 150 160 170 180
+> SHD (  )
+> d=50, k=5 | linear
+
+Figure 16: Comparison of t-DiBS toTyped-PC that has access to the ground-truth types. for GSP, we use the partial correlation test and the KCI test [Zhang et al., 2011] respectively for linear and nonlinear data.

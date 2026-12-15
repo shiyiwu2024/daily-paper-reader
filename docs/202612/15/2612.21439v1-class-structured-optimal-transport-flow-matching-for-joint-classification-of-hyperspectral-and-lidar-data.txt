@@ -1,0 +1,2848 @@
+Class-Structured Optimal Transport Flow Matching for Joint Classification of
+Hyperspectral and LiDAR Data
+Yuechen Zhao∗1, Quan Zhang∗1, Weilong Zhu1, Yongquan Feng†1, Dongzi Wang2, Yuanxi Peng1
+1College of Computer Science and Technology, National University of Defense Technology, Changsha 410073, China
+2Key Laboratory, Engineering University of PAP, Xi’an 710086, China
+{yczhao, zq, zl, fengyongquan12}@nudt.edu.cn, wangdongzi91@hotmail.com, pyx@nudt.edu.cn
+Abstract
+Hyperspectral imagery (HSI) and Light Detection and Rang-
+ing (LiDAR) data provide complementary spectral and struc-
+tural information, naturally synergizing to boost multimodal
+joint classification performance. Existing methods primarily
+rely on discriminative decision boundaries, making it difficult
+to characterize class-specific distributions and accurately rep-
+resent mixed pixels in boundary regions. To address this issue,
+we propose Class-Structured Optimal Transport Flow Match-
+ing (CSOT-FM) for joint HSI-LiDAR classification, reformu-
+lating the task as a continuous distribution transport problem.
+Specifically, we employ class-level optimal transport to es-
+tablish correspondences between unimodal HSI and LiDAR
+samples and their fused features from the same class, and
+use a velocity network to learn class-level continuous trans-
+port processes. Furthermore, we select candidate neighboring
+classes for boundary pixels and explicitly construct continu-
+ous transition regions between these pixels and neighboring
+class distributions to enhance boundary-sample representa-
+tions. Experiments on four datasets demonstrate that precise
+class-level modeling effectively improves model performance.
+Code — https://github.com/ZhangQuan-hub/CSOT-FM
+1
+Introduction
+Hyperspectral imagery (HSI) is capable of acquiring con-
+tinuous, fine-grained spectral signatures of ground objects,
+which underpins various applications such as precision agri-
+culture (Ang and Seng 2021; Guo, Feng, and Guo 2025), food
+safety (Pu, Wei, and Sun 2023; Feng et al. 2025), and remote
+sensing (Zhang et al. 2026a; Zhao et al. 2026b). Multi-source
+image fusion has also been widely explored to exploit spatial-
+spectral complementarity in hyperspectral imaging (Wang
+et al. 2026a; Liu, Dian, and Li 2025; Zhu et al. 2025; Cao
+et al. 2026). Among various HSI-based applications, classi-
+fication stands as a crucial task, seeking to predict land-cover
+categories at the pixel level. However, relying solely on the
+HSI modality suffers from severe intra-class variance and
+the confounding effects of mixed pixels (Li et al. 2019;
+Khodadadzadeh et al. 2014). To mitigate these limitations,
+LiDAR data offers complementary elevation and geometric
+structure attributes (Wehr and Lohr 1999; Okolie and Smit
+∗These authors contributed equally.
+†Corresponding author.
+Figure 1: Conceptual comparison between diffusion-based
+methods and the proposed CSOT-FM. (a) Diffusion-based
+methods learn a global transport from noise to the overall
+feature distribution, while intra-class correspondences are
+not explicitly matched and inter-class overlaps remain entan-
+gled. (b) CSOT-FM performs class-wise distribution model-
+ing and explicitly constructs transition maps between differ-
+ent classes.
+2022), thereby facilitating the differentiation of land covers
+that exhibit spectral similarities but structural discrepancies.
+Consequently, the joint classification of HSI and LiDAR data
+has emerged as a crucial approach to enhancing classifica-
+tion accuracy in complex scenes (Xu et al. 2026; Zhang et al.
+2026c).
+Early approaches for HSI-LiDAR joint classification pri-
+marily relied on hand-crafted features (Pedergnana et al.
+2012), shallow classifiers (Dalponte, Bruzzone, and Gianelle
+2008), or simple feature concatenation (Man, Dong, and Guo
+2015; Liao et al. 2014a), which struggled to fully exploit the
+complementary relationships between heterogeneous modal-
+ities. In recent years, deep learning-based methods have sig-
+nificantly advanced the field. Convolutional Neural Networks
+1
+arXiv:2612.21439v1  [cs.CV]  14 Dec 2026
+
+
+(CNNs) (Hang et al. 2020; Wu, Hong, and Chanussot 2022)
+are capable of extracting discriminative local spectral and
+spatial features, while Transformers (Ding et al. 2022; Roy
+et al. 2024; Shi et al. 2026) excel at modeling long-range de-
+pendencies. Furthermore, state space models (SSMs) such as
+Mamba (Yang et al. 2025; Zhang et al. 2026d) have demon-
+strated notable advantages in long-sequence modeling and
+computational efficiency. By leveraging end-to-end learn-
+ing, these deep learning methods have substantially enhanced
+multimodal feature representation and effectively mitigated
+the limitations of traditional methods regarding their reliance
+on manual feature engineering and insufficient context mod-
+eling.
+However, most existing deep learning methods still belong
+to the discriminative paradigm, which directly maps HSI and
+LiDAR features to pixel-level category labels. These meth-
+ods mainly focus on learning decision boundaries and lack
+explicit modeling of the class-conditional feature distribution
+(Li et al. 2026). For the joint classification task, relying solely
+on hard discriminative boundaries is often difficult to fully
+reflect the true data distribution, which is mainly reflected
+in the following three aspects: 1) Complex intra-class vari-
+ation. Complex spectral, spatial, and structural variations
+usually exist within the same category. For example, build-
+ings will exhibit different characteristics due to differences in
+materials, illumination, and shadows; therefore, a category
+should be regarded as a continuous distribution rather than
+a collection of discrete samples. 2) Overlapping inter-class
+distributions. Distribution overlaps often exist between dif-
+ferent categories due to similarities, such as houses and roads,
+grass and trees. Relying solely on classification boundaries
+easily leads to category confusion. 3) Strong uncertainty
+in boundary regions. HSI-LiDAR boundary regions have
+strong uncertainty, which originates from the low spatial res-
+olution characteristic of hyperspectral images (Martin and
+Plaza 2012). Boundary pixels are often mixed pixels, con-
+taining similar spectral characteristics. Discriminative mod-
+els usually force-map them to a single category, making it
+difficult to describe boundary ambiguity.
+In recent years, generative models such as Generative Ad-
+versarial Networks (GANs) (Gao, Feng, and Yu 2021), Vari-
+ational Autoencoders (VAEs) (Ojha, Sinha, and Singh 2023;
+Tian et al. 2024), and Diffusion models (Chen et al. 2023;
+Yang et al. 2026) have provided new insights for solving
+the above problems by learning class-conditional distribu-
+tions instead of simply optimizing decision boundaries. Due
+to their high generalizability, diffusion models have gained
+widespread application, notably playing a crucial role in
+this joint classification task. However, traditional diffusion
+models rely on multi-step stochastic sampling, which en-
+tails a large computational overhead (Song, Meng, and Er-
+mon 2021). In contrast, Flow Matching (Lipman et al. 2023;
+Zhang et al. 2026b), as a generative method capable of di-
+rectly learning continuous probability transport paths, pro-
+vides a more efficient solution for distribution modeling.
+Despite its advantages in distribution modeling, directly ap-
+plying Flow Matching to the HSI-LiDAR joint classification
+task still presents two limitations. First, existing Flow Match-
+ing methods typically perform only global distribution trans-
+port without class-conditional constraints, making it difficult
+to ensure accurate intra-class matching and sufficient inter-
+class separation. Second, conventional Flow Matching lacks
+explicit modeling of continuous class transitions, limiting its
+capability to represent boundary-area mixed pixels whose
+spectrally blended characteristics frequently lead to inter-
+class confusion. Fig. 1 shows the conception figure.
+To address the above issues, we propose Class-Structured
+Optimal Transport Flow Matching (CSOT-FM) for the HSI-
+LiDAR joint classification task, which formulates heteroge-
+neous multimodal classification as a continuous distribution
+transport problem under class-structured constraints. Specif-
+ically, we introduce class-discriminative optimal transport
+flow, which establishes correspondences between unimodal
+samples and fused samples of the same class through intra-
+class optimal transport. A velocity network is then employed
+to learn the continuous transport from the HSI and Li-
+DAR class distributions to their corresponding fused class
+distributions. Furthermore, we construct continuous transi-
+tion distributions between the ground-truth class and candi-
+date neighboring classes and project fused samples onto the
+corresponding distributional transition regions to accurately
+model class-boundary distributions. In summary, our main
+contributions are as follows:
+1. We formulate the HSI-LiDAR joint classification task as
+a continuous distribution transport problem under class-
+structured constraints.
+2. We explicitly model the intra-class transport from differ-
+ent modalities to fused representations and characterize
+boundary samples prone to misclassification within dis-
+tributional transition regions.
+3. Generalization experiments on four datasets and exten-
+sive ablation studies demonstrate the effectiveness of the
+proposed method.
+2
+Methodology
+We first introduce the general formulations of Flow Matching
+and Optimal Transport. Next, we present the concrete details
+of our method.
+2.1
+Preliminaries and Problem Formulation
+Flow Matching. Flow Matching learns a continuous velocity
+field that transports a source state (or distribution) z0 to a
+target state z1 (Lipman et al. 2023). Let t ∼U(0, 1) denote
+the transport time drawn from a uniform distribution U(0, 1),
+and zt the intermediate state. The linear transport path is
+defined as
+zt = (1 −t)z0 + tz1.
+(1)
+Flow-based models are trained by regressing the velocity of
+this path:
+LF M = Et,z0,z1
+[︂
+∥vθ(zt, t) −(z1 −z0)∥2
+2
+]︂
+,
+(2)
+where LF M denotes the Flow Matching loss, vθ(·) is the
+velocity field parameterized by θ and Et,z0,z1[·] denotes the
+expectation over the transport time and pairs of states.
+2
+
+
+Figure 2: Our proposed CSOT-FM. (a) The overall framework. (b) Class-Discriminative Optimal Transport Flow employs
+intra-class correspondences to learn continuous transport from unimodal HSI/LiDAR features toward fused class distributions.
+(c) Distributional Transition Modeling constructs inter-class transition paths to guide boundary-pixel representations toward
+appropriate positions.
+Optimal Transport with the Wasserstein Distance. The
+proposed method subsequently determines sample corre-
+spondences at the distribution level. The fundamental ob-
+jective of Optimal Transport (OT) is to find a valid transport
+plan between two distributions that minimizes the total cost
+of transporting the source distribution to the target distribu-
+tion (Peyré and Cuturi 2019). Given empirical distributions
+P and Q with samples ai and bj, respectively, let γ de-
+note a transport plan and let Π(P, Q) denote the set of all
+valid transport plans. When the transport cost is the squared
+Euclidean distance, the squared 2-Wasserstein distance is de-
+fined as
+W 2
+2 (P, Q) =
+min
+γ∈Π(P,Q)
+∑︂
+i,j
+γ(i, j)∥ai −bj∥2
+2,
+(3)
+where the transport plan that attains the minimum is denoted
+by γ∗and represents the optimal sample correspondence
+between the two distributions.
+Problem Formulation. Given a hyperspectral image X
+and its corresponding LiDAR image Y , our objective is to
+predict a semantic category for each labeled pixel:
+ˆci = arg
+max
+k∈{1,...,C}[f(zF
+i )]k,
+(4)
+where X ∈RH×W ×B denotes the HSI, Y ∈RH×W ×b
+denotes the LiDAR image, H and W are the image height
+and width, B and b are the numbers of HSI and LiDAR
+channels, C is the number of categories, ˆci is the predicted
+label, zF
+i is the fused representation of pixel i, and f(·) is
+the classification head.
+2.2
+Class-Discriminative Optimal Transport Flow
+HSI and LiDAR are heterogeneous modalities whose fea-
+ture distributions are not naturally aligned. Directly pulling
+their representations together may compromise the discrimi-
+native characteristics of each modality. In this section, we use
+optimal transport within each category to establish soft cor-
+respondences between unimodal and fused representations,
+and employ Flow Matching to learn continuous transport
+from HSI/LiDAR distributions to the fused distribution on a
+per-class basis. The overall framework is shown in Fig. 2.
+We first use modality-specific encoders to extract HSI and
+LiDAR features and map them into a latent space of the same
+dimensionality. Specifically, xi and yi denote the HSI and
+LiDAR inputs of pixel i, respectively, while EX(·) and EY (·)
+denote the two encoders. Their outputs are zX
+i
+= EX(xi)
+and zY
+i = EY (yi), where zX
+i , zY
+i ∈Rd and d = 128 is the
+dimensionality of the latent space.
+Next, we define the fused distribution of samples belong-
+ing to the same category. Let Ωc = {i | ci = c} be the
+set of labeled samples in category c. The fused samples zF
+i
+characterize the category distribution as
+Dc =
+1
+|Ωc|
+∑︂
+i∈Ωc
+δzF
+i ,
+(5)
+where δ denotes the Dirac distribution, and Dc is the fused
+distribution of category c.
+The shared target for class-wise OT is si = αizX
+i + (1 −
+αi)zY
+i . We then determine the transport cost between a uni-
+modal sample and a fused sample. The transport cost from
+3
+
+
+sample zm
+i of modality m to fused sample sr is defined as
+Jm,c(i, r) = ∥zm
+i −sr∥2
+2 + λp∥pi −pr∥2
+2,
+(6)
+where i, r ∈Ωc, m ∈{X, Y }, pi and pr are the spatial
+coordinates of the pixels, and λp = 30 is the balancing
+weight. This cost jointly considers the distance between latent
+features and their spatial proximity.
+π∗
+m,c = arg
+min
+πm,c∈Πc
+[︄
+⟨πm,c, Jm,c⟩
++ ϵ
+∑︂
+i,r∈Ωc
+πm,c(i, r) log πm,c(i, r)
+]︄
+,
+(7)
+where Πc is the set of transport plans within category c,
+π∗
+m,c(i, r) is the optimal transport mass from zm
+i
+to sr, the
+entropy regularization term produces a smoother soft cou-
+pling, ϵ = 30 is the entropy regularization coefficient, and
+⟨·, ·⟩denotes the matrix inner product. In practice, this equa-
+tion is solved using the Sinkhorn algorithm with 10 iterations
+(Cuturi 2013). Appendix A details the solver.
+For zm
+i and its target sample sr, we construct a continuous
+path from the unimodal representation to the shared target:
+zm,c
+t,i,r = (1 −t)zm
+i + tsr,
+t ∼U(0, 1).
+(8)
+The OT correspondences obtained above are converted into
+the following Flow Matching objective:
+LCD =
+∑︂
+m∈{X,Y }
+C
+∑︂
+c=1
+∑︂
+i,r∈Ωc
+π∗
+m,c(i, r)
+× Et
+[︄⃦⃦
+vθ
+(︁
+zm,c
+t,i,r, t
+)︁
+−(sr −zm
+i )⃦⃦
+2
+2
+]︄
++ β
+∑︂
+c̸=c′
+max (0, 1 −W2 (Dc, Dc′)) ,
+(9)
+where the Wasserstein distance is introduced to enlarge inter-
+category separations and prevent different categories from
+becoming excessively close. β = 0.2 is the balancing weight.
+This loss models the distributional transition from HSI or
+LiDAR features to fused features within the same category.
+An MLP computes αi from paired encoder features and
+their element-wise absolute differences and products. We use
+this scalar to construct the class-wise OT target and to fuse
+the refined features ˜zX
+i
+and ˜zY
+i obtained after three steps of
+the midpoint method per modality:
+zF
+i = αi˜zX
+i + (1 −αi)˜zY
+i .
+(10)
+2.3
+Distributional Transition Modeling
+In real-world remote-sensing scenes, some pixels lie at cate-
+gory interfaces. Their latent representations are close to adja-
+cent categories and exhibit a transition from one distribution
+to another. Simply enlarging inter-category distances may
+force these samples toward category interiors, thereby com-
+promising the physical authenticity of continuous land-cover
+transitions. We aim to model continuous transition distri-
+butions between adjacent categories to provide appropriate
+positions for boundary samples.
+We first identify potentially confusing neighboring cat-
+egories for each sample. Specifically, we select the top-K
+closest alternative categories in the fused latent space. To
+avoid introducing excessive notation, for sample i, we de-
+note its ground-truth category by c1 = ci, and a candidate
+neighboring category by c2. The candidate set is defined as
+Bi = TopKc2∈{1,...,C}\{c1}
+(︁
+−⃦⃦zF
+i −¯zF
+c2⃦⃦
+2
+)︁
+,
+¯zF
+c2 =
+1
+|Ωc2|
+∑︂
+j∈Ωc2
+zF
+j ,
+(11)
+where Bi is the set of candidate neighboring categories for
+sample i, ¯zF
+c2 is the center of the fused samples in cate-
+gory c2, and K = 2 by default. For c2 ∈Bi, the inter-
+category ground cost matrix Jc1,c2 between category c1 and
+candidate category c2 is defined as: Jc1,c2(r1, r2) = ∥zF
+r1 −
+zF
+r2∥2
+2,
+for r1 ∈Ωc1, r2 ∈Ωc2, where zF
+r1 and zF
+r2 represent
+the fused samples belonging to category c1 and c2, respec-
+tively. The optimal transport coupling Γ∗
+c1,c2 ∈R|Ωc1|×|Ωc2|
+is then obtained using the Sinkhorn procedure.
+We then construct continuous transition distributions be-
+tween categories. A family of intermediate distributions
+along the Wasserstein geodesic is defined as
+Dρ
+c1→c2 =
+∑︂
+r1∈Ωc1
+∑︂
+r2∈Ωc2
+Γ∗
+c1,c2(r1, r2)δ(1−ρ)zF
+r1+ρzF
+r2,
+(12)
+where Dρ
+c1→c2 is the intermediate distribution from category
+c1 to category c2, ρ denotes the transition position, and ρ = 0
+and ρ = 1 correspond to categories c1 and c2, respectively.
+Based on the above construction, we determine the posi-
+tion of each sample within the transition band. For sample
+i with ground-truth category c1 and candidate neighboring
+category c2 ∈Bi, its fused representation zF
+i is projected
+onto the family of transition distributions from c1 to c2:
+ρ∗
+i,c2 = arg min
+ρ∈[0,ρ0] W 2
+2
+(︂
+δzF
+i , Dρ
+c1→c2
+)︂
+,
+(13)
+where ρ∗
+i,c2 is the position of sample i in the transition band
+from c1 to c2, and ρ0 = 1/2 is the projection upper bound
+used to restrict the projected position. The scalar can be then
+converted into a distribution: the target transition distribu-
+tion of sample i with respect to candidate category c2 is
+DDT
+i
+(c2) = D
+ρ∗
+i,c2
+c1→c2, where c1 = ci.
+Finally, we constrain the fused feature according to its
+position in the transition band:
+LDT =
+∑︂
+i
+∑︂
+c2∈Bi
+W 2
+2
+(︂
+δzF
+i , DDT
+i
+(c2)
+)︂
+.
+(14)
+This loss moves zF
+i toward its expected best-matching inter-
+class transition distribution.
+4
+
+
+2.4
+Overall Objective and Training Strategy
+The main supervised classification loss is defined by cross-
+entropy:
+Lcls = −
+∑︂
+i∈Ωl
+log
+exp([f(zF
+i )]ci)
+∑︁C
+k=1 exp([f(zF
+i )]k)
+,
+(15)
+where Ωl is the set of labeled training pixels, [f(zF
+i )]k is
+the logit of pixel i for category k, and ci is the ground-truth
+category label. The overall optimization objective is
+Ltotal = Lcls + λCDLCD + λDT LDT ,
+(16)
+where λCD and λDT are the weights of the two regularization
+terms, respectively.
+3
+Experiments
+3.1
+Benchmarks
+Datasets and Evaluation Metrics.
+Following common
+practice, we evaluate our proposed method on four bench-
+mark HSI-LiDAR joint classification datasets, namely
+MUUFL (11 classes), Houston 2013 (15 land-cover classes),
+Augsburg (7 land-cover classes), and Trento (6 land-cover
+classes). For each class, 20 samples are selected for training,
+10 for validation, and the remaining samples for testing. All
+experimental results are reported as the mean and standard
+deviation over five independent runs. We report three stan-
+dard metrics to evaluate classification performance: Overall
+Accuracy (OA), Average Accuracy (AA), and the Kappa co-
+efficient. The role of the Kappa coefficient is to eliminate
+the influence of random chance, thereby accurately measur-
+ing the true classification performance of the model. For
+reporting convenience, all OA, AA, and Kappa values are
+multiplied by 100.
+Compared Methods.
+We compared our method with ten
+representative HSI-LiDAR joint classification models, cat-
+egorizing them into: (1) CNN-based methods: FusAtNet
+(Mohla et al. 2020), CouCNN (Hang et al. 2020), CCR-
+Net (Wu, Hong, and Chanussot 2022), and CALC (Lu et al.
+2023); (2) Transformer-based methods: CrossHL (Roy et al.
+2024) and MSAF (Shi et al. 2026); (3) Mamba-based meth-
+ods: DPMamba (Yang et al. 2025) and E-Mamba (Zhang
+et al. 2026d); and (4) Diffusion-based methods: DiffCLIP
+(Zhang et al. 2025) and S3Diffuser (Zhao et al. 2026a).
+3.2
+Implementation Details
+In our experiments, the patch size is set to 7, the batch size
+is set to 64, and our model is trained for 200 epochs. We
+use the AdamW optimizer with a learning rate of 1 × 10−4
+and a weight decay of 1 × 10−4. The Ordinary Differential
+Equation (ODE) solver of our method is Midpoint RK2, and
+the step count is set to 3. The experiments are implemented
+in Python 3.10 with PyTorch 2.9.1 on Ubuntu 22.04 with an
+NVIDIA RTX 4090.
+3.3
+Quantitative and Visual Results
+Table 1 compares our method with existing approaches on
+MUUFL, Houston 2013, and Augsburg. The computational
+(a) Ground truth
+(b) FusAtNet
+(c) CouCNN
+(d) CCR-Net
+(e) CALC
+(f) CrossHL
+(g) DPMamba
+(h) DiffCLIP
+(i) MSAF
+(j) E-Mamba
+(k) S3Diffuser
+(l) Ours
+Figure 3: MUUFL classification maps. (a) Ground truth, (b)–
+(k) comparison methods, and (l) Ours. The area outlined in
+red is magnified below each map.
+complexity analysis is presented in Table 3. Our method
+achieves the best OA, AA, and Kappa coefficient. Regard-
+ing diffusion-based methods, DiffCLIP and S3Diffuser suffer
+from a lack of generalizability. Because both methods rely
+on 50 ODE steps by default, they incur significantly higher
+FLOPs. In contrast, our method requires only 3 steps, as
+precise modeling enables it to achieve superior performance
+with reduced FLOPs. Mamba-based approaches, such as DP-
+Mamba and E-Mamba, achieve second-best performance on
+certain individual datasets; as shown in Table 3, our design
+still maintains a lower computational cost than Mamba-based
+architectures. The Transformer-based model CrossHL de-
+livers second-best results on the MUUFL dataset, whereas
+MSAF yields relatively poor performance across datasets
+despite its larger parameter count. As for CNN-based meth-
+ods, all variants show lower classification performance due
+5
+
+
+Methods
+MUUFL
+Houston 2013
+Augsburg
+OA (%)
+AA (%)
+κ × 100
+OA (%)
+AA (%)
+κ × 100
+OA (%)
+AA (%)
+κ × 100
+FusAtNet
+77.73± 1.97 74.78± 2.26 71.34± 2.49 88.49± 1.02 89.12± 0.94 87.56± 1.10 58.73± 5.09 57.38± 1.13 46.29± 5.07
+CouCNN
+82.64± 1.72 81.29± 0.94 77.63± 2.06 92.02± 0.68 93.21± 0.71 91.37± 0.74 81.15± 2.79 75.91± 1.75 74.43± 3.53
+CCR-Net
+79.52± 1.93 80.00± 1.35 73.81± 2.31 87.88± 2.03 89.20± 1.69 86.90± 2.19 74.17± 3.21 70.13± 1.84 65.65± 3.82
+CALC
+81.15± 1.08 78.26± 0.85 75.54± 1.32 91.09± 1.80 92.23± 1.56 90.37± 1.95 83.53± 1.67 75.13± 1.67 77.42± 2.09
+CrossHL
+83.53± 1.88 83.19± 1.63 78.82± 2.25 93.49± 0.84 94.33± 0.73 92.96± 0.91 79.12± 3.51 72.59± 2.34 71.77± 4.43
+DPMamba 80.14± 1.42 78.55± 0.82 74.57± 1.67 91.19± 2.06 92.31± 1.81 90.47± 2.23 85.58± 0.38 77.68± 0.95 80.04± 0.43
+DiffCLIP
+81.72± 2.77 82.65± 0.95 76.72± 3.18 91.38± 1.04 92.67± 0.77 90.68± 1.12 84.89± 2.52 77.49± 1.85 79.17± 3.34
+MSAF
+79.91± 2.11 80.05± 0.83 74.41± 2.49 92.11± 0.75 93.14± 0.62 91.47± 0.81 79.53± 3.26 74.03± 0.98 72.56± 4.00
+E-Mamba
+82.98± 0.80 80.21± 1.11 78.02± 0.98 94.18± 0.86 94.84± 0.71 93.71± 0.93 83.20± 2.52 77.02± 1.35 76.90± 3.28
+S3Diffuser 81.29± 1.50 80.76± 0.91 75.97± 1.77 90.14± 1.08 91.21± 1.20 89.34± 1.17 82.70± 4.02 76.35± 1.17 76.48± 4.94
+Ours
+85.82± 0.71 87.55± 0.97 81.69± 0.93 94.61± 1.27 95.44± 1.02 94.17± 1.38 86.90± 2.21 80.94± 0.69 81.97± 2.87
+Table 1: Quantitative results on MUUFL, Houston 2013, and Augsburg. The best and second-best results in each column are
+highlighted in bold and underline, respectively. Results are based on 5 independent runs, with the mean and standard deviation
+shown on the left and right, respectively.
+(a) Ground truth
+(b) FusAtNet
+(c) CouCNN
+(d) CCR-Net
+(e) CALC
+(f) CrossHL
+(g) DPMamba
+(h) DiffCLIP
+(i) MSAF
+(j) E-Mamba
+(k) S3Diffuser
+(l) Ours
+Figure 4: Augsburg classification maps. (a) Ground truth, (b)–(k) comparison methods, and (l) Ours. The area outlined in red is
+magnified to the right of each map.
+to the inherent limitations of pure CNN architectures. How-
+ever, their lower computational overhead, particularly during
+inference time, makes them suitable for deployment on edge
+devices with stringent real-time requirements. Notably, our
+method is also built upon a CNN backbone, demonstrating
+that explicit and precise modeling of inter-class relationships
+plays a decisive role in performance. It should be noted that
+our method exhibits higher inference latency, which stems
+from the computational overhead of iterative processes such
+as the Sinkhorn algorithm, making it more applicable to
+scenarios where real-time execution is not critical. On the
+Trento dataset, several competing methods already exceed
+98% OA. As shown in Table 2, our method achieves 98.79%
+OA, 98.20% AA, and 98.39 in κ×100, ranking first across all
+three metrics. It improves upon S3Diffuser by 0.11 percent-
+age points in OA and 0.15 in κ × 100, and upon DPMamba
+by 0.31 percentage points in AA.
+Fig. 3 illustrates the visual comparison on the MUUFL
+dataset. For the Mixed Ground class located in the bottom-
+right region of the map, FusAtNet, CrossHL, and E-Mamba
+produce visibly inferior reconstruction quality. In the cen-
+tral region, DPMamba and S3Diffuser misclassify nearly all
+pixels of the Mostly Grass class as Mixed Ground. Fig. 4
+compares the classification maps on Augsburg. In the lower-
+right part of the enlarged view, FusAtNet classifies much of
+the Residential area as Allotment, and CCR-Net fragments
+the same area with Forest and Commercial area predictions.
+Our method produces a more coherent Residential area and
+preserves the continuity of the narrow diagonal region visible
+in the ground truth.
+3.4
+Ablation Studies
+To examine the contribution of each design, we conduct main
+and component-level ablation studies on the MUUFL dataset.
+6
+
+
+Methods
+Trento
+OA (%)
+AA (%)
+κ × 100
+FusAtNet
+94.70± 0.56 92.17± 1.06 92.94± 0.74
+CouCNN
+98.62± 0.96 97.44± 2.27 98.16± 1.30
+CCR-Net
+96.88± 1.47 96.36± 1.67 95.85± 1.94
+CALC
+98.58± 0.55 97.65± 0.88 98.11± 0.74
+CrossHL
+96.81± 0.70 95.21± 0.47 95.75± 0.92
+DPMamba 98.67± 0.36 97.89± 0.51 98.23± 0.48
+DiffCLIP
+98.37± 0.15 97.52± 0.12 97.83± 0.20
+MSAF
+98.47± 0.70 97.48± 1.33 97.96± 0.94
+E-Mamba
+97.81± 1.02 97.14± 1.18 97.07± 1.36
+S3Diffuser 98.68± 0.40 97.88± 0.64 98.24± 0.54
+Ours
+98.79± 0.43 98.20± 0.37 98.39± 0.57
+Table 2: Classification results on the Trento dataset. The best
+and second-best results in each column are shown in bold
+and underlined, respectively.
+Method
+Venue
+Params (M) FLOPs (M) Test Time (ms)
+FusAtNet
+CVPR'20
+9.497
+866.4
+3.220
+CouCNN
+TGRS'20
+0.116
+3.840
+0.730
+CCR-Net
+TGRS'22
+0.060
+0.638
+0.900
+CALC
+IF'23
+0.834
+9.780
+1.830
+CrossHL
+TGRS'24
+0.401
+37.36
+1.440
+DPMamba IJCAI'25
+0.170
+33.59
+16.29
+DiffCLIP
+AAAI'25
+10.40
+642.1
+74.09
+MSAF
+TIP'26
+5.130
+7.090
+4.100
+E-Mamba
+IF'26
+0.420
+30.65
+12.03
+S3Diffuser
+IF'26
+2.780
+44.61
+19.71
+Ours
+—
+0.474
+13.68
+38.87
+Table 3: Complexity study on the MUUFL dataset. Params,
+FLOPs, and Test Time denote model parameters, floating-
+point operations, and single-sample inference latency. The
+best and second-best results in each column are highlighted
+in bold and underline, respectively.
+Figure 5: t-SNE map visualization of feature distributions
+before and after applying LCD on the MUUFL dataset. Dif-
+ferent colors represent different classes.
+Main Ablation Studies.
+As shown in Table 4, the baseline
+denotes the backbone network without any proposed compo-
+nents, including the Flow Matching module, which directly
+predicts outputs via standard neural operations. The second
+row ‘w/ LCD’ refers to adding only the Class-Discriminative
+Lcls LCD LDT ODE
+OA (%)
+AA (%)
+κ × 100
+✓
+81.73± 0.52 83.58± 0.85 76.64± 0.62
+✓
+✓
+84.68± 0.77 86.04± 0.69 80.26± 0.97
+✓
+✓
+83.91± 0.84 85.39± 0.85 79.32± 0.95
+✓
+✓
+✓
+85.08± 0.88 85.76± 0.49 80.69± 1.10
+✓
+✓
+✓
+✓
+85.82± 0.71 87.55± 0.97 81.69± 0.93
+Table 4: Main ablation study on the MUUFL dataset. The
+best results are highlighted in bold.
+Variant
+OA (%)
+AA (%)
+κ × 100
+Uniform OT coupling
+84.34± 1.08 84.79± 1.61 79.79± 1.34
+w/o Spatial Cost
+84.00± 1.10 85.33± 0.80 79.39± 1.33
+w/o Wasserstein Margin 83.18± 1.73 85.46± 1.01 78.44± 2.06
+w/o Top-K selection
+84.57± 1.54 85.79± 0.72 80.10± 1.87
+Cosine Distance
+85.74± 0.77 87.44± 0.99 81.59± 1.00
+Ours
+85.82± 0.71 87.55± 0.97 81.69± 0.93
+Table 5: Component ablation study on the MUUFL dataset.
+The best results are highlighted in bold.
+Optimal Transport Flow process, while ‘w/ LDT ’ represents
+retaining only the Distributional Transition Modeling pro-
+cess. Furthermore, ‘w/ LCD +LDT ’ denotes classifying fea-
+tures directly without integrating through the learned velocity
+field, where ODE stands for ordinary differential equation.
+These results demonstrate that all of our proposed modules
+are effective. Fig. 5 shows the t-SNE visualizations before
+and after applying LCD, indicating that LCD enhances inter-
+class separability among fused features. To characterize the
+ratio of inter-class distance to intra-class dispersion, we adopt
+the Fisher ratio. The Fisher ratio improves by 44%, verify-
+ing the effectiveness of LCD. Moreover, Fig. 7 depicts the
+classification of boundary pixels before and after introduc-
+ing LDT , where correctly classified pixels rise from 129 to
+230—a 78% increase in correctly labeled pixels.
+Component-level Ablation Studies.
+Table 5 further eval-
+uates the internal designs of the complete model. ‘Uniform
+OT coupling’ represents replacing the cost-based coupling
+matrix learned by the Sinkhorn algorithm with a uniform
+matrix where all sample pairs share equal weights. In other
+words, source-to-target correspondences are no longer de-
+termined by feature similarity. ‘w/o Spatial Cost’ denotes
+removing the second term in Eq. (6)—namely, the spatial co-
+ordinate distance—thereby computing pair correspondences
+based solely on latent feature distances. Meanwhile, ‘w/o
+Wasserstein Margin’ refers to removing the final term in
+Eq. (9), which omits the explicit constraint on the minimum
+separation distance between fused distributions of different
+classes. ‘w/o Top-K selection’ indicates considering all alter-
+native classes within the current batch as candidate neighbors
+in Eq. (11), rather than filtering them. ‘Cosine Distance’ in
+Eq. (6) and Eq. (11) denotes replacing the distance metric
+with cosine similarity, which leads to a slight drop in perfor-
+mance. Overall, these results confirm that all of our designed
+components contribute positively to the final joint classifica-
+tion performance.
+7
+
+
+Figure 6: Sensitivity analysis of six important hyperparameters on the MUUFL dataset. (a) CD loss weight λCD, (b) DT loss
+weight λDT, (c) Neighbor class number K of Eq. (11), (d) Spatial cost weight λp in Eq. (6), (e) Entropy regularization ϵ in Eq.
+(7), (f) Wasserstein margin weight β of Eq. (9). The shaded area indicates the standard deviations across five runs.
+3.5
+Parameter Sensitivity Studies
+We conducted parameter sensitivity analysis on the primary
+hyperparameters. To minimize the impact of random seed
+variations, all reported results represent the mean and stan-
+dard deviation calculated over five independent runs. As
+shown in Fig. 6(a), with the increase of λCD (the weight
+for LCD), the classification performance initially improves
+and then degrades, exhibiting a sharp drop when λCD ex-
+ceeds 5. Consequently, we adopt λCD = 0.5 as the optimal
+setting. Similarly, as depicted in Fig. 6(b), the model perfor-
+mance rises first and then declines as the weight λDT of LDT
+increases, leading us to select λDT = 0.1. The sensitivity
+analysis regarding the number of neighbor classes K in Eq.
+(11) is presented in Fig. 6(c). It can be observed that perfor-
+mance increases initially before decreasing as K grows. This
+suggests that an object typically neighbors only a few distinct
+categories, which aligns well with the spatial characteristics
+of real-world remote sensing imagery. Fig. 6(d)–(f) present
+the sensitivity evaluation results for the spatial cost weight λp
+in Eq. (6), the entropy regularization parameter ϵ in Eq. (7),
+and the Wasserstein margin weight β in Eq. (9), respectively.
+The model exhibits strong robustness against variations in
+λp and ϵ. Meanwhile, as β grows, the overall performance
+exhibits a typical trend of initial improvement followed by a
+degradation.
+4
+Conclusion
+In this work, we proposed Class-Structured Optimal Trans-
+port Flow Matching (CSOT-FM) for HSI-LiDAR joint clas-
+sification, reformulating multimodal fusion into a class-
+structured distribution transport problem. CSOT-FM uses
+within-class optimal transport to establish correspondences
+between unimodal and fused features, and learns a velocity
+field that refines HSI and LiDAR features toward their cor-
+responding fused class distributions. Moreover, our method
+Figure 7: Effect of LDT on boundary-pixel classification on
+the MUUFL dataset. Boundary pixels are defined as samples
+within three pixels of a class boundary.
+explicitly constructs transition distributions between neigh-
+boring classes to represent boundary pixels that are difficult
+to characterize using hard class assignments. Extensive ex-
+periments on four benchmark datasets demonstrate the ef-
+fectiveness of our method. Ablation and sensitivity studies
+validate the effectiveness of our choices. In the future, we
+plan to apply this method to other multimodal classification
+problems.
+Acknowledgments
+This work was supported by the Postgraduate Scientific Re-
+search Innovation Project of Hunan Province under Grant
+No. XJQZB2026009.
+References
+Ang, K. L.-M.; and Seng, J. K. P. 2021. Big data and machine
+learning with hyperspectral information in agriculture. IEEE
+Access, 9: 36699–36718.
+8
+
+
+Cao, X.; Song, J.; Wang, J.; Lian, Y.; Han, X.-H.; Wang, X.;
+and Hao, X. 2026. A discrete–continuous MAP formula-
+tion for kernel-free semi-blind hyperspectral computational
+imaging. iOptics, 2(2): 100036.
+Chen, N.; Yue, J.; Fang, L.; and Xia, S. 2023. SpectralDiff: A
+generative framework for hyperspectral image classification
+with diffusion models. IEEE Transactions on Geoscience
+and Remote Sensing, 61: 1–16.
+Cuturi, M. 2013. Sinkhorn distances: Lightspeed computa-
+tion of optimal transport. Advances in neural information
+processing systems, 26.
+Dalponte, M.; Bruzzone, L.; and Gianelle, D. 2008. Fusion
+of hyperspectral and LIDAR remote sensing data for clas-
+sification of complex forest areas. IEEE Transactions on
+Geoscience and Remote Sensing, 46(5): 1416–1427.
+Ding, K.; Lu, T.; Fu, W.; Li, S.; and Ma, F. 2022. Global–
+local transformer network for HSI and LiDAR data joint
+classification. IEEE Transactions on Geoscience and Remote
+Sensing, 60: 1–13.
+Feng, Y.; Reis, M. M.; Tu, C.; Soni, A.; Brightwell, G.; Chen,
+M.; Zhang, J.; Wang, J.; Wu, Q.; and Ding, Y. 2025. High-
+throughput, rapid, and non-destructive detection of common
+foodborne pathogens via hyperspectral imaging coupled with
+deep neural networks and support vector machines. Food
+Research International, 202: 115598.
+Gao, Y.; Feng, Y.; and Yu, X. 2021. Hyperspectral target
+detection with an auxiliary generative adversarial network.
+Remote Sensing, 13(21): 4454.
+Guo, X.; Feng, Q.; and Guo, F. 2025. CMTNet: a hybrid
+CNN-transformer network for UAV-based hyperspectral crop
+classification in precision agriculture.
+Scientific Reports,
+15(1): 12383.
+Hang, R.; Li, Z.; Ghamisi, P.; Hong, D.; Xia, G.; and Liu,
+Q. 2020. Classification of hyperspectral and LiDAR data
+using coupled CNNs.
+IEEE Transactions on Geoscience
+and Remote Sensing, 58(7): 4939–4950.
+Jiang, T.; Xie, W.; Li, Y.; Lei, J.; and Du, Q. 2021. Weakly
+supervised discriminative learning with spectral constrained
+generative adversarial network for hyperspectral anomaly de-
+tection. IEEE Transactions onNeural Networks andLearning
+Systems, 33(11): 6504–6517.
+Khodadadzadeh, M.; Cuartero, A.; Li, J.; Felicísimo, A.; and
+Plaza, A. 2015. Fusion of hyperspectral and lidar data using
+generalized composite kernels: A case study in Extremadura,
+Spain. In 2015 IEEE International Geoscience and Remote
+Sensing Symposium (IGARSS), 61–64. IEEE.
+Khodadadzadeh, M.; Li, J.; Plaza, A.; Ghassemian, H.;
+Bioucas-Dias, J. M.; and Li, X. 2014. Spectral–spatial clas-
+sification of hyperspectral data using local and global proba-
+bilities for mixed pixel characterization. IEEE Transactions
+on geoscience and remote sensing, 52(10): 6298–6314.
+Li, D.; Xie, W.; Zhang, J.; and Li, Y. 2024. MDFL: Multi-
+domain diffusion-driven feature learning.
+Proceedings of
+the AAAI Conference on Artificial Intelligence, 38(8): 8653–
+8660.
+Li, J.; Marpu, P. R.; Plaza, A.; Bioucas-Dias, J. M.; and
+Benediktsson, J. A. 2013.
+Generalized composite kernel
+framework for hyperspectral image classification.
+IEEE
+transactions on geoscience and remote sensing, 51(9): 4816–
+4829.
+Li, P.; Li, P.; Chu, Y.; Peng, J.; and Ding, W. 2026. Fuzzy
+enhanced transformer network for classification of hyper-
+spectral image combined with light detection and ranging
+data. Engineering Applications of Artificial Intelligence, 165:
+113343.
+Li, S.; Song, W.; Fang, L.; Chen, Y.; Ghamisi, P.; and
+Benediktsson, J. A. 2019. Deep Learning for Hyperspec-
+tral Image Classification: An Overview. IEEE Transactions
+on Geoscience and Remote Sensing, 57(9): 6690–6709.
+Liao, W.; Bellens, R.; Pižurica, A.; Gautama, S.; and Philips,
+W. 2014a. Combining feature fusion and decision fusion
+for classification of hyperspectral and LiDAR data. In 2014
+IEEE Geoscience and Remote Sensing Symposium, 1241–
+1244. IEEE.
+Liao, W.; Pižurica, A.; Bellens, R.; Gautama, S.; and Philips,
+W. 2014b. Generalized graph-based fusion of hyperspec-
+tral and LiDAR data using morphological features. IEEE
+Geoscience and Remote Sensing Letters, 12(3): 552–556.
+Lipman, Y.; Chen, R. T. Q.; Ben-Hamu, H.; Nickel, M.; and
+Le, M. 2023. Flow Matching for Generative Modeling. In
+International Conference on Learning Representations.
+Liu, Y.; Dian, R.; and Li, S. 2025. Low-rank transformer for
+high-resolution hyperspectral computational imaging. Inter-
+national Journal of Computer Vision, 133(2): 809–824.
+Lu, T.; Ding, K.; Fu, W.; Li, S.; and Guo, A. 2023. Coupled
+adversarial learning for fusion classification of hyperspectral
+and LiDAR data. Information Fusion, 93: 118–131.
+Man, Q.; Dong, P.; and Guo, H. 2015. Pixel-and feature-
+level fusion of hyperspectral and lidar data for urban land-
+use classification. International Journal of Remote Sensing,
+36(6): 1618–1644.
+Martin, G.; and Plaza, A. 2012. Spatial-spectral preprocess-
+ing prior to endmember identification and unmixing of re-
+motely sensed hyperspectral data. IEEE journal of selected
+topics in applied earth observations and remote sensing,
+5(2): 380–395.
+Mohla, S.; Pande, S.; Banerjee, B.; and Chaudhuri, S. 2020.
+FusAtNet: Dual Attention Based SpectroSpatial Multimodal
+Fusion Network for Hyperspectral and LiDAR Classification.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR) Workshops.
+Ojha, N.; Sinha, I. K.; and Singh, K. P. 2023. VAE-AD:
+Unsupervised variational autoencoder for anomaly detection
+in hyperspectral images. In Neural Information Processing,
+126–137. Springer.
+Okolie, C. J.; and Smit, J. L. 2022. A systematic review
+and meta-analysis of Digital elevation model (DEM) fusion:
+Pre-processing, methods and applications. ISPRS Journal of
+Photogrammetry and Remote Sensing, 188: 1–29.
+Pastorino, M.; Alibani, M.; Acito, N.; and Moser, G. 2025.
+Deep diffusion models and unsupervised hyperspectral un-
+mixing for realistic abundance map synthesis. In Proceedings
+9
+
+
+of the Computer Vision and Pattern Recognition Conference,
+3038–3046.
+Pedergnana, M.; Marpu, P. R.; Dalla Mura, M.; Benedikts-
+son, J. A.; and Bruzzone, L. 2012. Classification of remote
+sensing optical and LiDAR data using extended attribute pro-
+files. IEEE Journal of Selected Topics in Signal Processing,
+6(7): 856–865.
+Peyré, G.; and Cuturi, M. 2019.
+Computational optimal
+transport with applications to data sciences. Foundations
+and trends® in machine learning, 11(5-6): 355–607.
+Pu, H.; Wei, Q.; and Sun, D.-W. 2023. Recent advances in
+muscle food safety evaluation: Hyperspectral imaging anal-
+yses and applications. Critical Reviews in Food Science and
+Nutrition, 63(10): 1297–1313.
+Rasti, B.; Ghamisi, P.; and Gloaguen, R. 2017. Hyperspectral
+and LiDAR fusion using extinction profiles and total varia-
+tion component analysis. IEEE Transactions on Geoscience
+and Remote Sensing, 55(7): 3997–4007.
+Rasti, B.; Ghamisi, P.; Plaza, J.; and Plaza, A. 2017. Fusion
+of hyperspectral and LiDAR data using sparse and low-rank
+component analysis. IEEE Transactions on Geoscience and
+Remote Sensing, 55(11): 6354–6365.
+Roy, S. K.; Sukul, A.; Jamali, A.; Haut, J. M.; and Ghamisi,
+P. 2024. Cross Hyperspectral and LiDAR Attention Trans-
+former: An Extended Self-Attention for Land Use and Land
+Cover Classification. IEEE Transactions on Geoscience and
+Remote Sensing, 62: 1–15.
+Shi, L.; Li, C.; Zeng, Z.; Duan, P.; Rasti, B.; and Plaza, A.
+2026. Masked Self-Attention Fusion Network for Joint Clas-
+sification of Hyperspectral and LiDAR Data. IEEE Transac-
+tions on Image Processing, 35: 346–360.
+Song, J.; Meng, C.; and Ermon, S. 2021. Denoising Diffusion
+Implicit Models. In International Conference on Learning
+Representations.
+Sun, H.; Zou, J.; Chen, W.; Xie, W.; and Lu, X. 2025.
+HyperFlow: Conditional Normalizing Flow-Guided Spectral
+Super-Resolution With Learnable Sampler. IEEE Transac-
+tions on Geoscience and Remote Sensing, 64: 1–16.
+Tian, Q.; He, C.; Xu, Y.; Wu, Z.; and Wei, Z. 2024. Hy-
+perspectral target detection: Learning faithful background
+representations via orthogonal subspace-guided variational
+autoencoder. IEEE Transactions on Geoscience and Remote
+Sensing, 62: 1–14.
+Wang, N.; Guo, A.; Dian, R.; and Li, S. 2026a. Equivariant
+High-Resolution Hyperspectral Imaging via Mosaiced and
+PAN Image Fusion. IEEE Transactions on Image Processing,
+35: 1246–1260.
+Wang, S.; He, J.; Andreo, N. B.; and Zhu, X. X. 2026b.
+GEWDiff: Geometric Enhanced Wavelet-based Diffusion
+Model for Hyperspectral Image Super-resolution.
+Pro-
+ceedings of the AAAI Conference on Artificial Intelligence,
+40(12): 10109–10117.
+Wehr, A.; and Lohr, U. 1999. Airborne laser scanning—an
+introduction and overview. ISPRS Journal of photogramme-
+try and remote sensing, 54(2-3): 68–82.
+Wu, X.; Hong, D.; and Chanussot, J. 2022. Convolutional
+Neural Networks for Multimodal Remote Sensing Data Clas-
+sification. IEEE Transactions on Geoscience and Remote
+Sensing, 60: 1–10.
+Xu, S.; Xue, Q.; Chen, Z.; Fei, S.; and Gao, H. 2026. Com-
+plementary information-guided interactive fusion network
+for HSI and LiDAR data joint classification. Expert Systems
+with Applications, 298: 129549.
+Yang, W.; Wu, D.; Bai, J.; Wang, J.; Rong, S.; and Zhou,
+J. 2026.
+FedDA-HSI: Federated Class-Aware Framework
+for Hyperspectral Image Classification With Diffusion Aug-
+mentation. IEEE Transactions on Geoscience and Remote
+Sensing, 64: 1–17.
+Yang, Y.; Qu, J.; Huang, L.; and Dong, W. 2025. DPMamba:
+Distillation Prompt Mamba for Multimodal Remote Sens-
+ing Image Classification with Missing Modalities. In Kwok,
+J., ed., Proceedings of the Thirty-Fourth International Joint
+Conference on Artificial Intelligence, IJCAI-25, 2224–2232.
+International Joint Conferences on Artificial Intelligence Or-
+ganization. Main Track.
+Zhang, J.; Cao, M.; Yang, X.; Jiang, K.; and Li, Y. 2025.
+DiffCLIP: Few-shot language-driven multimodal classifier.
+In Proceedings of the AAAI Conference on Artificial Intelli-
+gence, volume 39, 22443–22451.
+Zhang, M.; Ghamisi, P.; and Li, W. 2017. Classification of
+hyperspectral and LiDAR data using extinction profiles with
+feature fusion. Remote Sensing Letters, 8(10): 957–966.
+Zhang, Q.; Li, J.; Li, Y.; Gui, J.; Qu, Y.; and Peng, Y. 2026a.
+AGFormer: Adaptive Graph Transformer for Multispectral
+and Hyperspectral Image Fusion.
+In ICASSP 2026-2026
+IEEE International Conference on Acoustics, Speech and
+Signal Processing (ICASSP), 12637–12641. IEEE.
+Zhang, Q.; Li, J.; Zhu, W.; LI, M.; Shen, Q.; and Peng,
+Y. 2026b. Structure-Aware Riemannian Flow Matching for
+Registration and Fusion of Hyperspectral and Multispectral
+Images. In Forty-third International Conference on Machine
+Learning.
+Zhang, Y.; Gao, H.; Chen, Z.; Fei, S.; Zhou, J.; Ghamisi, P.;
+and Zhang, B. 2026c. Adaptive multi-stage fusion of hyper-
+spectral and LiDAR data via selective state space models.
+Information Fusion, 125: 103488.
+Zhang, Y.; Gao, H.; Chen, Z.; Zhang, C.; Ghamisi, P.; and
+Zhang, B. 2026d. E-Mamba: Efficient Mamba network for
+hyperspectral and LiDAR joint classification. Information
+Fusion, 126: 103649.
+Zhao, J.; Jiao, L.; Li, L.; Ma, M.; Liu, X.; Wang, C.; Liu, F.;
+Ma, W.; and Yang, S. 2026a. S3Diffuser: Frequency selected
+state space guided diffusion model for multimodal fusion
+classification. Information Fusion, 125: 103447.
+Zhao, Y.; Feng, Y.; Zhang, Q.; and Peng, Y. 2026b. ADINFN:
+Adaptive Dual-Branch Implicit Neural Fusion Network for
+Multispectral and Hyperspectral Image Fusion. In 2026 IEEE
+International Conference on Multimedia and Expo (ICME),
+1–6. IEEE.
+Zhu, C.; Song, X.; Li, Y.; Deng, S.; and Zhang, T. 2025. A
+spatial-frequency dual-domain implicit guidance method for
+10
+
+
+hyperspectral and multispectral remote sensing image fusion
+based on Kolmogorov–Arnold network. Information Fusion,
+123: 103261.
+11
+
+
+Supplementary Material
+Outline of the Supplementary Material
+To provide a comprehensive overview and support the main
+manuscript, this supplementary document is organized into
+the following sections:
+• Sec. A provides the standard Sinkhorn algorithm for ap-
+proximately solving the OT problem.
+• Sec. B expands the literature review through a detailed
+discussion of traditional and deep learning-based meth-
+ods for joint HSI-LiDAR classification, as well as gen-
+erative methods for hyperspectral image processing and
+multimodal fusion.
+• Sec. C introduces representative state-of-the-art HSI-
+LiDAR joint classification methods.
+• Sec. D presents the pseudocode for the proposed algo-
+rithm.
+• Sec. E provides explicit mathematical formulations and
+definitions for the evaluation metrics used in our quantita-
+tive assessment, including Overall Accuracy (OA), Aver-
+age Accuracy (AA), the Kappa coefficient, and the Fisher
+Ratio for measuring feature discriminability.
+• Sec. F details the specific configurations, spatial resolu-
+tions, spectral bands, and sample splits of the multi-modal
+remote sensing datasets utilized in our comparative ex-
+periments.
+• Sec. G investigates model stability and generalization ca-
+pabilities under varying noise levels, modal missing sce-
+narios, and distribution shifts.
+• Sec. H provides additional ablation studies.
+• Sec. I provides additional parameter sensitivity studies.
+• Sec. J provides a complexity analysis of the proposed
+framework.
+• Sec. K supplies extensive complementary experimental
+data, comprehensive per-class classification accuracies,
+and enlarged qualitative classification maps for visual
+comparison.
+A
+Sinkhorn Solver
+The entropically regularized optimal transport problem in
+Eq. (7) is approximately solved using the Sinkhorn algo-
+rithm. Note that solving entropically regularized optimal
+transport via the Sinkhorn algorithm (also known as the
+Sinkhorn-Knopp algorithm) represents a standard matrix it-
+eration pipeline in the field of optimal transport (OT) (Cuturi
+2013). For each modality-class pair (m, c), the Gibbs kernel
+is first constructed from the transport cost matrix Jm,c as
+Km,c(i, r) = exp
+(︃
+−Jm,c(i, r)
+ϵ
+)︃
+,
+(17)
+where ϵ is the entropic regularization coefficient. This trans-
+formation assigns larger kernel values to source-target pairs
+with smaller transport costs.
+The regularized transport plan can be expressed in the
+matrix-scaling form
+πm,c = diag(u)Km,c diag(v),
+(18)
+where u and v are the row and column scaling vectors,
+respectively. They are introduced to enforce the prescribed
+marginal constraints
+πm,c1nc = a,
+πT
+m,c1nc = b,
+(19)
+where a and b denote the source and target marginal distri-
+butions.
+Starting from positive scaling vectors, Sinkhorn iterations
+alternately update u and v as
+u(t+1) = a ⊘
+(︂
+Km,cv(t))︂
+,
+v(t+1) = b ⊘
+(︂
+KT
+m,cu(t+1))︂
+,
+(20)
+where ⊘denotes element-wise division. t = 10 denotes the
+iteration index of the Sinkhorn algorithm. The update of u
+rescales the rows of the transport plan to match the source
+marginal a, while the update of v rescales its columns to
+match the target marginal b. Since one normalization may
+slightly disturb the other marginal constraint, the two updates
+are performed alternately until convergence.
+After convergence, the approximate optimal transport plan
+is obtained as
+π∗
+m,c = diag(u)Km,c diag(v).
+(21)
+The resulting transport plan approximately satisfies the pre-
+scribed source and target marginal constraints and is subse-
+quently used in Eq. (7).
+B
+Related Work
+B.1
+Traditional Methods for HSI-LiDAR Joint
+Classification
+Before deep representation learning became prevalent, HSI-
+LiDAR joint classification primarily relied on handcrafted
+feature extraction followed by shallow classifiers. Since HSI
+provides detailed spectral signatures while LiDAR captures
+elevation and structural information, early studies commonly
+constructed spectral-spatial-elevation descriptors from both
+modalities. Morphological, attribute, and extinction pro-
+files were widely used to encode spatial context and geo-
+metric structures from hyperspectral principal components
+and LiDAR-derived representations (Pedergnana et al. 2012;
+Zhang, Ghamisi, and Li 2017; Rasti, Ghamisi, and Gloaguen
+2017). Although these descriptors improve contextual dis-
+crimination, they often produce high-dimensional and re-
+dundant feature stacks.
+To obtain more compact representations, subspace learn-
+ing, sparse representation, low-rank modeling, and graph-
+based fusion were explored to project heterogeneous features
+into latent spaces or model sample relationships (Liao et al.
+2014b; Rasti et al. 2017). Composite kernel learning also
+12
+
+
+integrated spectral, spatial, and elevation kernels within uni-
+fied classifiers (Li et al. 2013; Khodadadzadeh et al. 2015).
+However, these methods depend heavily on manually de-
+signed descriptors, sensitive parameter settings, and shallow
+decision models, limiting their ability to capture complex
+interactions between spectral and elevation information.
+B.2
+Deep Learning Methods for HSI-LiDAR
+Joint Classification
+Deep learning has significantly advanced HSI-LiDAR classi-
+fication through end-to-end multimodal representation learn-
+ing. Early CNN-based methods extracted modality-specific
+features and performed feature- or decision-level fusion.
+Coupled CNNs (Hang et al. 2020) employed separate
+branches with shared high-level layers, while CCR-Net (Wu,
+Hong, and Chanussot 2022) transferred information through
+cross-channel reconstruction. FusAtNet (Mohla et al. 2020)
+further introduced self- and cross-attention to enhance spec-
+tral responses and exploit LiDAR-guided spatial information.
+CALC (Lu et al. 2023) used adversarial learning and adap-
+tive fusion to capture shared semantics and complementary
+modality-specific features. However, the limited receptive
+fields of CNNs restrict their ability to model global cross-
+modal dependencies.
+Transformer-based methods were subsequently developed
+to improve global representation learning. GLT-Net (Ding
+et al. 2022) combined multiscale CNNs with Transform-
+ers to capture local spatial patterns and global spectral re-
+lations. CrossHL (Roy et al. 2024) and MSAF (Shi et al.
+2026) further explored hierarchical CNN-Transformer archi-
+tectures, modality-specific encoders, LiDAR-guided atten-
+tion, and masked self-attention. Despite their strong model-
+ing capacity, these methods often incur substantial computa-
+tional and memory costs because of the quadratic complexity
+of self-attention.
+More recently, Mamba-based models have emerged as
+efficient alternatives for long-range dependency modeling.
+E-Mamba (Zhang et al. 2026d) employs dual-branch state-
+space blocks and Cross-Mamba modules for cross-modal
+interaction, while DPMamba (Yang et al. 2025) addresses
+missing modalities through modality-aware Mamba, prompt
+learning, and text-bridging distillation. Although these ap-
+proaches improve efficient multimodal fusion, most existing
+methods primarily capture local, sequential, or pairwise re-
+lations, leaving the global distributional relationships among
+multimodal samples insufficiently explored.
+B.3
+Generative Methods for Hyperspectral Image
+Processing
+Generative models provide a natural framework for learning
+global data distributions and have been applied to hyperspec-
+tral classification (Yang et al. 2026), super-resolution (Wang
+et al. 2026b), target and anomaly detection (Gao, Feng, and
+Yu 2021; Tian et al. 2024; Ojha, Sinha, and Singh 2023), and
+spectral unmixing (Pastorino et al. 2025). Early GAN- and
+VAE-based methods mainly focused on data augmentation
+and background modeling. GANs were used to synthesize
+target and background spectra or improve anomaly discrimi-
+nation (Gao, Feng, and Yu 2021; Jiang et al. 2021), whereas
+VAE-AD and OS-VAE modeled background distributions
+for anomaly and target detection (Ojha, Sinha, and Singh
+2023; Tian et al. 2024). Diffusion-based methods later ex-
+tended generative modeling to spectral-spatial representation
+learning and synthetic sample generation, as demonstrated by
+SpectralDiff (Chen et al. 2023) and FedDA-HSI (Yang et al.
+2026).
+Generative approaches for HSI-LiDAR joint classification
+remain relatively limited. CALC (Lu et al. 2023) employs
+adversarial learning to capture shared and complementary
+multimodal features. DiffCLIP (Zhang et al. 2025) com-
+bines CLIP with mask diffusion for multimodal distribution
+modeling, while MDFL (Li et al. 2024) applies diffusion-
+based posterior sampling to jointly model spectral, spatial,
+and frequency-domain information. S3Diffuser (Zhao et al.
+2026a) further integrates frequency reconstruction, state-
+space modeling, and conditional diffusion to enhance multi-
+modal fusion.
+GANs offer fast inference but may suffer from unstable
+optimization and mode collapse (Gao, Feng, and Yu 2021;
+Jiang et al. 2021), whereas VAEs provide stable latent model-
+ing but often produce over-smoothed representations (Ojha,
+Sinha, and Singh 2023; Tian et al. 2024). Diffusion models
+achieve high-quality and stable generation, but their itera-
+tive sampling is computationally expensive, and predefined
+noise priors may not conform to real spectral structures (Li
+et al. 2024; Zhang et al. 2025; Zhao et al. 2026a). In contrast,
+flow matching (Sun et al. 2025) learns continuous transport
+paths with simpler objectives, faster sampling, and flexible
+path design, making it well suited to task-specific distribu-
+tion modeling. Nevertheless, its application to HSI-LiDAR
+joint classification remains largely unexplored.
+C
+Benchmarks
+1. FusAtNet (Mohla et al. 2020). Based on the CNN ar-
+chitecture, FusAtNet introduces a dual-attention fusion
+framework. It uses self-attention to enhance spectral
+responses from HSI and uses cross-attention to apply
+LiDAR-derived attention maps to the spatial represen-
+tation of HSI.
+2. CouCNN (Hang et al. 2020). CouCNN uses two cou-
+pled CNN branches to extract HSI spectral-spatial fea-
+tures and LiDAR elevation features. It shares parameters
+in high-level layers and fuses features for multimodal
+classification.
+3. CCR-Net (Wu, Hong, and Chanussot 2022). CCR-Net
+is a CNN-based fusion model that uses cross-channel
+reconstruction to exchange information between modal-
+ities and learn compact fused features.
+4. CALC (Lu et al. 2023). CALC uses coupled adversarial
+feature learning to extract shared high-level semantics
+and modality-specific complementary information, fol-
+lowed by adaptive multi-level fusion.
+5. CrossHL (Roy et al. 2024). CrossHL is a Transformer-
+based fusion model that uses LiDAR tokens as queries
+and hyperspectral tokens as keys and values, allowing
+LiDAR-guided spectral-spatial cross-attention.
+13
+
+
+6. DPMamba (Yang et al. 2025). DPMamba combines
+a modality-aware Mamba backbone with text-bridging
+distillation to model cross-modal interactions and im-
+prove robustness when one modality is missing.
+7. DiffCLIP (Zhang et al. 2025). DiffCLIP combines CLIP
+with unsupervised mask diffusion learning to learn
+shared multimodal visual representations and align them
+with class-label text embeddings.
+8. MSAF (Shi et al. 2026). Based on a hybrid CNN-
+Transformer architecture, MSAF extracts multimodal
+features with lightweight mobile convolution blocks and
+performs fusion through multi-view token embedding
+and masked self-attention.
+9. E-Mamba (Zhang et al. 2026d). E-Mamba uses dual-
+branch visual state-space blocks for modality-specific
+feature extraction and Cross-Mamba modules for effi-
+cient information exchange between modalities.
+10. S3Diffuser (Zhao et al. 2026a). S3Diffuser combines
+frequency reconstruction, selected state-space channel
+exchange, and conditional diffusion for multimodal fea-
+ture refinement. Since the official implementation of
+S3Diffuser is not available, we reimplement it based on
+the original paper and evaluate it under the same exper-
+imental protocol.
+D
+Algorithm Pseudocode
+To facilitate a better understanding of the operational logic of
+our model, the detailed pseudocode is provided in Algorithm
+1.
+Algorithm 1 Training Procedure of CSOT-FM
+Require: Paired dataset D; epochs E; batch size B; ODE steps S;
+neighboring-class number K.
+1: Initialize CSOT-FM.
+2: for e = 1, . . . , E do
+3:
+Sample a mini-batch from D.
+4:
+Encode HSI and LiDAR into zX and zY .
+5:
+Refine both modality features using the S-step ODE solver.
+6:
+Dynamically fuse the refined features into zF
+using
+Eq. (10).
+7:
+Compute class-wise ground costs Jm,c using Eq. (6).
+8:
+Obtain transport plans π∗
+m,c using Eq. (7).
+9:
+Construct the OT-guided flow paths and compute LCD us-
+ing Eqs. (8) and (9).
+10:
+Obtain the fused representation zF using Eq. (10).
+11:
+Select candidate neighboring classes Bi using Eq. (11).
+12:
+Construct the transition distributions using Eq. (12).
+13:
+Compute LDT using Eqs. (13) and (14).
+14:
+Compute Lcls using Eq. (15).
+15:
+Update CSOT-FM using the total objective in Eq. (16).
+16: end for
+E
+Evaluation Metrics
+To provide a comprehensive and reproducible evaluation of
+HSI-LiDAR joint classification performance, we report both
+global and class-level classification metrics. Since land-cover
+datasets often contain imbalanced category distributions, a
+single overall metric may not fully reflect the recognition
+ability of a model across different classes. Therefore, in ad-
+dition to Overall Accuracy (OA), which evaluates the overall
+correctness over all test samples, we further report Average
+Accuracy (AA) and the Kappa coefficient. AA treats each
+class equally by averaging class-wise accuracies, thereby pro-
+viding a balanced evaluation across categories. The Kappa
+coefficient measures the agreement between predicted and
+ground-truth labels while accounting for agreement that may
+occur by chance. We also report class-wise accuracy to show
+the recognition performance of each individual land-cover
+category. OA and AA are reported as percentages, and Kappa
+is reported as κ × 100 in the experimental tables.
+We also report the Fisher Ratio used in Fig. 5 here.
+Let M = [mij] ∈RC×C denote the confusion matrix,
+where mij represents the number of samples belonging to
+class i but predicted as class j, and C is the number of land-
+cover classes. The total number of test samples is denoted as
+N = ∑︁C
+i=1
+∑︁C
+j=1 mij.
+The class-wise accuracy measures the classification accu-
+racy of each individual category:
+Acci =
+mii
+∑︁C
+j=1 mij
+,
+(22)
+where Acci denotes the accuracy of the i-th class.
+OA measures the proportion of correctly classified sam-
+ples among all test samples:
+OA =
+∑︁C
+i=1 mii
+N
+.
+(23)
+AA calculates the mean of class-wise accuracies and treats
+each class equally:
+AA = 1
+C
+C
+∑︂
+i=1
+mii
+∑︁C
+j=1 mij
+.
+(24)
+The Kappa coefficient evaluates the consistency between
+the predicted labels and the ground-truth labels while con-
+sidering the agreement occurring by chance:
+κ = OA −Pe
+1 −Pe
+,
+(25)
+where Pe denotes the expected agreement by chance:
+Pe =
+1
+N 2
+C
+∑︂
+i=1
+⎛
+⎝
+C
+∑︂
+j=1
+mij
+⎞
+⎠
+⎛
+⎝
+C
+∑︂
+j=1
+mji
+⎞
+⎠.
+(26)
+In addition to the classification metrics, the Fisher Ra-
+tio is used to quantify the discriminability of the learned
+feature representations by comparing inter-class separation
+with intra-class dispersion. Let {(zn, yn)}N
+n=1 denote a set of
+feature representations, where zn ∈Rd is the feature vector
+of the n-th sample and yn ∈{1, . . . , C} is its class label.
+The centroid of class c is defined as
+µc = 1
+Nc
+∑︂
+n:yn=c
+zn,
+(27)
+14
+
+
+where Nc denotes the number of samples belonging to class
+c.
+The within-class scatter is calculated as
+SW = 1
+N
+N
+∑︂
+n=1⃦⃦
+zn −µyn⃦⃦
+2
+2 ,
+(28)
+where µyn is the centroid of the class to which zn belongs. A
+smaller SW indicates that samples from the same class form
+more compact clusters.
+The between-class scatter is computed as the average
+squared distance between all pairs of class centroids:
+SB =
+2
+C(C −1)
+C−1
+∑︂
+c=1
+C
+∑︂
+c′=c+1
+∥µc −µc′∥2
+2 .
+(29)
+A larger SB indicates stronger separation between different
+classes.
+(a) HSI
+(b) LiDAR
+(c) Ground truth
+Figure 8: Visualization of the Houston 2013 dataset. (a)
+Pseudo-color HSI image. (b) LiDAR map. (c) Ground-truth
+land-cover map.
+(a) HSI
+(b) LiDAR
+(c) Ground truth
+Figure 9: Visualization of the MUUFL dataset. (a) Pseudo-
+color HSI image. (b) LiDAR map. (c) Ground-truth land-
+cover map.
+Based on the above quantities, the Fisher Ratio is defined
+as
+FR = SB
+SW
+.
+(30)
+A larger Fisher Ratio indicates more compact intra-class dis-
+tributions and stronger inter-class separability. In our ex-
+periments, the Fisher Ratio is calculated in the original 128-
+dimensional feature space rather than in the two-dimensional
+visualization space.
+In summary, class-wise accuracy reflects the recognition
+performance of each specific land-cover category, OA mea-
+sures the overall correctness over all test samples, AA empha-
+sizes balanced classification performance across categories,
+and κ evaluates the reliability of prediction agreement af-
+ter excluding random consistency. The Fisher Ratio further
+evaluates the discriminability of the learned feature space in
+terms of inter-class separation and intra-class compactness.
+F
+Datasets
+Dataset. To evaluate the effectiveness of the proposed
+method, comparison experiments are conducted on four
+widely used HSI-LiDAR benchmark datasets, including
+Houston 2013, MUUFL, Augsburg, and Trento.
+1. Houston 2013. The Houston dataset was acquired over
+the University of Houston campus and nearby urban areas.
+It contains a Compact Airborne Spectrographic Imager
+(CASI) hyperspectral image and a co-registered LiDAR-
+derived Digital Surface Model (DSM) with a spatial res-
+olution of 2.5 m. The HSI has 144 bands covering 0.38–
+1.05 µm and a spatial size of 349 × 1905 pixels. This
+dataset provides 15,029 labeled samples from 15 urban
+land-cover classes. The visualization of this dataset is
+shown in Fig. 8.
+2. MUUFL. The MUUFL Gulfport dataset was collected
+over the Gulf Park campus of the University of Southern
+Mississippi, USA. It consists of co-registered hyperspec-
+tral and LiDAR data, where the HSI has a size of 325
+× 220 pixels and 64 valid spectral bands after removing
+noisy bands. The dataset contains 53,687 labeled sam-
+ples from 11 land-cover classes, including vegetation,
+roads, buildings, water, and other urban materials. The
+pseudo-color HSI, LiDAR image, and ground-truth map
+are shown in Fig. 9.
+3. Trento. The Trento dataset was acquired in a rural area
+of southern Trento, Italy. It includes an Airborne Imaging
+Spectrometer for Applications (AISA) Eagle hyperspec-
+tral image and a LiDAR-derived DSM, both with a spatial
+size of 166 × 600 pixels and a spatial resolution of 1 m.
+The HSI contains 63 bands covering 0.42–0.99 µm. This
+dataset provides 30,214 labeled samples from six agricul-
+tural and rural land-cover classes. The pseudo-color HSI
+and ground-truth map are shown in Fig. 10.
+4. Augsburg. The Augsburg dataset was acquired over the
+city of Augsburg, Germany, and is a multimodal remote
+sensing dataset consisting of co-registered HSI, LiDAR
+data, and synthetic aperture radar (SAR) data. The hy-
+perspectral image was captured by the HySpex sensor,
+containing 180 spectral bands covering the wavelength
+15
+
+
+range from 0.4 to 2.5 µm. The dataset has a spatial reso-
+lution of 30 m and a spatial size of 332 × 485 pixels. The
+LiDAR data is provided in the form of a DSM, and the
+SAR data is acquired from Sentinel-1, offering comple-
+mentary structural and backscattering information. The
+dataset contains 7 land-cover classes. Figure 11 presents
+the pseudo-color HSI, LiDAR image, and corresponding
+ground-truth map.
+(a) HSI
+(b) LiDAR
+(c) Ground truth
+Figure 10: Visualization of the Trento dataset. (a) Pseudo-
+color HSI image. (b) LiDAR map. (c) Ground-truth land-
+cover map.
+(a) HSI
+(b) LiDAR
+(c) Ground truth
+Figure 11: Visualization of the Augsburg dataset. (a) Pseudo-
+color HSI image. (b) LiDAR map. (c) Ground-truth land-
+cover map.
+The class names and sample distributions are reported in
+Table 6.
+G
+Robustness Experiments
+Table 7 reports the robustness of the proposed method un-
+der different modality-specific corruptions on the MUUFL
+dataset, while Fig. 12 presents the corresponding classifi-
+cation maps. Under clean inputs, it achieves 86.07% OA,
+87.58% AA, and 82.01% Kappa. The model is particularly
+insensitive to LiDAR corruption: Gaussian noise and spa-
+tial dropout yield OAs of 85.14% and 85.50%, respectively.
+These limited changes indicate that moderate LiDAR inten-
+sity perturbations and localized elevation-data loss do not
+substantially disrupt the fused representation, since the in-
+tact HSI modality still provides sufficient spectral-spatial ev-
+idence. HSI spatial occlusion causes a larger but still moder-
+ate reduction, resulting in an OA of 83.32%. This difference
+reveals an asymmetric dependence between the modalities:
+localized LiDAR information can be largely compensated for
+by HSI, whereas missing HSI regions are more difficult to
+recover using LiDAR alone.
+More pronounced degradation occurs when the HSI spec-
+tral content is directly corrupted. Radiometric drift reduces
+the OA to 76.18%, because altering the band-wise inten-
+sity distributions weakens the consistency between corrupted
+samples and the spectral patterns learned from clean data.
+Randomly removing 20% of the HSI bands further decreases
+the OA and AA to 74.72% and 73.43%, respectively. Unlike
+radiometric drift, band dropout completely eliminates part of
+the discriminative spectral evidence, leading to broader con-
+fusion among classes with similar spatial structures. The sub-
+stantial decrease in AA indicates that the degradation affects
+multiple categories rather than only a few dominant classes.
+Moreover, the relatively large standard deviations under band
+dropout suggest that different spectral subsets contribute un-
+equally to class discrimination. These results confirm that
+HSI provides the primary class-discriminative information,
+whereas LiDAR mainly contributes complementary struc-
+tural cues and cannot fully replace missing or distorted spec-
+tral information.
+Joint corruption, which combines HSI radiometric drift
+with localized LiDAR spatial dropout, produces the lowest
+OA and Kappa values of 71.32% and 64.67%, respectively.
+This result shows that multimodal robustness depends on
+the availability of at least one sufficiently reliable modality.
+When the HSI spectral distribution is distorted and LiDAR
+observations are simultaneously missing, the complemen-
+tary relationship between the two modalities is weakened,
+limiting their ability to compensate for modality-specific er-
+rors. Notably, its AA remains higher than that under HSI
+band dropout, suggesting that joint corruption produces more
+spatially concentrated errors, whereas band removal causes
+broader class-wise confusion. The qualitative results are con-
+sistent with these findings: LiDAR corruption largely pre-
+serves major structures and boundaries, HSI spatial occlusion
+mainly introduces localized errors, and spectral degradation
+leads to more fragmented predictions and inter-class confu-
+sion. Joint corruption produces the most evident structural
+degradation. Overall, the proposed method is robust to mod-
+erate LiDAR perturbations and localized single-modality in-
+formation loss, but remains more sensitive to HSI spectral
+degradation and simultaneous corruption of both modalities.
+16
+
+
+No.
+MUUFL
+Houston 2013
+Augsburg
+Trento
+Color Class name
+Train Val.
+Test
+Color Class name
+Train Val.
+Test
+Color Class name
+Train Val.
+Test
+Color Class name Train Val.
+Test
+C1
+Trees
+20
+10
+23216
+Healthy grass
+20
+10
+1221
+Forest
+20
+10
+13477
+Apple trees
+20
+10
+4004
+C2
+Mostly grass
+20
+10
+4240
+Stressed grass
+20
+10
+1224
+Residential area
+20
+10
+30299
+Buildings
+20
+10
+2873
+C3
+Mixed ground surface
+20
+10
+6852
+Synthetic grass
+20
+10
+667
+Industrial area
+20
+10
+3821
+Ground
+20
+10
+449
+C4
+Dirt and sand
+20
+10
+1796
+Trees
+20
+10
+1214
+Low plants
+20
+10
+26827
+Woods
+20
+10
+9093
+C5
+Road
+20
+10
+6657
+Soil
+20
+10
+1212
+Allotment
+20
+10
+545
+Vineyard
+20
+10
+10471
+C6
+Water
+20
+10
+436
+Water
+20
+10
+295
+Commercial area
+20
+10
+1615
+Roads
+20
+10
+3144
+C7
+Buildings shadow
+20
+10
+2203
+Residential
+20
+10
+1238
+Water
+20
+10
+1500
+C8
+Buildings
+20
+10
+6210
+Commercial
+20
+10
+1214
+C9
+Sidewalk
+20
+10
+1355
+Road
+20
+10
+1222
+C10
+Yellow curb
+20
+10
+153
+Highway
+20
+10
+1197
+C11
+Cloth panels
+20
+10
+239
+Railway
+20
+10
+1205
+C12
+Parking lot 1
+20
+10
+1203
+C13
+Parking lot 2
+20
+10
+439
+C14
+Tennis court
+20
+10
+398
+C15
+Running track
+20
+10
+630
+-
+Total
+220
+110 53357
+Total
+300
+150 14579
+Total
+140
+70
+78084
+Total
+120
+60
+30034
+Table 6: Class information and dataset partition for four HSI-LiDAR datasets, MUUFL, Houston 2013, Augsburg, and Trento.
+For each class, the table lists the color, class name, and the number of samples in the training, validation, and test sets.
+Setting
+OA (%)
+AA (%)
+κ × 100
+Experimental Description
+Ours (Clean)
+86.07± 0.58
+87.58± 1.03
+82.01± 0.74
+Clean HSI and LiDAR inputs.
+HSI Radiometric Drift
+76.18± 1.24
+79.09± 2.02
+70.13± 1.53
+Apply band-wise HSI radiometric drift with gain sampled from
+U(0.50, 1.50) and bias from U(−0.30, 0.30).
+HSI Band Dropout
+74.72± 3.90
+73.43± 3.79
+68.23± 4.15
+Randomly mask 20% of HSI bands for the entire test image; masked
+bands are set to zero.
+HSI Spatial Occlusion
+83.32± 0.83
+85.19± 1.06
+78.53± 1.05
+Randomly mask two non-overlapping 40×40 regions in the full-scene
+HSI input across all spectral bands.
+LiDAR Noise
+85.14± 0.78
+87.46± 1.02
+82.07± 1.00
+Add zero-mean Gaussian noise N(0, 0.302) to the normalized LiDAR
+input.
+LiDAR Spatial Dropout
+85.50± 0.58
+87.26± 1.08
+81.29± 0.76
+Randomly mask two non-overlapping 40×40 regions in the full-scene
+LiDAR input; masked values are set to zero.
+Joint Corruption
+71.32± 4.37
+77.50± 1.59
+64.67± 4.62
+Combine the HSI radiometric drift with two 40 × 40 LiDAR spatial
+dropout regions.
+Table 7: Robustness analysis of the proposed HSI–LiDAR classifier on the MUUFL dataset under test-time modality-specific
+corruptions. All models are trained and selected using clean data only and evaluated without test-time augmentation. Results
+are reported as the mean ± standard deviation over five independent runs.
+H
+More Ablation Studies
+Impact of Step Count and ODE Solver.
+To evaluate the
+impacts of the number of sampling steps and different ODE
+solvers on the performance of our model, we conduct exten-
+sive experiments on the MUUFL dataset. The quantitative
+results are summarized in Table 8. Note that DiffCLIP and
+S3Diffuser both follow their original default configurations,
+whereas we systematically evaluate the effects of various
+solvers. It can be observed that for the HSI-LiDAR joint
+classification task, the basic Euler solver experiences a no-
+ticeable performance degradation as the step count decreases.
+In contrast, more advanced ODE solvers exhibit much higher
+stability, maintaining robust accuracy even with fewer steps.
+However, increasing the complexity of the solver inevitably
+leads to higher computational costs (FLOPs). To strike an
+optimal balance between classification accuracy and compu-
+tational efficiency, we select the Midpoint RK2 solver with 3
+sampling steps as our default configuration. Notably, reduc-
+ing the step count to 1 in practical applications introduces
+negligible performance drop, offering a highly efficient op-
+tion.
+Impact
+of
+Backbone
+Choices.
+Our
+method
+is
+an
+architecture-agnostic framework. To verify the generalizabil-
+ity of our approach, Table 9 illustrates the impact of different
+backbone choices. Considering model capacity, we carefully
+control the parameter counts across variants to maintain a
+comparable level. As can be seen, our scheme achieves con-
+sistently favorable convergence across diverse backbones,
+including U-Net, ResNet, ViT, and Vision Mamba.
+I
+More Parameter Sensitivity Studies
+As shown in Fig. 13, the classification performance gen-
+erally improves as the latent-space dimension d increases,
+owing to the enhanced representation capacity. However, in-
+creasing d from 128 to 256 yields only limited performance
+improvements while substantially increasing the number of
+trainable parameters. Therefore, considering the trade-off be-
+tween classification performance and model complexity, we
+set the latent-space dimension to d = 128.
+It should be noted that in both the main manuscript and
+the supplementary materials, sensitivity analyses are con-
+ducted for individual parameters by varying one parameter at
+17
+
+
+Method
+Solver
+OA (%)
+AA (%)
+κ × 100
+FLOPs (M)
+Steps
+DiffCLIP
+–
+81.720± 2.770
+82.650± 0.950
+76.720± 3.180
+642.100
+50
+S3Diffuser
+–
+81.290± 1.500
+80.760± 0.910
+75.970± 1.770
+44.610
+50
+Ours
+Euler
+85.803± 0.751
+87.565± 0.960
+81.669± 0.970
+12.982
+1
+Ours
+Euler
+85.818± 0.731
+87.570± 0.952
+81.687± 0.947
+13.262
+3
+Ours
+Euler
+85.819± 0.725
+87.570± 0.953
+81.689± 0.941
+13.543
+5
+Ours
+Euler
+85.820± 0.718
+87.552± 0.965
+81.689± 0.933
+14.243
+10
+Ours
+Midpoint RK2
+85.822± 0.715
+87.553± 0.963
+81.691± 0.929
+13.122
+1
+Ours
+Midpoint RK2
+85.822± 0.713
+87.554± 0.964
+81.691± 0.926
+13.683
+3
+Ours
+Midpoint RK2
+85.822± 0.713
+87.554± 0.964
+81.691± 0.926
+14.243
+5
+Ours
+Midpoint RK2
+85.822± 0.712
+87.554± 0.964
+81.691± 0.925
+15.643
+10
+Ours
+Heun RK2
+85.818± 0.708
+87.558± 0.963
+81.686± 0.920
+13.122
+1
+Ours
+Heun RK2
+85.822± 0.710
+87.555± 0.963
+81.691± 0.923
+13.683
+3
+Ours
+Heun RK2
+85.822± 0.711
+87.555± 0.964
+81.691± 0.924
+14.243
+5
+Ours
+Heun RK2
+85.822± 0.712
+87.556± 0.965
+81.692± 0.926
+15.643
+10
+Ours
+RK4
+85.821± 0.713
+87.554± 0.964
+81.691± 0.926
+13.403
+1
+Ours
+RK4
+85.822± 0.712
+87.555± 0.963
+81.691± 0.926
+14.523
+3
+Ours
+RK4
+85.822± 0.712
+87.555± 0.963
+81.691± 0.926
+15.643
+5
+Ours
+RK4
+85.822± 0.712
+87.555± 0.963
+81.691± 0.926
+18.444
+10
+Table 8: Effect of ODE solvers and the number of flow steps on the MUUFL dataset.
+Backbone
+Metrics
+Complexity
+OA (%)
+AA (%)
+κ × 100
+Params
+(M)
+FLOPs
+(M)
+U-Net
+84.08± 0.65 85.96± 0.78 79.51± 0.71 1.160
+14.67
+ResNet
+84.09± 1.17 86.24± 1.55 79.52± 1.48 0.562
+9.710
+ViT
+84.23± 1.10 85.94± 1.63 79.68± 1.41 1.040
+27.76
+Mamba
+84.32± 0.77 85.58± 1.32 79.80± 0.98 1.230
+108.6
+Ours
+85.82± 0.71 87.55± 0.97 81.69± 0.93 0.474
+13.68
+Table 9: Comparison of backbone architectures on MUUFL.
+The best value in each column is shown in bold and the
+second-best value is underlined.
+a time while keeping all other hyperparameters fixed. Subse-
+quently, the optimal configuration—where all hyperparam-
+eters achieve their best-performing values—is adopted for
+both the ablation studies and comparative experiments.
+J
+Complexity Analysis
+In the main manuscript, we have provided quantitative com-
+plexity analyses regarding parameter counts, FLOPs, and in-
+ference time. Here, we present the theoretical time and space
+complexities of the proposed model.
+For convenience, we use N to denote the batch size, H and
+W to denote the spatial dimensions of each input patch, C
+to denote the total number of HSI and LiDAR channels, and
+D to denote the feature dimension. The numbers of classes,
+Sinkhorn iterations, and boundary sampling steps are fixed
+and are therefore treated as constants.
+The time complexity is mainly determined by multi-
+modal feature encoding and optimal-transport Flow Match-
+ing. The two modality encoders require approximately
+O(NHWCD) operations, while feature projection, fusion,
+and classification require O(ND2). Thus, the inference com-
+plexity is O(NHWCD + ND2). During training, the OT
+module constructs pairwise semantic samples and evaluates
+the velocity field, introducing an additional complexity of
+O(N 2D2). Therefore, the overall training complexity is ap-
+proximately O(NHWCD + N 2D2).
+The memory consumption mainly comes from the input
+patches, intermediate features, network parameters, and pair-
+wise OT tensors. The inference space complexity is approxi-
+mately O(NHW(C + D) + D2). During training, the pair-
+wise semantic paths and OT matrices additionally require
+O(N 2D) memory. Therefore, the overall training space com-
+plexity is O(NHW(C + D) + N 2D + D2), indicating that
+the OT-based training cost grows quadratically with the batch
+size.
+K
+Additional Quantitative and Visual
+Results of Comparative Experiments
+MUUFL Dataset.
+Table 10 presents the classification re-
+sults on the MUUFL dataset. Our method ranks first in all
+three global metrics, achieving 85.82% OA, 87.55% AA, and
+81.69 in κ × 100. Compared with the strongest competing
+method CrossHL, our method improves OA, AA, and κ by
+2.29 and 4.36 percentage points in OA and AA, respectively,
+and by 2.87 in κ×100. The improvement in AA is particularly
+larger than that in OA, indicating that the proposed method
+does not merely improve the majority classes, but brings
+more balanced recognition performance across categories.
+This is important for MUUFL because the dataset contains
+18
+
+
+(a) Ground truth
+(b) Clean
+(c) HSI radiometric drift
+(d) HSI band dropout
+(e) HSI spatial occlusion
+(f) LiDAR noise
+(g) LiDAR spatial dropout
+(h) Joint corruption
+Figure 12: Classification results under different modality corruption settings on the MUUFL dataset.
+Figure 13: Sensitivity analysis of the latent-space dimension
+d on the MUUFL dataset. The shaded areas denote the stan-
+dard deviations across five independent runs, while the blue
+dotted curve represents the number of trainable parameters
+measured using the right vertical axis.
+diverse urban materials and strong class imbalance, where
+methods that rely on direct feature fusion or boundary-only
+discrimination may easily favor dominant or visually salient
+categories. From the class-wise results, our method achieves
+the best accuracy on 7 out of 11 classes, including classes
+2, 4, 5, 7, 9, 10, and 11, and obtains second-best perfor-
+mance on classes 1 and 3. The improvements on classes 9
+and 10 are especially notable: our method reaches 72.22%
+and 90.20%, while the corresponding second-best results are
+65.39% and 82.22%. These results suggest that the proposed
+class-discriminative OT Flow Matching and boundary-band
+transition modeling are effective for categories that suffer
+from spectral ambiguity and boundary uncertainty. By con-
+trast, some competing methods perform well only on a sub-
+set of categories. For example, CALC achieves strong results
+on classes 1, 4, 6, and 8, while CrossHL performs well on
+class 2 and class 9, but neither of them maintains the same
+level of balanced performance across all categories. Com-
+paredwith diffusion-basedmethods,our methodexceedsDif-
+fCLIP and S3Diffuser by 4.10 and 4.53 percentage points in
+OA, respectively. This further indicates that modeling class-
+conditional shared distributions through deterministic flow
+provides a more task-aligned representation refinement pro-
+19
+
+
+Class
+Methods
+FusAtNet
+CVPR20
+CouCNN
+TGRS20
+CCR-Net
+TGRS22
+CALC
+IF23
+CrossHL
+TGRS24
+DPMamba
+IJCAI25
+DiffCLIP
+AAAI25
+MSAF
+TIP26
+E-Mamba
+IF26
+S3Diffuser
+IF26
+Ours
+1
+86.75± 2.89 88.84± 2.68 85.37± 2.85
+91.64± 0.83
+88.04± 3.03
+87.21± 3.26 83.61± 5.69 84.87± 2.75 89.29± 1.50 87.97± 2.97 89.98± 1.67
+2
+67.60± 3.16 77.07± 2.72 73.18± 13.75 68.10± 7.48
+78.80± 5.79
+72.05± 4.01 71.60± 4.73 72.40± 2.85 78.62± 6.16 66.83± 5.06 79.02± 6.56
+3
+54.79± 11.32 59.82± 6.19 48.67± 15.29 50.99± 8.45
+67.05± 7.91
+55.66± 8.60 71.87± 2.08 62.34± 7.40 59.75± 3.11 64.52± 3.03 70.57± 6.64
+4
+73.76± 11.04 81.10± 4.51 80.73± 4.97
+93.94± 3.44
+84.52± 4.75
+86.21± 6.82 89.04± 7.35 77.96± 6.44 80.91± 7.18 85.53± 4.76 94.12± 2.31
+5
+77.84± 6.54 84.22± 1.48 84.06± 3.18
+74.46± 8.44
+83.16± 2.14 76.68± 10.70 84.22± 6.49 77.91± 4.69 85.16± 1.96 78.86± 2.34 85.65± 2.40
+6
+92.71± 4.74 99.91± 0.11 98.94± 1.33 100.00± 0.00 99.77± 0.25
+97.61± 3.41 98.90± 1.42 99.95± 0.09 99.40± 0.98 99.68± 0.53 99.91± 0.13
+7
+80.60± 4.08 81.86± 2.93 83.93± 5.82
+86.09± 4.05
+83.53± 6.88
+80.36± 4.33 82.22± 3.15 87.14± 4.01 81.12± 6.42 87.37± 4.17 90.93± 3.12
+8
+81.52± 6.27 91.41± 1.65 91.69± 1.78
+93.76± 2.10
+90.72± 2.14
+92.61± 2.06 90.10± 3.58 89.06± 2.85 92.42± 1.99 87.17± 1.46 91.88± 5.10
+9
+47.23± 7.37 57.48± 5.25 58.92± 4.54
+37.71± 5.10
+65.39± 3.27
+52.81± 7.02 62.08± 7.34 57.15± 4.01 52.24± 5.77 58.41± 4.04 72.22± 5.28
+10
+66.01± 8.60 76.99± 9.03 76.99± 6.54 67.32± 10.08 80.26± 11.72 67.97± 6.32 82.22± 4.52 77.39± 8.20 69.80± 7.21 76.99± 10.49 90.20± 4.69
+11
+93.72± 3.16 95.48± 2.79 97.49± 1.57
+96.82± 1.42
+93.81± 3.17
+94.81± 1.84 93.22± 3.96 94.39± 3.21 93.64± 2.19 95.06± 1.25 98.24± 2.04
+OA (%) 77.73± 1.97 82.64± 1.72 79.52± 1.93
+81.15± 1.08
+83.53± 1.88
+80.14± 1.42 81.72± 2.77 79.91± 2.11 82.98± 0.80 81.29± 1.50 85.82± 0.71
+AA (%) 74.78± 2.26 81.29± 0.94 80.00± 1.35
+78.26± 0.85
+83.19± 1.63
+78.55± 0.82 82.65± 0.95 80.05± 0.83 80.21± 1.11 80.76± 0.91 87.55± 0.97
+κ × 100 71.34± 2.49 77.63± 2.06 73.81± 2.31
+75.54± 1.32
+78.82± 2.25
+74.57± 1.67 76.72± 3.18 74.41± 2.49 78.02± 0.98 75.97± 1.77 81.69± 0.93
+Table 10: Classification results on the MUUFL dataset. The best result in each row is shown in bold and the second-best result
+is underlined. When the mean values are identical, the result with a smaller standard deviation is regarded as better.
+cess for MUUFL. The visual results in Fig. 3 support this
+observation. Compared with the competing methods, our
+classification map contains fewer isolated misclassified pix-
+els and exhibits more spatially coherent regions in both the
+full scene and the enlarged area. These visual results indicate
+that the proposed method effectively suppresses local classi-
+fication noise while preserving fine-grained class boundaries.
+Houston 2013 Dataset.
+Table 11 reports the quantita-
+tive comparison on the Houston 2013 dataset. Our method
+achieves the best overall performance, with 94.61% OA,
+95.44% AA, and 94.17 in κ × 100. Compared with the
+second-best method E-Mamba, our method improves OA,
+AA, and κ by 0.43 and 0.60 percentage points in OA and
+AA, respectively, and by 0.46 in κ × 100. Although the
+improvement margin is not very large, the advantage is con-
+sistent across all three global metrics, indicating that the pro-
+posed shared-space OT Flow Matching framework improves
+both overall correctness and balanced class-level recogni-
+tion. From the class-wise results, our method obtains the
+best or tied-best accuracy on classes 3, 5, 6, 10, 14, and 15,
+and achieves second-best performance on classes 2, 7, 8, and
+12. This suggests that the proposed method is not driven by
+a few dominant categories, but provides competitive recog-
+nition ability across multiple urban land-cover types. It is
+worth noting that several comparison methods show strong
+performance on specific classes, such as CALC on classes
+8, 11, and 13, and E-Mamba on classes 1, 2, and 7. How-
+ever, their advantages are less consistent across the entire
+dataset. In contrast, our method achieves the best global met-
+rics by maintaining a better balance between easy classes
+with clear spectral-structural patterns and difficult classes
+with high inter-class similarity. Compared with diffusion-
+based methods, DiffCLIP and S3Diffuser obtain 91.38% and
+90.14% OA, respectively, which are 3.23 and 4.47 percentage
+points lower than our method. This shows that deterministic
+shared-space flow modeling is more suitable for discrimi-
+native HSI-LiDAR classification than diffusion-style feature
+refinement in this setting. The visual comparison in Fig. 14
+further demonstrates the advantage of our method in this
+sparsely labeled scene. In the enlarged region, our method
+produces fewer scattered false predictions than most compet-
+ing methods. The cleaner spatial structures suggest that the
+proposed framework can better distinguish small targets and
+elongated regions by effectively exploiting complementary
+spectral and spatial information.
+Augsburg Dataset.
+Table 12 reports the classification re-
+sults on the Augsburg dataset. Compared with the other three
+datasets, Augsburg is more challenging for several methods,
+as reflected by the lower overall accuracy and larger per-
+formance gaps among methods. Our method achieves the
+best overall performance, with 86.90% OA, 80.94% AA, and
+81.97 in κ × 100. Compared with the second-best method
+DPMamba, our method improves OA, AA, and κ by 1.32
+and 3.26 percentage points in OA and AA, respectively, and
+by 1.93 in κ × 100. The larger gain in AA indicates that
+our method improves the recognition of hard or less domi-
+nant categories more effectively, rather than only increasing
+the total number of correctly classified samples. From the
+class-wise results, our method achieves the best accuracy on
+classes 4, 5, and 7. In particular, it reaches 90.34% on class
+4 and 77.25% on class 7, outperforming the corresponding
+second-best methods by 0.77 and 4.92 percentage points, re-
+spectively. Although DPMamba performs best on classes 2
+and 6, CALC performs best on class 3, and CouCNN per-
+forms best on class 1, these methods do not achieve the best
+overall balance. Our method is not the best on every single
+category, but it obtains the highest OA, AA, and κ, which
+indicates stronger cross-class robustness. This result is im-
+portant because Augsburg has different scene characteristics
+from the other benchmark datasets, and the consistent global
+advantage suggests that the proposed shared-space distribu-
+tion modeling has good cross-scene generalization ability.
+20
+
+
+Class
+Methods
+FusAtNet
+CVPR20
+CouCNN
+TGRS20
+CCR-Net
+TGRS22
+CALC
+IF23
+CrossHL
+TGRS24
+DPMamba
+IJCAI25
+DiffCLIP
+AAAI25
+MSAF
+TIP26
+E-Mamba
+IF26
+S3Diffuser
+IF26
+Ours
+1
+92.50± 3.51 91.48± 3.45
+91.04± 6.43
+93.32± 4.24
+94.91± 4.10
+93.37± 3.11
+86.29± 6.62 92.48± 3.78 97.51± 0.68
+88.89± 1.57
+91.06± 2.22
+2
+95.39± 2.36 92.53± 4.46
+90.16± 4.48
+92.63± 2.98
+95.54± 4.69
+91.27± 5.02
+85.59± 5.13 92.04± 4.84 97.32± 2.83
+88.74± 4.26
+97.11± 4.07
+3
+99.07± 0.77 99.76± 0.18
+99.88± 0.17
+99.43± 0.60
+99.49± 0.46
+99.43± 0.47
+99.64± 0.28 99.67± 0.15 99.61± 0.24
+98.05± 1.24 100.00± 0.00
+4
+94.22± 2.64 99.19± 0.53
+97.76± 2.56
+94.94± 4.35
+97.02± 2.24
+94.35± 2.34
+92.92± 2.82 95.09± 2.61 98.65± 0.32
+83.61± 4.85
+96.89± 2.17
+5
+98.18± 0.68 98.98± 0.83
+98.96± 0.60
+99.87± 0.14
+99.80± 0.40
+98.89± 0.69
+99.98± 0.03 99.16± 0.55 99.95± 0.07
+99.42± 0.58 100.00± 0.00
+6
+86.10± 3.83 94.37± 4.56
+88.14± 0.93
+91.39± 4.03
+94.10± 4.41
+95.59± 4.47
+95.19± 5.40 95.86± 3.25 96.00± 3.37
+94.03± 4.50
+97.76± 1.63
+7
+89.74± 3.73 92.62± 4.00
+89.50± 4.52
+93.73± 3.99
+92.47± 0.76
+94.78± 4.22
+94.94± 3.91 96.22± 2.31 97.87± 1.57
+85.95± 8.14
+97.04± 1.48
+8
+70.18± 4.09 83.29± 4.39
+86.57± 5.60
+93.03± 3.25
+82.64± 4.95
+83.87± 6.86
+82.08± 6.90 81.43± 5.48 78.65± 3.90
+79.54± 0.97
+86.84± 5.65
+9
+80.03± 5.47 80.00± 3.16
+61.21± 7.43 74.12± 10.56 88.25± 3.12 72.36± 15.66 87.09± 4.03 81.57± 6.80 83.42± 2.84
+83.40± 2.64
+83.44± 3.87
+10
+86.33± 6.35 87.03± 2.72 79.16± 10.10 76.83± 7.24
+89.34± 6.59
+85.63± 5.02
+88.74± 8.81 86.62± 3.61 91.75± 7.49
+93.22± 2.46
+95.66± 3.32
+11
+76.80± 3.37 93.03± 3.23
+80.30± 9.06
+95.92± 3.56
+89.94± 3.76
+88.51± 3.94
+95.12± 1.19 92.05± 4.81 94.72± 5.50
+93.39± 5.25
+94.34± 1.55
+12
+91.59± 4.86 88.65± 5.54
+87.12± 6.01
+83.23± 8.87
+94.90± 4.43
+96.14± 1.34 86.77± 11.53 92.52± 2.08 93.87± 2.49
+94.23± 2.36
+95.43± 3.50
+13
+86.38± 7.83 97.95± 1.31
+90.07± 1.56
+98.18± 1.81
+96.67± 2.41
+91.16± 4.72
+95.90± 2.17 92.67± 2.10 93.39± 2.59
+90.43± 4.43
+97.04± 2.17
+14
+96.28± 2.75 100.00± 0.00 98.69± 1.66 100.00± 0.00 99.85± 0.12
+99.90± 0.12 100.00± 0.00 99.85± 0.20 99.90± 0.12 100.00± 0.00 100.00± 0.00
+15
+93.94± 9.09 99.24± 1.52
+99.46± 0.48
+96.86± 6.05 100.00± 0.00 99.40± 0.78
+99.78± 0.44 99.94± 0.08 100.00± 0.00 95.21± 4.98 100.00± 0.00
+OA (%) 88.49± 1.02 92.02± 0.68
+87.88± 2.03
+91.09± 1.80
+93.49± 0.84
+91.19± 2.06
+91.38± 1.04 92.11± 0.75 94.18± 0.86
+90.14± 1.08
+94.61± 1.27
+AA (%) 89.12± 0.94 93.21± 0.71
+89.20± 1.69
+92.23± 1.56
+94.33± 0.73
+92.31± 1.81
+92.67± 0.77 93.14± 0.62 94.84± 0.71
+91.21± 1.20
+95.44± 1.02
+κ × 100 87.56± 1.10 91.37± 0.74
+86.90± 2.19
+90.37± 1.95
+92.96± 0.91
+90.47± 2.23
+90.68± 1.12 91.47± 0.81 93.71± 0.93
+89.34± 1.17
+94.17± 1.38
+Table 11: Classification results on the Houston 2013 dataset. The best result in each row is shown in bold and the second-best
+result is underlined. When the mean values are identical, the result with a smaller standard deviation is regarded as better.
+The visual results in Fig. 4 show that our method generates
+cleaner and more spatially consistent classification regions.
+In the enlarged area, it reduces boundary leakage and frag-
+mented predictions compared with the competing methods.
+Trento Dataset.
+Table 13 summarizes the results on the
+Trento dataset. This dataset is relatively saturated, and most
+advanced methods already achieve high classification accu-
+racy. Even under this condition, our method still obtains the
+best global performance, with 98.79% OA, 98.20% AA, and
+98.39 in κ × 100. Compared with the second-best results,
+our method improves OA by 0.11 percentage points over
+S3Diffuser, AA by 0.31 percentage points over DPMamba,
+and κ × 100 by 0.15 over S3Diffuser. The improvements are
+smaller than those on MUUFL and Augsburg, but they are
+consistent across all global metrics. This indicates that the
+proposed method can still refine multimodal representations
+when the dataset is already close to performance saturation.
+Our method achieves the highest class-wise accuracies on
+classes 1 and 2, at 99.51% and 98.45%, respectively. It ties
+at 100.00% on class 4 with CALC, DiffCLIP, and E-Mamba.
+CrossHL and MSAF lead on classes 3 and 5, respectively. On
+class 6, CouCNN and DiffCLIP reach 95.38% and 94.74%,
+respectively, and our method reaches 94.66%. Fig. 15 shows
+the corresponding classification maps. Since the quantita-
+tive performance of most methods on Trento is already high,
+the visual differences are generally small. Nevertheless, our
+method maintains clean regional predictions and does not
+introduce obvious additional fragmentation, which is consis-
+tent with its best global quantitative results.
+21
+
+
+(a) Ground truth
+(b) FusAtNet
+(c) CouCNN
+(d) CCR-Net
+(e) CALC
+(f) CrossHL
+(g) DPMamba
+(h) DiffCLIP
+(i) MSAF
+(j) E-Mamba
+(k) S3Diffuser
+(l) Ours
+Figure 14: Classification maps obtained by different methods on the Houston 2013 dataset. (a) shows the ground truth, (b)–(k)
+show the results of comparison methods, and (l) shows the result of Ours.
+Class
+Methods
+FusAtNet
+CVPR20
+CouCNN
+TGRS20
+CCR-Net
+TGRS22
+CALC
+IF23
+CrossHL
+TGRS24
+DPMamba
+IJCAI25
+DiffCLIP
+AAAI25
+MSAF
+TIP26
+E-Mamba
+IF26
+S3Diffuser
+IF26
+Ours
+1
+83.09± 9.65
+96.42± 0.86
+95.17± 1.85 95.81± 1.22 94.84± 1.67 95.23± 1.53 93.17± 0.98
+93.96± 1.55
+96.11± 1.38
+95.11± 2.18 95.83± 2.17
+2
+57.35± 11.22 81.33± 1.40
+68.51± 6.94 76.86± 3.91 77.53± 4.82 88.11± 2.36 86.73± 2.89
+74.49± 5.67
+82.83± 3.36
+81.54± 8.86 84.31± 2.31
+3
+51.39± 6.94 56.02± 11.64 41.50± 15.05 74.25± 7.21 54.57± 11.60 53.46± 8.14 56.97± 21.64 48.38± 8.34
+61.89± 8.07 64.89± 11.58 62.67± 4.06
+4
+50.98± 7.48
+78.60± 7.65
+76.02± 6.54 89.57± 2.91 78.94± 8.41 84.58± 2.02 85.04± 6.16
+84.08± 6.12
+82.62± 6.32
+82.81± 2.50 90.34± 2.46
+5
+81.28± 10.65 88.92± 4.67
+90.50± 3.87 77.17± 9.97 88.04± 2.94 89.83± 4.28 95.38± 2.17
+90.50± 3.73
+95.01± 2.42
+89.80± 3.75 96.44± 0.98
+6
+37.63± 8.97 57.77± 11.03 57.24± 11.82 48.87± 8.05 48.26± 11.88 67.75± 7.87 54.84± 20.64 61.50± 10.04 50.01± 10.42 55.07± 11.25 60.76± 1.56
+7
+39.91± 1.97
+72.33± 3.06
+61.97± 2.73 63.41± 5.30 65.96± 6.36 64.76± 2.40 70.28± 5.63
+65.31± 4.01
+70.65± 2.89
+65.21± 9.04 77.25± 2.67
+OA (%) 58.73± 5.09
+81.15± 2.79
+74.17± 3.21 83.53± 1.67 79.12± 3.51 85.58± 0.38 84.89± 2.52
+79.53± 3.26
+83.20± 2.52
+82.70± 4.02 86.90± 2.21
+AA (%) 57.38± 1.13
+75.91± 1.75
+70.13± 1.84 75.13± 1.67 72.59± 2.34 77.68± 0.95 77.49± 1.85
+74.03± 0.98
+77.02± 1.35
+76.35± 1.17 80.94± 0.69
+κ × 100 46.29± 5.07
+74.43± 3.53
+65.65± 3.82 77.42± 2.09 71.77± 4.43 80.04± 0.43 79.17± 3.34
+72.56± 4.00
+76.90± 3.28
+76.48± 4.94 81.97± 2.87
+Table 12: Classification results on the Augsburg dataset. The best result in each row is shown in bold and the second-best result
+is underlined. When the mean values are identical, the result with a smaller standard deviation is regarded as better.
+22
+
+
+Class
+Methods
+FusAtNet
+CVPR20
+CouCNN
+TGRS20
+CCR-Net
+TGRS22
+CALC
+IF23
+CrossHL
+TGRS24
+DPMamba
+IJCAI25
+DiffCLIP
+AAAI25
+MSAF
+TIP26
+E-Mamba
+IF26
+S3Diffuser
+IF26
+Ours
+1
+99.00± 0.48 97.17± 4.25 97.13± 4.73 98.25± 1.19 98.60± 0.50 98.37± 1.01 96.34± 0.93 96.38± 2.50 95.15± 3.24 98.97± 0.51 99.51± 0.13
+2
+88.93± 5.25 96.56± 1.73 96.34± 3.15 95.84± 5.28 86.53± 3.83 97.35± 2.52 97.49± 0.90 96.46± 4.38 97.35± 0.94 98.25± 0.83 98.45± 0.87
+3
+94.34± 3.55 95.90± 5.99 95.90± 5.53 98.35± 1.67 99.11± 1.10 98.13± 1.55 97.42± 1.58 98.26± 1.24 97.91± 1.20 98.80± 0.99 97.73± 1.87
+4
+98.87± 0.39 99.85± 0.24 99.21± 1.55 100.00± 0.00 99.87± 0.18 99.98± 0.04 100.00± 0.00 99.99± 0.01 100.00± 0.00 99.99± 0.01 100.00± 0.00
+5
+96.98± 1.26 99.77± 0.35 95.94± 4.56 99.69± 0.56 98.71± 1.56 99.40± 0.82 99.11± 0.55 99.87± 0.14 98.07± 1.85 99.68± 0.22 98.86± 1.37
+6
+74.90± 6.75 95.38± 2.80 93.61± 2.64 93.78± 2.01 88.43± 2.62 94.12± 1.97 94.74± 1.71 93.92± 2.97 94.38± 2.14 91.60± 4.40 94.66± 1.79
+OA (%) 94.70± 0.56 98.62± 0.96 96.88± 1.47 98.58± 0.55 96.81± 0.70 98.67± 0.36 98.37± 0.15 98.47± 0.70 97.81± 1.02 98.68± 0.40 98.79± 0.43
+AA (%) 92.17± 1.06 97.44± 2.27 96.36± 1.67 97.65± 0.88 95.21± 0.47 97.89± 0.51 97.52± 0.12 97.48± 1.33 97.14± 1.18 97.88± 0.64 98.20± 0.37
+κ × 100 92.94± 0.74 98.16± 1.30 95.85± 1.94 98.11± 0.74 95.75± 0.92 98.23± 0.48 97.83± 0.20 97.96± 0.94 97.07± 1.36 98.24± 0.54 98.39± 0.57
+Table 13: Classification results on the Trento dataset. The best result in each row is shown in bold and the second-best result is
+underlined. When the mean values are identical, the result with a smaller standard deviation is regarded as better.
+(a) Ground truth
+(b) FusAtNet
+(c) CouCNN
+(d) CCR-Net
+(e) CALC
+(f) CrossHL
+(g) DPMamba
+(h) DiffCLIP
+(i) MSAF
+(j) E-Mamba
+(k) S3Diffuser
+(l) Ours
+Figure 15: Classification maps obtained by different methods on the Trento dataset. (a) shows the ground truth, (b)–(k) show the
+results of comparison methods, and (l) shows the result of Ours.
+23

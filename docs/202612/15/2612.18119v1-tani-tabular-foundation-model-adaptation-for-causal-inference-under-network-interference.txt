@@ -1,0 +1,981 @@
+Title: TANI: Tabular Foundation Model Adaptation for Causal Inference under Network Interference
+
+URL Source: https://arxiv.org/pdf/2612.18119v1
+
+Published Time: Mon, 14 Dec 2026 02:17:31 GMT
+
+Number of Pages: 37
+
+Markdown Content:
+> Preprint
+
+# TANI: Tabular Foundation Model Adaptation for Causal Inference under Network Interference 
+
+Lei Shi 1, Pengfei Tian 2, David Arbour 1, Tung Mai 1, and Anup Rao 1
+
+> 1
+
+Adobe Research, USA 
+
+> 2
+
+Tsinghua University, China 
+
+Abstract 
+
+Tabular foundation models (TabFMs) are powerful in-context predictors and have shown strong performance on causal inference tasks. Under network interference, however, outcomes can depend on both a node’s treatment and its neighbors’ treatments. Estimating direct- and peer-treatment effects also requires accounting for graph-dependent confounding. Tabular foundation models may not directly capture these dependencies. We study how to use a frozen tabular foundation model as an outcome learner for heterogeneous treatment effect estimation under network interference. We first establish the causal estimands and identification conditions under network interference, which include both direct- and peer-treatment effects and the necessary adjustments for graph-dependent confounding. Then, for estimation, we train a graph encoding adapter that learns to represent the graph structure and neighbor covariates and treatments into features that can be used by the frozen TabFM outcome decoder. The training process is optimized through the frozen TabFM outcome decoder against the target population. At inference time, the adapter encodes graph structure into the input treatments and features, and then feeds them into the frozen TabFM to predict counterfactual outcomes. The whole framework is agnostic to how the graph is structured and how outcomes depend on the treatments and covariates. We evaluate the methods on semi-synthetic network-confounding and interference benchmarks as well as a real-world study, which show stronger performance than many classical estimators. 
+
+Keywords: Causal inference, network interference, heterogeneous treatment effects, tabular founda-tion models, graph neural networks 
+
+1. Introduction and related work 
+
+Motivation. Many real-world problems involve estimating causal effects of an intervention from network data. In such applications, a unit’s outcome may depend not only on their own intervention and baseline information, but also their neighbors’ condition. This is a situation which is usually summarized as network interference (Hudgens and Halloran, 2008). Therefore, estimating causal effects requires a response surface indexed by both own treatment and neighbor exposure, as well as an adjustment for both own and neighbor covariates. Recently, tabular foundation models have been gaining popularity for prediction and causality tasks. TabPFN predicts from a labelled tabular context without updating its weights on the target task (M¨ uller et al., 2022; Hollmann et al., 2025). It has proven to be a strong function learner and predictor. Several works also apply it to causal inference tasks with strong performance (Balazadeh Meresht et al., 2025; Zhang et al., 2025a). However, a tabular foundation model does not automatically address the issue of network interference in causal inference settings, as they might not capture the graph structure and the neighbor treatment information. In this paper, we study how to adapt a frozen tabular foundation model to estimate own- and peer-treatment contrasts under network interference.     
+
+> © L. Shi, P. Tian, D. Arbour, T. Mai & A. Rao. arXiv:2612.18119v1 [stat.ME] 11 Dec 2026 SHI TIAN ARBOUR MAI RAO
+
+Contributions. The paper makes three contributions. First, we formulate own- and peer-treatment contrasts using an exposure map and a graph-conditioned outcome model. We state the identification assumptions and results that motivate the estimation strategy of these causal effects. Second, we propose a lightweight graph adapter that learns representations of network structure and neighbor information for a frozen TabFM outcome decoder. We train the adapter on the target task using factual-outcome gradients propagated through the frozen decoder, while the decoder’s pretrained weights remain unchanged. With a known exposure mapping, the adapter learns graph-covariate representations and takes exposure as an explicit input; when the mapping is unknown, an additional treatment encoder learns a representation of local treatment assignments. The resulting outcome learner supports counterfactual queries for own- and peer-treatment effects without prescribing fixed graph summaries. Third, we implement the graph adapter with a variety of GNN architectures and evaluate it against deterministic graph-summary baselines and classical estimators on semi-synthetic network-confounding and interference benchmarks. We also apply the method to a real-world study of peer effects in a social network. These extensive numerical studies show that the proposed method achieves strong performance over many classical estimators. 
+
+Related work. Tabular foundation models are pretrained on large collections of synthetic or real tabular tasks and then predict on new datasets in context, without updating the backbone weights. Building on prior-data fitted networks (M¨ uller et al., 2022), representative models include TabPFN (Hollmann et al., 2023, 2025; Grinsztajn et al., 2026), TabICL (Qu et al., 2025), and LimiX (Zhang et al., 2025b); CausalPFN (Balazadeh Meresht et al., 2025) extends this paradigm to treatment-effect estimation through causal pretraining priors. This line of work motivates our use of a frozen tabular decoder as an outcome learner, while we separately adapt it to graph-conditioned causal queries. Graph-to-tabular methods adapt pretrained tabular foundation models to graph prediction. G2T-FM combines neighborhood aggregates and structural embeddings (Eremeev et al., 2025), while TAG (Hayler et al., 2025) and TabPFN-GN (Choi et al., 2025) likewise use graph-derived tabular features for node classification. These methods primarily rely on predefined features. GraphPFN (Eremeev et al., 2026) instead inserts trainable graph-aware adapters into LimiX transformer blocks (Zhang et al., 2025b) and uses additional synthetic graph pretraining. We target exposure-conditioned causal outcome estimation rather than node classification. Our graph encoder learns node-attribute and network representations through a frozen TabPFN decoder, enabling task-specific, end-to-end training without changing the decoder’s weights or architecture or requiring graph-specific foundation-model pretraining. Neural treatment-effect estimators have been studied extensively. In classical settings without interference, popular methods include TARNet and CFR (Shalit et al., 2017), which learn repre-sentations for counterfactual outcome prediction. For network data, the Network Deconfounder (Guo et al., 2020) uses graph-based adjustment for individual effects, NetEstimator (Jiang and Sun, 2022) models individual and peer treatments through graph representations, and RRNet (Cai et al., 2023) combines joint propensity-score reweighting with integral-probability-metric representation balancing, motivated by generalization bounds under interference. Among tabular foundation models, CausalPFN (Balazadeh Meresht et al., 2025) uses synthetic causal pretraining to estimate individual effects; Do-PFN (Robertson et al., 2025) pretrains on diverse structural causal models to predict conditional interventional distributions from observational data without knowing the causal graph. General-purpose TabPFN has also been studied for causal inference (Zhang et al., 2025a). We bridge specialized network causal estimators and tabular foundation models, typically studied without      
+
+> 2TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE
+
+interference, by combining graph-aware representation learning with a frozen TabPFN backbone for heterogeneous treatment effects under network interference. 
+
+2. Setup: network effects under interference 
+
+Let G = ( V, E ) be an observed graph with node covariates Xi, observed treatments Ai ∈ { 0, 1},and observed outcomes Yi. A node’s outcome may depend on its own treatment and on a fixed summary zi of its neighbors’ treatments, which is usually called the exposure mapping (Aronow and Samii, 2017). Changing own treatment at fixed peer exposure or changing peer exposure at fixed own treatment defines two distinct outcome contrasts, which is called own- and peer-treatment contrasts, respectively. Figure 1 presents two roles for the network in the causal application. The left panel suggests that the network can induce confounding through a graph-derived covariate set that affects both own treatment and outcome. The right panel shows that the network can also induce interference through a neighbor-treatment exposure that affects the outcome.       
+
+> Network confounding
+> Hi=h(i, G, X )AiYi
+> Interference
+> Ai
+> AN(i)zi(A)
+> Yi
+
+Figure 1: Two roles for the graph in the causal application. N (i) denotes the neighbors of unit i.
+
+zi(A) is the exposure mapping summarizing the treatments of unit i’s neighbors. 
+
+2.1. Estimands 
+
+We take a structural causal model (SCM) view of the data-generating process (DGP) (Pearl, 2009), following its use for network data in Ogburn et al. (2024). The network G = ( V, E ) is fixed, and we observe a single realization of covariates X = ( Xi)i∈V , treatments A = ( Ai)i∈V , and outcomes Y
+
+on it. Let UX,i , UA,i , and UY,i be unobserved exogenous variables; all probability statements refer to the law induced by U = ( UX,i , U A,i , U Y,i )i∈V , with G held fixed. Write N (i) for the neighbors of i,
+
+di = |N (i)|, N (i) = {i} ∪ N (i), and AN (i) ∈ { 0, 1}di for the neighbors’ treatments, ordered by a fixed labeling of V . Under general interference, the SCM is 
+
+Xi = fX,i (UX,i ), Ai = fA,i (X, G, U A,i ), Yi = fY,i (A, X, G, U Y,i ). (1) Treatment and outcome may depend on the whole covariate matrix and the graph, so graph-derived quantities can confound Ai and Yi, and a unit’s outcome may depend on every unit’s treatment. Following the policy-relevant estimands of Hudgens and Halloran (2008) and Bargagli-Stoffi et al. (2025), we intervene on a unit’s own treatment while the other units’ treatments follow a randomized policy. 
+
+Definition 1 (Policy intervention) For p ∈ [0 , 1] , the Bernoulli policy πp assigns treatments inde-pendently with probability p; on a neighborhood it has probability mass πp(aN (i)) = p|aN (i)|(1 −
+
+> 3
+
+SHI TIAN ARBOUR MAI RAO 
+
+p)di−| aN (i)|, where |aN (i)| is the number of ones. Let ˜A−i have i.i.d. Bernoulli( p) coordinates and be independent of U . The outcome of unit i under do( Ai = a) and policy πp on the other units is 
+
+Y do( Ai=a),π p 
+
+> i
+
+= fY,i (︁ a, ˜A−i, X, G, U Y,i )︁ .
+
+The stochastic-interventional conditional mean of unit i is μi(a, p, X) = E[Y do( Ai=a),π p 
+
+> i
+
+| X], and the own-treatment conditional average treatment effect (CATE) and the peer CATE are 
+
+τD,i (x; p) = μi(1 , p, x) − μi(0 , p, x), τS,i (x; a, p 1, p 0) = μi(a, p 1, x) − μi(a, p 0, x).
+
+The own CATE switches i’s treatment while the other units follow πp; the peer CATE holds i’s treatment at a and raises the others’ treatment probability from p0 to p1. Both average over the policy and the exogenous outcome variables. 
+
+2.2. Identification 
+
+The general form (1) cannot be learned from one realization without restricting how other units’ treatments and covariates enter the outcome. We impose the following assumptions. 
+
+Assumption 1 (Neighborhood interference) For every i ∈ V , fY,i (a, x, G, u ) = fY,i (a′, x, G, u )
+
+whenever aN (i) = a′ 
+
+> N(i)
+
+.
+
+Under Assumption 1, we write Yi(a, aN (i)) = fY,i (a, aN (i), X, G, U Y,i ) for the potential outcome under do( Ai = a, AN (i) = aN (i)); consistency, Yi = Yi(Ai, AN (i)), holds by construction of the SCM. 
+
+Assumption 2 (Shared outcome mechanism) There exists a measurable map h with 
+
+Hi = h(i, G, X), such that di is a function of Hi, and a measurable function fY such that, for every i ∈ V , fY,i (a, aN (i), X, G, u ) = fY (a, aN (i), X i, H i, u ).Hi summarizes the network information that enters i’s outcome (e.g., degree, neighbors’ covariates); units with equal (Xi, H i) share an outcome mechanism, which allows pooling. 
+
+Assumption 3 (Exposure mapping) There exists a measurable map g with zi = g(AN (i)) and a measurable ¯fY such that fY (a, aN (i), x, h, u ) = ¯fY (a, g (aN (i)), x, h, u ).
+
+Under Assumption 3, we write Yi(a, z ). The treated fraction g(aN (i)) = |aN (i)|/d i is the standard pre-specified mapping (Aronow and Samii, 2017); a misspecified mapping changes the interpretation of the estimands (S¨ avje, 2024), so we consider both pre-specified and learned mappings. The policy induces the exposure law 
+
+ρp,i (z) = ∑︂    
+
+> aN(i):g(aN(i))= z
+
+πp(aN (i)); 
+
+for the treated fraction, di · zi ∼ Binomial( di, p ). Identification also requires no unmeasured confounding and positivity (Bargagli-Stoffi et al., 2025). 
+
+Assumption 4 (No unmeasured confounding) (UX,i , U A,i , U Y,i ) are independent and identically distributed across i ∈ V , and (UY,i )i∈V ⊥⊥(︁ (UX,j )j∈V , (UA,j )j∈V)︁ .
+
+4TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+Treatment may depend on all covariates and the graph, but not on latent factors that also affect outcomes. 
+
+Assumption 5 (Positivity) For every i ∈ V , a ∈ { 0, 1}, and every z with P(︁ g( ˜AN (i)) = z)︁ > 0
+
+under πp, P (Ai = a, z i = z | Xi, H i) > 0 almost surely. 
+
+Every own treatment and exposure level the policy can produce must occur among units with the same (Xi, H i) (see Appendix B.4.7). Under Assumptions 1–4, μi(a, p, x) = μ(a, p, x i, h i) with 
+
+μ(a, p, x, h ) = E[︁ Y do( Ai=a),π p
+
+> i
+
+⃓⃓ Xi = x, H i = h]︁ (see the proof). The CATEs thus reduce to shared functions τD(x, h ; p) and τS (x, h ; a, p 1, p 0), which a graph-augmented outcome model can learn across units. 
+
+Theorem 2 (Identification through an exposure mapping) Suppose Assumptions 1–5 hold, 
+
+¯fY (a, z, x, h, ·) is PU -integrable for all (a, z, x, h ), where PU is the common law of the UY,i , and Yi
+
+and Y do( Ai=a),π p 
+
+> i
+
+are integrable. Define Q(a, z, x, h ) = ∫︁ ¯fY (a, z, x, h, u ) PU (du ). Then, for every 
+
+i ∈ V , a ∈ { 0, 1}, p ∈ [0 , 1] , and every z with ρp,i (z) > 0,
+
+E[︁ Yi⃓⃓ Ai = a, z i = z, X i, H i]︁ = Q(a, z, X i, H i) a.s. , (2) 
+
+and 
+
+μ(a, p, X i, H i) = ∑︂ 
+
+> z
+
+ρp,i (z) Q(a, z, X i, H i) a.s. (3) 
+
+The regression Q does not depend on i, and ρp,i depends on i only through di. Hence μ, τD, and τS
+
+are identified from the observed regression of Yi on (Ai, z i, X i, H i), pooled across units. 
+
+Theorem 2 specifies what a graph-augmented outcome learner must predict: a consistent learner of Q on rows (Xi, H i, A i, z i, Y i), combined with the known ρp,i , yields consistent conditional effects, and their averages yield population effects. With a known exposure mapping, the learner needs a prescribed or learned covariate representation Hi; with an unknown mapping, it must also learn a representation of the neighbors’ treatments. In observational applications, Assumptions 2 and 3–5 are substantive and untestable. 
+
+3. Methodology: frozen TabPFN for network-effect estimation 
+
+Theorem 2 reduces effect estimation to learning a single outcome regression Q(a, z, x, h ) pooled across nodes, which requires a graph representation Hi that carries the response-relevant network information. We estimate Q with a frozen tabular foundation model and propose to learn Hi with a graph adapter: a graph encoder trained through the frozen TabFM decoder, so that the foundation model’s prior shapes which graph features are extracted while its weights stay fixed (Section 3.2). Prescribed graph features, the standard way to give tabular models network information, are the special case of an untrained, fixed encoder and serve as our main baseline (Remark 3). Appendix C extends the adapter to an unknown exposure mapping.     
+
+> 5SHI TIAN ARBOUR MAI RAO
+
+Graph encoder 
+
+ϕθ(G, X )
+
+Rows 
+
+(X, h, A, z )
+
+Frozen TabPFN decoder Outcome surface 
+
+ˆY (a, z )        
+
+> factual fit-pool context counterfactual queries:
+> A: 0 →1;z:p0→p1
+> factual loss + balance
+
+Figure 2: Graph adapter trained through a frozen TabPFN outcome decoder. Only θ is updated; zi is a fixed no-self neighbor-treatment exposure. 
+
+3.1. Tabular foundation models as outcome learners 
+
+Tabular foundation models such as TabPFN are in-context predictors. A transformer is pretrained offline on a large distribution of synthetic tabular tasks; at inference it maps a labelled context set and unlabelled query rows to predictions in a single forward pass, without updating its weights on the target task (M¨ uller et al., 2022; Hollmann et al., 2025). We use TabPFN as an S-learner. The context consists of the observed rows (ri, Y i) of the outcome-labelled nodes, with ri = [ Xi, H i, A i, z i], and the prediction at a query row estimates Q(Ai, z i, X i, H i). Effects are differences of counterfactual queries at the same node: the own effect changes Ai from 0 to 1 at the observed zi, and the peer effect holds Ai = a and moves zi from p0 to p1. Querying at the policy levels z = p rather than averaging over ρp,i is exact when Q is affine in z, as in our simulators; otherwise it is an approximation. The pretraining prior does not encode graph confounding or interference. That information must enter through Hi and zi, and the identification assumptions of Section 2.2 are still required. The released GraphPFN (Eremeev et al., 2026) is a graph in-context predictor; we query it counterfactually in the same way as a baseline, but it is not causally fine-tuned. 
+
+3.2. Proposed method: graph adapters trained through a frozen decoder 
+
+We learn the graph representation with an encoder hXi = ϕθ(G, X)i placed in front of a frozen TabPFN decoder and trained through it (Figure 2). Only the encoder is fitted to the target graph; the foundation model is never fine-tuned. We use GCN (Kipf and Welling, 2017), GAT (Veliˇ ckovi´ cet al., 2018), GIN (Xu et al., 2019), and PNA encoders (Corso et al., 2020). The encoder sees only covariates X and network G. The exposure zi, computed from neighbors’ treatments without node 
+
+i’s own, stays an explicit input rather than a learned function of the treatment vector. This preserves the meaning of the two interventions: an own-treatment query changes Ai at fixed zi, and a peer query changes zi at fixed Ai.
+
+Objective. Let F be the outcome-labelled fit pool, split once into a validation set Fval (20% of F)and a training pool F \ F val . At update r, we sample a labelled context Cr of at most 700 nodes and a query set Qr of at most 256 nodes from F \ F val , and form rows 
+
+ui(θ) = [ Xi, ˜hXi , A i, ˜zi], ˜hXi = LN (︁ ϕθ(G, X)i)︁ ,     
+
+> 6TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE
+
+where LN is layer normalization of each node’s embedding without learned affine parameters. The outcome and exposure enter in standardized form, 
+
+˜Yi = Yi − mY
+
+sY
+
+, ˜zi = zi − mz
+
+sz
+
+,
+
+where mY and sY are the mean and standard deviation of {Yj : j ∈ F} over the labelled fit pool, and mz and sz are those of {zj : j ∈ V } over all nodes, which uses only treatments and no outcome labels. Exposure values in counterfactual queries are mapped by the same affine transform, and predicted contrasts are multiplied by sY to return to the outcome scale. The decoder fPFN is a single-estimator differentiable TabPFN of the same version as the final decoder, conditioned on 
+
+{(uj (θ), ˜Yj ) : j ∈ Cr}. We optimize only θ:
+
+min 
+
+> θ
+
+1
+
+|Qr|∑︂ i∈Qr[︂ 
+
+˜Yi − fPFN (︂ ui(θ) ; {(uj (θ), ˜Yj )}j∈Cr)︂]︂ 
+
+> 2
+
++ λ MMD 2(︂ {˜hXi }i∈Qr :Ai=1 , {˜hXi }i∈Qr :Ai=0 )︂ .
+
+Gradients flow through the encoder representations of both context and query rows; the TabPFN weights, factual labels, and exposure map stay fixed. We keep the checkpoint with the lowest validation objective (factual error plus the same penalty on Fval , with a fixed fit-pool context). 
+
+Why balance representations? Because hX depends only on (G, X), its treated–control dis-crepancy measures residual association between the learned covariates and the observed treatment. Penalizing it asks the frozen decoder to work on a representation with less treatment-group shift, while the factual loss keeps outcome-predictive graph information. This mirrors representation balancing in CFR (Shalit et al., 2017); here its role is to regularize counterfactual extrapolation by a frozen decoder. 
+
+Final decoder and implementation. After selection, the encoder is frozen, and an ordinary TabPFN with its default ensemble is conditioned on all fit-pool rows [Xi, h Xi , A i, z i]; this decoder answers every counterfactual query in the experiments. The MMD uses an RBF kernel summed over bandwidths of .5, 1, 2, and 4 times the median pairwise squared distance, and is set to zero when either arm has fewer than two query nodes; λ = 3 . Encoders are trained with Adam and gradient-norm clipping, after a 200-step warm start toward the leading principal components of the diffusion features. Appendix E lists all settings. 
+
+Remark 3 (Prescribed graph features as a fixed-encoder baseline) The natural alternative to a learned encoder is a fixed one: augment each node’s covariates with prescribed functions of the observed graph, the standard way to give tabular models network information (Eremeev et al., 2025; Hayler et al., 2025; Choi et al., 2025). These blocks replace hXi in the same decoder rows and need no training. Let ¯Xi = d−1
+
+> i
+
+∑︁ j∈N (i) Xj , Si =∑︁ j∈N (i) Xj , and let P be the row-normalized adjacency matrix. We use five covariate blocks: raw , Xi only; aggregate , [Xi, ¯Xi]; aggsum , [Xi, S i, log(1+ di)] ;
+
+aggsumlog , the same with Si replaced by sign( Si) log(1 + |Si|) to temper high-degree nodes; and 
+
+diffusion , [Xi, (P X )i, (P 2X)i, (P 3X)i]. Each block fixes in advance which graph functional the decoder can use: it suffices when that functional is the response-relevant one, but if the response depends on a functional the block omits, no amount of data recovers it. This limitation motivates the learned adapter.     
+
+> 7SHI TIAN ARBOUR MAI RAO
+
+4. Numerical experiments 
+
+4.1. Overview of experiments Experimental questions. We use semi-synthetic experiments: the network structures are real, but treatments and outcomes are simulated, so estimates can be scored against known effects under realis-tic network dependence. Experiment 1 asks how well methods handle graph-dependent confounding without interference, following Guo et al. (2020). Experiment 2 adds treatment interference and evaluates peer effects, following Jiang and Sun (2022). Experiment 3 makes both effects depend on nonlinear, dispersion-sensitive, and multi-hop graph functionals, to test whether performance carries over to complex heterogeneity. 
+
+Methods compared. Our proposed method is TabPFN-v3 (Grinsztajn et al., 2026) with a learned graph adapter (Section 3.2), using GCN, GAT, GIN, or PNA encoders. The foundation-model baselines are TabPFN-v3 with the prescribed raw, aggregate, and diffusion blocks (Remark 3); CausalPFN (Balazadeh Meresht et al., 2025) with the same blocks; and GraphPFN (Eremeev et al., 2026), queried counterfactually through its released in-context bridge. The network-causal baselines are NetDeconfounder, the public GCN DECONF implementation of Guo et al. (2020) with treatment-specific heads and a Wasserstein representation penalty; NetEstimator (Jiang and Sun, 2022), which adds treatment and exposure adversarial discriminators to a graph encoder; RRNet, which adds propensity reweighting and Wasserstein regularization; and the graph-free TARNet and CFR (Shalit et al., 2017). NetEstimator and RRNet are structurally matched reruns under our protocol, not reproductions of published split-specific numbers. A peer effect requires an outcome surface that takes the exposure zi as input, so for Experiments 2 and 3 we use the released interference variants of NetDeconfounder, TARNet, and CFR. Raw TabPFN has no exposure input, and CausalPFN returns a CATE rather than an outcome surface, so both estimate individual effects only. In Experiment 1 the foundation models receive a 100-dimensional truncated SVD of the sparse covariates, and the MLP/GNN baselines the full covariates (settings in Appendix E). 
+
+Estimands and metric. We write τD,i = τD,i (X; p) and τS,i (0; p1, p 0) = τS,i (X; 0 , p 1, p 0) for the own and peer CATEs of Section 2.1 evaluated at the observed covariates, and call them the individual (own) effect and the peer effect. Experiment 1 uses the released potential outcomes of Guo et al. (2020), which do not vary neighbors’ treatments, so its only target is the individual effect, which reduces to τD,i = Yi(1) − Yi(0) . Experiments 2–4 target τD,i and τS,i (0; p1, p 0)
+
+with (p0, p 1) = ( .2, . 7) . In these simulators the outcome noise is additive, so both effects are deterministic functions of (X, G ); by the reduction in Section 2.2, they also equal τD(Xi, H i; p)
+
+and τS (Xi, H i; 0 , p 1, p 0) whenever Hi contains the graph statistics that the DGP uses. We score an estimate ˆτi of τi (either τD,i or τS,i ) by the precision in estimation of heterogeneous effects, 
+
+PEHE(ˆ τ , τ ) = √︂ n−1test ∑︁ i∈test (ˆ τi − τi)2.
+
+Protocol. In each realization, nodes are split into a common 80% fit pool and 20% test pool. The setting is transductive: all methods observe the topology, covariates, and treatments of the complete graph, but never test outcomes. Trainable methods select on validation nodes from the fit pool; frozen methods condition on all fit-pool outcomes. Intervals are paired 95% t intervals over realizations. 
+
+> 8
+
+TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+4.2. Experiment 1: Semi-synthetic network confounding 
+
+Experiment 1 tests whether graph representations improve individual-effect estimation when there is network confounding but no interference. 
+
+DGP. We use the ten released realizations per setting of Guo et al. (2020) on the BlogCatalog and Flickr social networks. Own and neighbors’ text topics confound a logistic treatment assignment and the outcome; κ ∈ { .5, 1, 2} sets the strength of the network part of the confounding. The individual effect is heterogeneous and noise-free, and neighbors’ treatments do not enter the outcome, so there is no interference. Appendix B.1.1 gives the full specification. 
+
+Results. Table 1 reports all methods. Without graph features, TabPFN-v3 trails NetDeconfounder in every column; adding the prescribed aggregate or diffusion block cuts its error by 35–55%. The best learned adapter (GCN or PNA) achieves the lowest PEHE in every column, 15–29% below the best prescribed block and below every network-causal baseline, whereas GAT and GIN are consistently worse than the best prescribed block. CausalPFN with the same blocks is markedly worse than TabPFN-v3, and GraphPFN trails NetDeconfounder in every setting. Conventional learners gain nothing from the same blocks (Appendix B.2). Table 1: Experiment 1 native-pipeline test PEHE on BlogCatalog and Flickr: TabPFN-v3 with fixed-graph feature blocks and learned graph adapters, CausalPFN with fixed-graph feature blocks, GraphPFN, and external baselines. Mean (sample SD) over ten realizations; lower is better; bold marks the lowest mean in each column. 
+
+BlogCatalog Flickr Method κ = .5 κ = 1 κ = 2 κ = .5 κ = 1 κ = 2 
+
+TabPFN-v3, fixed graph features 
+
+raw 5.82 (3.11) 7.60 (2.32) 17.92 (5.65) 7.65 (1.19) 13.82 (2.72) 25.87 (3.61) aggregate 3.74 (1.68) 4.61 (0.92) 8.61 (1.92) 4.55 (0.94) 6.95 (0.84) 13.20 (1.80) diffusion 3.70 (1.64) 4.59 (0.95) 8.62 (1.92) 4.45 (0.86) 6.64 (0.87) 12.16 (1.17) 
+
+TabPFN-v3, learned graph adapter 
+
+GCN 3.00 (1.48) 3.52 (0.96) 6.11 (2.12) 3.88 (0.78) 5.53 (0.95) 9.48 (0.93) GAT 5.18 (2.64) 6.54 (1.59) 15.50 (4.93) 5.25 (0.79) 9.11 (2.21) 16.45 (1.76) GIN 4.55 (3.00) 5.62 (1.78) 13.15 (7.14) 4.66 (1.51) 7.37 (1.65) 13.76 (5.05) PNA 3.09 (1.56) 3.47 (1.07) 6.11 (2.00) 3.80 (0.79) 5.19 (0.72) 8.91 (1.46) 
+
+CausalPFN, fixed graph features 
+
+raw 6.06 (3.27) 8.72 (2.83) 19.21 (6.48) 8.36 (1.04) 15.18 (2.87) 28.96 (4.18) aggregate 5.67 (2.88) 8.14 (2.35) 18.10 (5.89) 7.27 (0.98) 12.92 (1.36) 25.27 (2.65) diffusion 5.64 (2.83) 8.06 (2.29) 17.94 (5.61) 7.39 (0.88) 13.00 (1.09) 25.71 (2.66) GraphPFN 5.67 (4.49) 5.49 (2.41) 14.17 (7.26) 4.97 (0.86) 7.67 (0.94) 13.81 (2.07) 
+
+Classical baselines 
+
+NetDeconfounder 4.75 (2.91) 4.25 (1.51) 8.92 (3.60) 4.33 (0.86) 5.57 (0.71) 9.53 (2.08) NetEstimator 7.64 (5.03) 7.76 (2.84) 18.43 (6.09) 6.22 (0.89) 10.66 (1.47) 21.14 (3.02) RRNet 7.16 (4.67) 7.38 (2.55) 19.36 (5.83) 7.15 (1.03) 12.33 (2.60) 23.04 (4.09) TARNet 6.55 (3.34) 8.47 (2.37) 19.20 (5.00) 8.26 (1.30) 14.70 (2.97) 27.51 (3.54) CFR 7.91 (5.24) 8.59 (3.13) 21.23 (7.35) 8.06 (1.18) 14.60 (2.76) 27.49 (3.91) 9SHI TIAN ARBOUR MAI RAO 
+
+4.3. Experiment 2: Homogeneous peer effects 
+
+Experiment 1 has network confounding but no interference. To evaluate a genuine peer effect, Experiment 2 uses a DGP following Jiang and Sun (2022) on the complete BlogCatalog and Flickr graphs. 
+
+DGP. Treatments are independent Bernoulli draws whose propensities depend on own and neigh-bors’ covariates, so the graph confounds assignment while positivity holds. The exposure zi is the share of i’s neighbors who are treated, and the outcome is linear in own treatment and exposure, 
+
+Yi(a, z ) = bi + .5¯bi + a + z + .1ϵi, where bi depends on own covariates and ¯bi is its neighbor average. Hence τD,i ≡ 1 and τS,i (0; .7, . 2) ≡ .5: this is a response-surface calibration benchmark under network confounding and interference, not a heterogeneous-effect benchmark. We use five realizations per graph (seeds 0–4); Appendix B.1.2 gives the full specification. .008 .01 .015 .02 .03 .03 .05 .1 .2 Peer PEHE (log scale)                     
+
+> no peer estimate
+> Experiment 2: BlogCatalog
+> .0076 .008 .0084 .03 .031 .032 .033
+> TabPFN-v3 (zoom, linear)
+> .008 .01 .02 .04 .06 .01 .02 .05 .1
+> no peer estimate
+> Experiment 2: Flickr
+> .0084 .0088 .0092 .012 .014 .016 .018 TabPFN-v3 (zoom, linear)
+> .1 .15 .2 Individual PEHE (log scale) .1 .15 .2 .3 Peer PEHE (log scale)
+> no peer estimate
+> Experiment 3: BlogCatalog
+> .12 .14 .16 .112 .12 .128 .136
+> zoom (linear)
+> .1 .15 .2 .3 Individual PEHE (log scale) .1 .15 .2 .3
+> no peer estimate
+> Experiment 3: Flickr
+> .2 .24 .28 .14 .16 .18 .2 zoom (linear)
+> TabPFN-v3, fi xed features
+> raw aggregate di ff usion
+> TabPFN-v3, learned adapter
+> GCN GAT GIN PNA
+> CausalPFN
+> raw aggregate di ff usion
+> GraphPFN
+> GraphPFN
+> Other baselines
+> NetDeconfounder NetEstimator RRNet TARNet CFR
+
+Figure 3: Held-out PEHE in Experiment 2 (top) and Experiment 3 (bottom): mean individual (horizontal) and peer (vertical) PEHE over five realizations, both on log scales; lower-left is better. Color marks the method family and shape the individual method. Insets enlarge crowded regions on linear axes. Open markers in the shaded band are methods with no peer estimate, placed by individual PEHE only. Exact values with sample SDs, including the Experiment 3 oracle ceiling, are in Appendix Tables 4 and 6. 
+
+Results. Figure 3 (top) shows a clear improvement over the network-causal baselines on both graphs. Every TabPFN-v3 variant with an exposure input sits in the lower-left corner: its individual PEHE is below that of every baseline, with CFR the closest and the other network-causal baselines two to five times higher. Its peer PEHE is also lower than every baseline except CFR on Flickr, which is nominally best there but not reliably so. Within the TabPFN-v3 cluster, fixed graph features and 
+
+10 TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+learned adapters differ by at most about .005, as expected when the outcome is linear in a one-hop exposure and covariate aggregates already suffice. Frozen CausalPFN is the weakest method for the individual effect, worse even than raw TabPFN-v3, and GraphPFN is not competitive with the interference baselines. Appendix B.3 gives the exact values and discusses GraphPFN, the CFR comparison, and exposure support. 
+
+4.4. Experiment 3: Nonlinear, dispersion-sensitive, multi-hop effects 
+
+Experiment 2 has constant effects, so it cannot show whether a learned graph representation helps estimate heterogeneous ones. Experiment 3 makes both effects vary across nodes through graph structure that the fixed summaries omit—nonlinear, dispersion-sensitive, and multi-hop functionals of the covariates—and asks whether a learned message-passing adapter can recover it. It keeps the graphs, covariates, treatment assignment, exposure, split, estimands, and seeds of Experiment 2 and changes only how the effects vary across nodes. Appendix B.5 reports the complementary case, in which the relevant structure is already a fixed one-hop summary. 
+
+DGP. The outcome keeps the linear form of Experiment 2 but gives each node its own slopes on own treatment and exposure. Each slope combines three graph functionals that one-hop covariate means do not capture: a nonlinearity in own covariates, the dispersion of neighbors’ covariates, and a two-hop covariate mean (Appendix B.1.3). A PNA encoder can represent neighbor dispersion and multi-hop messages, whereas a fixed neighbor mean cannot recover the dispersion term. 
+
+Results. Figure 3 (bottom) shows that PNA has the lowest individual PEHE on both graphs and the lowest peer PEHE on Flickr, with paired improvements over fixed diffusion excluding zero in all three cases; it ties diffusion for peer PEHE on BlogCatalog. GCN, GAT, and GIN trail diffusion throughout, consistent with PNA’s minimum, maximum, and standard-deviation aggregators capturing neighbor dispersion missed by fixed features. CausalPFN roughly matches the corresponding fixed-feature TabPFN arms for individual effects but gives no peer estimate; GraphPFN and the network-causal baselines remain far behind (individual PEHE .17–.29 versus .08–.09 for PNA and .26–.29 for raw TabPFN). An oracle using the DGP’s component features indicates substantial remaining headroom. Appendix B.4.2 gives exact values and paired intervals; the appendix also reports PNA ablations, sensitivity to training context, label budget, and treatment overlap, and replication on two further graphs. 
+
+5. Real applications 
+
+We apply the estimators to a field experiment with real treatments and outcomes. No individual effect is observed, so we validate the estimates against the randomized design. 
+
+Data and setup. Paluck et al. (2016) randomized an anti-conflict program across New Jersey middle schools. In each of 28 treatment schools, an eligible pool of students was split into blocks and exactly half of each block was invited; the remaining students were never eligible. We use these schools (11,932 students, 728 invited). The graph is the union of wave-1 friendship nominations (68,005 ties), treatment Ai is invitation, the exposure zi is the share of i’s friends who were invited, and the 78 covariates are pre-treatment survey, roster, and school characteristics. The outcome is whether a student wore the program’s orange wristband at wave 2 (10,245 respondents). The data are from ICPSR (Paluck et al., 2020). 
+
+> 11
+
+SHI TIAN ARBOUR MAI RAO 
+
+Table 2: Paluck et al. wristband outcome: held-out 
+
+τ -risk (lower is better), in parentheses the school-bootstrap SE of the difference from a constant predictor at the design-based av-erage. Own effects are fitted on eligible and peer effects on never-eligible students.                                 
+
+> Method Own-effect τ-risk Peer-effect τ-risk TabPFN-v3, diffusion .9440 (.0015) .8739 (.0013) TabPFN-v3, PNA adapter .9423 (.0014) .8731 (.0010)
+> CausalPFN, diffusion .9451 (.0010) –GraphPFN .9425 (.0035) .8740 (.0013) NetDeconfounder .9520 (.0036) .8736 (.0012) NetEstimator .9548 (.0048) .8739 (.0013) RRNet .9498 (.0026) .8735 (.0012) 0.05 0.10 0.15 0.20 0.25 0.30
+> mean 0.150 SD 0.027
+> n= 1,234
+> Own e ff ect (eligible students)
+> −0.02 0.00 0.02 0.04 0.06 0.08 Predicted e ff ect on P(wore wristband)
+> mean 0.013 SD 0.011
+> n= 6,421
+> Peer e ff ect (never-eligible students)
+
+Figure 4: Densities of the PNA adapter’s predicted effects (dashed: means). The design identifies each effect in a different group, so we fit each outcome model only where the corresponding treatment was randomized. The own effect is identified among eligible students, invited with probability 1/2 within blocks; the peer effect among never-eligible students, whose probability of having an invited friend we compute by re-randomizing the blocks. All predictions are out-of-fold from five-fold cross-fitting. 
+
+Evaluation. With known assignment probability p, the transformed outcome Y ∗ 
+
+> i
+
+= Yi(Di −
+
+p)/{p(1 − p)} is unbiased for the individual effect, where Di is invitation for the own effect and having any invited friend for the peer effect. The held-out mean of (Y ∗ 
+
+> i
+
+− ˆτi)2 therefore equals PEHE up to a constant shared by all methods (Athey and Imbens, 2016). We report this τ -risk for each method. 
+
+Findings. In Table 2, the PNA adapter has the lowest τ -risk for both own and peer effects. TabPFN with diffusion features and GraphPFN are close to it, while the network-causal baselines are worse. Figure 4 shows what the adapter estimates. The predicted own effects are all positive and tightly concentrated: invitation raises the probability of wearing the wristband by about 15 points for almost every eligible student (90% of predictions lie between .11 and .20), and the predictions barely differ by gender, grade, teacher-rated influence, or number of friends. The program’s direct effect thus appears large and nearly homogeneous, and the remaining spread is too small to verify against the design. The predicted peer effects are much smaller, about one point on average, and right-skewed: most never-eligible students are predicted to be almost unaffected by their friends’ invitations, while a minority are predicted to respond more strongly. Peer effects are smaller for students with more friends (correlation −.25 with log degree), as expected when the exposure is the share of friends invited, since one invited friend is a smaller share of a larger friendship circle. 
+
+6. Limitations and conclusion 
+
+We estimate own- and peer-treatment effects under network interference with a frozen tabular foundation model, and propose learning the graph representation through the frozen decoder rather than prescribing it. Graph information is essential throughout. A learned adapter gives the lowest 
+
+12 TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+error under network confounding and, with a PNA encoder, when effects depend on graph structure that fixed summaries omit; when a prescribed summary already captures the relevant structure, as with homogeneous peer effects, it performs as well. On a randomized school network experiment, fitted where treatment was randomized, the adapter recovers the experimental own effect and ranks first among the methods compared. The advantage is conditional: other message-passing encoders do not share it, and with few labelled outcomes prescribed diffusion features are preferable (Appendix B.4.6). Our results have limitations. Accurate factual prediction does not establish the exchangeability and treatment–exposure support needed to read predicted contrasts causally. The simulations are transductive, use few realizations, and test a small set of exposure mappings and response mecha-nisms; they do not establish robustness to unseen graphs or other mechanisms. In the field experiment, the sample is too small to detect individual-level heterogeneity, and all methods underestimate the peer effect. Evaluation on new graphs, richer exposure mappings, and further observational data would test how far these findings extend.     
+
+> 13 SHI TIAN ARBOUR MAI RAO
+
+References 
+
+Peter M. Aronow and Cyrus Samii. Estimating average causal effects under general interference, with application to a social network experiment. The Annals of Applied Statistics , 11(4):1912 – 1947, 2017. Susan Athey and Guido Imbens. Recursive partitioning for heterogeneous causal effects. Proceedings of the National Academy of Sciences , 113(27):7353–7360, 2016. Vahid Balazadeh Meresht, Hamidreza Kamkari, Valentin Thomas, Junwei Ma, Bingru Li, Jesse C. Cresswell, and Rahul G. Krishnan. CausalPFN: Amortized causal effect estimation via in-context learning. In Advances in Neural Information Processing Systems , volume 38, pages 154945– 154984, 2025. Falco J. Bargagli-Stoffi, Costanza Tort` u, and Laura Forastiere. Heterogeneous treatment and spillover effects under clustered network interference. The Annals of Applied Statistics , 19(1):28–55, 2025. doi: 10.1214/24-AOAS1913. Ruichu Cai, Zeqin Yang, Weilin Chen, Yuguang Yan, and Zhifeng Hao. Generalization bound for estimating causal effects from observational network data. In Proceedings of the 32nd ACM International Conference on Information and Knowledge Management , CIKM ’23, pages 163–172, New York, NY, USA, 2023. Association for Computing Machinery. ISBN 9798400701245. doi: 10.1145/3583780.3614892. URL https://doi.org/10.1145/3583780.3614892 .Jeongwhan Choi, Woosung Kang, Minseo Kim, Jongwoo Kim, and Noseong Park. Can TabPFN com-pete with GNNs for node classification via graph tabularization? arXiv preprint arXiv:2512.08798 ,2025. Gabriele Corso, Luca Cavalleri, Dominique Beaini, Pietro Li` o, and Petar Veliˇ ckovi´ c. Principal neighbourhood aggregation for graph nets. In Advances in Neural Information Processing Systems ,volume 33, pages 13260–13271, 2020. URL https://arxiv.org/abs/2004.05718 .Dmitry Eremeev, Gleb Bazhenov, Oleg Platonov, Artem Babenko, and Liudmila Prokhorenkova. Turning tabular foundation models into graph foundation models. arXiv preprint arXiv:2508.20906 ,2025. Dmitry Eremeev, Oleg Platonov, Gleb Bazhenov, Artem Babenko, and Liudmila Prokhorenkova. GraphPFN: A prior-data fitted graph foundation model. In Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research ,pages 28149–28165, 2026. L´ eo Grinsztajn, Klemens Fl¨ oge, Oscar Key, Felix Birkel, Philipp Jund, Brendan Roof, Mihir Manium, Shi Bin Hoo, Magnus B¨ uhler, Anurag Garg, et al. Tabpfn-3: Technical report. arXiv preprint arXiv:2605.13986 , 2026. Ruocheng Guo, Jundong Li, and Huan Liu. Learning individual causal effects from networked observational data. In Proceedings of the 13th ACM International Conference on Web Search and Data Mining , pages 232–240, 2020. doi: 10.1145/3336191.3371816.      
+
+> 14 TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE
+
+Adrian Hayler, Xingyue Huang, Ismail Ilkan Ceylan, Michael Bronstein, and Ben Finkelshtein. Bringing graphs to the table: Zero-shot node classification via tabular foundation models. arXiv preprint arXiv:2509.07143 , 2025. Noah Hollmann, Samuel M¨ uller, Katharina Eggensperger, and Frank Hutter. TabPFN: A transformer that solves small tabular classification problems in a second. In International Conference on Learning Representations (ICLR) , 2023. Noah Hollmann, Samuel M¨ uller, Lennart Purucker, Arjun Krishnakumar, Max K¨ orfer, Shi Bin Hoo, Robin Tibor Schirrmeister, and Frank Hutter. Accurate predictions on small data with a tabular foundation model. Nature , 637:319–326, 2025. Michael G Hudgens and M Elizabeth Halloran. Toward causal inference with interference. Journal of the american statistical association , 103(482):832–842, 2008. Song Jiang and Yizhou Sun. Estimating causal effects on networked observational data via represen-tation learning. In Proceedings of the 31st ACM International Conference on Information and Knowledge Management , pages 852–861, 2022. doi: 10.1145/3511808.3557311. Thomas N. Kipf and Max Welling. Semi-supervised classification with graph convolutional networks. In International Conference on Learning Representations , 2017. URL https://openreview. net/forum?id=SJU4ayYgl .Samuel M¨ uller, Noah Hollmann, Sebastian Pineda Arango, Josif Grabocka, and Frank Hutter. Transformers can do bayesian inference. In International Conference on Learning Representations (ICLR) , 2022. Elizabeth L. Ogburn, Oleg Sofrygin, Iv´ an D´ ıaz, and Mark J. van der Laan. Causal inference for social network data. Journal of the American Statistical Association , 119(545):597–611, 2024. doi: 10.1080/01621459.2022.2131557. Elizabeth Levy Paluck, Hana Shepherd, and Peter M. Aronow. Changing climates of conflict: A social network experiment in 56 schools. Proceedings of the National Academy of Sciences , 113 (3):566–571, 2016. Elizabeth Levy Paluck, Hana R. Shepherd, and Peter Aronow. Changing climates of conflict: A social network experiment in 56 schools, new jersey, 2012–2013. Inter-university Consortium for Political and Social Research [distributor], ICPSR 37070, version 2, 2020. Distributed 2020-09-14. Judea Pearl. Causality: Models, Reasoning, and Inference . Cambridge University Press, 2 edition, 2009. Jingang Qu, David Holzm¨ uller, Ga¨ el Varoquaux, and Marine Le Morvan. TabICL: A tabular foundation model for in-context learning on large data. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research ,pages 50817–50847, 2025. Jake Robertson, Arik Reuter, Siyuan Guo, Noah Hollmann, Frank Hutter, and Bernhard Sch¨ olkopf. Do-PFN: In-context learning for causal effect estimation. In Advances in Neural Information Processing Systems , volume 38, pages 174811–174848, 2025.     
+
+> 15 SHI TIAN ARBOUR MAI RAO
+
+Fredrik S¨ avje. Causal inference with misspecified exposure mappings: separating definitions and assumptions. Biometrika , 111(1):1–15, 2024. Uri Shalit, Fredrik D. Johansson, and David Sontag. Estimating individual treatment effect: general-ization bounds and algorithms. In Proceedings of the 34th International Conference on Machine Learning , volume 70 of Proceedings of Machine Learning Research , pages 3076–3085, 2017. Petar Veliˇ ckovi´ c, Guillem Cucurull, Arantxa Casanova, Adriana Romero, Pietro Li` o, and Yoshua Bengio. Graph attention networks. In International Conference on Learning Representations ,2018. URL https://openreview.net/forum?id=rJXMpikCZ .Keyulu Xu, Weihua Hu, Jure Leskovec, and Stefanie Jegelka. How powerful are graph neural networks? In International Conference on Learning Representations , 2019. URL https: //openreview.net/forum?id=ryGs6iA5Km .Qiong Zhang, Yan Shuo Tan, Qinglong Tian, and Pengfei Li. Tabpfn: One model to rule them all? 
+
+arXiv preprint arXiv:2505.20003 , 2025a. Xingxuan Zhang, Gang Ren, Han Yu, Hao Yuan, Hui Wang, Jiansheng Li, Jiayun Wu, Lang Mo, Li Mao, Mingchao Hao, et al. Limix: Unleashing structured-data modeling capability for generalist intelligence. arXiv preprint arXiv:2509.03505 , 2025b.      
+
+> 16 TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE
+
+Appendix A. Statement 
+
+AI use disclosure. We used GitHub Copilot, an AI coding and writing assistant in Visual Studio Code, as a general-purpose tool. It helped implement and debug experiment code, generate figures, edit and condense the manuscript text, check consistency between the text and the code, and verify bibliographic entries against official sources. The authors directed all research decisions and checked all code, results, derivations, and text, and take full responsibility for the content. 
+
+Code availability. Anonymized code for all experiments and the real-data application is provided as supplementary material, including data-generating processes, method implementations, baseline wrappers, run scripts with fixed seeds, and figure scripts. The semi-synthetic benchmarks use publicly available graph data: the BlogCatalog and Flickr releases of Guo et al. (2020), and Cora and Amazon-Computers. The school network data are available from ICPSR (Paluck et al., 2020) under its terms of use, which prohibit redistribution, so we provide only the code that processes them. 
+
+Appendix B. More numerical results 
+
+B.1. Collection of DGPs 
+
+This section collects the full data-generating processes summarized in Section 4. B.1.1. E XPERIMENT 1: NETWORK CONFOUNDING WITHOUT INTERFERENCE 
+
+Experiment 1 uses the DGP of Guo et al. (2020); we use their ten released realizations per setting rather than regenerating it. The graphs are the BlogCatalog ( n = 5 ,196 nodes, 171 ,743 undirected edges) and Flickr ( n = 7 ,575 , 239 ,738 edges) social networks, with no self-loops or isolated nodes, and each node carries a bag-of-words vector Wi (8,189 and 12,047 words, respectively). A 50-topic latent Dirichlet allocation model maps Wi to a topic distribution ri ∈ ∆49 . Each realization draws a node uniformly at random and takes its topic distribution as the treated centroid rc
+
+> 1
+
+; the control centroid is the mean topic distribution rc 
+
+> 0
+
+= n−1∑︁ j rj . With Gij ∈ { 0, 1} the unweighted adjacency, 
+
+pi1 = κ1r⊤ 
+
+> i
+
+rc 
+
+> 1
+
++ κ∑︂  
+
+> j∈N(i)
+
+r⊤ 
+
+> j
+
+rc
+
+> 1
+
+, pi0 = κ1r⊤ 
+
+> i
+
+rc 
+
+> 0
+
++ κ∑︂  
+
+> j∈N(i)
+
+r⊤ 
+
+> j
+
+rc
+
+> 0
+
+,Ai ∼ Bernoulli (︃ epi1
+
+epi1 + epi0)︃ , Yi(0) = C p i0 + εi, Yi(1) = C (pi0 + pi1) + εi,
+
+independently across nodes, with εi ∼ N (0 , 1) shared by the two potential outcomes, C = 5 ,
+
+κ1 = 10 , and κ ∈ { .5, 1, 2} (Guo et al.’s κ2). The observed outcome is Yi = AiYi(1)+(1 −Ai)Yi(0) .Thus own and neighbors’ topics confound treatment and outcome, κ sets the strength of the network part of the confounding, and the effect τD,i = Yi(1) − Yi(0) = C p i1 is noise-free and heterogeneous. Neighbors’ treatments do not enter Yi, so there is no interference. The observed covariates X100 
+
+are the columns of W in the union of each topic’s most frequent words (top 100 per topic for BlogCatalog and top 25 for Flickr), giving 2,160–2,221 and 1,205–1,206 columns across the released settings; the topic vectors ri themselves are not released. As a check on the released files, solving 
+
+(κ1I + κG )s = τ D/C , where τ D = ( τD,i )i∈V , for si = r⊤ 
+
+> i
+
+rc 
+
+> 1
+
+with C = 5 on representative realizations yields nonnegative values no larger than one, as required for an inner product of two topic distributions, whereas C = 1 would give values near five. The released effects average 6.67,     
+
+> 17 SHI TIAN ARBOUR MAI RAO
+
+8.49, and 20.55 on BlogCatalog and 4.37, 7.47, and 13.53 on Flickr for κ = .5, 1, 2; Table 2 of Guo et al. (2020) reports these values with the two datasets’ rows interchanged. B.1.2. E XPERIMENT 2: HOMOGENEOUS PEER EFFECTS 
+
+Experiment 2 generates five deterministic realizations per graph (seeds 0–4), fit LDA with ten full-graph topics, and expose the full graph, covariates, and factual treatments to every method while withholding test outcomes. Let ci = sigmoid( w⊤ 
+
+> c
+
+Xi) and bi = sigmoid( w⊤Xi), and let ¯ci and ¯bi denote one-hop neighbor averages. Treatments are graph-confounded, independent Bernoulli draws, 
+
+ei = sigmoid (︁ (ci + ¯ ci) − (c + ¯ c))︁ ,Ai | X, G ∼ Bernoulli( ei) independently ,zi = |N (i)|−1∑︂  
+
+> j∈N(i)
+
+Aj ,
+
+where (c + ¯ c) is the realization’s own empirical mean, a data-driven intercept that keeps the average propensity near .5 instead of drifting toward one tail of the sigmoid. Because 0 < e i < 1 for every node, this mechanism satisfies conditional treatment-level positivity; an earlier deterministic-threshold version, Ai = 1{sigmoid( ci + ¯ ci) > sigmoid( c + ¯ c)}, made Ai a deterministic function of (X, G ) and is retained in the codebase only to reproduce pre-revision results. The response surface is 
+
+Yi(a, z ) = bi + 0 .5¯bi + a + z + 0 .1ϵi.
+
+Consequently τD,i ≡ 1 and τS,i (0; .7, . 2) ≡ .5. We report held-out individual and peer PEHE, together with absolute ATE error, over the same five seeded realizations. This is therefore a response-surface calibration benchmark under network confounding and interference, not a heterogeneous-peer-effect benchmark. B.1.3. E XPERIMENT 3: NONLINEAR , DISPERSION -SENSITIVE , MULTI -HOP EFFECTS 
+
+Experiment 3 keeps the graphs, covariates, treatment assignment, exposure, split, and seeds of Experiment 2 and makes both response-surface slopes node-varying. For each of the individual and spillover modifiers, we construct 
+
+ωi = .20 std [︂ tanh(2 w⊤ 
+
+> o
+
+Xi)]︂ + .28 std [︂ sd j∈N (i)(w⊤ 
+
+> d
+
+Xj )]︂ + .22 std [︃ w⊤ 
+
+> 2
+
+Xi]︃ .
+
+The first term is an own-covariate nonlinearity, the second is neighbor dispersion, and the third is a two-hop mean. We standardize the resulting individual modifier to SD .33, residualize and re-standardize the independent spillover modifier against it. With ri and γi the resulting individual and spillover modifiers, the response surface is 
+
+Yi(a, z ) = bi + .5¯bi + (1 + ri)a + (1 + γi)z + .1ϵi,
+
+so that τD,i = 1 + ri and τS,i (0; .7, . 2) = .5(1 + γi). Here the relevant use of “does not commute” is the elementary functional sense: in general P tanh( Xw )̸ = tanh( P Xw ) for row-normalized adjacency P , not a claim about an abstract non-commutative algebra. Moreover, neighbor dispersion is not determined by P X at all. Hence ordinary one-hop means are no longer sufficient statistics. 
+
+> 18
+
+TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+B.2. More results on Experiment 1 
+
+To separate the graph features from the predictor, we replace TabPFN-v3 by ridge regression, HistGB, and XGBoost (settings in Table 18) with identical inputs: the same SVD-100 covariates, fixed graph blocks, treatment, split, and S-learner queries. Table 3 shows that only TabPFN benefits from the graph blocks. Ridge barely changes across blocks, and both boosted-tree models do best on raw features, whereas TabPFN-v3 improves sharply with aggregate or aggsumlog features and then beats every conventional predictor in every setting. The gain therefore comes from combining graph features with the TabPFN predictor, not from the features alone. Table 3: Experiment 1 with matched inputs: test PEHE, mean (sample SD) over ten realizations. Rows differ only in the predictor and the fixed graph block. Lower is better.                                                                                                            
+
+> Predictor Features BC .5 BC 1 BC 2 Flickr .5 Flickr 1 Flickr 2 TabPFN-v3 raw 5.82 (3.11) 7.60 (2.32) 17.92 (5.65) 7.65 (1.19) 13.82 (2.72) 25.87 (3.61) aggregate 3.74 (1.68) 4.61 (.92) 8.61 (1.92) 4.55 (.94) 6.95 (.84) 13.20 (1.80) aggsumlog 2.88 (1.28) 3.31 (.99) 5.24 (1.30) 4.30 (.95) 5.74 (.80) 9.75 (1.25)
+> diffusion 3.70 (1.64) 4.59 (.95) 8.62 (1.92) 4.45 (.86) 6.64 (.87) 12.16 (1.17) Ridge raw 7.71 (4.99) 8.19 (2.90) 19.40 (6.66) 7.93 (1.17) 14.12 (2.88) 26.54 (3.70) aggregate 7.66 (4.97) 8.13 (2.85) 19.17 (6.21) 7.91 (1.16) 14.07 (2.85) 26.52 (3.75) aggsumlog 7.82 (5.34) 7.89 (3.32) 19.33 (7.29) 7.78 (1.03) 13.69 (2.66) 25.73 (4.52) diffusion 7.66 (5.00) 8.04 (2.92) 18.99 (6.30) 7.88 (1.11) 13.89 (2.77) 26.21 (4.16) HistGB raw 8.89 (5.53) 9.14 (3.44) 21.41 (7.01) 8.64 (1.24) 15.25 (3.47) 28.47 (4.58) aggregate 9.20 (5.70) 9.69 (4.04) 23.53 (8.22) 9.42 (1.83) 16.61 (4.68) 30.47 (6.60) aggsumlog 9.17 (5.40) 9.96 (3.77) 23.62 (6.74) 9.27 (1.04) 16.79 (3.13) 31.82 (5.60) diffusion 9.29 (5.78) 9.79 (4.18) 23.56 (8.05) 9.18 (1.75) 16.06 (4.16) 29.79 (6.13) XGBoost raw 8.71 (5.53) 8.89 (3.06) 20.64 (6.55) 8.49 (1.16) 15.05 (3.39) 27.86 (4.53) aggregate 8.81 (5.52) 9.06 (3.72) 21.54 (7.31) 9.02 (1.77) 15.73 (4.23) 28.33 (5.56) aggsumlog 9.00 (5.33) 9.86 (3.78) 23.30 (6.52) 9.36 (.98) 16.94 (3.06) 32.38 (5.82) diffusion 8.78 (5.53) 9.10 (3.68) 21.55 (7.12) 8.95 (1.70) 15.77 (4.25) 28.58 (5.68)
+
+B.3. More results on Experiment 2 
+
+Table 4 gives the exact values behind Figure 3 (top). Four points qualify the main-text summary. 
+
+Learned adapters versus prescribed features. On BlogCatalog, PNA has the lowest mean individual and peer PEHE, but no adapter differs reliably from the aggregate or diffusion blocks: every paired five-seed interval includes zero except one, where GAT is marginally worse than aggregate for the individual effect. On Flickr, the GCN and GAT adapters reduce individual PEHE by a small but consistent margin (GCN’s paired intervals exclude zero against both blocks), and GAT has lower peer PEHE than diffusion; PNA and GIN show no reliable gain and nominally higher peer error. These differences are an order of magnitude smaller than the gap to the network-causal baselines. This is the expected pattern: Experiment 2’s outcome depends on one-hop covariate means and a linear exposure term, which the aggregate block already supplies, so a learned representation has little to add. The adapter’s advantage appears when the response depends on structure the fixed blocks omit, as in Experiment 3. 
+
+19 SHI TIAN ARBOUR MAI RAO 
+
+Table 4: Experiment 2 held-out PEHE: mean (sample SD) over five full-graph realizations. “–” denotes a method without a valid peer query (no exposure input, or a CATE-only interface). NetDeconfounder, TARNet, and CFR are their released interference variants. Bold identifies the lowest mean in each column.                                                                      
+
+> BlogCatalog Flickr Method Individual Peer Individual Peer
+> TabPFN-v3, fixed graph features
+> raw .0080 (.0013) –.0103 (.0007) –aggregate .0077 (.0005) .0327 (.0054) .0091 (.0017) .0127 (.0023) diffusion .0085 (.0009) .0306 (.0058) .0092 (.0013) .0139 (.0021)
+> TabPFN-v3, learned graph adapter
+> GCN .0082 (.0009) .0318 (.0074) .0085 (.0014) .0136 (.0024) GAT .0085 (.0010) .0304 (.0078) .0085 (.0015) .0123 (.0016) GIN .0080 (.0011) .0309 (.0050) .0092 (.0016) .0166 (.0029) PNA .0077 (.0011) .0301 (.0087) .0088 (.0013) .0172 (.0044)
+> CausalPFN, fixed graph features
+> raw .0315 (.0026) –.0553 (.0024) –aggregate .0301 (.0040) –.0419 (.0012) –diffusion .0314 (.0023) –.0451 (.0024) –GraphPFN .0237 (.0013) .0815 (.0170) .0261 (.0020) .0712 (.0062)
+> Other baselines
+> NetDeconfounder .0214 (.0044) .0873 (.0504) .0248 (.0061) .0209 (.0091) NetEstimator .0224 (.0054) .1777 (.0371) .0422 (.0066) .0675 (.0224) RRNet .0215 (.0047) .0768 (.0186) .0272 (.0045) .0277 (.0094) TARNet .0251 (.0012) .0729 (.0160) .0230 (.0018) .0273 (.0079) CFR .0104 (.0028) .0438 (.0126) .0153 (.0028) .0118 (.0073)
+
+GraphPFN. GraphPFN trails the TabPFN-v3 methods and most network-causal baselines; its Flickr peer PEHE is the worst in the table. Released graph in-context prediction, queried counterfactually, therefore does not by itself yield a well-calibrated causal response surface. 
+
+CFR. CFR has the lowest mean Flickr peer PEHE, but its paired difference from TabPFN-v3 with aggregate features is small and its five-seed 95% interval, [−.012 , . 011] , includes zero; aggregate TabPFN also has the lower peer ATE error. Because the effects are homogeneous and additive, a model that conditions on z mainly needs to estimate one common exposure slope, which a two-head MLP can do well. 
+
+Exposure support. The peer contrast z = .2 → .7 lies within the observed exposure range in every realization except one BlogCatalog seed, whose minimum exposure is .24. However, z = .2
+
+is at or below the fifth percentile of observed exposures in every realization, so the peer estimates partly extrapolate even though treatment positivity holds by construction. 
+
+> 20
+
+TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+B.4. More results on Experiment 3 
+
+B.4.1. R ESOURCE USAGE REPORT 
+
+Table 5 compares the cost of the two reported Experiment 3 paths on one NVIDIA H100 GPU (medians of three timed repetitions on the seed-0 realization of each graph). “Query” covers all four counterfactual predictions, and “task parameters” counts only weights updated on the target graph; the TabPFN weights are frozen in both paths. Table 5: Single-GPU resource profile for the reported Experiment 3 pipelines. Times are median seconds after one excluded warm-up; memory is peak allocated GPU MiB. The PNA row uses 2,000 encoder updates plus 200 warm-start updates. This profiles the proposed-path trade-off, not a hardware-independent or budget-matched benchmark against all external methods.                             
+
+> Graph Pipeline Fixed features Fit / encoder train Query Peak GPU Task parameters / updates BlogCatalog Frozen diffusion + TabPFN .03 s 1.09 s 5.30 s 1,029 MiB 0 / 0 PNA + frozen TabPFN .00 s 305.05 s 6.16 s 2,299 MiB 218,946 / 2,000 (+200 warm) Flickr Frozen diffusion + TabPFN .05 s 1.06 s 5.77 s 1,103 MiB 0 / 0 PNA + frozen TabPFN .00 s 325.74 s 6.48 s 2,776 MiB 218,946 / 2,000 (+200 warm)
+
+The two paths differ almost entirely in training cost. Frozen diffusion with TabPFN needs no gradient updates and is ready in about a second, whereas the PNA adapter must train a small graph encoder for about five minutes and roughly doubles peak GPU memory. Prediction cost is similar for both, because they share the same frozen TabPFN decoder. Freezing the decoder therefore avoids fine-tuning the foundation model, but the learned representation is not free: its accuracy gains on dispersion-sensitive effects come at the price of a per-task encoder fit. B.4.2. F ULL RESULTS ON EXPERIMENT 3Table 6 gives the exact values behind Figure 3 (bottom), including an oracle that receives the DGP’s component features as a privileged ceiling. Figure 5 traces individual PEHE from raw features through the prescribed blocks to the PNA adapter and the oracle. 
+
+Learned adapters versus prescribed features. The PNA adapter has the lowest individual PEHE on both graphs and the lowest peer PEHE on Flickr. Against the best prescribed block, diffusion, its paired five-seed intervals exclude zero in these three cases (individual: [−.067 , −.008] on BlogCata-log and [−.092 , −.052] on Flickr; peer on Flickr: [−.056 , −.020] ). For peer PEHE on BlogCatalog it ties diffusion ( [−.033 , . 034] ). The GCN, GAT, and GIN adapters trail diffusion in every column. This is the pattern the design predicts: the effects depend on neighbor dispersion and two-hop structure that the prescribed blocks omit, and of the encoders only PNA, with its minimum, maximum, and standard-deviation aggregators, can represent dispersion directly. The oracle shows that substantial headroom remains. 
+
+Representation diagnostic. In Figure 5, individual PEHE falls from raw features to the one-hop mean and diffusion blocks, falls further with the PNA adapter, and is lowest for the oracle. The degree-aware aggsumlog block does no better than the mean, so degree information alone does not explain the gain. 
+
+21 SHI TIAN ARBOUR MAI RAO 0.1 .2 .3 individual PEHE raw mean degree diffusion PNA oracle 
+
+> BlogCatalog
+> 0.1 .2 .3 individual PEHE raw mean degree diffusion PNA oracle
+> Flickr
+
+Figure 5: Experiment 3 individual-PEHE representation diagnostic (means over five realizations; lower is better). “Mean” is the one-hop aggregate arm; “degree” is aggsumlog; and diffu-sion supplies one-, two-, and three-hop means. The PNA adapter and oracle components provide the learned and privileged reference points, respectively. 
+
+Other methods. CausalPFN with the same blocks performs about as well as the corresponding TabPFN arms for the individual effect but gives no peer estimate. GraphPFN and the network-causal baselines remain close to raw TabPFN for the individual effect. CFR’s peer means are inflated by one failed seed on each graph. About 1% of the simulated effect coefficients are negative (up to 1.2% on Flickr); these are retained without clipping. B.4.3. A BLATION : WHICH COMPONENTS MATTER IN THE PNA ADAPTER ?We ablate the PNA adapter in the Experiment 3 setting, with five seeds per graph. The full con-figuration is the adapter used in the main text: factual loss with MMD regularization, a 200-step diffusion-PCA warm start, a 24-dimensional representation, a 700-row training context, and 2,000 encoder updates. During training, the decoder is a single-member TabPFN with differentiable inputs and a 700-row context. After training, the reported method freezes the representation and refits a stan-dard TabPFN on all labelled nodes. Each row of Table 7 changes one component and keeps the PNA architecture and selection protocol fixed. The first part of a row label says how the representation is learned (training); the second says what predicts the effects from it (inference). 
+
+The decoder matters at both training and inference stages. Learning the representation through an MLP decoder instead of the frozen TabPFN decoder roughly triples individual PEHE and also worsens peer PEHE on both graphs, even though the final predictions still come from refit TabPFN. A PNA embedding alone therefore does not explain the gain; the decoder used to train it does. Likewise, replacing the refit TabPFN with HistGB on the same learned representation worsens both estimands. For both comparisons, the paired 95% intervals exclude zero for each graph and estimand. 
+
+Refitting TabPFN after training helps. Predicting effects with the training decoder, which has one ensemble member and a 700-row context, is worse than refitting standard TabPFN on all labelled nodes, for both estimands on both graphs. 
+
+The remaining components are secondary. Removing MMD or the warm start, reducing the representation to six dimensions, or shrinking the training context to 128 rows changes PEHE by at most about .013, in either direction. Only two of these individual-PEHE changes are distinguishable 
+
+> 22
+
+TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+Table 6: Experiment 3 held-out PEHE: mean (sample SD) over five realizations. Oracle is a privi-leged DGP-feature ceiling, not an eligible method. “–” denotes a method without a valid peer query (no exposure input, or a CATE-only interface). NetDeconfounder, TARNet, and CFR are their released interference variants. Bold identifies the lowest mean among eligible methods in each column. 
+
+BlogCatalog Flickr Method Individual Peer Individual Peer Oracle ceiling .0264 (.0021) .0812 (.0170) .0311 (.0028) .0434 (.0066) 
+
+TabPFN-v3, fixed graph features 
+
+raw .2588 (.0130) – .2869 (.0130) –aggregate .1347 (.0228) .1224 (.0201) .2137 (.0187) .1381 (.0065) diffusion .1198 (.0254) .1167 (.0181) .1577 (.0192) .1244 (.0096) 
+
+TabPFN-v3, learned graph adapter 
+
+GCN .1528 (.0275) .1311 (.0277) .2212 (.0132) .1459 (.0079) GAT .1425 (.0239) .1231 (.0159) .1924 (.0144) .1297 (.0060) GIN .1586 (.0274) .1261 (.0206) .2231 (.0088) .1427 (.0040) PNA .0825 (.0065) .1175 (.0153) .0859 (.0080) .0864 (.0072) 
+
+CausalPFN, fixed graph features 
+
+raw .2594 (.0126) – .2898 (.0138) –aggregate .1369 (.0255) – .2198 (.0243) –diffusion .1217 (.0258) – .1576 (.0259) –GraphPFN .1741 (.0301) .2031 (.0407) .2343 (.0134) .1861 (.0119) 
+
+Other baselines 
+
+NetDeconfounder .2070 (.0296) .1553 (.0180) .2538 (.0130) .1540 (.0121) NetEstimator .2171 (.0301) .2637 (.0335) .2765 (.0203) .1903 (.0054) RRNet .2129 (.0286) .2143 (.0336) .2775 (.0203) .1876 (.0189) TARNet .2659 (.0116) .1649 (.0116) .2868 (.0121) .1582 (.0104) CFR .2669 (.0240) .2534 (.1572) .2878 (.0136) .2423 (.1678) 
+
+from zero: removing the warm start hurts on BlogCatalog, and the six-dimensional representation hurts on Flickr. The gains of the adapter thus come from the encoder–decoder construction, not from MMD, a large context, or a large representation. B.4.4. T EST : HOW SENSITIVE IS PERFORMANCE TO TRAINING -CONTEXT SIZE ?We retrain the PNA adapter in Experiment 3 with training contexts of 128, 256, 512, 700, and 1,000 rows, keeping everything else fixed: the encoder, the 2,000 updates, the 256-row query batch, and the refit TabPFN on all labelled nodes used for the final estimates. Only the context of the training decoder changes. PEHE is flat across the sweep for both estimands on both graphs (Figure 6), and larger contexts do not help. Against the 700-row default, the only paired 95% interval that excludes zero is BlogCatalog individual PEHE at 128 rows, which is slightly better. A small training context therefore suffices. 
+
+23 SHI TIAN ARBOUR MAI RAO 
+
+Table 7: Focused PNA ablation in Experiment 3: held-out PEHE, mean (sample SD) over five Bernoulli-assignment realizations. “Full” is MMD + warm start, 24 dimensions, and a 700-row training context. All rows except the MLP-decoder row learn PNA through the frozen differentiable TabPFN decoder. “Refit TabPFN” is a standard TabPFN fit on all labelled nodes using the learned representation; “training decoder” reuses the single-member, 700-row decoder from training. TabPFN weights are never updated.                                      
+
+> BlogCatalog Flickr Representation learning / inference path Individual Peer Individual Peer Full / refit TabPFN .075 (.016) .114 (.010) .087 (.008) .087 (.007) Full / training decoder (700-row context, no ensembling) .090 (.012) .140 (.011) .100 (.009) .118 (.013) Full / HistGB .136 (.023) .199 (.024) .135 (.011) .138 (.015) No MMD / refit TabPFN .081 (.008) .115 (.009) .085 (.005) .079 (.002) No warm start / refit TabPFN .086 (.017) .119 (.012) .095 (.006) .087 (.007) 6-dimensional representation / refit TabPFN .081 (.010) .106 (.014) .099 (.011) .080 (.007) 128-row training context / refit TabPFN .062 (.009) .110 (.011) .079 (.006) .097 (.013) MLP decoder / refit TabPFN .206 (.021) .162 (.024) .251 (.019) .159 (.009)
+
+Figure 6: PNA PEHE versus training-decoder context size in Experiment 3. Points are five-seed means and error bars are sample SDs; the dotted line marks the 700-row default. B.4.5. D ECODER CONTEXT AT PREDICTION TIME : ALL ROWS VERSUS SAMPLED SUBSETS 
+
+After training, the reported method refits TabPFN with all labelled nodes as context, so the final predictions involve no random choice of context rows. We test whether sampled contexts would do as well. For each Experiment 3 realization we train the PNA encoder once and freeze it, then decode with TabPFN models that each condition on an independent random 700-row subset of the labelled nodes, averaging the predictions of K ∈ { 1, 3, 5} such models. Only the decoding context varies. Decoding with all labelled nodes is best for both estimands on both graphs; every sampled configuration has higher PEHE, with all paired 95% intervals excluding zero (Table 8). Averaging three or five subsets narrows the gap for the individual effect but not for the peer effect. Which subset is drawn matters little, though peer predictions are more sensitive to it than individual ones. 
+
+24 TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+Table 8: Decoder context at prediction time, with the PNA encoder frozen: held-out PEHE in Experiment 3, mean (sample SD) over five realizations. “All fit” decodes with every labelled node, as in all reported results. “K sampled” averages the predictions of K
+
+decoders, each conditioned on an independent random 700-row labelled subset. “ctx. SD” is the within-realization SD of PEHE across those subsets, averaged over realizations (Individual/Peer); it is undefined for K = 1 .                                     
+
+> BlogCatalog Flickr Decoding context Individual Peer ctx. SD (I/P) Individual Peer ctx. SD (I/P) All fit (deterministic) .072 (.006) .111 (.014) –.087 (.004) .087 (.005) –
+> K= 1 sampled .084 (.004) .144 (.022) –.102 (.005) .123 (.018) –
+> K= 3 sampled .077 (.004) .145 (.014) .002/.012 .094 (.003) .120 (.015) .003/.005
+> K= 5 sampled .076 (.004) .149 (.012) .003/.014 .093 (.003) .114 (.012) .004/.008
+
+B.4.6. T EST : WHETHER THE NUMBER OF OBSERVED OUTCOME -LABELS MATTERS 
+
+In many network applications the graph, covariates, and treatments are observed for every node, but outcomes are costly to collect. Fixed graph features with frozen TabPFN have nothing to train, whereas the PNA adapter must learn its encoder from the labelled nodes. We therefore repeat Experiment 3 with outcomes observed for only 5, 10, 20, 40, or 80% of nodes (260–4,157 on BlogCatalog, 379–6,060 on Flickr). Within a realization, the labelled sets are nested, treatment-stratified subsets of the 80% fit pool; everything else, including the 20% test nodes, is fixed. We compare four methods, each using only the labelled nodes: Diffusion (frozen TabPFN on the one-to three-hop diffusion block); PNA (the adapter, retrained at each budget); and Ridge and HistGB 
+
+S-learners on the same inputs as Diffusion, which isolate the contribution of the TabPFN predictor. 
+
+Fixed features win with few labels; the adapter wins with more. At 5 and 10% labels, Diffusion has the lowest individual PEHE on both graphs, because the adapter has too few labelled nodes to fit its encoder (Figure 7). The two are comparable at 20%, and from 40% onward PNA is clearly best on both graphs. Peer PEHE shows the same crossover on Flickr; on BlogCatalog, Diffusion and PNA remain comparable from 20% onward. 
+
+TabPFN beats conventional predictors on the same features. Diffusion has lower individual PEHE than HistGB at every budget on both graphs. Ridge does not improve with more labels, since a linear model cannot fit this nonlinear DGP. In practice, fixed diffusion features with frozen TabPFN are the better choice when outcome labels are very scarce; once enough labels are available, the PNA adapter captures graph structure that fixed summaries miss, such as neighbor dispersion. B.4.7. T EST : C ONDITIONAL TREATMENT OVERLAP 
+
+We vary treatment overlap within the Experiment 3 DGP by changing only the temperature T of the graph-confounded treatment logit, ei = sigmoid( ℓi/T ), over T ∈ { 1, . 1, . 05 , . 02 } with five seeds. The graph, covariates, outcome surface, true effects, and train/test split are fixed within a seed; treatments are drawn from a separate random stream. We summarize overlap by o = min {ei, 1 − ei},
+
+> 25
+
+SHI TIAN ARBOUR MAI RAO 
+
+Figure 7: Experiment 3 label-budget sweep. Error bars are sample SDs over five realizations; each method receives the same nested factual-label sets. computed from the true propensities. It falls about five-fold from T = 1 to T = .02 , where 71% of nodes have propensity outside [.1, . 9] .PEHE generally rises as overlap falls (Table 9, Figure 8). For the fixed-feature arms, peer PEHE rises more than individual PEHE, since the peer contrast queries the tails of the exposure distribution. PNA degrades gradually and has the lowest PEHE in every regime on both graphs, except for peer PEHE on BlogCatalog at T = 1 , where the aggregate arm is marginally lower. Table 9: Experiment 3 conditional-treatment-overlap sensitivity: held-out PEHE, mean (sample SD) over five seeds. o = min {ei, 1 − ei} is the DGP conditional-overlap score; only treatment assignment changes across regimes. I/P denote individual/peer PEHE.                                                                                 
+
+> Graph Regime oAgg. I Agg. P Diff. I Diff. P PNA I PNA P BlogCatalog strong ( T= 1 ).480 .143 (.032) .117 (.017) .127 (.028) .120 (.021) .070 (.006) .119 (.009) moderate ( T=.1).321 .143 (.031) .117 (.019) .129 (.026) .112 (.015) .081 (.006) .102 (.016)
+> weak ( T=.05 ).212 .145 (.031) .132 (.019) .130 (.026) .113 (.011) .079 (.005) .102 (.012)
+> very weak ( T=.02 ).093 .149 (.029) .143 (.012) .135 (.023) .147 (.028) .098 (.012) .115 (.024)
+> Flickr strong ( T= 1 ).478 .213 (.018) .121 (.012) .150 (.018) .103 (.010) .082 (.004) .073 (.014)
+> moderate ( T=.1).305 .215 (.020) .132 (.020) .153 (.015) .104 (.011) .082 (.006) .076 (.005)
+> weak ( T=.05 ).198 .218 (.020) .148 (.021) .156 (.015) .119 (.010) .087 (.006) .089 (.009)
+> very weak ( T=.02 ).089 .227 (.023) .166 (.024) .164 (.018) .144 (.021) .093 (.009) .101 (.020)
+
+26 TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+Figure 8: PEHE versus the DGP conditional-treatment-overlap score in Table 9. Points are regime means and error bars are sample SDs over five seeds. B.4.8. T EST : WHETHER THE PERFORMANCE GENERALIZES TO MORE NETWORKS ?We repeat Experiment 3 on two further graphs, Cora (citation) and Amazon-Computers (co-purchase), with the same DGP, five seeds, and 80/20 split as on BlogCatalog and Flickr. The four graphs differ substantially in size, density, degree tail, and feature assortativity (Table 10). Assortativity gap is the mean cosine similarity of edge endpoints’ features minus that of random node pairs. Covariates are reduced to ten components on every graph, so the comparison varies graph structure, not raw feature dimension. Table 10: Source-graph variation in the cross-graph Experiment 3 diagnostic. d.95 is the 95th percentile of degree; praw is source feature width before the common ten-component DGP reduction. 
+
+Graph Domain Nodes Density d.95 praw Assort. gap Cora citation 2,708 .0014 9 1,433 .112 BlogCatalog social 5,196 .0127 169 8,189 .007 Flickr social 7,575 .0084 247 12,047 .001 Amazon-Computers co-purchase 13,752 .0026 101 767 .148 
+
+The Experiment 3 pattern holds on all four graphs (Table 11). PNA improves individual PEHE over the best fixed-summary arm on every graph, and every paired 95% interval excludes zero. For peer PEHE it improves on Cora, Flickr, and Amazon-Computers and ties on BlogCatalog. The oracle remains well ahead on every graph, leaving room for better representations. 
+
+B.5. Experiment 4: when we know the form of heterogeneous effects 
+
+Experiment 4 is the counterpart of Experiment 3. There, effect heterogeneity depends on graph structure that fixed summaries omit. Here, it depends only on own covariates and the one-hop 
+
+27 SHI TIAN ARBOUR MAI RAO 
+
+Table 11: Cross-graph Experiment 3 PEHE: mean (sample SD) over five realizations. Fixed is the best eligible fixed-summary arm (diffusion in all eight columns); oracle is a privileged DGP-feature ceiling. Lower is better.                                     
+
+> Individual PEHE Peer PEHE Graph Raw Fixed PNA Oracle Fixed PNA Oracle Cora .268 (.009) .189 (.005) .151 (.011) .051 (.004) .124 (.003) .104 (.008) .048 (.006) BlogCatalog .259 (.013) .120 (.025) .082 (.007) .026 (.002) .117 (.018) .117 (.015) .081 (.017) Flickr .287 (.013) .158 (.019) .086 (.008) .031 (.003) .124 (.010) .086 (.007) .043 (.007) Amazon-Computers .226 (.026) .136 (.010) .083 (.015) .035 (.003) .157 (.009) .083 (.010) .051 (.005)
+
+neighbor mean, which the aggregate features supply directly. The question is whether a learned adapter still helps when the fixed features already contain the relevant statistic. The graph, covariates, network-confounded treatment, exposure, and 80/20 split are those of Experiment 2; only the response surface changes, making both slopes node-varying. With independent weights, define standardized own and neighbor-mean scores 
+
+rown  
+
+> i
+
+= std( w⊤
+
+> own
+
+Xi), rnbr  
+
+> i
+
+= std (︂ w⊤
+
+> nbr
+
+Xi)︂ ,
+
+analogous scores sown  
+
+> i
+
+, s nbr  
+
+> i
+
+, and 
+
+ri = .25 rown  
+
+> i
+
++ .25 rnbr  
+
+> i
+
+, si = .25 sown  
+
+> i
+
++ .25 snbr  
+
+> i
+
+, γi = si − r⊤sr⊤r ri,
+
+so that the own and spillover modifiers are orthogonal. The response surface is 
+
+Yi(a, z ) = bi + .5¯bi + (1 + ri)a + (1 + γi)z + .1ϵi,
+
+giving τD,i = 1 + ri and τS,i (0; .7, . 2) = .5(1 + γi). The coefficients 1 + ri and 1 + γi have standard deviations of about .3–.4 across nodes, so PEHE here measures recovery of genuine heterogeneity. Fixed aggregation is best in this case, as expected (Table 12). CausalPFN on aggregate features has the lowest individual PEHE, and frozen TabPFN on aggregate features the lowest peer PEHE, on both graphs. No learned adapter improves on them; PNA is the best adapter, and GCN, GAT, and GIN are well behind. Graph information is still essential: raw TabPFN and the network-causal baselines have several times the individual PEHE of the aggregate arms. Together with Experiment 3, this shows that the adapter pays off when the fixed summaries miss the relevant graph statistic, and not when they already contain it. 
+
+Appendix C. When the exposure mapping is unknown 
+
+C.1. Method 
+
+Every estimator in the main text receives a prescribed scalar exposure. The adapter extends to an unknown exposure mapping by also learning a representation hAi of the neighbors’ treatments and use rows [Xi, h Xi , A i, h Ai ]; no prescribed exposure enters the estimator. The treatment encoder is a one-hop set encoder. Each node j sends a message mj = ψη(︁ Aj , log(1 + dj ))︁ from a shared two-layer network. The encoder pools these messages over M (i), either N (i) (neighbors-only ) or 
+
+28 TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+Table 12: Experiment 4 held-out PEHE: mean (sample SD) over five realizations. “–” denotes a method without a valid peer query (no exposure input, or a CATE-only interface). NetDeconfounder, TARNet, and CFR are their released interference variants. Bold identifies the lowest mean in each column. 
+
+BlogCatalog Flickr Method Individual Peer Individual Peer 
+
+TabPFN-v3, fixed graph features 
+
+raw .2221 (.0093) – .2504 (.0075) –aggregate .0383 (.0042) .0967 (.0059) .0578 (.0012) .0576 (.0067) 
+
+diffusion .0440 (.0036) .1056 (.0100) .0666 (.0012) .0663 (.0055) 
+
+TabPFN-v3, learned graph adapter 
+
+GCN .1357 (.0082) .1158 (.0058) .2118 (.0139) .1328 (.0093) GAT .1342 (.0106) .1120 (.0044) .1798 (.0062) .1123 (.0086) GIN .1574 (.0286) .1163 (.0110) .2433 (.0121) .1397 (.0112) PNA .1146 (.0135) .1125 (.0100) .1140 (.0154) .0998 (.0101) 
+
+CausalPFN, fixed graph features 
+
+raw .2222 (.0090) – .2493 (.0074) –aggregate .0293 (.0032) – .0348 (.0020) –diffusion .0353 (.0027) – .0397 (.0027) –GraphPFN .1368 (.0147) .1758 (.0124) .2012 (.0164) .1725 (.0167) 
+
+Other baselines 
+
+NetDeconfounder .2333 (.0122) .1569 (.0101) .2856 (.0137) .1512 (.0106) NetEstimator .2335 (.0098) .2425 (.0351) .2655 (.0096) .1790 (.0130) RRNet .2328 (.0088) .2023 (.0235) .2650 (.0101) .1737 (.0072) TARNet .2262 (.0056) .2397 (.1643) .2507 (.0066) .1461 (.0164) CFR .2236 (.0072) .1771 (.0076) .2514 (.0075) .1587 (.0094) 
+
+N (i) (self-inclusive ), through their mean ¯mi = c−1
+
+> i
+
+∑︁ j∈M (i) mj , scaled sum, and coordinatewise variance, where ci = |M (i)|:
+
+hAi = LN (︂ ρη[︁ ¯mi, c −1/2
+
+> i
+
+∑︁ j∈M (i) mj , c −1
+
+> i
+
+∑︁ j∈M (i) m2 
+
+> j
+
+− ¯m2 
+
+> i
+
+, log(1 + ci)]︁)︂ 
+
+with a two-layer readout ρη. Messages are computed before any pooling and there is a single readout, so in the neighbors-only version hAi does not depend on Ai or on any non-neighbor’s treatment, even on graphs with cycles. The covariate encoder is a normalized GCN or the PNA encoder of Section 3.2. Both encoders are trained jointly through the frozen decoder with the factual loss; the MMD penalty applies only to hX .Queries recompute hA at each counterfactual assignment, with the selected encoders and the final decoder’s context held fixed. The own effect changes only Ai and keeps all neighbors’ assign-ments factual. For the peer effect τS,i (0; p1, p 0), we hold Ai = 0 , draw each neighbor’s treatment independently under πp0 or πp1 (assignments outside N (i) stay factual, which is equivalent under neighborhood interference), and average the decoder’s predictions over the draws. This is a Monte Carlo version of the policy average in (3) with the learned representation in place of a known expo-
+
+29 SHI TIAN ARBOUR MAI RAO 
+
+sure. Isolated nodes have no neighbors to reassign, so their peer effect is zero and they are excluded from peer-effect scoring. 
+
+C.2. Evaluation setup 
+
+We evaluate both treatment branches, self-inclusive and neighbors-only, on Experiments 1–4 and the cross-graph diagnostic, with the same splits and realization seeds as the known-exposure runs. The covariate encoder is a GCN throughout; on Experiment 3 and the cross-graph diagnostic we also use the PNA encoder of the known-exposure adapter. Experiments 1, 2, and 4 use 200 encoder updates and a six-dimensional covariate representation; Experiment 3 and the cross-graph diagnostic use 2,000 updates, a 24-dimensional covariate representation, and wider encoders. The treatment representation is six-dimensional, and the checkpoint with the lowest validation loss is selected. Peer effects average predictions over 32 paired Bernoulli allocations per policy. The decoder is TabPFN-v3. 
+
+C.3. Self-inclusive versus neighbors-only 
+
+Including the focal node’s own message makes no consistent difference. Across the paired self-minus-neighbors contrasts, nearly all intervals include zero; the few that exclude it point in both directions and are below .006 in magnitude. Tables 13 report the results. Table 13: Experiment 1 test PEHE of the unknown-exposure adapters with the TabPFN-v3 decoder: mean (sample SD) over ten realizations. There is no interference in this experiment, so only individual effects are evaluated. Lower is better. Compare Table 1.                   
+
+> Treatment representation BC .5 BC 1 BC 2 Flickr .5 Flickr 1 Flickr 2 Self-inclusive 2.93 (1.47) 3.24 (.95) 5.44 (1.56) 3.71 (.78) 4.89 (.71) 8.79 (1.31) Neighbors-only 2.89 (1.37) 3.26 (.95) 5.44 (1.59) 3.67 (.81) 4.92 (.73) 8.97 (1.73)
+
+C.4. The covariate encoder matters most 
+
+Replacing the GCN covariate encoder with PNA lowers individual PEHE in every paired realization of Experiment 3 and the cross-graph diagnostic, with all paired intervals excluding zero (Table 14). Peer PEHE also falls on Flickr, Cora, and Amazon-Computers, and is unchanged on BlogCatalog. These gains are much larger than any difference between the two treatment branches. Tables 14 report the results; intervals are paired t intervals across realizations. 
+
+C.5. Comparison with a prescribed exposure 
+
+We compare the unknown-exposure adapters with the known-exposure TabPFN-v3 configurations. Without interference (Experiment 1), they perform at the same level as the strongest known-exposure configurations (Table 13 versus Table 1). With homogeneous effects (Experiment 2), their individual PEHE nearly matches the known-exposure arms; their peer PEHE is higher, most clearly on Flickr, partly because the allocation average adds Monte Carlo error that a deterministic exposure contrast does not have. 
+
+> 30
+
+TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+Table 14: Unknown-exposure adapters: held-out PEHE, mean (sample SD) over five realizations with the TabPFN-v3 decoder, by covariate encoder hX (normalized GCN, or the PNA encoder of the known-exposure adapter; PNA is run on Experiment 3 and the cross-graph diagnostic only). “Self” is the self-inclusive and “Nbrs.” the neighbors-only treatment branch. Peer PEHE includes Monte Carlo integration error from 32 allocations. Amazon-Computers peer PEHE excludes evaluated isolates. Lower is better. 
+
+Individual PEHE Peer PEHE Setting Graph hX Self Nbrs. Self Nbrs. Exp. 2 BlogCatalog GCN .0103 (.0010) .0087 (.0013) .0439 (.0133) .0424 (.0137) Flickr GCN .0116 (.0016) .0089 (.0019) .0383 (.0079) .0420 (.0076) Exp. 3 BlogCatalog GCN .1496 (.0271) .1489 (.0264) .1256 (.0173) .1273 (.0221) PNA .1006 (.0102) .1059 (.0101) .1271 (.0091) .1247 (.0115) Flickr GCN .2197 (.0110) .2215 (.0114) .1386 (.0104) .1397 (.0121) PNA .0963 (.0085) .0948 (.0074) .0923 (.0090) .0891 (.0074) Exp. 4 BlogCatalog GCN .1251 (.0187) .1269 (.0220) .1116 (.0087) .1099 (.0040) Flickr GCN .2108 (.0110) .2121 (.0146) .1350 (.0048) .1383 (.0097) Breadth Cora GCN .208 (.012) .210 (.016) .130 (.009) .132 (.011) PNA .162 (.007) .160 (.009) .115 (.005) .112 (.005) Amazon-Computers GCN .142 (.014) .141 (.013) .110 (.018) .108 (.017) PNA .089 (.016) .083 (.010) .085 (.009) .086 (.010) 
+
+Under structural heterogeneity (Experiment 3 and the cross-graph diagnostic), the unknown-exposure adapters with the GCN covariate encoder match the known-exposure GCN adapter on Experiment 3. With the PNA covariate encoder, they come within about .01 of the known-exposure PNA adapter on Flickr and Amazon-Computers for both estimands, and within about .02 on Blog-Catalog and .01 on Cora; their individual PEHE is below fixed diffusion on all four graphs. Most of the gap to the known-exposure PNA adapter therefore comes from the covariate encoder, not from the learned exposure. The prescribed exposure is clearly better when it is exactly the response-relevant one, as in Experiment 4, where the fixed aggregate is much better than the learned treatment representation with the GCN covariate encoder. 
+
+C.6. Label budget and treatment overlap 
+
+We repeat the label-budget and overlap sweeps of Appendices B.4.6 and B.4.7 with the GCN covariate encoder (Table 15). Individual PEHE improves with more labels. It barely changes as overlap weakens; peer PEHE on BlogCatalog rises at the weakest overlap. 
+
+Appendix D. Theoretical results 
+
+D.1. Proof for Theorem 2 Proof Fix i, a, and p. Let W =(︁ (UX,j )j∈V , (UA,j )j∈V)︁ . Since G is fixed, (1) makes X and 
+
+A measurable functions of W . Hence so are Xi, Hi = h(i, G, X), Ai, and zi = g(AN (i)). By Assumption 4, UY,i ⊥⊥ W and UY,i ∼ PU . We use the following standard fact. If ξ ⊥⊥ W ,
+
+31 SHI TIAN ARBOUR MAI RAO 
+
+Table 15: Experiment 3 label-budget and conditional-treatment-overlap sweeps for the TabPFN-v3 unknown-exposure adapters (GCN covariate encoder): held-out PEHE, mean (sample SD) over five realizations. Compare Figure 7 and Table 9. Lower is better. 
+
+Individual PEHE Peer PEHE Graph Condition Self Nbrs. Self Nbrs. BlogCatalog 5% labels .209 (.031) .203 (.032) .248 (.065) .220 (.063) 10% labels .185 (.025) .184 (.031) .206 (.041) .214 (.046) 20% labels .168 (.028) .169 (.026) .162 (.015) .159 (.014) 40% labels .156 (.025) .159 (.025) .135 (.018) .141 (.020) 80% labels .150 (.027) .149 (.028) .124 (.017) .134 (.026) Flickr 5% labels .278 (.021) .270 (.022) .193 (.025) .190 (.025) 10% labels .255 (.024) .269 (.019) .171 (.012) .192 (.029) 20% labels .240 (.017) .236 (.021) .162 (.012) .159 (.014) 40% labels .225 (.011) .228 (.010) .149 (.011) .150 (.015) 80% labels .220 (.010) .223 (.013) .140 (.013) .139 (.011) BlogCatalog T = 1 .170 (.033) .169 (.033) .121 (.017) .124 (.015) 
+
+T = .1 .172 (.030) .172 (.030) .127 (.032) .123 (.020) 
+
+T = .05 .172 (.031) .172 (.032) .124 (.021) .131 (.013) 
+
+T = .02 .175 (.030) .174 (.029) .153 (.019) .164 (.016) Flickr T = 1 .227 (.015) .224 (.015) .129 (.013) .135 (.014) 
+
+T = .1 .226 (.015) .228 (.014) .127 (.014) .130 (.016) 
+
+T = .05 .227 (.011) .228 (.013) .129 (.014) .126 (.015) 
+
+T = .02 .235 (.016) .232 (.014) .131 (.012) .134 (.009) 
+
+T = t(W ), and ϕ is measurable with E|ϕ(ξ, T )| < ∞, then E[ϕ(ξ, T ) | T ] = ψ(T ) a.s., where 
+
+ψ(t) = E[ϕ(ξ, t )] .
+
+Step 1: observed regression. By consistency and Assumptions 1, 2, and 3, 
+
+Yi = fY,i (Ai, AN (i), X, G, U Y,i ) = fY (Ai, AN (i), X i, H i, U Y,i ) = ¯fY (Ai, z i, X i, H i, U Y,i ).
+
+Apply the fact with ξ = UY,i , T = ( Ai, z i, X i, H i), and ϕ = ¯fY , using E|Yi| < ∞. This gives 
+
+E[Yi | Ai, z i, X i, H i] = Q(Ai, z i, X i, H i) a.s. Let z satisfy ρp,i (z) > 0. By Assumption 5, 
+
+P (Ai = a, z i = z | Xi, H i) > 0 a.s. The conditional expectation on the left of (2) is therefore well defined for almost every value of (Xi, H i). On the event {Ai = a, z i = z} it equals Q(a, z, X i, H i),which proves (2). The argument uses no restriction on the treatment equations fA,j . The treatment may depend on X and G through statistics that Hi omits. 
+
+Step 2: policy mean. By Definition 1 and Assumptions 1, 2, and 3, jointly with X,
+
+Y do( Ai=a),π p 
+
+> i
+
+= ¯fY(︁ a, ˜Zi, X i, H i, U Y,i )︁ , ˜Zi = g( ˜AN (i)).
+
+Since ˜A−i is independent of U = ( W, (UY,j )j∈V ), the variables ˜Zi, UY,i , and W are mutually independent. The law of ˜Zi is ρp,i . Apply the fact with ξ = ( ˜Zi, U Y,i ) and T = X, using 
+
+32 TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+E|Y do( Ai=a),π p 
+
+> i
+
+| < ∞ and Fubini’s theorem. Since Xi and Hi are functions of X,
+
+μi(a, p, X) = E[︁ Y do( Ai=a),π p
+
+> i
+
+⃓⃓ X]︁ 
+
+=∑︂ 
+
+> z
+
+ρp,i (z)∫︂ ¯fY (a, z, X i, H i, u ) PU (du ) = ∑︂ 
+
+> z
+
+ρp,i (z) Q(a, z, X i, H i),
+
+where the sum runs over the finite support of ρp,i . The right-hand side depends on X only through 
+
+(Xi, H i), because Q is common to all units and ρp,i depends on i only through di, a function of Hi.By the tower property, it therefore also equals E[Y do( Ai=a),π p 
+
+> i
+
+| Xi, H i] = μ(a, p, X i, H i), which proves μi(a, p, X) = μ(a, p, X i, H i) and (3). 
+
+Step 3: identification. By Step 1, every Q(a, z, ·, ·) appearing in Step 2 equals the observed regression in (2). The weights ρp,i are known from p, g, and di. Moreover, Q is the same function for every unit, and di is a function of Hi by Assumption 2. Therefore (3) expresses μ as a common functional of the observed-data distribution. The contrasts τD and τS are differences of μ and are identified as well. 
+
+Appendix E. Configuration and comparison scope 
+
+Tables 16–18 list the data, protocol, and hyperparameters of every experiment. All methods share each realization’s fit/test split. Every trainable method selects its stopping point on a 20% validation subset of the fit pool, except NetDeconfounder in Experiment 1, which follows its released protocol (200 epochs on the full fit pool). Baselines use their released or default settings. Result manifests record software versions, seeds, per-seed scores, and drivers. Table 16: Data and evaluation protocol by experiment. “Tab-FM inputs” are the covariates given to TabPFN, CausalPFN, GraphPFN, and the adapter encoders; the MLP/GNN baselines and the raw-adjacency GCN adapter receive the full covariate matrix where noted.                                                                 
+
+> Exp. 1 Exp. 2 Exp. 3 Exp. 4 (appendix) Graphs BlogCatalog, Flickr BlogCatalog, Flickr BlogCatalog, Flickr BlogCatalog, Flickr Outcome model Guo et al. (2020), κ∈ { .5,1,2}homogeneous nonlinear, dispersion, two-hop one-hop linear modifiers Realizations 10 released per setting 5 (seeds 0–4) 5 (seeds 0–4) 5 (seeds 0–4) Fit / test split 80 / 20 80 / 20 (seed 10 ,000 + s)as Exp. 2 as Exp. 2 Tab-FM inputs SVD-100 of X100 10 LDA topics 10 LDA topics 10 LDA topics MLP/GNN inputs full row-normalized X100 10 LDA topics 10 LDA topics 10 LDA topics Treatment released (logistic) Bernoulli (ei)Bernoulli (ei)Bernoulli (ei)
+> Exposure zinone treated neighbor share treated neighbor share treated neighbor share Estimands τDτD,τS(0; .7, . 2) τD,τS(0; .7, . 2) τD,τS(0; .7, . 2)
+> Adapter budget small small large small
+
+Appendix F. Node-level heterogeneity, degree, and support diagnostics 
+
+Figures 9 and 10 examine node-level estimates of frozen diffusion and the PNA adapter on one realization (Flickr, seed 0). In Experiment 4, both methods track the true individual and peer effects closely, as the fixed summary matches the DGP. In Experiment 3, diffusion shrinks the peer effects strongly toward their mean, whereas PNA largely preserves their spread and also tracks individual 
+
+33 SHI TIAN ARBOUR MAI RAO 
+
+Table 17: Foundation-model and adapter settings. The “small” and “large” adapter budgets are referenced in Table 16. 
+
+Component Setting Value Frozen TabPFN package; versions tabpfn 8.4.0; v2 and v3 checkpoints estimator S-learner on [covariate block , A i, z i]; default ensemble size feature blocks raw, aggregate, aggsum, aggsumlog, diffusion (1–3 hops) Adapter (all budgets) optimizer Adam, learning rate 10 −3, gradient clipping 1.0 encoder 3 layers, GELU between layers, layer-normalized output training decoder differentiable TabPFN, one estimator, weights frozen objective factual squared error + 3 · MMD 2 (treated vs. control) context / query rows 700 / 256 per update warm start 200 Adam steps (lr 5 × 10 −3) toward diffusion-PCA features selection validation loss every max(25 , steps /6) updates final decoder ordinary TabPFN on all fit rows, encoder frozen Adapter, small budget dimension / width / updates 6 / 32 / 200 Adapter, large budget dimension / width / updates 24 / 96 / 2,000 GCN convolution symmetric-normalized, with self-loops GAT convolution 4 heads, averaged GIN convolution two-layer GELU MLP PNA convolution mean, min, max, std aggregators; identity, amplification, attenuation scalers Raw-adjacency GCN architecture 2 layers, width and dimension 100, ReLU, dropout .1, unnormalized adjacency, no output normalization, no warm start CausalPFN package; checkpoint causalpfn 0.1.4; vdblm/causalpfn 
+
+inputs same covariate blocks as TabPFN, exposure as a covariate; returns τD only GraphPFN model released graphpfn-1.3 checkpoint, in-context prediction on [Xi, A i, z i]
+
+preprocessing PCA to min(64 , d ) dimensions 
+
+Table 18: Network-causal and conventional baselines. All neural baselines use Adam, early stopping on the validation subset, and outcome standardization within the fit pool. Interference variants add the exposure zi as an outcome-head input; “penalty” is the weight of the listed balancing term. ∗NetDeconfounder uses the raw adjacency in Experiment 1, where it runs its released protocol without early stopping, and the row-normalized adjacency with self-loops in Experiments 2–4. †15 leaves in the PNA ablation (Appendix B.4.3).                                                                      
+
+> Method Encoder Width Max epochs Patience Learning rate Weight decay Penalty NetDeconfounder 2-layer GCN ∗100 200 60 ∗10 −210 −5Wasserstein, 10 −4
+> NetEstimator GCN 32 300 40 10 −310 −5adversarial on Aand z, .5 / .5 RRNet GCN 32 500 60 10 −310 −5reweighted Wasserstein, .1 TARNet MLP (64-d representation) 64 1,000 60 10 −310 −4none CFR MLP (64-d representation) 64 1,000 60 10 −310 −4Wasserstein, 1 Ridge ––––––ℓ2, 1; standardized inputs HistGB trees, 31 leaves †–300 iterations none .05 –ℓ2,10 −3
+> XGBoost depth-6 trees –500 trees none .05 –ℓ21; row/column subsample .8; min. child weight 5
+
+effects more closely (Figure 9). The PNA adapter’s lower PEHE thus reflects better recovery of node-level heterogeneity, not only a shift in the mean effect. Figure 10 breaks the Experiment 3 errors down further. Individual-effect error falls with degree for both methods, and PNA’s advantage is concentrated among low-degree nodes, where fixed neighborhood summaries are least informative. Peer-effect error shows no systematic trend with the distance from the queried exposures p0 = .2 and p1 = .7 to the nearest observed exposures among fit-pool nodes of similar degree, so the peer contrast shows no sign of extrapolation error. 
+
+34 TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+Figure 9: True versus estimated held-out heterogeneous effects for Flickr seed 0. Blue is frozen diffusion and red is the PNA adapter; the dashed line is the diagonal. 
+
+35 SHI TIAN ARBOUR MAI RAO 
+
+Figure 10: Experiment 3 error slices for Flickr seed 0. Left: individual absolute-effect error by balanced degree quantiles. Right: peer absolute-effect error by balanced bins of degree-stratified exposure-support distance. 
+
+> 36
+
+TANI: T ABULAR FOUNDATION MODEL ADAPTATION UNDER NETWORK INTERFERENCE 
+
+37
