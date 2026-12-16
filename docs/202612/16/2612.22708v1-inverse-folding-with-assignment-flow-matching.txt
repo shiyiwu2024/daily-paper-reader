@@ -1,0 +1,2255 @@
+Inverse Folding with Assignment Flow Matching
+François Rozet
+frozet@eit.org
+Ellison Institute of Technology
+David Narganes-Carlon
+dnarganescarlon@eit.org
+Ellison Institute of Technology
+Flaviu Cipcigan
+fcipcigan@eit.org
+Ellison Institute of Technology
+Abstract
+Inverse folding is the task of designing protein sequences compatible with a given back-
+bone and molecular environment. Leading approaches choose residues autoregressively, in a
+number of steps that grows with sequence length. In this work, we introduce InverseFlow,
+a message-passing neural network that updates all residues in parallel through continuous
+ﬂow matching. We propose a simple formulation of assignment ﬂow matching where the
+ﬂow velocity is a closed-form function of the categorical denoising posterior, learned by
+cross-entropy. This lets us derive a second-order sampler that is accurate with few net-
+work evaluations. We benchmark InverseFlow on 1172 protein complexes from FoldBench.
+At matched diversity, InverseFlow improves native sequence recovery by 1.6-2.3 percentage
+points and refolding rate by 1.2-5.3 percentage points over LigandMPNN, while generating
+designs in a third of the GPU time.
+1
+Introduction
+Protein design enables the creation of new catalysts (Ahern et al., 2026), binders to therapeutic targets (Wat-
+son et al., 2023), and proteins that recognize small molecules or nucleic acids (Dauparas et al., 2025). These
+applications have in common the need to ﬁnd sequences compatible with a target backbone and its molec-
+ular environment, a task known as inverse folding. Formally, let y1:L = (y1, . . . , yL) ∈{1, . . . , K}L denote a
+sequence of L residues over an alphabet of size K, b1:L ∈R3×4×L the target backbone atom (N, Cα, C, O)
+coordinates, and c ∈R3×A × NA the coordinates and atomic numbers of the A surrounding atoms. For a
+complex with multiple protein chains, y1:L can be the concatenation of their sequences, with L their total
+length. The goal is to sample from the joint conditional distribution P(y1:L | b1:L, c).
+Deep learning has made inverse folding both fast and broadly applicable. ProteinMPNN (Dauparas et al.,
+2022) uses a message-passing neural network (MPNN) to encode the backbone and decode residues autore-
+gressively. LigandMPNN (Dauparas et al., 2025) extends this approach to explicitly account for context
+atoms, enabling sequence design around small molecules, nucleotides, and metals.
+Both models assign
+residues one at a time, making the number of decoding steps grow with the size of the complex. To reduce
+the number of sampling steps, Yang et al. (2023) adapt ProteinMPNN to decode several residues at a time.
+This approach is akin to masked diﬀusion, as implemented in other recent inverse folding models (Yi et al.,
+2023; Bai et al., 2025; Yi et al., 2025), where several tokens are independently sampled at each step, given the
+partially masked sequence (Liu et al., 2025). With too few steps, choosing tokens independently can produce
+incompatible combinations, even when each token is plausible on its own. In the worst case, generating valid
+sequences reliably requires a number of steps that grows linearly with sequence length (Feng et al., 2025).
+Recent progress in continuous diﬀusion language models (CDLMs) suggests an alternative to discrete de-
+coding (Li et al., 2022; Dieleman et al., 2022; Deschenaux et al., 2026). These models iteratively denoise
+continuous representations of all tokens in parallel. However, the geometry of these representations matters.
+1
+arXiv:2612.22708v1  [cs.LG]  14 Dec 2026
+
+
+On the probability simplex, linear interpolation from noise to one-hot targets shrinks the support of each
+category as sampling progresses. This can rule out categories before the endpoint and introduce discontinu-
+ities in the ﬂow velocity, making numerical integration sensitive to the step size (Stark et al., 2024; Williams
+et al., 2026). In addition, scaling studies have found that CDLMs can require substantially more training
+compute than autoregressive models to reach comparable perplexity on text modalities (Yang et al., 2026).
+In this work, we introduce InverseFlow, a continuous ﬂow matching model that designs protein sequences
+in parallel (Figure 1). The underlying MPNN is trained to predict the distribution of each residue from the
+backbone, molecular context, and noisy sequence representation on the probability simplex.
+Input · backbone b1:L and context c
+8R6K
+N
+CA, C
+O
+ligand Y78
+Graph · local residue frame
+8R6K · A28
+≤ 31 residues and ≤ 16 context atoms within 16 Å
+e1
+e2
+e3
+Assignment flow matching
+xα = x0 ⊕ (α x1 + 1 − α)
+xα = softmax(ℓα)
+∂α ℓα = P(y | xα)
+1 − α
+x1 = ey
+xα
+x0
+InverseFlow · inference
+2 message-passing neural networks
+θ
+Encoder
+structure only
+θ
+Decoder
+state + structure
+Noisy state xα
+Posterior Qθ(yi | xα, b1:L, c)
+L
+K A
+E
+P
+5 of 32 classes shown
+continuous update ∂α ℓα,i
+×32
+Benchmark · 1172 FoldBench complexes
+InverseFlow
+InverseFlow (no context)
+ADFLIP
+LigandMPNN
+ProteinMPNN
+recovery + diversity = 1
+0
+20
+40
+60
+40
+45
+50
+55
+diversity (%)
+recovery (%)
+Output · sequence y1:L
+8R6K · A23–34
+native
+L
+K D A
+R
+P
+F
+L
+Q P
+V D
+design 1
+L
+K
+A
+A
+E
+P
+F
+L
+H P
+V N
+design 2
+L
+K
+E
+A
+F
+P
+F
+L
+K
+P
+V D
+design 63
+L
+E
+D A
+K
+P
+F
+L
+T
+P
+V D
+design 64
+R
+P
+E
+A Q P
+F
+L
+E
+P
+V D
+recovery
+diversity
+argmax
+Figure 1: InverseFlow designs sequences for a target backbone and its molecular context. The molecular
+geometry is represented by a directed graph linking neighboring residues and context atoms. Edge features
+include the positions of the sending node’s atoms in the receiving node’s local frame, determined by the N-Ca-
+C plane. These relative positions are invariant to global rotations and translations. The sequence generation
+task is framed as continuous ﬂow matching on the probability simplex. Under the proposed assignment
+interpolant, the state xα follows a straight path on the simplex. With a uniform Dirichlet distribution for
+the noise x0, the induced conditional distributions p(xα | x1) have full support on the open simplex for all
+time α < 1. The resulting logit velocity ∂αℓα is a closed-form function of the categorical denoising posterior
+P(y | xα). InverseFlow learns this posterior during training by minimizing cross-entropy. At inference, it
+integrates the ﬂow to update all residues in parallel. Residue identities are assigned only at the ﬁnal step. On
+FoldBench interfaces, InverseFlow recovers more native residues than LigandMPNN at matched diversity.
+2
+
+
+We propose a simple formulation of assignment ﬂow matching (Boll et al., 2025) based on the assignment
+interpolant. This interpolant gives a closed-form velocity in terms of the categorical denoising posterior,
+which we learn by cross-entropy. We also derive a higher-order sampler for the closed-form ﬂow, achieving
+accurate sampling in few neural evaluations.
+We train InverseFlow on experimentally determined structures from the Protein Data Bank (PDB) and
+benchmark it against existing inverse-folding methods on 1172 protein complexes from FoldBench (Xu et al.,
+2025), spanning interactions of proteins with other proteins, peptides, small molecules, DNA, and RNA.
+We measure design quality alongside diversity from 64 designs for each complex, method, and temperature
+combination. At matched diversity, InverseFlow improves native sequence recovery by 1.6-2.3 percentage
+points (pp) and refolding rate by 1.2-5.3 pp over the autoregressive LigandMPNN on the full benchmark.
+With 32 integration steps, InverseFlow generates the FoldBench designs in a third of the GPU time required
+by ProteinMPNN.
+In the following, we present our main contributions in three sections. In Section 2, we motivate and develop
+the proposed continuous categorical ﬂow and derive its sampler. Readers primarily interested in the inverse-
+folding application can proceed directly to Section 3 for the description of InverseFlow and Section 4 for its
+evaluation.
+2
+Assignment ﬂow matching
+In this section, we propose and motivate the assignment interpolant for continuous categorical ﬂow matching.
+As this contribution is not bound to the task of inverse folding, we temporarily omit the backbone b1:L and
+context c from the notation, to focus on a set of categorical random variables y1:L ∈{1, . . . , K}L following
+a joint probability distribution P(y1:L) of interest.
+2.1
+Continuous ﬂow matching
+Let p0(x) and p1(x) be two arbitrary distributions over X ⊆RD and I : [0, 1] × X × X →X be a suﬃciently
+smooth interpolant such that I(0, x0, x1) = x0 and I(1, x0, x1) = x1. The central idea behind continuous
+ﬂow matching (Lipman et al., 2023; Liu et al., 2023) is that the interpolation xα = I(α, x0, x1) for random
+draws x0 ∼p0 and x1 ∼p1 determines a series of intermediate marginal distributions pα(x) and a probability
+ﬂow ODE
+∂αxα = Ep(x0,x1|xα)[∂αI(α, x0, x1)]
+(1)
+that provides a bijective mapping between any two marginals. In other words, one can ﬁrst sample x0 ∼p0,
+then solve Eq. (1) from α = 0 to 1, to obtain x1 ∼p1.
+2.2
+Simplex interpolant and velocity
+To adapt this framework to categorical data, we have to deﬁne three components: a base distribution p0, a
+target distribution p1, and an interpolant I. Let us consider the case of a single categorical random variable
+y ∈{1, . . . , K} with distribution P(y) ﬁrst, and generalize to the set y1:L later. The target distribution
+p1(x) = ∑K
+k=1 P(y = k) δ(ek −x) is a mixture of Dirac masses at the vertices ek of the probability simplex
+∆K−1 = {x ∈RK : x · 1 = 1, x ≥0}. Following Stark et al. (2024), we choose the uniform Dirichlet
+distribution p0(x) = Dir(x | 1) = Γ(K) as base distribution, where 1 = ∑K
+k=1 ek is the all-ones vector.
+The simplest interpolant would be the linear interpolation I(α, x0, x1) = (1 −α)x0 + αx1, as used by most
+ﬂow matching applications for continuous data. It transfers a fraction α of the non-target probability mass
+to the target category, so the target probability in xα is at least α. However, as argued and veriﬁed by Stark
+et al. (2024), this choice leads to pathological behaviors due to the discontinuities and shrinking support
+of the resulting marginals pα(x), illustrated in Figure 2. Stark et al. (2024) attribute this limitation to the
+interpolant perspective as a whole, and specify instead a Dirichlet conditional probability path1
+p(xα | x1) = Dir(xα | 1 +
+α
+1 −αx1),
+(2)
+1We reparametrize the time variable as
+α
+1−α in Dirichlet FM to compare the paths on the same time scale.
+3
+
+
+thereby ensuring full support over the open simplex ∆◦
+K−1 = {x ∈∆K−1 : x > 0} at all times α < 1.
+While this choice resolves the issues introduced by the linear interpolant, it loses the closed-form conditional
+velocity ∂αI(α, x0, x1) used in Eq. (1).
+This motivates the assignment interpolant
+I(α, x0, x1) = x0 ⊕(αx1 + 1 −α),
+(3)
+where x⊕z = x⊙z
+x·z denotes the perturbation operation from Aitchison geometry (Aitchison, 1982). Intuitively,
+the perturbation boosts the target probability by a factor
+1
+1−α relative to other categories. For any noise
+vector x0 ∈∆◦
+K−1 in the open simplex and any target vertex x1 = ek, Eq. (3) satisﬁes the interpolant
+boundary conditions I(0, x0, x1) = x0 ⊕1 = x0 and I(1, x0, x1) = x0 ⊕ek = ek = x1. For ﬁxed endpoints,
+this interpolant traces the conditional curves of assignment ﬂow matching (Boll et al., 2025) up to a change
+of time u = −log(1 −α).
+When combined with the uniform Dirichlet base distribution, the assignment interpolant induces a scaled
+Dirichlet (Monti et al., 2011) conditional probability path
+p(xα | x1) = Γ(K)
+1 −α
+(1 −αxα · x1)K ,
+(4)
+which also ensures full support over the open simplex ∆◦
+K−1 at all times α < 1.
+More generally, the
+assignment interpolant guarantees this property for any base distribution p0 with full support over the open
+simplex, such as Dirichlet or logistic-normal distributions.
+Importantly, the assignment interpolant takes a simple additive form in logit coordinates. It increases the
+target logit by −log(1 −α) and leaves the other logits ﬁxed. For α < 1, we write
+ℓα = log x0 −log(1 −α) x1,
+(5)
+where xα = softmax(ℓα). Diﬀerentiating gives the conditional logit velocity
+∂αℓα =
+x1
+1 −α,
+(6)
+which only depends on the target x1 and time α. By the chain rule, the conditional simplex velocity is
+∂αI(α, x0, x1) = J(xα) ∂αℓα = J(xα) x1
+1 −α,
+(7)
+Data
+Noise
+Noise
+Data
+® = 0
+® = 0.25
+® = 0.5
+® = 0.75
+® = 0.95
+® = 1
+® = 0
+® = 0.25
+® = 0.5
+® = 0.75
+® = 0.95
+® = 1
+Linear FM  x® = (1 −®)x0 + ®x1
+Dirichlet FM  x® » Dir(𝟙+
+®
+1 −®x1)
+Assignment FM  x® = x0 © (®x1 + 1 −®)
+Conditional distributions p(x® j x1)
+Marginal distributions p®(x)
+Figure 2: (Left) Conditional distributions p(xα | x1) for the target vertex x1 = e1. The assignment in-
+terpolant determines unique trajectories between the target x1 and the noise vector x0 ∼Dir(1), while
+inducing conditional distributions p(xα | x1) with full support on the open simplex ∆◦
+K−1. (Right) Marginal
+distributions pα(x) under the category prior P(y) = (0.3, 0.5, 0.2). For Dirichlet and Assignment FM, the
+density pα(x) and its velocity ﬁeld are deﬁned everywhere at all times α < 1.
+4
+
+
+where J(xα) = diag(xα) −xαx⊤
+α is the Jacobian of the state xα with respect to the logits ℓα. Since this
+Jacobian is ﬁxed given xα, it factors out of the conditional expectation in Eq. (1), giving
+∂αxα = E[J(xα) x1
+1 −α | xα] = J(xα)E[x1 | xα]
+1 −α
+.
+(8)
+We recover this simplex ﬂow by applying softmax to the solution of the logit ﬂow
+∂αℓα = E[x1 | xα]
+1 −α
+= P(y | xα)
+1 −α
+,
+(9)
+where P(y | xα) is the categorical posterior. Under the change of time u = −log(1−α), the resulting simplex
+dynamics form an assignment ﬂow (Åström et al., 2017; Savarino et al., 2024) with the categorical posterior
+as aﬃnity.
+2.3
+Posterior training
+Following Stark et al. (2024), we approximate the posterior P(y | xα) with a classiﬁer Qθ(y | xα) trained to
+minimize the standard cross-entropy (CE) loss
+L(θ, α) = EP (y)Ep(xα|y)[−log Qθ(y | xα)].
+(10)
+Intuitively, the cross-entropy becomes smaller as α approaches 1 and the target y becomes dominant in the
+state xα. However, there is a non-zero probability at any α < 1 that the target y does not dominate. We
+deﬁne the probability for the state xα to "give away" the target y as the probability that its largest element
+(MAP) identiﬁes the target
+G(α) = P(y = arg max
+k
+xα · ek) = EP (y)[P(y = arg max
+k
+xα · ek | y)] =
+K−1
+∏
+k=1
+k
+k + 1 −α.
+(11)
+As illustrated in Figure 3, this probability smoothly increases from
+1
+K at α = 0 to one at α = 1. This
+means that the classiﬁer Qθ should keep some uncertainty in low-noise (high α) regimes. However, as the
+0.00
+0.25
+0.50
+0.75
+1.00
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+give-away probability G(α)
+chance 1/K
+0.00
+0.25
+0.50
+0.75
+1.00
+0
+1
+2
+3
+entropy H(y ∣xα)
+interpolation coefficient α (noise → data)
+Linear FM
+Dirichlet FM
+Assignment FM
+Fano bound F(α)
+Figure 3: Target identiﬁability along the three ﬂows for K = 32. (Left) Probability that the target category
+y is the largest element of the perturbed state xα. The Assignment FM curve uses Eq. (11). The other
+curves are Monte Carlo estimates from 100000 samples per coeﬃcient α. (Right) Expected posterior entropy
+(in nats) under a uniform category prior. Estimates use 100000 samples per α. The dashed curve is the
+Fano bound F(α) from Eq. (12).
+5
+
+
+parameters θ are shared across all levels α, there is a risk that the classiﬁer prioritizes the more challenging
+high-noise (low α) regimes.
+In the diﬀusion modeling literature, this imbalance is sometimes addressed by reweighting the loss across
+noise levels (Song et al., 2021; Karras et al., 2022). In our case, the minimal expected cross-entropy loss
+is the conditional entropy of the posterior H(y | xα). Since the latter has no closed-form expression for
+the chosen Dirichlet base distribution p0, we instead use the upper bound given by Fano’s inequality (Fano,
+1961)
+H(y | xα) ≤F(α) = −G(α) log G(α) −(1 −G(α)) log 1 −G(α)
+K −1 .
+(12)
+Finally, the weighted training objective becomes
+arg min
+θ
+Ep(α)[w(α) L(θ, α)],
+(13)
+with w(α) = F (0)
+F (α) the loss weight and p(α) the distribution of α ∈[0, 1 −ε] during training, with ε = 10−4
+in our experiments.
+2.4
+Multiple categorical variables
+We now return to the set of categorical variables y1:L. Following Stark et al. (2024), we relax each variable
+yi onto its own simplex, such that the state xα = (xα,1, . . . , xα,L) lies in the multi-simplex ∆L
+K−1. The
+target x1 stacks the vertices eyi and the base distribution p0 draws each x0,i independently from Dir(1).
+The interpolant and softmax act separately on each variable, and the conditional path factorizes as p(xα |
+x1) = ∏L
+i=1 p(xα,i | x1,i). Averaging the conditional logit velocity
+x1,i
+1−α over the posterior given the entire
+state gives
+∂αℓα,i = P(yi | xα)
+1 −α
+,
+(14)
+where P(yi | xα) is the posterior marginal of yi. The variables are updated in parallel and remain coupled
+through their posteriors.
+As the ﬂow velocity (9) only requires these marginals, and not the joint posterior P(y1:L | xα), we can
+train a factorized classiﬁer ∏L
+i=1 Qθ(yi | xα) by minimizing the sum of the per-variable cross-entropies,
+which recovers the marginals Qθ(yi | xα) = P(yi | xα). The weighting of Eq. (13) remains valid, since
+H(yi | xα) ≤H(yi | xα,i) ≤F(α).
+2.5
+Adams-Bashforth sampling
+To generate samples, we integrate the logit ﬂow (9) in N steps with boundaries 0 = α0 < α1 < · · · <
+αN = 1.
+We replace the posterior marginals with the classiﬁer predictions qi(α) = Qθ(yi | xα), where
+xα = softmax(ℓα) is computed separately at each position. The logits then satisfy
+ℓb = ℓa +
+∫b
+a
+q(u)
+1 −u du
+(15)
+for any 0 ≤a < b < 1. The integral cannot be computed exactly, as q(u) depends on the unknown states xu
+within the step. Following exponential integrator methods (Coudière et al., 2018), we evaluate the classiﬁer
+once at the start of each step [αn, αn+1] and approximate q(u) by the Lagrange polynomial of degree m that
+interpolates the m + 1 latest predictions
+˜q(u) =
+m
+∑
+j=0
+λj(u) q(aj),
+λj(u) =
+∏
+k̸=j
+u −ak
+aj −ak
+.
+(16)
+6
+
+
+Its nodes are the starts aj = αn−j of the current (j = 0) and m previous (j = 1, . . . , m) steps. Integrating
+the polynomial ˜q(u) instead of the predictions q(u) gives
+ℓb = ℓa +
+m
+∑
+j=0
+wjq(aj),
+wj =
+∫b
+a
+λj(u)
+1 −u du,
+(17)
+where the weights wj are closed-form. For m = 0, the basis is λ0(u) = 1 and the weight w0 = h = log 1−a
+1−b ,
+which gives the exponential Euler step
+ℓb = ℓa + hq(a).
+(18)
+For m = 1, the basis polynomials are λ0(u) =
+u−a1
+a−a1 and λ1(u) =
+a−u
+a−a1 , which gives the second-order
+exponential Adams-Bashforth step
+ℓb = ℓa + (h + d)q(a) −dq(a1),
+d = (1 −a)h −(b −a)
+a −a1
+.
+(19)
+As m previous predictions are reused, each step requires a single evaluation of the classiﬁer, which is the
+strength of multi-step solvers. Since the factor
+1
+1−u is integrated exactly, the discretization error comes from
+extrapolating q(u). In practice, we start with exponential Euler and increase the interpolation degree as
+predictions become available. Once m + 1 predictions are available, the multistep update has order m + 1
+for smooth q(u) (Coudière et al., 2018).
+At the ﬁnal step, the logit increment in Eq. (17) grows as h˜q(1) as b →1. If the extrapolated prediction has
+a unique maximum, softmax concentrates all probability on that category. We therefore assign each variable
+to the category
+ˆyi = arg max
+k
+˜qi(1) · ek.
+(20)
+Given the initial noise x0, the sampling procedure, summarized in Algorithm 1, is fully deterministic.
+Algorithm 1 Exponential Adams-Bashforth sampling with variable-order startup.
+Input: classiﬁer Qθ, initial state x0, boundaries 0 = α0 < α1 < · · · < αN = 1, degree m
+1
+ℓ0 ←log x0
+2
+for n = 0, . . . , N −1 do
+3
+xαn ←softmax(ℓαn)
+softmax per position
+4
+q(αn) ←(Qθ(yi | xαn))L
+i=1
+single classiﬁer evaluation
+5
+if αn+1 < 1 then
+6
+wj ←∫αn+1
+αn
+λj(u)(1 −u)−1 du for j = 0, . . . , min(m, n)
+closed-form weights
+7
+ℓαn+1 ←ℓαn + ∑min(m,n)
+j=0
+wjq(αn−j)
+Eq. (17)
+8
+else
+9
+ˆyi ←arg maxk ˜qi(1) · ek for i = 1, . . . , L
+Eq. (20)
+10
+return ˆy1:L
+2.6
+Time schedule
+Both the training distribution p(α) in Eq. (13) and the step boundaries αn in Section 2.5 require a schedule
+for the coeﬃcient α. Evenly spaced coeﬃcients are a poor choice, as the information about the target revealed
+by the state xα is far from linear in α. As illustrated in Figure 3, the give-away probability G(α) increases
+slowly from
+1
+K and only rises sharply as α →1. Instead, we deﬁne the coeﬃcient α(t) as a function of a
+time t ∈[0, 1], such that G(α(t)) follows a prescribed increasing function g(t) with g(0) = 0 and g(1) = 1.
+As Eq. (11) is not easily inverted, we rely on the lower bound
+G(α) =
+K−1
+∏
+k=1
+k
+k + 1 −α ≥αHK−1,
+HK−1 =
+K−1
+∑
+k=1
+1
+k ,
+(21)
+7
+
+
+which is tight near α = 1. We therefore set
+α(t) = g(t)
+1
+HK−1 ,
+(22)
+which guarantees G(α(t)) ≥g(t). We ﬁnd g(t) = t2 to work well experimentally. During training, we draw
+t uniformly in [0, 1], which determines p(α). During sampling, we space time evenly, that is αn = α( n
+N ).
+In the context of language modeling, Dieleman et al. (2022) ﬁt a time warp to the cross-entropy observed
+during training so that predictive uncertainty changes approximately linearly in warped time. The choice
+g(t) = t in our schedule would analogously make the lower bound on give-away probability linear in time.
+3
+InverseFlow
+In Section 2, we omitted the conditioning on the target backbone b1:L and molecular context c to develop
+a ﬂow for categorical data.
+We now restore these conditions to sample a sequence y1:L from the joint
+distribution P(y1:L | b1:L, c). The state xα contains a probability vector over residue identities for each
+position. The coeﬃcient α runs from 0 at the initial noise to 1 at the ﬁnal sequence, where each vector
+identiﬁes a single residue.
+3.1
+Architecture and geometry
+We adapt the encoder-decoder architecture of LigandMPNN (Dauparas et al., 2025), illustrated in Figure 1.
+The encoder operates on a graph of residues and context atoms. Each residue forms one node, represented
+by its four backbone atoms (N, Cα, C, O). We retain context atoms within 12 Å of any residue’s Cα and
+give each retained atom its own node. Each residue (resp. context) node receives edges from up to 31 (resp.
+32) neighboring residues and 16 neighboring context atoms. Edges connect nodes at most 16 Å apart, using
+Cα coordinates for residues.
+Each edge describes the geometry of the interaction between two nodes. We choose to represent this geometry
+as the position of the sending node’s atoms relative to the local frame of the receiving node. For residue nodes,
+the frame is centered at Cα, with its ﬁrst axis pointing towards N and its second axis within the N-Cα-C
+plane. For context nodes, the frame is centered at the atom, but its orientation is borrowed from the closest
+residue. This frame-based representation is more general than a distance-based representation (Dauparas
+et al., 2022; 2025; Fry et al., 2026), as it preserves directions and orientations, while remaining invariant to
+rigid rotations and translations of the complex. In addition to geometry, edges carry the sequence position
+oﬀset for residues on the same chain and one of ﬁve interaction types (same-chain residue-residue, cross-chain
+residue-residue, residue-context, context-residue, or context-context). Nodes carry the same features as a
+self-edge, plus the atomic number for context nodes.
+Before entering the encoder, position features are lifted to higher-dimensional spaces by sine encod-
+ing (Vaswani et al., 2017), and categorical features are projected with learned embeddings. Then, in the
+encoder, node and edge features are processed in a series of 6 message-passing blocks. In each block, messages
+over the incoming edges of each node are aggregated using multi-head attention, rather than summation or
+averaging. As the resulting node and edge features only depend on the backbone b1:L and context c, they
+can be computed only once and reused at each step during sampling.
+In the decoder, we repeat this pattern almost identically, with the exception that context nodes are stripped
+from the graph, along with their incoming and outgoing edges. To embed the noisy state xα, we lift the
+log-likelihoods from Eq. (4), centered across categories, and the log-corruption log(1 −α). The learned state
+embeddings are added to the encoder’s residue node features before entering the next 6 message-passing
+blocks. Finally, the decoder applies RMS normalization and projects the resulting node features to K = 32
+logits per residue, targeting the AlphaFold3 vocabulary (Abramson et al., 2024). Within this vocabulary,
+only the 20 standard amino-acid tokens and the unknown token are used.
+8
+
+
+3.2
+Data processing
+Assemblies and quality ﬁlters We build one training example per Protein Data Bank (PDB) entry. We
+read the ﬁrst coordinate model from mmCIF and use the ﬁrst annotated biological assembly, falling back
+to the asymmetric unit when the entry has no assembly annotation. We retain entries determined by X-ray
+diﬀraction or electron microscopy with a reported resolution of 9 Å or better. We require at most 64 protein
+chains, at least 20 observed amino-acid residues across the assembly, and at least 10 residues with a complete
+N, Cα, C, O backbone. Complete backbones must account for at least 25% of the observed residues. We
+discard entries with more than 50% unknown residue labels.
+Sequences and molecular context processing The target sequence concatenates the observed amino-acid
+residues of the polypeptide chains. We preserve their residue indices and chain membership and leave gaps
+where residues are absent from the coordinates. We map selenomethionine (MSE) to methionine (MET)
+and assign an unknown label (X) to non-standard amino-acids. From the other atoms in the assembly, we
+remove solvent and keep heavy atoms with a recognized atomic number. This includes nucleic acids, small
+molecules, ions, and free amino acids that are not part of a polypeptide chain.
+Sequence clustering and sampling weights We cluster the PDB SEQRES sequences using MM-
+seqs2 (Steinegger & Söding, 2017) with a minimum sequence identity of 40% and bidirectional alignment
+coverage of 80%. We use the full SEQRES records for clustering so that chains with unresolved regions are
+compared using their reported sequences. We map each physical chain in a retained assembly to its cluster
+using the PDB identiﬁer and author chain identiﬁer. Chains without a match are treated as singletons. The
+retained corpus contains 797440 chain records in 227643 assemblies. Of these chains, 797292 map to 51195
+clusters and 148 are singletons without a cluster assignment. The size of a cluster counts distinct PDB
+entries, so symmetry copies in one assembly do not inﬂate it. To reduce the inﬂuence of overrepresented
+families, we sample training assemblies with replacement with weight inversely proportional to the mean
+cluster size of their constituent chains.
+Time splits We split entire PDB entries by the initial public release date of their structure model. During
+initial development, we train on entries released before 30 September 2021, and validate design choices and
+tune hyperparameters on entries released until 13 January 2023. For the ﬁnal model, we train on all 179888
+assemblies released before 1 January 2023. Of the 1172 complexes in the FoldBench interfaces benchmark,
+817 share at least one chain cluster with the training set. We found no overlap for the remaining 355.
+We compare training data and backbone noise across the evaluated checkpoints in Appendix A.
+3.3
+Training
+We train each InverseFlow model from scratch for 262144 gradient updates on 8 NVIDIA H100 GPUs using
+bﬂoat16 mixed precision, for a total of 50-60 GPU-hours. Each GPU processes 16 assemblies per update,
+for a global batch of 128. For each assembly in the batch, we drop residues with incomplete N, Cα, C, or
+O coordinates. We then draw an anchor uniformly among the remaining residues and retain up to 1024
+residues with the nearest Cαs. We keep context atoms within 12 Å of any retained Cα. We add independent
+Gaussian noise to the backbone coordinates with a standard deviation of either 0.1 Å for the main models
+or 0.02 Å for the backbone noise ablation.
+For each batch element, we draw a single time t ∼U(0, 1), set α = min(α(t), 1 −10−4) from Eq. (22), and
+construct xα = I(α, x0, x1) from the native target vertices x1 and independent Dirichlet noise x0 ∼p0. We
+compute the cross-entropy against the native identities y1:L and average it over the retained residues of each
+assembly. We multiply each assembly’s loss by min(100, w(α)) and average over assemblies. This implements
+Eq. (13) with the Fano weight capped near the endpoint.
+For optimization, we use AdamW (Loshchilov & Hutter, 2019) with (β1, β2) = (0.95, 0.95) and ϵ = 10−8.
+The learning rate increases linearly to 2×10−3 over the ﬁrst 1024 updates and stays constant thereafter. We
+clip the global gradient norm at 10 and apply weight decay of 0.1 to weight matrices outside the embedding
+layers and output head. After the ﬁrst 4096 updates, we track an exponential moving average (EMA) of
+9
+
+
+the parameters with decay 0.9995. We save the averaged parameters every 16384 updates and use the ﬁnal
+checkpoint for the main comparison.
+3.4
+Inference
+Given the target backbone b1:L and molecular context c, we run the structure encoder once and reuse its
+output for every design and integration step for that complex. Each design starts with independent noise
+vectors x0,i ∼Dir(T −21) for i = 1, . . . , L, where T > 0 is the start temperature. Changing T reweights the
+generated sequences while keeping the map from noise to sequence ﬁxed. Empirically, lowering T increases
+native sequence recovery and reduces diversity across designs for the same complex.
+We run Algorithm 1 with the second-order solver (m = 1) and N = 32 steps. The integration boundaries
+are αn = α( n
+N ) with g(t) = t2 (Section 2.6). At each step, we mask the logits outside the 20 standard amino
+acids before applying the softmax and use the resulting posterior directly in the solver. Each solver step
+updates all residue states in parallel, as illustrated in Figure 4. Each residue retains a distribution over its
+candidate identities throughout integration, so a later update can change which amino acid is most likely.
+The number of sequential decoder evaluations is set by N for any sequence length L.
+Start
+·
+· ·
+·
+·
+·
+·
+·
+· ·
+·
+·
+·
+·
+·
+· ·
+·
+·
+·
+Step 1
+L
+K
+·
+·
+·
+·
+·
+·
+·
+C
+· ·
+·
+·
+·
+·
+G
+· ·
+·
+Step 2
+L
+L
+K
+K ·
+· ·
+·
+·
+C
+·
+Y
+·
+·
+· ·
+G
+·
+N
+·
+·
+Step 3
+L
+L
+K
+K
+A
+E
+· ·
+C
+·
+Y
+· ·
+R
+·
+G
+·
+N
+·
+·
+Late
+L
+L
+K
+K
+A
+A
+E
+E
+P
+P
+C
+C
+Y
+Y
+T
+T
+R
+R
+G
+G
+N
+N
+Sequence
+L
+L
+L
+K
+K
+K
+A
+A
+A
+E
+E
+E
+P
+P
+P
+C
+C
+C
+Y
+Y
+Y
+T
+T
+T
+R
+R
+R
+G
+G
+G
+N
+N
+N
+D
+D
+D
+Figure 4: Illustration of three approaches to sequence generation. Each stack shows the ﬁve most probable
+amino acids out of 20, with their probabilities renormalized to sum to one. (Left) Autoregressive decoding
+samples one residue per step. (Middle) Masked discrete diﬀusion samples several residues in parallel. In
+both panels, stacks mark the positions to be sampled in the next update. (Right) Continuous ﬂow matching
+updates every residue distribution at each step and assigns residue identities at the end.
+10
+
+
+4
+Experiments
+We evaluate InverseFlow on the 1172 complexes of the FoldBench interfaces benchmark (Xu et al., 2025). We
+ﬁrst compare sequence recovery at matched diversity and measure sensitivity to backbone perturbations. We
+then examine sequence properties, pair-recovery correlations, and refolding to the target backbone. Finally,
+we assess the trade-oﬀbetween sampling accuracy and throughput.
+In the main recovery-diversity comparison, we benchmark InverseFlow against ProteinMPNN (Dauparas
+et al., 2022), LigandMPNN (Dauparas et al., 2025), and ADFLIP (Yi et al., 2025). Unless otherwise speciﬁed,
+we use checkpoints trained with 0.1 Å Gaussian coordinate noise for all four models. We also include an
+InverseFlow checkpoint trained without molecular context at the same noise level. ESM-IF1 (Hsu et al., 2022)
+and LASErMPNN (Fry et al., 2026) follow their own training protocols. We compare their recovery-diversity
+frontiers separately in Section 4.2 and include them in the sequence properties, pair-recovery, refolding, and
+timing comparisons.
+We supply the molecular context to models that accept it. We design all protein chains jointly when the
+model supports it, and one chain at a time otherwise (Table S3). We draw 64 designs per complex and
+sampling conﬁguration. For ADFLIP, we use up to 8 adaptive updates followed by a non-greedy ﬁnal step
+and sweep temperatures T ∈{0.1, 0.5, 0.9} and conﬁdence thresholds τ ∈{0.5, 0.9}. For the other methods,
+we sweep temperatures T ∈{0.1, 0.3, 0.5, 0.7, 0.9, 1}. Temperature acts on the initial noise in InverseFlow
+and on the residue probabilities in the autoregressive baselines.
+Unless otherwise speciﬁed, we use the
+second-order Adams-Bashforth solver (AB2) with 32 steps.
+4.1
+Sequence recovery and diversity
+Recovery measures the fraction of residues that match the native sequence, averaged over designs. Diversity
+measures the fraction of residues that diﬀer between two designs, averaged over pairs of distinct designs.
+0
+20
+40
+60
+40
+50
+60
+underconfident
+overconfident
+all interfaces (1172)
+40
+50
+60
+protein–protein (239)
+antibody–antigen (113)
+protein–peptide (51)
+0
+20
+40
+60
+40
+50
+60
+protein–ligand (554)
+0
+20
+40
+60
+protein–RNA (49)
+0
+20
+40
+60
+protein–DNA (190)
+sequence diversity (%) →
+sequence recovery (%) →
+InverseFlow
+LigandMPNN
+InverseFlow (no context)
+ProteinMPNN
+ADFLIP
+recovery + diversity = 1
+Figure 5: Native sequence recovery against diversity on the full benchmark and on each of the six interface
+splits. The dashed line marks equal native-design and design-design agreement. Shaded bands show pointwise
+95% bootstrap intervals over complexes.
+InverseFlow recovers more native residues than LigandMPNN
+and ADFLIP at matched diversity. The checkpoint trained without molecular context also improves on
+ProteinMPNN across interface splits.
+11
+
+
+We average both metrics over complexes in proportion to the number of designed residues. As lower tem-
+peratures can raise recovery at the expense of diversity, we plot all sampling conﬁgurations for each method,
+both on the full benchmark and on each of its six interface splits.
+We estimate uncertainty by resampling complexes within each cohort. We use 1000 bootstrap resamples.
+Shaded bands connect pointwise 95% percentile intervals across plotted conﬁgurations. To compare methods
+at matched diversity, we linearly interpolate between neighboring frontier points over their shared diversity
+range.
+When reporting a gap range between two models, we give the minimum and maximum of that
+diﬀerence over their shared diversity range, unless speciﬁed otherwise.
+At matched diversity on the full benchmark, InverseFlow recovers 1.6-2.3 percentage points (pp) more native
+residues than the leading baseline, LigandMPNN (Figure 5). The gap is largest for protein-protein and
+protein-ligand complexes. Trained without molecular context, InverseFlow also improves on ProteinMPNN
+across the six interface splits. At T = 1, InverseFlow lies close to the "recovery + diversity = 1" line. If
+the native sequence and the designs were independent draws from the same conditional distribution, the
+expected agreement between a design and the native sequence would equal that between two designs. Below
+the line, designs agree more often with one another than with the native sequence, indicating aggregate
+overconﬁdence. Above the line, designs agree more often with the native sequence than with one another,
+indicating aggregate underconﬁdence.
+The recovery gains from molecular context are concentrated near the context atoms. Across all protein
+residues, providing molecular context improves recovery most for complexes with DNA or RNA (Figure 5).
+To localize the eﬀect, we recompute recovery and diversity on residues with a native heavy atom within 5 Å
+of a small molecule, nucleotide, or metal.
+8AVZ zinc ion
+metal (446)
+0
+20
+40
+60
+30
+50
+70
+8R6K ligand Y78
+small molecule (907)
+0
+20
+40
+60
+8K8D DNA duplex
+nucleotide (234)
+0%
+100%
+recovery
+0
+20
+40
+60
+sequence diversity (%) →
+sequence recovery (%) →
+InverseFlow
+LigandMPNN
+InverseFlow (no context)
+ProteinMPNN
+ADFLIP
+recovery + diversity = 1
+Figure 6: Recovery against diversity for residues within 5 Å of metals, small molecules, and nucleotides.
+Above each panel, a complex from the benchmark shows the context in magenta and the residues within 5 Å
+of it. Each residue is shaded by the share of InverseFlow designs that recover its native amino acid at T = 1.
+Shaded bands show pointwise 95% bootstrap intervals over complexes. Molecular context improves recovery
+near the context atoms, with the largest gains around nucleotides. InverseFlow with context outperforms
+LigandMPNN at matched diversity in all three neighborhoods.
+12
+
+
+A complex can contribute to more than one neighborhood. The diﬀerence between the two InverseFlow
+checkpoints grows in these neighborhoods, especially around nucleotides.
+InverseFlow with context also
+recovers more than LigandMPNN at matched diversity in all three neighborhoods (Figure 6).
+4.2
+Robustness to backbone noise
+To assess sensitivity to backbone perturbations, we add independent Gaussian noise to each backbone co-
+ordinate at inference and measure how recovery changes relative to the unperturbed input across all 1172
+complexes. We ﬁx the temperature at 1 for InverseFlow and ESM-IF1 and at 0.7 for ProteinMPNN, Lig-
+andMPNN, and LASErMPNN, which roughly matches recovery across these baselines. For ADFLIP, we use
+temperature T = 0.9 and a conﬁdence threshold of 0.5. The low-noise checkpoints use 0.02 Å training noise
+for InverseFlow and ProteinMPNN and 0.05 Å for LigandMPNN. LASErMPNN perturbs residue frames
+instead of atom coordinates during training. ESM-IF1 adds 0.1 Å noise to predicted backbones, but not to
+experimental structures.
+As observed in Figure 7, recovery drops faster for the InverseFlow, ProteinMPNN, and LigandMPNN check-
+points trained with less backbone noise than for their 0.1 Å counterparts. ADFLIP also retains more of its
+recovery as the perturbations grow, while recovery declines sharply for ESM-IF1 and LASErMPNN.
+We therefore use the 0.1 Å checkpoints in Figure 5. We compare ESM-IF1 and LASErMPNN with the low-
+noise InverseFlow, ProteinMPNN, and LigandMPNN checkpoints on unperturbed backbones in Appendix B
+(Figure S1). At matched diversity on the full benchmark, the low-noise InverseFlow checkpoint with context
+improves recovery by about 2-3 pp over ESM-IF1 and 3-4 pp over LASErMPNN.
+0.00
+0.02
+0.05
+0.10
+0.20
+−32
+−24
+−16
+−8
+0
+recovery gap (pp)
+noise-robust
+0.00
+0.02
+0.05
+0.10
+0.20
+noise-sensitive
+backbone noise at inference (Å)
+ADFLIP
+ESM-IF1
+InverseFlow (0.1 Å noise)
+InverseFlow (0.02 Å noise)
+LASErMPNN (0.1 Å frame noise)
+LigandMPNN (0.1 Å noise)
+LigandMPNN (0.05 Å noise)
+ProteinMPNN (0.1 Å noise)
+ProteinMPNN (0.02 Å noise)
+Figure 7: Sequence recovery gap across all 1172 FoldBench complexes, computed as recovery with added
+backbone noise minus recovery on unperturbed backbones for each checkpoint. Shaded bands show pointwise
+95% bootstrap intervals from resampling the same complexes at each noise level and at zero noise. The more
+robust checkpoints (left) retain more of their recovery as the input backbone is perturbed than the more
+sensitive models and checkpoints (right).
+4.3
+Backbone-based sequence properties
+We next ask how closely the designs reproduce native burial and charge patterns on the target backbone. At
+T = 1, InverseFlow produces sequences whose hydrophobic burial, charge burial, and charge pairing are close
+to those of the native sequences (Figure 8). The three properties vary with recovery, and higher recovery
+can move them away from the native values. At matched recovery, InverseFlow’s charge pairing is about as
+close to the native value as that of ProteinMPNN and LigandMPNN. ADFLIP shows larger diﬀerences in
+charge pairing across its sampling conﬁgurations.
+13
+
+
+We measure these properties on the target backbone, using the same geometry for every design. We measure
+burial by half-sphere exposure (Hamelryck, 2005), counting other Cα atoms within 13 Å in the half-sphere
+facing the side chain. We orient the half-sphere along the ideal tetrahedral Cα-Cβ direction inferred from N,
+Cα, and C. Hydrophobic burial is the mean count for hydrophobic residues (AVILMFWY) minus that for
+polar residues (STNQDEKRH). Charge burial is the mean count for charged residues (KRDE) minus that
+for all standard residues. Charge pairing is the number of like charges minus the number of opposite charges
+within 13 Å of each charged residue, averaged over charged residues. For each property, we take the median
+over designs for each complex and then the median across complexes, giving each complex equal weight. We
+compute the same median for the native sequences and show it as a horizontal reference.
+40
+48
+56
+7
+8
+9
+hydrophobic burial
+40
+48
+56
+−5.0
+−4.5
+−4.0
+charge burial
+40
+48
+56
+−0.50
+−0.25
+0.00
+charge pairing
+7TH0 dimer
+leucine
+14 neighbors
+glutamine
+9 neighbors
+hydrophobic
+polar
+neither
+7TH0 dimer
+arginine
+11 neighbors
+serine
+13 neighbors
++
+−
+uncharged
+7TH0 dimer
+aspartate
+1 like, 2 opposite
+sequence recovery (%) →
+ProteinMPNN
+LigandMPNN
+ADFLIP
+InverseFlow
+InverseFlow (no context)
+ESM-IF1
+LASErMPNN
+native
+Figure 8: Hydrophobic burial, charge burial, and charge pairing against sequence recovery on the full bench-
+mark. Above the panels, the complex shows what each property counts. For both burial, each half-sphere
+holds the Cα atoms within 13 Å in front of a residue’s side chain. For charge pairing, the sphere holds the
+Cα atoms of charged residues within 13 Å. Horizontal lines mark the corresponding native values. Shaded
+bands show pointwise 95% bootstrap intervals over complexes. The three sequence properties are close to
+their native references for InverseFlow at T = 1. At high recovery, the burial properties tend to depart from
+their native values.
+4.4
+Pair recovery correlation
+To complement these aggregate measurements, we check whether designs tend to recover nearby residues
+together. For each residue pair, we compute the correlation of the binary recovery indicators across designs
+and group pairs by their Cα distance. Within each distance bin, we average over all eligible pairs and assign
+zero correlation to pairs for which either indicator is constant.
+For pairs within 8 Å, InverseFlow has similar correlations to LigandMPNN and ESM-IF1 at matched recovery,
+above ProteinMPNN and below LASErMPNN (Figure 9). This indicates that, despite parallel decoding,
+InverseFlow tends to recover native residues at nearby positions together. LASErMPNN (Fry et al., 2026)
+decodes side-chain dihedral angles alongside residue identities and conditions later predictions on both, which
+may explain its stronger short-range correlations. Conversely, ADFLIP shows little correlation even within
+8 Å. The correlations are close to zero beyond 16 Å for all models.
+14
+
+
+40
+48
+56
+0.0
+0.4
+0.8
+pair recovery correlation  (%)
+pairs 0–8 Å apart
+40
+48
+56
+0.0
+0.1
+0.2
+pairs 8–16 Å apart
+40
+48
+56
+0.0
+0.05
+0.1
+pairs ≥ 16 Å apart
+sequence recovery (%) →
+ProteinMPNN
+LigandMPNN
+ADFLIP
+InverseFlow
+InverseFlow (no context)
+ESM-IF1
+LASErMPNN
+Figure 9: Pair-recovery correlation against sequence recovery, with one panel per bin of Cα distance. Shaded
+bands show pointwise 95% bootstrap intervals over complexes. Nearby residues tend to be recovered together
+more. Within 8 Å and at comparable recovery, InverseFlow is close to LigandMPNN and ESM-IF1. Beyond
+16 Å, pair-recovery correlations are close to zero for all models.
+4.5
+Structural self-consistency
+To assess structural self-consistency, we refold 4 designs per complex and sampling conﬁguration with
+ESMFold2-Fast (Candido et al., 2026), supplying all designed chains and the molecular context.
+0
+20
+40
+60
+0
+20
+40
+60
+80
+all interfaces (1172)
+0
+20
+40
+60
+80
+protein–protein (239)
+antibody–antigen (113)
+protein–peptide (51)
+0
+20
+40
+60
+0
+20
+40
+60
+80
+protein–ligand (554)
+0
+20
+40
+60
+protein–RNA (49)
+0
+20
+40
+60
+protein–DNA (190)
+sequence diversity (%) →
+refolding rate (%) →
+ProteinMPNN
+LigandMPNN
+ADFLIP
+InverseFlow
+InverseFlow (no context)
+ESM-IF1
+LASErMPNN
+native
+Figure 10: Refolding rate against sequence diversity on the full benchmark and on each interface split.
+Horizontal lines mark the native refolding rates. Shaded bands show pointwise 95% bootstrap intervals over
+complexes. On all interfaces, more InverseFlow designs refold to the target backbone than LigandMPNN or
+ADFLIP designs at matched diversity. Even native sequences refold at very diﬀerent rates across interface
+types, illustrating the inﬂuence of the folding oracle.
+15
+
+
+The refolding rate is the fraction of designs whose refolded backbone is within 2 Å RMSD of the target after
+rigid alignment and matching symmetric chains. We compute the refolding rate per complex and average it
+across complexes with equal weight.
+As diversity increases, the refolding rate generally falls for all methods (Figure 10). At matched diversity on
+the full benchmark, InverseFlow improves the refolding rate by 1.2-5.3 pp over LigandMPNN. We apply the
+same refolding protocol to the native sequences, shown as horizontal references in Figure 10. The folding
+oracle achieves a refolding rate of 57% on the native sequences.
+This rate varies from 73% on protein-
+ligand complexes to 16% on antibody-antigen complexes. Thus, even for sequences known to adopt the
+target structure, a low refolding rate can reﬂect limitations of the folding oracle.
+This makes refolding
+self-consistency a poor standalone measure of design quality.
+4.6
+Sampler accuracy and throughput
+To test how step count aﬀects recovery and diversity, sequence properties, and pair-recovery correlations, we
+sample the same checkpoint with Euler (m = 0) and AB2 (m = 1) at 8, 16, and 32 steps, using 256-step Euler
+as the reference (Figure 11). Each point is a diﬀerent start temperature. The recovery-diversity frontiers
+diﬀer little. With coarse steps, however, charge pairing moves away from the native values and close-pair
+recovery correlations fall below those of the reference. These deviations are smaller with AB2 than with
+Euler, and at 32 steps AB2 reaches the reference on both metrics. We use 32 steps for the main comparison
+on this basis.
+We report wall-clock times for generating 64 designs on a single H100 GPU in Table 1. We use the main
+InverseFlow checkpoint and compare against all baselines on the inputs they support. For the single-target
+timings, we use temperature T = 0.9 and conﬁdence threshold τ = 0.9 for ADFLIP and temperature T = 1
+for the other methods.
+At 32 steps, InverseFlow runs faster than ProteinMPNN and LigandMPNN on
+8WT6 and 8UXT-A, with similar runtimes on the shorter targets. Across the full FoldBench interfaces
+benchmark, where constant costs (library imports, model loading, kernel optimization, ...) are amortized,
+InverseFlow with 32 steps averages 0.39 GPU-hours per sampling conﬁguration, compared with 1.17 for
+both ProteinMPNN and LigandMPNN. The other baselines use about 30-300 times as much GPU time per
+sampling conﬁguration.
+0
+20
+40
+60
+diversity (%) →
+48
+52
+56
+recovery (%) →
+recovery
+48
+52
+56
+recovery (%) →
+−0.48
+−0.40
+−0.32
+charge pairing
+charge pairing
+48
+52
+56
+recovery (%) →
+0.3
+0.6
+pair recovery correlation  (%)
+pairs 0–8 Å apart
+AB2, 8 steps
+AB2, 16 steps
+AB2, 32 steps
+Euler, 8 steps
+Euler, 16 steps
+Euler, 32 steps
+Euler, 256 steps
+recovery + diversity = 1
+native
+Figure 11: From left to right, recovery against diversity, charge pairing against recovery, and pair-recovery
+correlation within 8 Å against recovery, for Euler and AB2 at several step counts. Shaded bands in the
+middle panel show pointwise 95% bootstrap intervals over complexes. Recovery-diversity frontiers change
+little as we reduce the number of solver steps. Charge pairing and short-range recovery correlations are more
+sensitive, and AB2 approaches the 256-step Euler reference on both by 32 steps, while Euler lags behind.
+16
+
+
+Table 1: Wall-clock time in seconds to generate 64 designs on the complexes 7FW3 (133 residues) and 8WT6
+(1246 residues, 4873 context atoms), and the monomers 8DP9-A (133 residues) and 8UXT-A (1414 residues).
+Single-target times include library imports and model loading in a fresh invocation on a single H100 GPU.
+We report the minimum time across ﬁve invocations for each target and model. The last two columns report
+the total GPU-hours to generate 64 designs per target, averaged over six sampling conﬁgurations for each
+FoldBench benchmark. The timings exclude refolding and metric computation.
+Method
+7FW3
+8WT6
+8DP9-A
+8UXT-A
+all interfaces
+all monomers
+InverseFlow (8 steps)
+5.6
+7.8
+4.8
+8.0
+0.15
+—
+InverseFlow (16 steps)
+5.5
+8.4
+5.2
+8.8
+0.22
+—
+InverseFlow (32 steps)
+5.5
+11.8
+5.6
+12.7
+0.39
+0.15
+ProteinMPNN
+5.3
+17.4
+4.8
+13.6
+1.17
+0.35
+LigandMPNN
+4.3
+16.4
+4.2
+15.5
+1.17
+0.34
+ADFLIP (8 steps)
+401.5
+2342.5
+245.9
+732.5
+105.60
+21.43
+ESM-IF1
+153.6
+1499.1
+173.2
+555.5
+112.00
+6.97
+LASErMPNN
+17.3
+97.7
+15.6
+101.4
+10.90
+1.82
+InverseFoldDir (32 steps)
+—
+—
+179.2
+427.3
+—
+5.23
+17
+
+
+5
+Related work
+Inverse folding To our knowledge, Ingraham et al. (2019) are the ﬁrst to design protein sequences conditioned
+on backbone graphs. As many of the following approaches, they assign residue identities autoregressively.
+GVP-GNN (Jing et al., 2021), ProteinMPNN (Dauparas et al., 2022) and ESM-IF1 (Hsu et al., 2022)
+also decode sequences autoregressively from the backbone. LigandMPNN (Dauparas et al., 2025) includes
+surrounding atoms in the condition, making it a direct baseline for InverseFlow. Chroma (Ingraham et al.,
+2023) and LASErMPNN (Fry et al., 2026) predict side-chain conformations during autoregressive decoding.
+A parallel line of work uses discrete diﬀusion to design protein sequences. GraDe-IF (Yi et al., 2023) and
+MapDiﬀ(Bai et al., 2025) denoise amino-acid sequences given a backbone. Yang et al. (2023) adapt Pro-
+teinMPNN to choose residues in parallel and sample in a ﬁxed number of network evaluations. ADFLIP (Yi
+et al., 2025) frames the generative process as discrete ﬂow matching to design sequences given a backbone
+and its molecular context. To reduce computational cost, discrete samplers commit several residues in the
+same step, ignoring dependencies between them (Lezama et al., 2023; Liu et al., 2025). In standard masked
+samplers, committed residues cannot be revised (Wang et al., 2025). Like these methods, InverseFlow up-
+dates residues in parallel, but evolves their probabilities continuously on the simplex, so that no residue is
+committed before the ﬁnal step.
+Concurrent with this work, InverseFoldDir (Tartici et al., 2026) applies continuous Dirichlet ﬂow matching on
+the amino-acid simplex. The released model takes the backbone of a single protein chain as its sole input. On
+FoldBench monomers (Appendix D), InverseFoldDir has the lowest native sequence recovery, and ﬁve of the
+six other baselines achieve higher refolding rates at greater diversity than every InverseFoldDir conﬁguration.
+We ﬁnd the absence of comparisons at matched diversity in InverseFoldDir’s preprint concerning given its
+poor performance on FoldBench monomers.
+Categorical ﬂow matching Continuous ﬂow matching for categorical data requires choosing a representation
+for the categories and a probability path from noise to data. Dirichlet FM (Stark et al., 2024) represents
+categorical variables as points on the simplex, deﬁnes conditional Dirichlet paths with full support on the open
+simplex, and evaluates the corresponding velocity ﬁelds numerically. We adopt the same representation, but
+propose a simple interpolant that retains the same support and gives a closed-form velocity (Section 2.2).
+Fisher FM (Davis et al., 2024) represents probabilities by their square roots and traces geodesics on the
+sphere. Williams et al. (2026) learn the ﬂow in Euclidean log-ratio coordinates, which requires dequantizing
+the categorical targets into the open simplex.
+Assignment ﬂows were introduced for image labeling as coupled replicator equations on a product of sim-
+plices (Åström et al., 2017; Savarino et al., 2024). Boll et al. (2025) apply these dynamics for categorical
+generation and construct conditional paths from exponential maps on the assignment manifold. Given the
+same initial state x0 and target x1, our interpolant in Eq. (3) traces the same curve as their map, up to a
+change of time. Perhaps surprisingly, we arrive at this formulation from standard Euclidean operations in
+place of exponential maps and tangent-space constructions. In addition, we learn the categorical posterior by
+cross-entropy and recover the ﬂow ﬁeld (9) from it, whereas Boll et al. (2025) learn the ﬁeld by Riemannian
+ﬂow matching. Gumbel-Softmax FM (Tang et al., 2025) shares our cross-entropy objective, but rescales the
+entire logit vector over time in their interpolant. Conversely, our assignment interpolant oﬀsets only the
+target logit, preserving the probability ratios between non-target categories. At inference, Tang et al. (2025)
+drop the Gumbel noise from their velocity. In logit coordinates, the resulting velocity is proportional to the
+target vertex, as in Eq. (6), with a diﬀerent time factor. For the assignment interpolant, this form follows
+directly from diﬀerentiation for any initial state x0.
+A deﬁning characteristic of our formulation is how directly it leads to a higher-order solver. Writing the
+velocity in log-coordinates isolates a known time factor, leaving only the posterior prediction to extrapolate
+(Section 2.5). Higher-order solvers for diﬀusion models and continuous data, including DPM-Solver(++) (Lu
+et al., 2022; 2025) and DEIS (Zhang & Chen, 2023), similarly treat the known parts of the dynamics
+analytically and approximate the network predictions. Our multi-step solver is closest to tAB-DEIS (Zhang
+& Chen, 2023) in how it reuses network evaluations from previous steps.
+18
+
+
+6
+Discussion
+At matched diversity on FoldBench, InverseFlow improves both native sequence recovery and refolding rate
+over LigandMPNN (Dauparas et al., 2025) while using less inference compute than the baselines across the
+benchmark. A comparison at a single temperature can favor a method that achieves higher recovery at the
+cost of producing more similar designs. Sweeping the temperature for each checkpoint requires substantially
+more compute, but the resulting curves let us compare models across diversity levels. At temperature T = 1,
+InverseFlow samples are close to native sequences on several aggregate properties, including hydrophobic
+burial and charge pairing. This is consistent with the model lying close to the recovery + diversity = 1 line
+in Figure 5, which indicates that designs agree with native sequences about as often as they agree with one
+another. At low temperatures, all models fall well below this line, indicating overconﬁdence.
+Whether higher native sequence recovery translates into greater stability or better function remains an open
+question. Previous studies use refolding to screen designs before experimental testing (Dauparas et al., 2022;
+Wicky et al., 2022; Watson et al., 2023). Their results leave open how often designs rejected by these screens
+would have succeeded experimentally. Our native-sequence controls in Section 4.5 illustrate how refolding
+can miss sequences known to adopt the target structure: only 16% of native sequences pass on antibody-
+antigen complexes, compared with 73% on protein-ligand complexes. The accuracy of the folding oracle is
+therefore a bottleneck for interpreting refolding rates. In a retrospective analysis of experimentally tested
+designs, Korbeld et al. (2026) show that the ability of refolding metrics to predict experimental success
+depends on the folding oracle, its settings, and the dataset. Establishing whether the recovery and refolding
+gains we observe translate into better designs will require experimental validation.
+Another confounding factor we expose (Section 4.2) is how sensitive the models are to backbone displace-
+ments. A model trained with less backbone noise can recover more native residues on unperturbed experi-
+mental structures, but lose that advantage as perturbations grow. This matters when designing sequences
+for synthetic backbones produced by a folding model (Dauparas et al., 2022). More generally, the models
+we compare diﬀer in decoding scheme, architecture, parameter count, and training data. The architecture
+ablation we conduct in Appendix C validates some of our design choices, but isolating the contribution of
+each component would require further controlled comparisons. Nevertheless, InverseFlow, LigandMPNN and
+ADFLIP have PDB deposition cutoﬀs only four days apart (Appendix A), making their comparison fairer.
+A hidden limitation of InverseFlow’s continuous representation is that it does not, out of the box, support
+sequence inpainting – where some residue identities are known and the remaining residues are sampled
+conditionally – like autoregressive alternatives. Extending InverseFlow to this task would either require
+explicit network conditioning or a form of inference-time guidance (Ho & Salimans, 2022; Stark et al., 2024;
+Tang et al., 2025). On the other hand, it should be straightforward to adapt ProteinMPNN’s (Dauparas
+et al., 2022) approach of aggregating predictions across multiple backbone conformations to design a single
+sequence compatible with all of them.
+We also believe that guiding a folding model at inference toward structures that better match the input
+sequence using an inverse-folding model is an important research direction, and a potential application of
+InverseFlow. In that spirit, Mosaic (Boyd & Guns, 2025) uses an inverse-folding model to score sequence-
+structure compatibility during optimization. GuideFlip (Yi et al., 2026) couples discrete sequence generation
+with structure prediction, while Protein Hunter (Cho et al., 2025) alternates between the two. Boyd & Guns
+(2026) also include this score in the reward used to post-train BoltzGen. These studies suggest that inverse-
+folding models are reliable judges of sequence-structure compatibility. We argue that a natural extension to
+this line of work is to use an accurate inverse folding model, such as InverseFlow, to enrich experimental
+structural databases with synthetic sequence labels or assign labels to synthetic backbones.
+From the perspective of eﬃciency, we ﬁnd in Section 2.5 that reducing the number of solver steps has little
+eﬀect on the recovery-diversity frontiers, whereas short-range interaction metrics are more sensitive. At the
+same step count, the proposed Adams-Bashforth solver sits close to a 256-step reference. This suggests that
+coarse integration preserves the marginal distribution of each residue, but changes how they tend to appear
+jointly. On the other hand, ADFLIP shows little to no pair-recovery correlation even within 8 Å across the
+19
+
+
+sampling conﬁgurations we tested. These results illustrate how few-step discrete denoising can struggle to
+capture dependencies between tokens (Feng et al., 2025).
+Beyond proteins, the proposed assignment interpolant and its higher-order sampler can be applied directly to
+other categorical modalities, including text. Continuous diﬀusion language models have needed substantially
+more training compute to match autoregressive models on text (Yang et al., 2026). Whether our approach
+can match autoregressive language models at comparable compute, and whether few-step sampling remains
+accurate with their larger vocabularies, remain open questions.
+Acknowledgments
+The authors would like to acknowledge Rhydian Windsor, Peter Mernyei, Millie Zhao, Priyanka Seth, Louis
+Blair, Gillian Davis, and the wider AI & Robotics team for their help and collaboration in releasing this
+project. We thank Barnabas Kadar, Aimee Matika, Nino Mumladze, and Tony To for PDB data ingestion,
+and Jade Hartley, Sheldon Tsen, and Paul Williams for operations support.
+We thank Danilo Jimenez
+Rezende, Matej Macak, Sam Pellock, and Kiarash Jamali for their scientiﬁc advice and insightful discussions.
+20
+
+
+References
+Josh Abramson, Jonas Adler, Jack Dunger, Richard Evans, Tim Green, Alexander Pritzel, Olaf Ronneberger,
+Lindsay Willmore, Andrew J. Ballard, Joshua Bambrick, Sebastian W. Bodenstein, David A. Evans, Chia-
+Chun Hung, Michael O’Neill, David Reiman, Kathryn Tunyasuvunakool, Zachary Wu, Akvil˙e Žemgulyt˙e,
+Eirini Arvaniti, Charles Beattie, Ottavia Bertolli, Alex Bridgland, Alexey Cherepanov, Miles Congreve,
+Alexander I. Cowen-Rivers, Andrew Cowie, Michael Figurnov, Fabian B. Fuchs, Hannah Gladman, Rishub
+Jain, Yousuf A. Khan, Caroline M. R. Low, Kuba Perlin, Anna Potapenko, Pascal Savy, Sukhdeep Singh,
+Adrian Stecula, Ashok Thillaisundaram, Catherine Tong, Sergei Yakneen, Ellen D. Zhong, Michal Zielinski,
+Augustin Žídek, Victor Bapst, Pushmeet Kohli, Max Jaderberg, Demis Hassabis, and John M. Jumper.
+Accurate structure prediction of biomolecular interactions with alphafold 3. Nature, 630(8016), 2024. ISSN
+1476-4687. URL https://www.nature.com/articles/s41586-024-07487-w.
+Woody Ahern, Jason Yim, Doug Tischer, Saman Salike, Seth M. Woodbury, Donghyo Kim, Indrek Kal-
+vet, Yakov Kipnis, Brian Coventry, Han Raut Altae-Tran, Magnus S. Bauer, Regina Barzilay, Tommi S.
+Jaakkola, Rohith Krishna, and David Baker.
+Atom-level enzyme active site scaﬀolding using rfdif-
+fusion2.
+Nature Methods, 23(1), 2026.
+ISSN 1548-7105.
+URL https://www.nature.com/articles/
+s41592-025-02975-x.
+J. Aitchison. The statistical analysis of compositional data. Journal of the Royal Statistical Society. Series
+B (Methodological), 44(2), 1982. ISSN 0035-9246. URL https://www.jstor.org/stable/2345821.
+Freddie Åström, Stefania Petra, Bernhard Schmitzer, and Christoph Schnörr. Image labeling by assignment.
+Journal of Mathematical Imaging and Vision, 58(2), 2017. ISSN 1573-7683. URL https://doi.org/10.
+1007/s10851-016-0702-4.
+Peizhen Bai, Filip Miljković, Xianyuan Liu, Leonardo De Maria, Rebecca Croasdale-Wood, Owen Rack-
+ham, and Haiping Lu.
+Mask-prior-guided denoising diﬀusion improves inverse protein folding.
+Na-
+ture Machine Intelligence, 7(6), 2025.
+ISSN 2522-5839.
+URL https://www.nature.com/articles/
+s42256-025-01042-6.
+Bastian Boll, Daniel Gonzalez-Alvarado, Stefania Petra, and Christoph Schnörr. Generative assignment
+ﬂows for representing and learning joint distributions of discrete data. Journal of Mathematical Imaging
+and Vision, 67(3), 2025. ISSN 1573-7683. URL https://doi.org/10.1007/s10851-025-01239-9.
+Nick Boyd and Sam Guns. Minibinder design is just not that hard, 2025. URL https://blog.escalante.
+bio/minibinder-design-is-just-not-that-hard/.
+Nick Boyd and Sam Guns. Teaching generative models to hallucinate, 2026. URL https://blog.escalante.
+bio/teaching-generative-models-to-hallucinate/.
+S. K. Burley and G. A. Petsko. Aromatic-aromatic interaction: A mechanism of protein structure stabiliza-
+tion. Science, 229(4708):23–28, 1985. doi: 10.1126/science.3892686.
+Salvatore Candido, Thomas Hayes, Alexander Derry, Roshan Rao, Zeming Lin, Robert Verkuil, Bryan Z.
+Wu, Jin Sub Lee, Elise S. Bruguera, Jehan A. Keval, Mykhailo Kopylov, John E. Pak, Wesley Wu, Neil
+Thomas, Samson Mataraso, Alvin Hsu, Ashton C. Trotman-Grant, Kilian Fatras, Allan dos Santos Costa,
+Rohil Badkundri, Halil Akın, Deniz Oktay, Jonathan Deaton, Elizabeth Montabana, Hrishita Sitwala,
+Yue Yu, Marius Wiggert, Dylan Alexander Carlin, Anthony W. Goering, Tomasz Blazejewski, McCullen
+Sandora, Michael Hla, Tina Z. Jia, Leon H. Kloker, Nicholas J. Sofroniew, Masatoshi Uehara, Jassi Pannu,
+Sharrol Bachas, Daniel S. Liu, Tom Sercu, and Alexander Rives. Language modeling materializes a world
+model of protein biology, 2026. ISSN 2692-8205. URL https://www.biorxiv.org/content/10.64898/
+2026.06.03.729735v1.
+Yehlin Cho, Griﬃn Rangel, Gaurav Bhardwaj, and Sergey Ovchinnikov. Protein hunter: exploiting structure
+hallucination within diﬀusion for protein design, 2025. ISSN 2692-8205. URL https://www.biorxiv.org/
+content/10.1101/2025.10.10.681530v1.
+21
+
+
+Yves Coudière, Charlie Douanla-Lontsi, and Charles Pierre. Exponential adams–bashforth integrators for
+stiﬀodes, application to cardiac electrophysiology. Mathematics and Computers in Simulation, 153, 2018.
+ISSN 0378-4754. URL https://www.sciencedirect.com/science/article/pii/S0378475418300922.
+J. Dauparas, I. Anishchenko, N. Bennett, H. Bai, R. J. Ragotte, L. F. Milles, B. I. M. Wicky, A. Courbet,
+R. J. de Haas, N. Bethel, P. J. Y. Leung, T. F. Huddy, S. Pellock, D. Tischer, F. Chan, B. Koepnick,
+H. Nguyen, A. Kang, B. Sankaran, A. K. Bera, N. P. King, and D. Baker. Robust deep learning–based
+protein sequence design using proteinmpnn. Science, 378(6615), 2022. URL https://www.science.org/
+doi/10.1126/science.add2187.
+Justas Dauparas, Gyu Rie Lee, Robert Pecoraro, Linna An, Ivan Anishchenko, Cameron Glasscock, and
+David Baker. Atomic context-conditioned protein sequence design using ligandmpnn. Nature Methods, 22
+(4), 2025. ISSN 1548-7105. URL https://www.nature.com/articles/s41592-025-02626-1.
+Oscar Davis, Samuel Kessler, Mircea Petrache, Ismail Ilkan Ceylan, Michael Bronstein, and Avishek Joey
+Bose. Fisher ﬂow matching for generative modeling over discrete data. In Advances in Neural Information
+Processing Systems, volume 37. Curran Associates, Inc., 2024. URL https://openreview.net/forum?
+id=6jOScqwdHU.
+Justin Deschenaux, Alexandre Galashov, Andrew Campbell, Li Kevin Wenliang, James Thornton, Arnaud
+Doucet, and Valentin De Bortoli. Simplex diﬀusion models, 2026. URL http://arxiv.org/abs/2609.
+35553.
+Sander Dieleman, Laurent Sartran, Arman Roshannai, Nikolay Savinov, Yaroslav Ganin, Pierre H.
+Richemond, Arnaud Doucet, Robin Strudel, Chris Dyer, Conor Durkan, Curtis Hawthorne, Rémi
+Leblond, Will Grathwohl, and Jonas Adler.
+Continuous diﬀusion for categorical data, 2022.
+URL
+http://arxiv.org/abs/2211.15089.
+Peter Eastman, Pavan Kumar Behara, David L. Dotson, Raimondas Galvelis, John E. Herr, Josh T. Hor-
+ton, Yuezhi Mao, John D. Chodera, Benjamin P. Pritchard, Yuanqing Wang, Gianni De Fabritiis, and
+Thomas E. Markland. Spice, a dataset of drug-like molecules and peptides for training machine learning
+potentials. Scientiﬁc Data, 10(1), 2023. ISSN 2052-4463. URL https://www.nature.com/articles/
+s41597-022-01882-6.
+Robert M. Fano. Transmission of Information: A Statistical Theory of Communication. MIT Press, 1961.
+ISBN 978-0-262-06001-1.
+Guhao Feng, Yihan Geng, Jian Guan, Wei Wu, Liwei Wang, and Di He. Theoretical beneﬁt and limitation
+of diﬀusion language model. In Advances in Neural Information Processing Systems, volume 38. Curran
+Associates, Inc., 2025. URL https://openreview.net/forum?id=fGBCRZQVse.
+Benjamin Fry, Kaia Slaw, and Nicholas F. Polizzi. Zero-shot design of drug-binding proteins via neural
+iterative selection-expansion. Nature, 656(8126), 2026. ISSN 1476-4687. URL https://www.nature.com/
+articles/s41586-026-10670-w.
+Thomas Hamelryck. An amino acid has two sides: A new 2d measure provides a diﬀerent view of solvent
+exposure. Proteins: Structure, Function, and Bioinformatics, 59(1), 2005. ISSN 1097-0134. URL https:
+//onlinelibrary.wiley.com/doi/abs/10.1002/prot.20379.
+Jonathan Ho and Tim Salimans. Classiﬁer-free diﬀusion guidance, 2022. URL http://arxiv.org/abs/
+2207.12598.
+Chloe Hsu, Robert Verkuil, Jason Liu, Zeming Lin, Brian Hie, Tom Sercu, Adam Lerer, and Alexander
+Rives. Learning inverse folding from millions of predicted structures, 2022. URL https://www.biorxiv.
+org/content/10.1101/2022.04.10.487779v1.
+John
+Ingraham,
+Vikas
+Garg,
+Regina
+Barzilay,
+and
+Tommi
+Jaakkola.
+Generative
+models
+for
+graph-based protein design.
+In Advances in Neural Information Processing Systems, volume 32.
+Curran Associates,
+Inc.,
+2019.
+URL https://papers.nips.cc/paper_files/paper/2019/hash/
+f3a4ff4839c56a5f460c88cce3666a2b-Abstract.html.
+22
+
+
+John B. Ingraham, Max Baranov, Zak Costello, Karl W. Barber, Wujie Wang, Ahmed Ismail, Vincent Frap-
+pier, Dana M. Lord, Christopher Ng-Thow-Hing, Erik R. Van Vlack, Shan Tie, Vincent Xue, Sarah C.
+Cowles, Alan Leung, João V. Rodrigues, Claudio L. Morales-Perez, Alex M. Ayoub, Robin Green, Kather-
+ine Puentes, Frank Oplinger, Nishant V. Panwar, Fritz Obermeyer, Adam R. Root, Andrew L. Beam,
+Frank J. Poelwijk, and Gevorg Grigoryan.
+Illuminating protein space with a programmable genera-
+tive model.
+Nature, 623(7989), 2023.
+ISSN 1476-4687.
+URL https://www.nature.com/articles/
+s41586-023-06728-8.
+Bowen Jing, Stephan Eismann, Patricia Suriana, Raphael John Lamarre Townshend, and Ron Dror. Learn-
+ing from protein structure with geometric vector perceptrons. In International Conference on Learning
+Representations, 2021. URL https://openreview.net/forum?id=1YLJDvSx6J4.
+John Jumper, Richard Evans, Alexander Pritzel, Tim Green, Michael Figurnov, Olaf Ronneberger, Kathryn
+Tunyasuvunakool, Russ Bates, Augustin Žídek, Anna Potapenko, Alex Bridgland, Clemens Meyer, Simon
+A. A. Kohl, Andrew J. Ballard, Andrew Cowie, Bernardino Romera-Paredes, Stanislav Nikolov, Rishub
+Jain, Jonas Adler, Trevor Back, Stig Petersen, David Reiman, Ellen Clancy, Michal Zielinski, Martin
+Steinegger, Michalina Pacholska, Tamas Berghammer, Sebastian Bodenstein, David Silver, Oriol Vinyals,
+Andrew W. Senior, Koray Kavukcuoglu, Pushmeet Kohli, and Demis Hassabis. Highly accurate protein
+structure prediction with alphafold.
+Nature, 596(7873), 2021.
+ISSN 1476-4687.
+URL https://www.
+nature.com/articles/s41586-021-03819-2.
+Tero Karras, Miika Aittala, Timo Aila, and Samuli Laine. Elucidating the design space of diﬀusion-based
+generative models. In Advances in Neural Information Processing Systems, volume 35, 2022. URL https:
+//openreview.net/forum?id=k7FuTOWMOc7.
+Kerlen T. Korbeld, Vsevolod Viliuga, and Maximilian J. L. J. Fürst. Limitations of the refolding pipeline for
+de novo protein design. Protein Science, 35(6), 2026. ISSN 1469-896X. URL https://onlinelibrary.
+wiley.com/doi/abs/10.1002/pro.70613.
+Jose Lezama, Tim Salimans, Lu Jiang, Huiwen Chang, Jonathan Ho, and Irfan Essa. Discrete predictor-
+corrector diﬀusion models for image synthesis. In International Conference on Learning Representations,
+2023. URL https://openreview.net/forum?id=VM8batVBWvg.
+Xiang Li, John Thickstun, Ishaan Gulrajani, Percy S Liang, and Tatsunori B Hashimoto.
+Diﬀusion-lm
+improves controllable text generation. In Advances in Neural Information Processing Systems, volume 35.
+Curran Associates, Inc., 2022. URL https://openreview.net/forum?id=3s9IrEsjLyk.
+Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le. Flow matching
+for generative modeling. In International Conference on Learning Representations, 2023. URL https:
+//openreview.net/forum?id=PqvMRDCJT9t.
+Anji Liu, Oliver Broadrick, Mathias Niepert, and Guy Van den Broeck.
+Discrete copula diﬀusion.
+In
+International Conference on Learning Representations, 2025. URL https://openreview.net/forum?id=
+FXw0okNcOb.
+Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate and transfer
+data with rectiﬁed ﬂow. In International Conference on Learning Representations, 2023. URL https:
+//openreview.net/forum?id=XVjTT1nw5z.
+Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. In International Conference on
+Learning Representations, 2019. URL https://openreview.net/forum?id=Bkg6RiCqY7.
+Cheng Lu, Yuhao Zhou, Fan Bao, Jianfei Chen, Chongxuan Li, and Jun Zhu. Dpm-solver: A fast ode
+solver for diﬀusion probabilistic model sampling in around 10 steps. In Advances in Neural Information
+Processing Systems, volume 35, 2022. URL https://openreview.net/forum?id=2uAaGwlP_V.
+Cheng Lu, Yuhao Zhou, Fan Bao, Jianfei Chen, Chongxuan Li, and Jun Zhu. Dpm-solver++: Fast solver
+for guided sampling of diﬀusion probabilistic models. Machine Intelligence Research, 22(4), 2025. ISSN
+2731-538X, 2731-5398. URL https://link.springer.com/10.1007/s11633-025-1562-4.
+23
+
+
+Michele Magrane and UniProt Consortium.
+Uniprot knowledgebase: a hub of integrated data.
+Nature
+Precedings, 2010. ISSN 1756-0357. URL https://www.nature.com/articles/npre.2010.5092.1.
+Gianna Seraﬁna Monti, Glòria Mateu-Figueras, and Vera Pawlowsky-Glahn. Notes on the scaled dirichlet
+distribution. In Compositional Data Analysis, chapter 10. John Wiley & Sons, Ltd, 2011. ISBN 978-1-
+119-97646-2. URL https://onlinelibrary.wiley.com/doi/abs/10.1002/9781119976462.ch10.
+M. T. Petersen, P. H. Jonson, and S. B. Petersen. Amino acid neighbours and detailed conformational analysis
+of cysteines in proteins. Protein Engineering, 12(7):535–548, 1999. doi: 10.1093/protein/12.7.535.
+Fabrizio Savarino, Peter Albers, and Christoph Schnörr. On the geometric mechanics of assignment ﬂows
+for metric data labeling. Information Geometry, 7(1), 2024. ISSN 2511-249X. URL https://doi.org/
+10.1007/s41884-023-00120-1.
+Maxim V. Shapovalov and Roland L. Dunbrack, Jr. A smoothed backbone-dependent rotamer library for
+proteins derived from adaptive kernel density estimates and regressions. Structure, 19(6):844–858, 2011.
+doi: 10.1016/j.str.2011.03.019.
+Ian Sillitoe, Nicola Bordin, Natalie Dawson, Vaishali P Waman, Paul Ashford, Harry M Scholes, Camilla
+S M Pang, Laurel Woodridge, Clemens Rauer, Neeladri Sen, Mahnaz Abbasian, Sean Le Cornu, Su Datt
+Lam, Karel Berka, Ivana Hutařová Varekova, Radka Svobodova, Jon Lees, and Christine A Orengo. Cath:
+increased structural coverage of functional space. Nucleic Acids Research, 49(D1), 2021. ISSN 0305-1048.
+URL https://doi.org/10.1093/nar/gkaa1079.
+Yang Song, Jascha Sohl-Dickstein, Diederik P. Kingma, Abhishek Kumar, Stefano Ermon, and Ben Poole.
+Score-based generative modeling through stochastic diﬀerential equations. In International Conference on
+Learning Representations, 2021. URL https://openreview.net/forum?id=PxTIG12RRHS.
+Hannes Stark, Bowen Jing, Chenyu Wang, Gabriele Corso, Bonnie Berger, Regina Barzilay, and Tommi
+Jaakkola. Dirichlet ﬂow matching with applications to dna sequence design. In International Conference
+on Machine Learning, 2024. URL https://openreview.net/forum?id=syXFAVqx85.
+Martin Steinegger and Johannes Söding.
+Mmseqs2 enables sensitive protein sequence searching for the
+analysis of massive data sets. Nature Biotechnology, 35(11), 2017. ISSN 1546-1696. URL https://www.
+nature.com/articles/nbt.3988.
+Sophia Tang, Yinuo Zhang, Alexander Tong, and Pranam Chatterjee. Gumbel-softmax ﬂow matching with
+straight-through guidance for controllable biological sequence generation, 2025. URL http://arxiv.org/
+abs/2503.17361.
+Alp Tartici, Mihajlo Stojkovic, Anru Tian, Michael C. Jewett, Russ B. Altman, and Bruce J. Wittmann.
+Inverse folddir: Structure-conditioned protein sequence design by dirichlet ﬂow matching, 2026. ISSN
+2692-8205. URL https://www.biorxiv.org/content/10.64898/2026.09.06.749733v2.
+Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez, Łukasz Kaiser,
+and Illia Polosukhin. Attention is all you need. In Advances in Neural Information Processing Systems,
+volume 30. Curran Associates, Inc., 2017. URL https://arxiv.org/abs/1706.03762.
+Guanghan Wang, Yair Schiﬀ, Subham Sahoo, and Volodymyr Kuleshov. Remasking discrete diﬀusion models
+with inference-time scaling. In Advances in Neural Information Processing Systems, volume 38. Curran
+Associates, Inc., 2025. URL https://openreview.net/forum?id=IJryQAOy0p.
+Joseph L. Watson, David Juergens, Nathaniel R. Bennett, Brian L. Trippe, Jason Yim, Helen E. Eisenach,
+Woody Ahern, Andrew J. Borst, Robert J. Ragotte, Lukas F. Milles, Basile I. M. Wicky, Nikita Hanikel,
+Samuel J. Pellock, Alexis Courbet, William Sheﬄer, Jue Wang, Preetham Venkatesh, Isaac Sappington,
+Susana Vázquez Torres, Anna Lauko, Valentin De Bortoli, Emile Mathieu, Sergey Ovchinnikov, Regina
+Barzilay, Tommi S. Jaakkola, Frank DiMaio, Minkyung Baek, and David Baker.
+De novo design of
+protein structure and function with rfdiﬀusion. Nature, 620(7976), 2023. ISSN 1476-4687. URL https:
+//www.nature.com/articles/s41586-023-06415-8.
+24
+
+
+B. I. M. Wicky, L. F. Milles, A. Courbet, R. J. Ragotte, J. Dauparas, E. Kinfu, S. Tipps, R. D. Kibler,
+M. Baek, F. DiMaio, X. Li, L. Carter, A. Kang, H. Nguyen, A. K. Bera, and D. Baker. Hallucinating
+symmetric protein assemblies. Science, 378(6615), 2022. URL https://www.science.org/doi/10.1126/
+science.add1964.
+Bernardo Williams, Victor M. Yeom-Song, Marcelo Hartmann, and Arto Klami. Simplex-to-euclidean bijec-
+tions for categorical ﬂow matching. In International Conference on Artiﬁcial Intelligence and Statistics,
+2026. URL https://openreview.net/forum?id=ea6ZfguXof.
+Sheng Xu, Qiantai Feng, Lifeng Qiao, Hao Wu, Tao Shen, Yu Cheng, Shuangjia Zheng, and Siqi Sun.
+Benchmarking all-atom biomolecular structure prediction with foldbench. Nature Communications, 17(1),
+2025. ISSN 2041-1723. URL https://www.nature.com/articles/s41467-025-67127-3.
+John J. Yang, Jason Yim, Regina Barzilay, and Tommi Jaakkola. Fast non-autoregressive inverse folding
+with discrete diﬀusion, 2023. URL http://arxiv.org/abs/2312.02447.
+Zhihan Yang, Wei Guo, Shuibai Zhang, Subham Sekhar Sahoo, Yongxin Chen, Arash Vahdat, Morteza
+Mardani, and John Thickstun.
+Continuous diﬀusion scales competitively with discrete diﬀusion for
+language. In The Fortieth Annual Conference on Neural Information Processing Systems, 2026. URL
+https://openreview.net/forum?id=ViiyKzhLpA#discussion.
+Kai Yi, Bingxin Zhou, Yiqing Shen, Pietro Lió, and Yuguang Wang. Graph denoising diﬀusion for inverse
+protein folding. In Advances in Neural Information Processing Systems, volume 36. Curran Associates,
+Inc., 2023. URL https://openreview.net/forum?id=u4YXKKG5dX.
+Kai Yi, Kiarash Jamali, and Sjors HW Scheres.
+All-atom inverse protein folding through discrete ﬂow
+matching.
+In International Conference on Machine Learning, 2025.
+URL https://openreview.net/
+forum?id=8tQdwSCJmA.
+Kai Yi, Qingchao Chen, Dongqi Zhang, Pengfei Tian, Jane L. Wagstaﬀ, Stephen H. McLaughlin, Christo-
+pher G. Tate, Kiarash Jamali, and Sjors H. W. Scheres. De novo design of ﬂexible protein interactions
+with guideﬂip, 2026. ISSN 2692-8205. URL https://www.biorxiv.org/content/10.64898/2026.09.
+27.754145v1.
+Qinsheng Zhang and Yongxin Chen.
+Fast sampling of diﬀusion models with exponential integrator.
+In
+International Conference on Learning Representations, 2023. URL https://openreview.net/forum?id=
+Loek7hfb46P.
+25
+
+
+A
+Training data and checkpoints
+InverseFlow and LigandMPNN were trained on PDB structures deposited up to nearly the same date. The
+latest depositions in their training sets are four days apart (Table S2). ADFLIP uses the same PDB collection
+as LigandMPNN. ProteinMPNN and LigandMPNN retain structures at 3.5 Å resolution or better and limit
+assemblies to fewer than 10000 and 6000 residues, respectively. LigandMPNN clusters sequences at 30%
+identity and 80% coverage with MMseqs2. LASErMPNN uses protonated PDB structures deposited until
+8 November 2023 and pretrains its ligand encoder on SPICE (Eastman et al., 2023). ESM-IF1 augments
+16153 experimental chains from CATH v4.3 (Sillitoe et al., 2021) with 12 million AlphaFold2 (Jumper et al.,
+2021) predictions of UniRef50 (Magrane & Consortium, 2010) sequences. InverseFoldDir augments CATH
+v4.2 with structures from AlphaFoldDB. The CATH dates in Table S2 are the PDB snapshot dates for
+each CATH version.2 The AlphaFoldDB date is the release underlying the clusters used by InverseFoldDir.3
+AlphaFold2 was trained on experimental PDB structures released through 30 April 2018 and on its own
+predictions for unlabeled sequences (Jumper et al., 2021).
+Table S2: Training data and PDB dates for the evaluated checkpoints.
+Model
+Experimental data
+PDB deposition
+PDB release
+Additional data
+InverseFlow
+PDB
+20 Dec 2022
+28 Dec 2022
+—
+ProteinMPNN
+PDB
+—
+02 Aug 2021
+—
+LigandMPNN
+PDB
+16 Dec 2022
+11 Jan 2023
+—
+ADFLIP
+PDB
+16 Dec 2022
+11 Jan 2023
+—
+ESM-IF1
+CATH v4.3
+—
+01 Jul 2019
+AF2 predictions of UniRef50
+LASErMPNN
+Protonated PDB
+08 Nov 2023
+—
+SPICE
+InverseFoldDir
+CATH v4.2
+—
+01 Jul 2017
+Filtered AFDB v3
+Table S3: Model and checkpoint characteristics.
+Model
+Params (M)
+Input
+Output
+Decoding
+Backbone noise (Å)
+InverseFlow
+5.05
+0.1 per coordinate
+ProteinMPNN
+1.66
+0.1 per coordinate
+LigandMPNN
+2.62
+0.1 per coordinate
+ADFLIP
+3.97
+0.1 per coordinate
+ESM-IF1
+141.66
+0.1 on predicted backbones
+LASErMPNN
+20.60
+0.1 per residue
+InverseFoldDir
+9.59
+0.25 base scale
+backbone
+molecular context
+sequence
+multichain input or joint output
+side-chain torsions
+sequential
+parallel
+discrete
+continuous
+2https://www.cathdb.info/wiki/doku/?id=release_notes
+3https://www.ebi.ac.uk/jdispatcher/blog/2022-07-28-new-afdb-release
+and
+https://doi.org/10.1038/
+s41586-023-06510-w
+26
+
+
+B
+Recovery on unperturbed backbones
+We compare recovery and diversity on the unperturbed backbones of all FoldBench interfaces using the
+sampling conﬁgurations in Section 4. For InverseFlow, ProteinMPNN, and LigandMPNN, we use the low-
+noise checkpoints described in Section 4.2. Figure S2 illustrates what one draw of training backbone noise
+per coordinate or per residue (Table S3) does to the backbone geometry.
+0
+20
+40
+60
+40
+50
+60
+all interfaces (1172)
+40
+50
+60
+protein–protein (239)
+antibody–antigen (113)
+protein–peptide (51)
+0
+20
+40
+60
+40
+50
+60
+protein–ligand (554)
+0
+20
+40
+60
+protein–RNA (49)
+0
+20
+40
+60
+protein–DNA (190)
+sequence diversity (%) →
+sequence recovery (%) →
+ProteinMPNN (0.02 Å noise)
+LigandMPNN (0.05 Å noise)
+ESM-IF1
+LASErMPNN (0.1 Å frame noise)
+InverseFlow (0.02 Å noise)
+InverseFlow (no context, 0.02 Å noise)
+recovery + diversity = 1
+Figure S1: Recovery against diversity on unperturbed backbones for the models and checkpoints that are
+more sensitive to backbone noise. Shaded bands show pointwise 95% bootstrap intervals over complexes. On
+unperturbed backbones, InverseFlow with molecular context recovers more native residues than ESM-IF1
+and LASErMPNN at the same diversity.
+one draw per coordinate
+one draw per residue
+1 Å
+InverseFlow ProteinMPNN LigandMPNN ADFLIP
+LASErMPNN
+Figure S2: Three residues, each in a grey box, before (open circles, dashed bonds) and after (ﬁlled circles)
+one draw of training backbone noise with a 0.1 Å standard deviation. The shifts are drawn three times
+their size; the residues before the noise are to scale. A draw per coordinate moves each atom on its own
+and changes the shape of each residue. A draw per residue moves all the atoms of a residue together: each
+residue keeps its shape, and only the bonds (dark) and angles between the residues change.
+27
+
+
+C
+Architecture ablation
+The main InverseFlow checkpoint combines local-frame backbone features, attention aggregation, and a Fano-
+weighted loss. To assess these choices, we compare it with checkpoints that use pairwise atom distances, sum
+aggregation, or sum aggregation with an unweighted loss. The main checkpoint has the highest recovery at
+comparable diversity, the most native-like charge pairing, and the strongest recovery correlations for nearby
+pairs at comparable recovery among the four InverseFlow checkpoints (Figure S3). The horizontal lines in
+the charge-pairing and refolding panels give the native references.
+48
+56
+recovery (%) →
+−0.54
+−0.48
+−0.42
+charge pairing
+0
+20
+40
+60
+diversity (%) →
+40
+60
+refolding rate (%) →
+48
+56
+recovery (%) →
+0.4
+0.8
+pair recovery correlation  (%)
+local frame, attention
+distances, attention
+local frame, sum
+local frame, sum, unweighted loss
+LigandMPNN
+recovery + diversity = 1
+native
+Figure S3: Recovery and refolding rate against diversity (left column), and charge pairing and pair-recovery
+correlation within 8 Å against recovery (right column), for four InverseFlow checkpoints, with LigandMPNN
+as a reference. Shaded bands show pointwise 95% bootstrap intervals over complexes. The main checkpoint
+achieves higher recovery at comparable diversity, more native-like charge pairing, and stronger short-range
+recovery correlations than the other checkpoints. Removing Fano weighting has the strongest negative eﬀect
+on charge pairing and short-range recovery correlations.
+C.1
+Recovery by native amino acid
+We compare both InverseFlow checkpoints at start temperature T = 0.9 with LigandMPNN at sampling
+temperature T = 0.7 on the 354 FoldBench complexes with veriﬁed absence of training chain-cluster overlap
+(Section 3.2). Among the evaluated pairs, these temperatures minimize the mean absolute diversity gap
+from LigandMPNN across complexes. Aggregate diversity is 47.92% for local frames, 49.08% for distances,
+and 47.46% for LigandMPNN. For each native amino acid, we average recovery over positions of that type.
+Local frames improve recovery over distances most for cysteine, followed by tryptophan and tyrosine (Fig-
+ure S4). Phenylalanine and histidine also beneﬁt. The relative directions of neighboring residues may help
+identify where two cysteines can form a disulﬁde bond (Petersen et al., 1999) or where a rigid aromatic
+ring ﬁts among its neighbors (Burley & Petsko, 1985). Figure S5 illustrates these contacts along with iron
+28
+
+
+coordination by histidine. The gains are smaller for lysine and glutamate, whose ﬂexible side chains can
+position their terminal charges in several conformations, and for valine, whose compact side chain packs
+close to the backbone (Shapovalov & Dunbrack, 2011).
+Cys
+Trp
+Lys
+Tyr
+His
+Met
+Phe
+Glu
+Val
+Leu
+Asn
+Ile
+Ser
+Asp
+Gly
+Gln
+Arg
+Thr
+Ala
+Pro
+native amino acid
+−2
+0
+2
+4
+6
+8
+10
+12
+recovery gain (pp)
+InverseFlow (local frames)
+InverseFlow (distances)
+Figure S4: Recovery gains by native amino acid for InverseFlow (T = 0.9) relative to LigandMPNN (T = 0.7).
+Error bars show pointwise 95% paired bootstrap intervals over complexes.
+8R5W · H125 / H107
+Cys-Cys disulfide bond
+0
+25
+50
+75
+100
+100
+39
+2
+8AY0 · A73 / A84
+Trp-Phe aromatic contact
+0
+25
+50
+75
+100
+94
+77
+17
+8R7I · A528 / A580
+Tyr-Phe aromatic contact
+0
+25
+50
+75
+100
+94
+30
+6
+8SM6 · A207
+His-Fe coordination
+0
+25
+50
+75
+100
+100
+67
+75
+native-residue recovery (%)
+InverseFlow (local frames)
+InverseFlow (distances)
+LigandMPNN
+Figure S5: Native side-chain contacts at four positions where the local-frame checkpoint recovers the native
+amino acid more often. From left to right, the panels show a disulﬁde bond, two aromatic contacts, and iron
+coordination by histidine. Dashed lines connect aromatic ring centers or indicate metal coordination. Bars
+show recovery of the highlighted residue at the temperatures in Figure S4.
+29
+
+
+D
+FoldBench monomers
+To see whether our results on interfaces extend to single chains, we repeat the comparison on the 334 Fold-
+Bench monomers. For the methods evaluated on both benchmarks, we use the same checkpoints, sampling
+conﬁgurations, and refolding protocol (Section 4 and Section 4.5).
+At matched diversity, InverseFlow recovers more native residues than ProteinMPNN, LigandMPNN, and
+ADFLIP, and is close to LASErMPNN (Figure S6). ESM-IF1 leads in recovery, but more InverseFlow designs
+refold to the target backbone. InverseFlow also improves on ADFLIP in refolding rate. ProteinMPNN and
+LigandMPNN refold about as often as InverseFlow at lower diversity and fall behind as diversity increases.
+Two observations from the interface benchmark carry over to monomers. At T = 1, the charge pairing
+of InverseFlow designs remains close to that of native sequences (Figure S7). Native residues at nearby
+positions also tend to be recovered together (Figure S8). This correlation weakens with distance for most
+methods. For ADFLIP, it is already weak at short distances.
+We also evaluate the released InverseFoldDir checkpoint by varying the concentration of its initial Dirichlet
+distribution. The released training conﬁguration speciﬁes a base backbone noise scale of 0.25 Å, modulated
+by diﬀusion time and structural uncertainty. It has the lowest native recovery of the models we compare,
+and changing the concentration barely aﬀects recovery across the limited diversity range it reaches. Its re-
+folding rate is also lower than InverseFlow’s at matched diversity (Figure S6). InverseFlow, ProteinMPNN,
+LigandMPNN, ESM-IF1, and LASErMPNN each have a conﬁguration with a higher refolding rate at greater
+diversity than every InverseFoldDir conﬁguration. It takes over thirty times as many GPU-hours per conﬁgu-
+ration as InverseFlow under the timing protocol in Table 1. The CATH v4.2 benchmark in the InverseFoldDir
+preprint (Tartici et al., 2026) reports structural self-consistency alone, without matching diversity.
+0
+20
+40
+60
+45
+60
+recovery (%) →
+0
+20
+40
+60
+25
+50
+75
+refolding rate (%) →
+sequence diversity (%) →
+InverseFlow
+ProteinMPNN
+LigandMPNN
+ADFLIP
+ESM-IF1
+LASErMPNN
+InverseFoldDir
+recovery + diversity = 1
+native
+Figure S6:
+Native sequence recovery and refolding rate against sequence diversity on 334 FoldBench
+monomers. Shaded bands show pointwise 95% bootstrap intervals over targets. The dashed line marks
+equal native-design and design-design agreement, and the horizontal line marks the native refolding rate.
+ESM-IF1 has the highest recovery across the diversity range it covers, while InverseFlow refolds more designs
+than ESM-IF1 at matched diversity.
+30
+
+
+40
+48
+56
+7.5
+9.0
+hydrophobic burial
+40
+48
+56
+−5.0
+−4.5
+charge burial
+40
+48
+56
+−0.50
+−0.25
+charge pairing
+sequence recovery (%) →
+InverseFlow
+ProteinMPNN
+LigandMPNN
+ADFLIP
+ESM-IF1
+LASErMPNN
+InverseFoldDir
+native
+Figure S7: Hydrophobic burial, charge burial, and charge pairing against sequence recovery on FoldBench
+monomers.
+Horizontal lines mark the corresponding native values.
+Shaded bands show pointwise 95%
+bootstrap intervals over targets. InverseFlow’s charge pairing is close to the native value at T = 1.
+40
+48
+56
+0.0
+0.4
+0.8
+pair recovery correlation  (%)
+pairs 0–8 Å apart
+40
+48
+56
+0.0
+0.08
+0.16
+pairs 8–16 Å apart
+40
+48
+56
+0.0
+0.05
+0.1
+pairs ≥ 16 Å apart
+sequence recovery (%) →
+InverseFlow
+ProteinMPNN
+LigandMPNN
+ADFLIP
+ESM-IF1
+LASErMPNN
+InverseFoldDir
+Figure S8: Pair recovery correlation as a function of sequence recovery, grouped by the distance between
+the two Cα atoms. Shaded bands show pointwise 95% bootstrap intervals over targets. Correlations are
+strongest at short distances for most methods.
+31
+
+
+E
+Interfaces gallery
+8HFP
+7YUL
+8P6M
+90%
+78%
+8FDO
+8GY5
+8GHO
+59%
+80%
+8RTE
+8ZLZ
+8I89
+75%
+59%
+7G1O
+7ZLS
+8TFQ
+82%
+67%
+8JKK
+8VFE
+9C3T
+74%
+54%
+8ENK
+7YEY
+9C7A
+−20
+0
++20
+80%
+53%
+0%
+100%
+0%
+100%
+25th percentile
+50th percentile
+75th percentile
+protein–protein (239)
+antibody–antigen (113)
+protein–peptide (51)
+protein–ligand (554)
+protein–DNA (190)
+protein–RNA (49)
+InverseFlow − LigandMPNN
+recovery (points)
+complex recovery
+interface recovery
+Figure S9: Example complexes for each FoldBench interface split. From left to right, the columns show
+complexes near the 25th, 50th, and 75th percentiles of InverseFlow’s whole-complex recovery within each
+split at temperature T = 0.9. Interface residues, in teal, have a heavy atom within 5 Å of a heavy atom on the
+binder. The histograms show the recovery gap between InverseFlow (T = 0.9) and LigandMPNN (T = 0.7)
+at approximately 47% diversity, over the whole complex above and the interface below. InverseFlow has
+between 59% and 90% fraction of complexes with higher recovery than LigandMPNN in each split.
+32

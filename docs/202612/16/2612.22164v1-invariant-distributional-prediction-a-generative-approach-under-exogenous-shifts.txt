@@ -1,0 +1,1546 @@
+Title: Invariant Distributional Prediction: A Generative Approach under Exogenous Shifts
+
+URL Source: https://arxiv.org/pdf/2612.22164v1
+
+Published Time: Tue, 15 Dec 2026 05:54:58 GMT
+
+Number of Pages: 37
+
+Markdown Content:
+# Invariant Distributional Prediction: A Generative Approach under Exogenous Shifts 
+
+Anastasiia Holovchak ∗1, Sorawit Saengkyongam † , Nicolai Meinshausen 2, Xinwei Shen 2,and Nicola Gnecco ‡31Seminar f¨ ur Statistik, ETH Z¨ urich 
+
+> 2
+
+Department of Statistics, University of Washington 
+
+> 3
+
+Faculty of Informatics, Universit` a della Svizzera italiana December 15, 2026 
+
+Abstract 
+
+We study prediction under distribution shifts induced by an exogenous variable, which is observed during training time but unavailable at test time. Under hidden confounding, such shifts change both the marginal distribution of the covariates and the conditional distribution of the target given the covariates, causing predictors optimized for the training distribution to generalize poorly. In this setting, our aim is to learn a stable predictor even when the structural outcome function is not identifiable. We propose InvDIV, an invariant extension of the distributional instrumental variable (DIV) method. InvDIV is a generative algorithm that learns a predictive distribution of the target that is stable across admissible shifts. We further introduce a regularisation procedure that, under suitable conditions, selects the most predictive model among population-optimal solutions. This distributional perspective allows us to compute different predictive targets, such as means and quantiles, as functionals of a single fitted model. Under specific assumptions on the data-generating process and the model class, we show that the induced mean and quantile predictors have invariant residual distributions across admissible shifts. We study the performance of InvDIV in simulations, apply it to a biosignal data set, and provide an implementation in R.
+
+## 1 Introduction 
+
+Predictive models are often trained and deployed under different conditions. One important source of such distribution shift arises when the covariates are influenced by an exogenous variable, such as the experimental setting, acquisition protocol, study site, or another, possibly continuous, contextual factor. Such a variable may be observed during training but unavailable at deployment, preventing it from being used directly for prediction. Changes in the environment can induce shifts in the distribution of the covariates. Such shifts need not affect prediction if the conditional distribution of Y | X remains unchanged. However, when X and Y share latent sources of variation, changes in the distribution of the environment 
+
+> ∗
+
+Address for correspondence: Anastasiia Holovchak, Seminar f¨ ur Statistik, Department of Mathematics, ETH Z¨ urich, R¨ amistrasse 101, 8092 Z¨ urich, Switzerland. anastasiia.holovchak@stat.math.ethz.ch 
+
+> †
+
+Work done while at ETH Z¨ urich. Now at Apple. 
+
+> ‡
+
+Most of the work was done while at Imperial College London. 
+
+1arXiv:2612.22164v1 [stat.ME] 14 Dec 2026 can also alter Y | X. In this case, Z affects X, while latent variables influence both X and Y ;changing PZ therefore changes how the latent variation is represented in X, even though the structural mechanism generating Y remains fixed. Consequently, predictors optimized for the training distribution may generalize poorly across environments. This work studies prediction in precisely this regime. We consider a structural model in which an exogenous variable Z affects the covariates through a potentially nonlinear mechanism, while the outcome Y depends on X through a potentially nonlinear function and a noise term that may be dependent on the latent noise driving X. Changes in the marginal distribution of Z induce a family of test distributions, while the structural mechanisms and latent-noise distribution remain fixed. The variable Z is observed during training time but unavailable at test time. We propose a generative, distributional approach for prediction under environment shifts that targets stability at the level of the residual distribution. The method learns a single test time predictive distribution for Y from which loss-specific predictors can be obtained as functionals. In particular, its mean and quantile functionals yield predictors whose residual distributions, under suitable assumptions, remain invariant across admissible environment shifts, without requiring separate models for different predictive targets. Our contributions are as follows: 
+
+• We develop InvDIV, a two-step generative algorithm that outputs a test time predictive distribution Π Y |X from which different predictive targets can then be obtained. Within the class of population-optimal InvDIV solutions, we propose a regularisation procedure to select the most predictive one. 
+
+• Under specific assumptions, we prove residual distribution invariance of the induced mean and quantile predictors across admissible environment shifts. We further derive a sufficient condition under which InvDIV outperforms population engression. 
+
+• We demonstrate empirically, through simulations and a real-world biosignal application, that InvDIV yields stable predictive performance across environment shifts and compares favorably with existing baselines. We also provide an implementation in R.
+
+1.1 Related Work and Preliminaries 
+
+A central idea in causal modelling is that structural mechanisms remain stable under interven-tions that do not directly alter them, a principle commonly referred to as autonomy or modular-ity [Haavelmo, 1944, Pearl, 2009]. This invariance principle has been exploited statistically for causal identification [Peters et al., 2016] and, subsequently, for prediction across heterogeneous environments and domains [Rojas-Carulla et al., 2018, Magliacane et al., 2018]. Related work on distributionally robust prediction, such as anchor regression [Rothenh¨ ausler et al., 2021], further connects causal structure with predictive robustness under intervention-induced shifts. Build-ing on these ideas, Christiansen et al. [2022] formalize distribution generalization by specifying a class of interventions, and hence a family of possible test distributions, and studying when predictors that generalize across this family can be identified from the training distribution. Within this literature, several approaches are particularly relevant to our setting. NILE [Christiansen et al., 2022] addresses distribution generalization in nonlinear IV models by com-bining nonlinear estimation on the observed covariate support with explicit linear-extrapolation assumptions beyond that support. Boosted control functions (BCF) [Gnecco et al., 2023] study prediction under exogenous shifts in confounded models with a potentially nonlinear and un-deridentified outcome mechanism, while assuming a linear relationship between the exogenous variable Z and the covariates X. They construct an identifiable strongly invariant predictive 2target that is worst-case optimal over the considered class of shifts; we discuss their relation to InvDIV in more detail below. HSIC-X [Saengkyongam et al., 2022] instead exploits the in-dependence restriction Z ⊥⊥(︁ Y − f (X))︁ by minimizing a kernel-based measure of dependence between Z and the residuals. Its penalized variant, HSIC-X-pen, additionally incorporates a prediction loss to favor predictive solutions while retaining the independence-based invariance criterion. Distributional anchor regression [Kook et al., 2022] extends anchor regression to con-ditional transformation models. Among distributional approaches, invariant probabilistic pre-diction (IPP) [Henzi et al., 2025] targets a minimal constant scoring rule across discrete training environments. In addition, Henzi et al. [2025] show that for arbitrary environment shifts, there is no invariant probabilistic prediction. Related nonparametric IV methods are primarily identification-oriented: under an exclu-sion restriction for Z, they recover structural functions from conditional moment restrictions, typically under completeness-type conditions and through an ill-posed inverse problem [e.g., Newey and Powell, 2003, Hartford et al., 2017, Singh et al., 2019]. In contrast, the distribution-generalization methods above focus directly on predictive stability under shifts in the environ-ment, rather than solely on identification of a structural function. Methodologically, our approach builds most directly on the Distributional Instrumental Vari-able (DIV) method of Holovchak et al. [2026], which uses generative distributional modelling in nonlinear IV settings to estimate the full interventional distribution of the outcome. InvDIV adopts this distributional perspective but targets prediction under environment shifts rather than identification of the interventional distribution. In contrast to HSIC-X-pen, InvDIV learns a test time full predictive distribution, from which different predictive targets can be obtained as functionals of the single fitted model. In contrast to IPP, it differs in the assumptions and target of inference. First, InvDIV does not require discrete environments. Second, instead of targeting invariance at the level of the scoring rule, InvDIV targets invariance at the level of the residual distribution of its mean and quantile predictors. 
+
+Relation to control-function approaches. Control-function methods [Ng and Pinkse, 1995, Newey et al., 1999] address endogeneity in triangular models by extracting from the first-step relation between X and Z a control variable V that captures the endogenous variation in X, and then conditioning on V in the outcome model. For example, if X = π(Z)+ V and Y = f0(X)+ ε
+
+with ( V, ε ) ⊥⊥ Z, then, given V , X varies only through Z, so that ε ⊥⊥ X | V . Imbens and Newey [2009] extend this idea to outcome models that are not additive in the noise: for a scalar covariate that is strictly increasing in a scalar first-step noise, they use the conditional distribution function 
+
+V = FX|Z (X | Z) as control variable and recover structural quantities by integrating over the marginal distribution of V , as in the average structural function of Blundell and Powell [2003]. Kasy [2016] shows that the validity of such control variables relies on strong restrictions on the first stage, in particular when X is multivariate. More recently, generative approaches learn a control variable that is independent of Z using neural networks [Puli and Ranganath, 2020]. InvDIV can be viewed as a distributional and generative version of this construction. It learns a control variable that is independent of Z from the conditional distribution of X | Z,uses it as an additional input to a generative model for the outcome, and obtains its test time predictive distribution by sampling the control variable from its marginal distribution. Classical control-function approaches target the structural function quantities under a common-support condition [Imbens and Newey, 2009, Assumption 2]. We target instead the invariant most predictive function under an additive restriction on the outcome model. We do not make a common-support assumption, and do not require the structural function to be identified. We further describe the connection to classical control-function approaches after Theorem 1. 3BCF considers the model X = M Z + V , Y = f (X) + γ(V ) + ε, where the matrix M
+
+denotes the directions of the shifts in X induced by Z. In the first stage, a control variable is estimated from the residuals V = X − M Z . In the second stage, the conditional expectation 
+
+E[Y | X, V ] targets f (X) + γ(V ). In the third stage, the predictions f (X) are “boosted” by 
+
+E[Y − f (X) | R⊤X], which fits the remaining signal using directions R that are orthogonal to the shifts M . InvDIV differs from BCF in three respects. First, the first stage may be nonlinear and need not be additive in the latent noise. Second, the second stage is a conditional generator rather than a regression function, so that mean and quantile predictors are obtained from the same fitted model; under the structural assumptions of Section 4, the induced mean predictor has the same form as the BCF predictor. Third, the non-identified part of the outcome model is resolved by a masking regularisation (Section 3.4), which plays a role analogous to the boosting step of BCF. 
+
+Distributional regression and proper scoring rules. Our approach builds on flexible generative modelling of conditional distributions using proper scoring rules. In particular, we use the distributional regression framework of engression [Shen and Meinshausen, 2025], which fits a conditional generator using the energy score [Gneiting and Raftery, 2007]. Given a predictive distribution P and an observation y, the energy score is 
+
+S(P, y ) = 12 E∥U − U ′∥ − E∥U − y∥,
+
+where U, U ′ i.i.d.
+
+∼ P . Higher values indicate better distributional fit. Under finite first moments, the energy score is strictly proper [Sz´ ekely, 2003, Gneiting and Raftery, 2007], meaning that the true distribution uniquely maximizes its expected value. In the conditional setting, a generator g(x, ε ), with exogenous noise ε, defines a predictive dis-tribution for Y | X = x through the distribution of g(x, ε ). Engression estimates g by minimizing the negative conditional energy score, yielding the population objective 
+
+g⋆ ∈ arg min 
+
+> g
+
+{︃ E[∥Y − g(X, ε )∥] − 12 E[︁ ∥g(X, ε ) − g(X, ε ′)∥]︁}︃ ,
+
+where ε, ε ′ are i.i.d. noise variables independent of ( X, Y ). Under correct specification and suit-able moment conditions, the induced conditional distribution recovers P Y |X [Shen and Mein-shausen, 2025, Proposition 1]. We use this distributional regression framework as a building block, with the specific goal of constructing a test time predictive distribution that supports stable prediction across admissible environment shifts when Z is unavailable at test time. 
+
+1.2 Basic Definitions and Notation 
+
+For a vector x ∈ Rd, let ∥x∥ denote the Euclidean norm. For a real-valued random variable 
+
+X and τ ∈ (0 , 1), we define its τ -quantile by Qτ (X) := inf {t ∈ R : P(X ≤ t) ≥ τ } , and often write QXτ as a shorthand. For two random variables X and X′ with the same distribution, we write X d
+
+= X′. If X has distribution P , we write X ∼ P . Equalities of conditional distributions are understood in terms of regular conditional distributions: given random variables X and Z,(X | Z = z) d
+
+= ( X′ | Z = z) is understood to hold for PZ -a.e. z. We write Φ for the standard normal cumulative distribution function. For a random vector X ∈ Rq, its support supp( X) is the set of all x ∈ Rq such that every open neighbourhood of x has positive probability. 42 Setting and Motivating Theory 
+
+We consider the problem of predicting a real-valued outcome Y ∈ R from covariates X ∈ Rd
+
+when the data distribution may differ between training and testing environments. Environments are indexed by an exogenous variable Z, which is observed during training but unavailable at test time. We first introduce the structural model and the induced class of environment-dependent distributions, and then motivate residual invariance as a stability criterion for prediction under such shifts. 
+
+2.1 Structural Model 
+
+Let Ptr denote the joint distribution of the observable variables ( X, Y, Z ) in the training envi-ronment. We assume that ( X, Y, Z ) ∼ Ptr arises from the structural equations 
+
+X := g0(Z, η ),Y := f0(X) + ε, (1) where Z ∈ Rq is exogenous and independent of the noise variables ( η, ε ), with η ∈ Rd and ε ∈ R.The latent noise η is assumed to be absolutely continuous, while η and ε may be statistically dependent, allowing for unobserved confounding between X and Y . The structural functions g0
+
+and f0 may be nonlinear. Throughout this work, we assume that Z has no direct effect on Y , but this assumption can be relaxed. A direct effect κ(Z) is covered whenever κ(Z) = a(X) + b(η) almost surely for measurable functions a and b, since then Y = ( f0 + a)( X) + ε + b(η) is again of the form (1), with noise independent of Z. This is a nonlinear analogue of the projectability condition used in anchor regression and BCF [Rothenh¨ ausler et al., 2021, Gnecco et al., 2023]; for instance, it holds if X = π(Z) + η and κ = L ◦ π for a linear map L.We refer to a marginal distribution of Z as an environment , so that changes in the distribution of Z define different environments. Through the structural equation for X, such changes can induce shifts in the marginal distribution of X. Because η and ε may be dependent, they can also shift the conditional distribution Y | X, even though the structural mechanisms g0 and f0
+
+and the joint distribution of ( η, ε ) remain fixed across environments. To formalize the class of admissible shifts, we keep the structural functions g0 and f0 and the joint distribution of ( η, ε ) fixed, while allowing only the marginal distribution of Z to vary. Let PZ denote the set of possible marginal distributions of Z. For each Q ∈ P Z , combining 
+
+Z ∼ Q with the fixed structural equations (1) and the fixed joint distribution of ( η, ε ) induces a joint distribution P (X,Y,Z ) 
+
+> Q
+
+. We define 
+
+P := {︂ P (X,Y,Z ) 
+
+> Q
+
+: Q ∈ P Z}︂ 
+
+as the corresponding class of environment-dependent data distributions. In particular, the train-ing distribution Ptr corresponds to some Qtr ∈ P Z , so that Ptr = P (X,Y,Z ) 
+
+> Qtr
+
+.
+
+2.2 Risk and Residual Invariance 
+
+Given a measurable function f : Rd → R and a loss ℓ : R × R → [0 , ∞), we evaluate predictive performance under a distribution P ∈ P using the population risk 
+
+R(P, f ) := EP[︁ ℓ(Y, f (X)) ]︁ . (2) 5Important examples are the squared loss ℓ(y, t ) = ( y −t)2, which is minimized by the conditional mean EP [Y | X] whenever the required moments are finite, and the pinball loss ℓτ (y, t ) = (︁ 
+
+τ − 1{y < t })︁ (y − t), which is minimized by QY|Xτ , which is the conditional τ -quantile of Y | X.A function f ⋆ minimizing f ↦ → R(Ptr , f ) need not remain optimal across P. To see this, recall that changes in the distribution of Z alter the distribution of X and, due to confounding, of 
+
+Y | X. Consequently, the distribution of the residual Y − f ⋆(X) may vary across environments. To formalize the predictive stability under such shifts, we consider functions whose residual distributions remain unchanged across the admissible environment class. 
+
+Definition 1 (Residual invariance) . For any measurable function f , let P Y −f (X) denote the distribution of the residual Y − f (X) under P ∈ P . We call f invariant with respect to P if 
+
+P Y −f (X)tr = P Y −f (X), ∀P ∈ P . (3) Residual invariance is stronger than equality of residual means or other selected moments, as it requires equality of the full residual distribution across environments. Consequently, given an invariant function f and a loss function ( y, t ) ↦ → ℓ(y, t ), the distribution of the loss ℓ(Y, f (X)) is also invariant across environments, if the loss depends on ( Y, f (X)) only through the residual 
+
+Y − f (X) (e.g., squared or pinball loss). Whenever the expectation EPtr [︁ ℓ(Y, f (X)) ]︁ is finite, the population risk R(P, f ) is constant over P ∈ P .Definition 1 is a suitable notion of invariance for the additive outcome model (1) since it is based on the residuals’ distribution. In more general outcome models, alternative no-tions of invariance may be preferable; for example Kook et al. [2022] formulate distributional invariance through score residuals in distributional anchor regression. Within the structural causal model (1), an example of residual-invariant function is the structural function f0, since 
+
+Y − f0(X) = ε, and the distribution of ε is unchanged across environments. When the training distribution Ptr does not identify f0, however, multiple residual-invariant functions may exist (see, e.g. Rojas-Carulla et al. [2018], B¨ uhlmann [2020], Christiansen et al. [2022], Gnecco et al. [2023]), and we denote the set of such functions by 
+
+I := {f : f satisfies (3) with respect to P} . (4) Since I may contain multiple functions, we consider predictiveness as an additional criterion for selecting among residual-invariant functions. The next section introduces a two-step generative model that constructs a predictive distri-bution Π Y |X , which need not coincide with P Y |X 
+
+> tr
+
+. Under additional assumptions, its mean and quantile functionals satisfy the residual invariance property in Definition 1. 
+
+## 3 InvDIV Method 
+
+Our method’s goal is to learn a test time predictive distribution Π Y |X from X to Y that sup-ports stable prediction under environment shifts, even though Z is unavailable at test time. Formally, Π Y |X is defined as a Markov kernel from ( Rd, Bd) to ( R, B)1 and does not necessarily coincide with the observational conditional distribution P Y |X 
+
+> tr
+
+. Different predictive targets can be obtained as functionals of Π Y |X ; in particular, we consider its mean and quantile function-als. Our generative construction is designed so that these induced functions satisfy the residual invariance requirement, while an additional regularisation mechanism encourages predictiveness under the test time construction.                 
+
+> 1For fixed x∈Rd,A↦→ΠY|X=x(A) is a probability measure on B; for fixed A∈ B ,x↦→ΠY|X=x(A) is
+> Bd-measurable.
+
+63.1 Generative and Distributional Objective 
+
+In the first step, we estimate the conditional distribution of X | Z. Since η is absolutely contin-uous and independent of Z, it can be represented as η = hX (e) a.s. for some measurable map 
+
+hX and e ∼ N(0 , I d) independent of Z. Hence the structural equation for X can be written as 
+
+X = g0(︁ Z, h X (e))︁ a.s. We consider a flexible parametric class G of conditional generators for 
+
+X | Z and define the first-step population solution by ˜︁ 
+
+g ∈ arg min 
+
+> g∈G
+
+E[︃ ∥X − g(Z, ε X )∥ − 12 ∥g(Z, ε X ) − g(Z, ε ′ 
+
+> X
+
+)∥]︃ , (5) where εX , ε ′
+
+> X
+> i.i.d.
+
+∼ N(0 , I d) are exogenous noise variables independent of ( X, Z ). In the second step, we model the conditional distribution of Y | (X, Z ) using an auxiliary latent variable, which plays the role of a stochastic control function [Ng and Pinkse, 1995, Newey et al., 1999]. Given functions h ∈ H and f ∈ F , where H and F are flexible parametric classes, define 
+
+V := h(X, Z ), V˜︁  
+
+> g
+
+:= h(︁˜︁ g(Z, ε X ), Z )︁ ,ˆ︁ Y := f(︁ X, V, ε Y)︁ ,
+
+with εX and εY independent exogenous noise variables. The representation V˜︁ g is computed using covariates generated by the first-step model, whereas ˆ︁ Y uses the representation V of the observed covariates. Under correct first-step specification, these two representations have the same conditional distribution given Z.The second-step objective combines conditional distribution matching of ˆ︁ Y | (X, Z ) to 
+
+Y | (X, Z ) with a loss encouraging independence of the representation from Z. The condi-tional distribution Y | (X, Z ) is learned using a standard distributional regression objective. To encourage V ⊥⊥ Z, we match the conditional distribution V˜︁ g | Z = z to a fixed reference dis-tribution for P Z 
+
+> tr
+
+-almost every z. Under correct specification, this ensures that V ⊥⊥ Z at the population optimum. Then we define the second-step solution as (˜︁ h, ˜︁ f ) ∈ arg min  
+
+> f∈F , h ∈H
+
+{︃ E[︃ ∥Y −ˆ︁ Y ∥ − 12 ∥ˆ︁ Y −ˆ︁ Y ′∥]︃ + E[︃ ∥V0 − V˜︁  
+
+> g
+
+∥ − 12 ∥V˜︁  
+
+> g
+
+− V˜︁  
+
+> g′
+
+∥]︃}︃ . (6) In the first term, ˆ︁ Y = f (X, h (X, Z ), ε Y ) and ˆ︁ Y ′ = f (X, h (X, Z ), ε ′ 
+
+> Y
+
+), where εY , ε ′
+
+> Y
+> i.i.d.
+
+∼ N(0 , I ). In the second term, V˜︁ g = h(˜︁ g(Z, ε X ), Z ) and V˜︁ g ′ = h(˜︁ g(Z, ε ′ 
+
+> X
+
+), Z ), where εX , ε ′
+
+> X
+> i.i.d.
+
+∼ N(0 , I d), while V0 is sampled independently from the fixed reference distribution N(0 , I d). 
+
+Proposition 1. Under correct specification, any population solution (˜︁ g, ˜︁ h, ˜︁ f ) of (5) and (6) 
+
+satisfies (︁˜︁ 
+
+g(Z, ε X ) | Z = z)︁ d
+
+= ( X | Z = z), for P Z 
+
+> tr
+
+-a.e. z, (︁˜︁ 
+
+f (X, ˜︁ V , ε Y ) | X = x, Z = z)︁ d
+
+= ( Y | X = x, Z = z), for P (X,Z )tr -a.e. (x, z ),
+
+where ˜︁ V := ˜︁ h(X, Z ), and ˜︁ V ∼ N(0 , I d),˜︁ V ⊥⊥ Z.
+
+3.2 Predictive Estimands and Test Time Evaluation 
+
+At test time, Z is unavailable, so the learned representation ˜︁ V =˜︁ h(X, Z ) cannot be computed. However, under the assumptions of Section 4, the fitted representation ˜︁ V is almost surely a 7function of the latent noise η ⊥⊥ Z. Therefore, for a given covariate value x,˜︁ V can be replaced with an independent variable V0 ∼ N(0 , I d) to generate ˜︁ 
+
+Y (x) := ˜︁ f (x, V 0, ε Y ).
+
+We define the distribution of ˜︁ Y (x) as the predictive distribution x ↦ → ΠY |X=x, which is obtained by fixing X = x in the fitted outcome generator and marginalizing over V0 and εY . Due to hidden confounding between X and Y , in general Π Y |X̸ = P Y |X 
+
+> tr
+
+.From the predictive distribution Π Y |X , one can obtain loss-specific prediction functions. For squared loss, we consider the predictive mean 
+
+μ∗(x) := E[︂˜︁ Y (x)]︂ = EV0,ε Y[︂˜︁ f (x, V 0, ε Y )]︂ . (7) For pinball loss at level τ ∈ (0 , 1), we consider the predictive τ -quantile 
+
+q∗ 
+
+> τ
+
+(x) := Qτ(︂˜︁ Y (x))︂ . (8) The invariance results in Section 4 are formulated for these induced functionals of the pre-dictive distribution. Under the assumptions of Theorem 1, the residual distributions 
+
+Y − μ∗(X) and Y − q∗ 
+
+> τ
+
+(X)remain invariant across admissible environment shifts. Consequently, whenever the correspond-ing expectations are finite, the squared loss and pinball loss risks are constant over P ∈ P .This motivates our empirical assessment of invariance through the stability of these risks across environments. Invariance alone need not uniquely determine the predictive distribution Π Y |X . We therefore also consider predictiveness at the distributional level. Section 3.4 studies how the training objective can favor predictive solutions within the class of population-optimal InvDIV solutions. 
+
+3.3 Low-dimensional Representations of High-Dimensional Inputs 
+
+In high-dimensional settings, directly using the raw variables Z and X as inputs to the generative networks may lead to unnecessarily complex models, particularly when their relevant dependence is driven by lower-dimensional structure. We therefore allow the different model components to use encoder maps 
+
+ϕZ : Z → RrZ , ϕX : X → RrX ,
+
+where Z and X denote the spaces in which Z and X take values. The encoders may be chosen as identity maps, linear projections, nonlinear neural networks, or, for categorical variables, learned lookup embeddings. With encoders, the model components may be parametrized as 
+
+X = g(︁ ϕZg (Z), ε X)︁ ,
+
+and 
+
+V = h(︁ ϕXh (X), ϕ Zh (Z))︁ , Y = f(︁ ϕXf (X), V, ε Y)︁ .
+
+Different components may use different encoders. For example, modelling X | Z and computing 
+
+V may require different encodings of Z; similarly, the outcome model and the computation of 
+
+V may use different encodings of X.8Using encoders leaves the form of the population objectives unchanged, but modifies the effective model classes over which these objectives are optimized. When the relevant dependence on Z or X is low-dimensional, the encoders can reduce the effective input dimension and improve numerical stability. In particular, when shifts in X are driven by a low-dimensional function of a high-dimensional Z, an encoder can help the first-step generator capture this structure before combining it with stochastic noise. The theoretical results in Section 4 are stated for the unencoded formulation. Dimension-reducing encoders should therefore be viewed as a practical extension; the guarantees continue to apply only when the resulting effective parametrization preserves the structural assumptions required by the theory. 
+
+3.4 Predictiveness and Regularisation 
+
+At test time, InvDIV constructs Π Y |X by evaluating the outcome generator at X and an inde-pendently sampled V0. The second-step objective, however, evaluates it at X and ˜︁ V =˜︁ h(X, Z ). Population-optimal solutions can therefore match the same conditional distribution Y | (X, Z )while yielding different predictive distributions when V0 is sampled independently. The following example illustrates this non-uniqueness. 
+
+Example 1. Let Z, η 1, η 2 i.i.d.
+
+∼ N(0 , 1) , and 
+
+X1 = Z + η1, X2 = η2, Y = X1 + X2 + η1.
+
+Consider the representation V = h(X, Z ) = ( X1 − Z, X 2) = ( η1, η 2). Then V ∼ N(0 , I 2) and 
+
+V ⊥⊥ Z. For every c ∈ R, define the outcome generator ˜︁ 
+
+fc(x, v ) := x1 + v1 + (1 − c)x2 + cv 2.
+
+On Ptr , V1 = η1 and V2 = X2 = η2. Therefore, ˜︁ fc(X, V ) = X1 + η1 + (1 − c)X2 + cX 2 = Y
+
+for every c. Hence, all generators ˜︁ fc match Y | (X, Z ) perfectly and attain the same second-step population objective. At test time, V is replaced by an independent draw from the reference distribution V0 ∼ N(0 , I 2), resulting in ˜︁ 
+
+fc(x, V 0) = x1 + V0,1 + (1 − c)x2 + cV 0,2.
+
+Thus, the objective is identical across c, but the induced test time predictive distributions are not. Under the test time construction, the corresponding Y | X engression loss is 
+
+LY |X˜︁ 
+
+> fc
+
+=√︃ 1 + c2
+
+π ,
+
+which is uniquely minimized at c = 0 . Selecting by this loss therefore yields ˜︁ 
+
+f0(x, v ) = x1 + x2 + v1,
+
+which uses x2 directly, rather than routing part of its contribution through V2, which is sampled independently at test time. 
+
+The example shows that solutions equivalent during training may induce different predictive distributions when V0 is drawn independently at test time. Masking addresses this ambiguity by occasionally replacing ˜︁ h(X, Z ) with an independent reference draw during training. Among solutions attaining the same InvDIV population objective, it favors those whose test time pre-dictive distributions have a smaller Y | X energy loss. The following lemma shows that masking interpolates between the original Y | (X, Z ) outcome loss and the Y | X energy loss of the test time predictive distribution. 9Lemma 1 (Masking as interpolation between conditional objectives) . Let f and h be fixed candidate functions, and let V := h(X, Z ) denote the representation of the observed covariates. Let B ∼ Bernoulli( α) be independent of (X, V, Y ), and let 
+
+V0, V ′
+
+> 0i.i.d.
+
+∼ N(0 , I d)
+
+be independent of (X, V, Y, B ). Define 
+
+V m 
+
+> α
+
+:= 1{B=1 }V0 + 1{B=0 }V, 
+
+and 
+
+V m′ 
+
+> α
+
+:= 1{B=1 }V ′ 
+
+> 0
+
++ 1{B=0 }V. 
+
+Let εY , ε ′ 
+
+> Y
+
+be i.i.d. noise variables, independent of all other random variables. Define the masked energy loss 
+
+Lα-mask  
+
+> f
+
+:= E[︃ ∥Y − f (X, V m 
+
+> α
+
+, ε Y )∥ − 12⃦⃦ f (X, V m 
+
+> α
+
+, ε Y ) − f (X, V m′ 
+
+> α
+
+, ε ′ 
+
+> Y
+
+)⃦⃦]︃ . (9) 
+
+Define the Y | X energy loss induced by the test time predictive construction as 
+
+LY |Xf := E[︃ ∥Y − f (X, V 0, ε Y )∥ − 12⃦⃦ f (X, V 0, ε Y ) − f (X, V ′ 
+
+> 0
+
+, ε ′ 
+
+> Y
+
+)⃦⃦]︃ , (10) 
+
+and the conditional Y | (X, Z ) energy loss as 
+
+LY |X,Z f := E[︃ ∥Y − f (X, V, ε Y )∥ − 12⃦⃦ f (X, V, ε Y ) − f (X, V, ε ′ 
+
+> Y
+
+)⃦⃦]︃ . (11) 
+
+Then 
+
+Lα-mask  
+
+> f
+
+= α LY |Xf + (1 − α) LY |X,Z f .
+
+Lemma 1 shows that the masking probability α interpolates between two existing approaches. For α = 1, the outcome generator never receives information from Z; since V0 then acts as additional input noise, the outcome loss reduces to the engression objective for Y | X [Shen and Meinshausen, 2025]. For α = 0, the objective reduces to the unmasked InvDIV objective, which can be viewed as a two-step variant of DIV [Holovchak et al., 2026]. We are interested in small α, where masking should act only as a selection criterion. Lemma 1 concerns the outcome component of the second-step objective; the following proposition charac-terizes the limit α ↓ 0 for the full objective, including the energy-score term that matches V | Z
+
+to the fixed reference distribution. Let θ ∈ Θ ⊂ Rp denote the joint parameters of the second-step functions ( fθ, h θ). Through-out this subsection, the fitted first-step generator ˜︁ g is held fixed. We write 
+
+Vθ := hθ(X, Z ).
+
+Let LV (θ) denote the energy-score loss in (6) used to match 
+
+hθ(˜︁ g(Z, ε X ), Z ) | Z
+
+to the fixed reference distribution. For f = fθ and V = Vθ, define 
+
+LY |X,Z (θ) := LY |X,Z fθ , LY |X (θ) := LY |Xfθ ,
+
+10 where the losses on the right-hand side are given in (11) and (10), respectively. We define the unmasked second-step InvDIV objective by 
+
+J Y |X,Z (θ) := LV (θ) + LY |X,Z (θ).
+
+By Lemma 1, the masked objective is 
+
+J α-mask (θ) := LV (θ) + (1 − α)LY |X,Z (θ) + αLY |X (θ).
+
+We next study its minimizers as α ↓ 0 under the following conditions. (MP1) The joint parameter space Θ of ( fθ, h θ) is nonempty and compact. (MP2) The functions θ ↦ → L V (θ), θ ↦ → L Y |X,Z (θ), θ ↦ → L Y |X (θ) are finite and continuous on Θ. (MP3) The losses LV and LY |X,Z admit a common population minimizer: arg min 
+
+> θ∈Θ
+
+LV (θ) ∩ arg min 
+
+> θ∈Θ
+
+LY |X,Z (θ)̸ = ∅.
+
+Proposition 2 (Most predictive InvDIV solution) . Suppose Assumptions (MP1)–(MP3) hold. For α ∈ (0 , 1) , let ˆ︁ 
+
+θα ∈ arg min 
+
+> θ∈Θ
+
+J α-mask (θ).
+
+Then, for any sequence αn ↓ 0, every limit point θ⋆ of (ˆ︁ θαn )n≥1 satisfies (i) θ⋆ ∈ Θ0 := arg min θ∈Θ{L V (θ) + LY |X,Z (θ)}, and (ii) θ⋆ ∈ arg min θ∈Θ0 LY |X (θ).
+
+Proposition 2 shows that masking implements the selection of c in Example 1. As α ↓ 0, masking retains the solutions of the two-step DIV objective and uses the energy loss LY |X only to select among them. 
+
+Remarks. 
+
+1. Assumption (MP3) is non-vacuous. In particular, under Assumptions (D1)–(D2), there exists a transformation ˜︁ V = ˜h(X, Z ) independent of Z such that (X, ˜︁ V ) and (X, Z ) are equally predictive of Y .2 Thus, for sufficiently expressive model classes, there exists a parameter choice θ ∈ Θ that simultaneously minimizes LV (θ) and LY |X,Z (θ).2. In practice, we use a stochastic representation map hθ(x, z, s t · εh), where εh is standard Gaussian noise independent of (X, Y, Z ) and st ≥ 0 is a noise scale that decreases during training. At the start of training ( st = 1 ), the output of the map is largely driven by εh, so the representation is approximately independent of Z. During optimization, the outcome-matching loss encourages the representation to incorporate information needed to model 
+
+Y | (X, Z ), while the independence-enforcing loss encourages it to remain independent of 
+
+Z. We decrease st linearly to zero over the first half of the training epochs and keep 
+
+st = 0 afterwards, so that the final representation ˜︁ V =˜︁ h(X, Z, 0) is deterministic, as in our theoretical analysis. Empirically, we observed that starting from a noise-driven representation improves optimization stability, whereas keeping the noise until the end of training makes ˜︁ V largely noise-driven and hence less informative for modelling Y | (X, Z ).               
+
+> 2That is Ptr (Y∈A|X, ˜︁ V) = Ptr (Y∈A|X, Z ) almost surely for every Borel set A⊆R.
+
+11 Choice of α in practice. Proposition 2 concerns the limit α ↓ 0. A large α puts weight on the non-invariant loss LY |X and can move the solution away from Θ 0, whereas α = 0 performs no selection within Θ 0. Since data from test environments are not available, α cannot be tuned for the target risk directly. In our experiments, α = 0 .01 works well across settings, whereas a much smaller value increases the risk (Appendix C); we use α = 0 .01 as default. 
+
+## 4 Invariance Guarantees 
+
+We now study the mean and quantile predictors induced by the test time predictive distribution ΠY |X under changes in the environment. Under additional assumptions on the data-generating process and the InvDIV model class, we show that their residual distributions remain unchanged across admissible shifts. Let M denote the class of structural causal models of the form 
+
+Xj := gj (Z, η Xj ), j ∈ { 1, . . . , d },Y := f0(X) + ε, (12) where Z ∈ Rq is exogenous, η := ( ηX1 , . . . , η Xd ) ∈ Rd, ε ∈ R, and the joint noise vector ( η, ε ) is independent of Z. The structural functions gj : Rq+1 → R and f0 : Rd → R are measurable. We write 
+
+g0(z, η ) := (︁ g1(z, η X1 ), . . . , g d(z, η Xd ))︁ ,
+
+so that X = g0(Z, η ). Furthermore, we write Z ∼ QZ , (η, ε ) ∼ Q(η,ε ). Across admissible environment shifts, only QZ may change, while Q(η,ε ) remains fixed. We impose the following assumptions, grouped into conditions on the data-generating process and on the model class. 
+
+DGP assumptions. 
+
+(D1 ) For each j ∈ { 1, . . . , d } and P Z 
+
+> tr
+
+-a.e. z, the map ηXj ↦ → gj (z, η Xj ) is strictly increasing and admits a measurable inverse on its range. (D2 ) The latent noise vector η = ( ηX1 , . . . , η Xd ) ∈ Rd is absolutely continuous with respect to Lebesgue measure. (D3 ) Every admissible test distribution P ∈ P satisfies P (X,Z ) ≪ P (X,Z )tr .
+
+Method assumptions. 
+
+(M1 ) The outcome-generator model class is post-additive: for every θ ∈ Θ, there exist measur-able functions mθ and ψθ such that 
+
+fθ(x, v, e ) = mθ(x) + ψθ(v, e )for all x ∈ Rd, v ∈ Rd, and e ∈ R.(M2 ) For P Z 
+
+> tr
+
+-a.e. z, the map x ↦ →˜︁ h(x, z ) is monotone triangular with respect to a fixed ordering of coordinates. Specifically, for each j ∈ { 1, . . . , d }, the j-th component (︁˜︁ h(x, z ))︁ j depends only on ( x1, . . . , x j , z ) and, for every fixed ( x1, . . . , x j−1), is strictly increasing in xj .12 These assumptions play distinct roles in the theoretical results below. The DGP assumptions characterize the data-generating processes and admissible environment shifts, while the method assumptions restrict the structure of the learned outcome generator and representation map. We discuss these roles briefly before stating the main results. 
+
+Remarks. 
+
+1. The additive outcome model 
+
+Y = f0(X) + ε
+
+is particularly natural for our residual-based notion of invariance, since the residual Y −
+
+f0(X) directly isolates the outcome noise from the environment-dependent variation in 
+
+X. The InvDIV method itself is not restricted to additive outcome models; Section 5 also considers a non-additive outcome mechanism, fitted with an unrestricted outcome generator. 2. Assumption (D3) restricts attention to admissible test distributions whose joint distribution of (X, Z ) is absolutely continuous with respect to the corresponding training distribution. This excludes support-extension regimes, which generally require additional extrapolation assumptions; see, for example, Christiansen et al. [2022]. 3. Assumption (M2) restricts the representation map to be monotone triangular and injective for P Z 
+
+> tr
+
+-almost every z. Together with Assumption (D1), this ensures that the composition 
+
+η ↦ →˜︁ h(g0(z, η ), z ) is monotone triangular. By the absolute continuity of η, uniqueness of the Knothe–Rosenblatt rearrangement then implies that, if ˜︁ V ⊥⊥ Z, the learned representa-tion can be expressed as a function of η alone. In practice, such maps can be parametrized flexibly using appropriately structured monotonic neural networks; see, for example, We-henkel and Louppe [2021]. 4. Assumption (M1) is required because, at test time, ˜︁ V is replaced by an independent draw 
+
+V0 ∼ N(0 , I d). During training, the outcome generator is learned on (X, ˜︁ V ) ∼ P (X, ˜︁ V )tr .At test time, it is evaluated at (X, V 0) ∼ P X ⊗ N(0 , I d) for P ∈ P . Without Assump-tion (M1), the outcome generator is in general not identified at such pairs. Alternatives to Assumption (M1) are discussed after Theorem 1. 
+
+The following result shows that independence of the learned representation from the envi-ronment forces it to be a function of the latent noise η alone. 
+
+Lemma 2 (Representation of the invariant latent variable) . Suppose Assumptions (D1)–(D2) and (M2) hold, and let ˜︁ V =˜︁ h(X, Z ). If ˜︁ V ⊥⊥ Z under Ptr , then there exists an injective measur-able map ¯h : Rd → Rd such that ˜︁ 
+
+V = ¯h(η) a.s. 3
+
+Lemma 2 shows that ˜︁ V = ¯h(η) almost surely under the training distribution. By Assump-tions ( D1 ) and ( D3 ), the identity ˜︁ V = ¯h(η) extends to every admissible test distribution. Since the distribution of η remains unchanged across environments, ˜︁ V also has the same distribution across environments.    
+
+> 3Here, almost-sure equality is understood with respect to the underlying probability space carrying ( Z, η, ε ), which induces the training distribution P(X,Y,Z )tr .
+
+13 In the following, we represent the outcome noise as ε = ζ(η, ξ ), where ζ is measurable and ξ
+
+is independent of ( η, Z ). 4 This representation makes explicit the dependence between ε and the environment-invariant noise η.At test time, we replace ˜︁ V with an independent copy V0 ∼ N(0 , I d). By Assumption ( M1 ), the fitted outcome generator can be written as ˜︁ f (x, v, e ) = m(x) + ψ(v, e ), and the predictive mean and quantiles defined in (7) and (8) take the form 
+
+μ∗(x) = m(x) + EV0,ε Y [ψ(V0, ε Y )] ,q∗ 
+
+> τ
+
+(x) = m(x) + Qτ (ψ(V0, ε Y )) , τ ∈ (0 , 1) ,
+
+where εY is an independent random vector sampled from the standard Gaussian. The following theorem establishes residual invariance for these predictors. 
+
+Theorem 1 (Invariance) . Consider a correctly specified population solution as in Proposition 1. Suppose the DGP assumptions (D1)–(D3) and the method assumptions (M1)–(M2) hold, and the required first moments are finite. Then μ∗ and, for every τ ∈ (0 , 1) , q∗ 
+
+> τ
+
+are invariant in the sense of (3) over all admissible test distributions P ∈ P .
+
+The key mechanism is that the test time predictive construction marginalizes over the latent variation associated with the confounding using a distribution that is unchanged across environ-ments. Consequently, the residuals of the induced mean and quantile functions depend only on noise variables whose joint distribution is unaffected by changes in Z.
+
+Relation to control functions and the role of post-additivity. Under Assumption ( M2 ), ˜︁ 
+
+V is a monotone triangular transformation of X for fixed Z with ˜︁ V ⊥⊥ Z and ˜︁ V ∼ N(0 , I d). For 
+
+d = 1, this forces ˜︁ V = Φ −1(︁ FX|Z (X | Z))︁ , where FX|Z is the conditional distribution function of X | Z, a Gaussianized version of the control variable of Imbens and Newey [2009]; for d > 1, it is its multivariate analogue given by the Knothe–Rosenblatt rearrangement. Since Π Y |X=x
+
+averages the fitted outcome generator over the marginal distribution of ˜︁ V , it is a distributional analogue of the average structural function of Blundell and Powell [2003]. In contrast to our setting, the control-function literature requires the common-support con-dition supp( ˜︁ V | X = x) = supp( ˜︁ V ) (Blundell and Powell, 2003; Imbens and Newey, 2009, Assumption 2); under this condition and suitable regularity conditions, Π Y |X=x coincides with the interventional distribution P do( X:= x) 
+
+> Y
+
+. This implies that f0 is identified up to an additive constant, and it fails in the underidentified settings considered here. For instance, if X1 = Z +η1
+
+and X2 = Z + η2, then η | X = x is supported on the line {η1 − η2 = x1 − x2}. We do not require f0 to be identified. Instead, invariance of Π Y |X rests on the post-additive restriction of the outcome generator in Assumption ( M1 ). Post-additivity could be replaced by a weaker version of the common-support condition. Let 
+
+W denote the part of X that does not depend on Z (in the example, W = X1 − X2). If V0
+
+is drawn at test time from the conditional distribution of ˜︁ V | W = w(x), rather than from its marginal distribution, the test-time pairs ( x, V 0) stay within the support of the training distri-bution, and invariance holds without restricting the outcome generator. This requires learning 
+
+W . With a linear first stage X = M0Z + V , as in BCF [Gnecco et al., 2023], W is the projection of X onto the directions not shifted by Z and can be estimated from ˆ︂ M0. For a nonlinear first stage X = g(Z, η ), W can be a general nonlinear function of X, which is difficult to learn. We         
+
+> 4For instance, one may take ξ∼Unif(0 ,1) independently of ( η, Z ) and let ζ(η, ξ ) be the conditional quantile representation of εgiven η.
+
+14 therefore draw V0 from its marginal distribution and restrict the outcome generator instead. Theorem 1 ensures that the risks of the InvDIV predictors are constant across environments, and Proposition 2 shows that masking selects the most predictive among the InvDIV solutions. We next compare InvDIV with the observational conditional distribution P Y |X 
+
+> tr
+
+, the target of engression [Shen and Meinshausen, 2025], which is optimal in the training environment but may differ from the test conditional distribution P Y |X . The following result gives a sufficient condition under which InvDIV attains a lower expected energy score than P Y |X 
+
+> tr
+
+in a test environment in which ε ⊥⊥ X.For distributions Q1, Q 2 on R with finite first moments, define their energy distance [Rizzo and Sz´ ekely, 2016] by 
+
+E(Q1, Q 2) := 2 E|U − T | − E|U − U ′| − E|T − T ′|,
+
+where U, U ′ ∼ Q1 and T, T ′ ∼ Q2 are mutually independent. 
+
+Proposition 3 (Comparison with engression) . Consider a correctly specified population solution as in Proposition 1, and suppose the assumptions of Theorem 1 hold. Let P ∈ P satisfy ε ⊥⊥ X.Assume the required first moments exist and all expectations below are finite. If 
+
+12∫︂ E(︂ P Y |X=x 
+
+> tr
+
+, P Y |X=x)︂ P X (dx ) > LY |X˜︁  
+
+> f
+
+− 12 E|ε − ε′|,
+
+then 
+
+−EP[︂ S(︂ ΠY |X , Y )︂]︂ < −EP[︂ S(︂ P Y |X 
+
+> tr
+
+, Y )︂]︂ .
+
+Here, LY |X˜︁  
+
+> f
+
+is the energy loss defined in (10) , evaluated at the fitted outcome generator ˜︁ f , and 
+
+ε′ is an independent copy of ε.
+
+The condition compares two quantities. The left-hand side is the discrepancy between the training and test conditional distributions of Y | X, measured by the energy distance and aver-aged over the test distribution of X. The right-hand side is the excess energy loss of InvDIV over the optimal test loss 12 E|ε − ε′|. If the discrepancy exceeds this excess loss, InvDIV achieves a lower expected test loss than population engression, even though its predictive distribution need not coincide with the true test conditional distribution. 
+
+## 5 Experiments 
+
+We evaluate InvDIV’s predictive accuracy and stability across environment shifts. In all exper-iments, Z influences the covariates X, is observed during training time, and is unavailable at test time. Changes in the distribution of Z shift the distribution of X and, in the presence of unobserved confounding, may also change the conditional distribution of Y | X.Each method is trained once in the reference environment etr and evaluated without retrain-ing across a grid of test environments. For distributional methods, we extract the predictive mean ˆ μ(x) and quantiles ˆ qτ (x), τ ∈ { 0.1, 0.5, 0.9}, from the fitted predictive distribution. Point-prediction methods are evaluated only for mean prediction. We use MSE( e) = Ee[︁ (Y − ˆμ(X)) 2]︁ 
+
+for mean prediction and Pin τ (e) = Ee[ρτ (Y − ˆqτ (X))] , ρτ (u) = ( τ − 1{u < 0})u, 
+
+15 for quantile prediction. Since both losses depend only on the residual, residual-distribution invariance implies that the corresponding population risk is constant across environments. We therefore assess stability by plotting these risks against e. To capture optimization variability, we repeat training 10 times with different random seeds in settings (S1)–(S3), and 40 times in the setting (S4). In the figures below, thick lines show the mean over the 10 runs and thin lines single runs. We compare InvDIV 5 with four baselines. DIV [Holovchak et al., 2026] is a generative instrumental variable method that jointly models the distribution of ( X, Y ) | Z and targets the interventional distribution P do( X:= x) 
+
+> Y
+
+, but does not explicitly enforce prediction invariance across environment shifts. Engression [Shen and Meinshausen, 2025] is fitted directly to Y | X
+
+using the energy-score objective and ignores Z. HSIC-X-pen [Saengkyongam et al., 2022] is an invariance-based point-prediction method that combines a prediction loss with a penalty encouraging independence between the residuals and Z. Unlike InvDIV and engression, it does not learn a full predictive distribution and therefore does not provide quantile predictions. In the simulations, we also report the causal predictors, given by the mean and quantiles of the true interventional distribution. In the biosignal experiment, we additionally compare with IPP [Henzi et al., 2025]. Following Assumption ( M1 ), InvDIV uses a post-additive outcome generator fθ(x, v, e ) = 
+
+mθ(x) + ψθ(v, e ), where mθ and ψθ are fully connected neural networks. The only exception is (S2), described below. The masking probability is α = 0 .01 in the synthetic experiments and α = 0 .05 in the biosignal experiment. These small values are in line with Proposition 2, where masking acts only as a selection criterion. Appendix C reports InvDIV in (S1)–(S4) for 
+
+α ∈ { 0.001 , 0.01 , 0.1}.
+
+5.1 Synthetic Data 
+
+We first consider two scenarios, (S1) and (S2), with the same covariate-generating mechanism but different outcome models. We generate ntr = 5000 training observations in the reference environment etr = 1 and evaluate on test environments 
+
+E = {0.25 , 1, 3, 5, 10 , 15 , 20 , 25 }.
+
+For each environment e ∈ E , we draw 
+
+U1, U 2 i.i.d.
+
+∼ N(0 , 1) , Z ∼ N(︃ 0.2( e − 1) , 1
+
+e)︃ ,
+
+and set 
+
+X1 = Z + U1, X2 = Z + U2.
+
+Thus, changing e modifies the marginal distribution of Z, and hence that of X, while the latent variables ( U1, U 2) retain the same distribution across environments. Figure 1 illustrates the resulting covariate shift. Larger values of e correspond to decreasing overlap between the training and test distributions, making prediction increasingly challenging. The latent variables ( U1, U 2) affect both X and Y , inducing unobserved confounding. We consider the following outcome mechanisms. 
+
+(S1) Additive-noise outcome. Let εY ∼ N(0 , 1) be independent of ( Z, U 1, U 2) and set 
+
+Y = 4 tanh (︁ 3X1 + X2)︁ +(︁ U1 − 2U2)︁ + εY .   
+
+> 5The Rimplementation of InvDIV, together with the scripts for reproducing the simulations and real-world data analysis, is available on GitHub at https://github.com/aholovchak/InvDIV .
+
+16 0.25 1 3 5 10 15 20 25 X1  X2 −8 −4 0 4 −2 0 2 −2 0 2 −2 0 2 −2 0 2 −2 0 2 4 −2 0 2 4 −2 0 2 4−5 05−5 05ZXtrain test Figure 1: Environment-induced covariate shift in scenarios (S1)–(S2). For each test environ-ment e ∈ E , we show the bivariate marginals ( Z, X 1) and ( Z, X 2). Green denotes the training environment etr = 1 and blue the corresponding test environment. Solid contours indicate 95% covariance ellipses. Larger values of e correspond to decreasing overlap between the training and test distributions. Figures 2 and 3 show that engression deteriorates as the environment shift becomes stronger, with both MSE and pinball loss increasing markedly for larger values of e. In contrast, InvDIV yields approximately constant risk curves across environments for both mean and quantile pre-diction, in line with the residual-invariance property established in Theorem 1. DIV is less stable, with generally higher risks and substantially greater variability across runs. For mean prediction, HSIC-X-pen performs similarly to InvDIV, but as a non-distributional method it does not provide quantile predictions. 2460 5 10 15 20 25 eMSE Method DIV Engression invDIV HSIC−X−pen Causal 
+
+Figure 2: (S1) Mean prediction under the additive-noise outcome. MSE across test envi-ronments; the dashed vertical line marks the training environment etr = 1. 0.1 0.5 0.9 0 5 10 15 20 25 0 5 10 15 20 25 0 5 10 15 20 25 0.2 0.4 0.6 0.8 0.4 0.6 0.8 1.0 1.2 0.20 0.25 0.30 0.35 0.40 0.45 ePinball loss Method DIV Engression invDIV Causal 
+
+Figure 3: (S1) Quantile prediction under the additive-noise outcome. Pinball loss across test environments; the dashed vertical line marks the training environment etr = 1. 
+
+(S2) Non-additive outcome. Let again εY ∼ N(0 , 1) be independent of ( Z, U 1, U 2), and set 
+
+Y = softplus (︂(︁ 3X1 + X2)︁ +(︁ U1 − 2U2)︁ + εY)︂ .
+
+17 This outcome mechanism is non-additive in the latent noise and therefore falls outside the model class covered by Theorem 1, and a post-additive outcome generator cannot match Y | (X, Z ). We therefore use an unrestricted outcome generator fθ(x, v, e ) here. Since constant MSE and pinball loss across environments are not guaranteed in this setting, we evaluate the methods relative to an environment-specific oracle . For each environment e ∈ E , we fit a separate engression model directly to data from that environment and use its fitted conditional distribution as the oracle predictor. Denoting by Rℓe( ˆf ) the risk of method ˆf under loss ℓ, we report Excess ℓe( ˆf ) := Rℓe( ˆf ) − Rℓe(oracle e),
+
+for squared loss and pinball loss at τ ∈ { 0.1, 0.5, 0.9}. This measures performance relative to a predictor adapted specifically to each test environment, rather than stability of the absolute risk itself. Results are shown in Figures 4 and 5. Across environments, InvDIV attains low excess risk and shows substantially less variability across runs than DIV, particularly for stronger shifts. This is especially visible for the excess pinball loss in Figure 5, which remains comparatively low even at large values of e. For excess MSE in Figure 4, HSIC-X-pen performs similarly to InvDIV, but does not provide quantile predictions. Overall, InvDIV remains competitive across the considered shifts despite the non-additive outcome mechanism and the unrestricted outcome generator not being covered by Theorem 1. 02460 5 10 15 20 25 eExcess MSE over oracle Method DIV Engression invDIV HSIC−X−pen Causal 
+
+Figure 4: (S2) Excess MSE under the non-additive outcome, relative to an environment-specific oracle fitted directly in each test en-vironment. The dashed vertical line marks 
+
+etr = 1. 0.1 0.5 0.9 0 5 10 15 20 25 0 5 10 15 20 25 0 5 10 15 20 25 0.0 0.1 0.2 0.3 0.4 0.5 0.0 0.2 0.4 0.6 0.0 0.1 0.2 0.3 eExcess pinball loss over oracle Method DIV Engression invDIV Causal 
+
+Figure 5: (S2) Excess pinball loss under the non-additive outcome, relative to an environment-specific oracle fitted directly in each test environment. The dashed vertical line marks etr = 1. 
+
+(S3) High-dimensional Z with a low-dimensional nonlinear representation. We next consider a setting in which the exogenous variable is high-dimensional, but its effect on the covariates is mediated through a one-dimensional nonlinear representation. Let Z ∈ Rq with 
+
+q = 10, and generate environments by shifting the mean of Z along a fixed direction v ∈ Rq,
+
+Z ∼ N(︁ 0.25( e − 1) v, I q)︁ , ∥v∥ = 1 .
+
+The covariates depend on Z only through the scalar representation 
+
+r(Z) = 0 .8 w⊤ tanh( W Z + b) + 0 .6 v⊤Z, 
+
+where W ∈ R4×q, b, w ∈ R4 are fixed across environments. We set 
+
+X1 = r(Z) + U1, X2 = r(Z) + U2,
+
+18 with U1, U 2 i.i.d.
+
+∼ N(0 , 1), and use the outcome mechanism of (S1), 
+
+Y = 4 tanh (︁ 3X1 + X2)︁ +(︁ U1 − 2U2)︁ + εY , εY ∼ N(0 , 1) .
+
+This design keeps the confounding structure of (S1), but replaces the scalar exogenous variable by Z ∈ R10 , whose information relevant for X is contained in the scalar summary r(Z). For InvDIV, we use MLP encoders for Z in g and h, and for DIV the same encoder in its generator (see Section 3.3). Each encoder maps Z to a two-dimensional embedding, so its dimension is not matched to that of r(Z). Results are shown in Figures 6 and 7. For shifts up to e = 10, all methods except the causal predictor have similar risk. For e ≥ 15, a large part of the test covariates lies outside the range seen in training, where none of the methods is constrained by the data. In this range, the risks of DIV, engression and HSIC-X-pen increase, while the risk of InvDIV with the encoder stays nearly constant. The encoder is important for InvDIV in this setting: without it, the risk of InvDIV increases under strong shifts. Both steps of InvDIV depend on Z, since the generator g models X | Z
+
+and the map h(X, Z ) recovers the hidden variable used to model Y | X, Z , and both are easier to learn from a low-dimensional representation of Z than from the raw Z ∈ R10 .010 20 0 5 10 15 20 25 eMSE Method DIV Engression invDIV, encoder invDIV, no encoder HSIC−X−pen Causal 
+
+Figure 6: (S3) Mean prediction with high-dimensional Z. MSE across test environments for Z ∈ R10 , where Z affects X through the scalar nonlinear representation r(Z). Both In-vDIV and DIV use low-dimensional MLP en-coders for Z. The dashed vertical line marks 
+
+etr = 1. 0.1 0.5 0.9 0 5 10 15 20 25 0 5 10 15 20 25 0 5 10 15 20 25 120.5 1.0 1.5 2.0 0.2 0.3 0.4 0.5 0.6 ePinball loss Method DIV Engression invDIV, encoder invDIV, no encoder Causal 
+
+Figure 7: (S3) Quantile prediction with high-dimensional Z. Pinball loss across test en-vironments for Z ∈ R10 , where Z affects 
+
+X through the scalar nonlinear representa-tion r(Z). Both InvDIV and DIV use low-dimensional MLP encoders for Z. The dashed vertical line marks etr = 1. 
+
+(S4) Estimation of causal function. Finally, we evaluate InvDIV in the nonlinear IV benchmark of Singh et al. [2019] to assess its ability to recover causal-function targets. Let 
+
+W, H, ε i.i.d. 
+
+∼ N and 
+
+Z = Φ( W ), X = Φ (︁ (W + H)/√2)︁ , Y = f (X) + εY ,f (x) = log (︁ |16 x − 8| + 1 )︁ sgn( x − 0.5) , εY = 12 H +√︁ 3/4 ε, 
+
+where Φ is the standard normal distribution function. The hidden variable H affects both 
+
+X and Y , so ( X, Y ) is confounded, while Z affects Y only through X and E[εY | Z] = 0. Under do( X = x), Y = f (x) + εY with εY ∼ N, so the interventional mean is f (x) and the interventional τ -quantile is f (x) + Φ −1(τ ). Following Singh et al. [2019] and Christiansen et al. 19 [2022], we evaluate recovery of these targets on the support of X. For each training sample size ntrain ∈ { 1000 , 5000 , 10000 }, we draw one training set and fit each method 40 times with different random initialisations. For the interventional mean, we compute the mean squared error between f and the predictive mean of the fitted model over 1000 equally spaced points 
+
+xj ∈ [0 , 1]. For the interventional quantiles, τ ∈ { 0.1, 0.5, 0.9}, we compute the mean squared error between the true and the predicted quantiles on the same grid. For the interventional mean function benchmark (Figure 8), InvDIV achieves a lower esti-mation error than DIV at all considered sample sizes, and the lowest error among all methods for ntrain ∈ { 5000 , 10000 }. At the smallest sample size, HSIC-X-pen [Saengkyongam et al., 2022] performs comparably to InvDIV, with a smaller spread across runs. For the interventional quan-tile function benchmark (Figure 9), InvDIV outperforms DIV across all considered quantiles and all sample sizes, showing that its gains are not limited to the interventional mean but extend to the distributional target. 0.003 0.010 0.030 0.100 1000 5000 10000 Sample size MSE (E^ do(X)     
+
+> , Edo(X) ), log10 scale Method DIV Engression invDIV HSIC−X−pen
+
+Figure 8: (S4) Estimation of the interventional mean function. Estimation error across train-ing sample sizes, evaluated on the support of 
+
+X, without distribution shift. τ = 0.1 τ = 0.5 τ = 0.9 1000 5000 10000 1000 5000 10000 1000 5000 10000 0.01 0.03 0.10 0.30 0.003 0.010 0.030 0.100 0.01 0.03 0.10 Sample size MSE (Q^ τ   
+
+> do (X), Qτ
+> do (X)), log10 scale Method DIV Engression invDIV
+
+Figure 9: (S4) Estimation of the interventional quantile functions ( τ ∈ { 0.1, 0.5, 0.9}). Esti-mation error across training sample sizes, eval-uated on the support of X, without distribu-tion shift. 
+
+5.2 Biosignal Data 
+
+We evaluate the methods on a real-world physiological prediction task based on the VitalDB data set [Lee et al., 2022]. The input X consists of raw photoplethysmography (PPG) waveforms sampled at 125 Hz, split into 10-second segments with 1250 time points per segment. The outcome Y is cardiac output (CO), averaged over the same segment. Each subject defines an environment, and the goal is to predict CO from raw PPG while generalizing to unseen subjects. We do not require the held-out test environments to satisfy the domination assumption ( D3 ). Thus, this experiment also evaluates the empirical generalization of InvDIV beyond the setting covered by our theoretical guarantees. We use 10-fold subject-wise cross-validation, holding out entire subjects for evaluation. To handle the temporally structured raw PPG signal, we train a 1-D convolutional neural network (CNN) within each training fold to predict CO from the raw segment using an L2 loss, and use its penultimate-layer representation as U = Eω(X). The distributional models are then trained in this learned feature space, while the subject identifier Z is represented by a learned lookup 20 embedding. We compare InvDIV with DIV, engression and IPP [Henzi et al., 2025], using the same CNN representation and comparable neural backbones. IPP requires discrete training environments and is therefore used only in this experiment, with subjects as environments. It fits a conditional generator of the same form as engression and penalizes the variance of the subject-level energy scores across training subjects. The penalty weight is chosen by leave-subjects-out validation within each training fold. All methods return predictive samples, from which we compute the predictive mean and empirical predictive quantiles at τ ∈ { 0.1, 0.5, 0.9}.We use α = 0 .05 here, since consecutive segments of a subject are strongly dependent, so the effective sample size is much smaller than the number of segments, and a larger α keeps the number of effectively distinct masked observations sufficiently large. Predictive accuracy is evaluated at the subject level. For point prediction, we compute the normalized mean squared error nMSE j := 
+
+> 1
+> Tj
+
+∑︁  
+
+> Tj
+> t=1
+
+(yj,t −ˆ︁ y j,t )2
+
+Var (︂ {yj,t }Tj
+
+> t=1
+
+)︂ 
+
+,
+
+where j indexes the held-out subject and Tj is the number of test segments for subject j. The normalization makes errors comparable across subjects with different levels of CO variability. For quantile prediction, we report the normalized subject-level pinball loss nPin τ,j := 
+
+> 1
+> Tj
+
+∑︁  
+
+> Tj
+> t=1
+
+ℓτ (yj,t ,ˆ︁ q τ,j,t )sd (︂ {yj,t }Tj
+
+> t=1
+
+)︂ 
+
+, τ ∈ { 0.1, 0.5, 0.9}.
+
+To assess robustness under subject-induced distribution shift, we summarize the empirical distribution of subject-level losses using conditional value at risk (CVaR) curves, following their recent use for robustness analysis in physiological prediction [Saengkyongam et al., 2026]. For a subject-level loss L, either nMSE or nPin τ , and a level β ∈ (0 , 1), we define CVaR β (L) := E [L | L ≥ Qβ (L)] ,
+
+where Qβ (L) denotes the empirical β-quantile of the subject-level loss distribution. Increasing β
+
+shifts the focus from overall subject-level performance toward increasingly severe worst-subject behavior, indicating whether poor performance is widespread or concentrated among a small number of difficult environments. Results are shown in Figures 10 and 11. For subject-level nMSE, InvDIV has the lowest CVaR curve across the full range of quantile levels, indicating better overall performance as well as improved robustness for the worst-performing subjects. DIV improves over engression and IPP, but remains above InvDIV, particularly in the upper tail. IPP improves only slightly over engression. For normalized pinball loss, InvDIV again has the lowest CVaR curve at all three quantile levels. For τ ∈ { 0.1, 0.5}, the baselines are ordered as for nMSE, while for τ = 0 .9 they perform similarly except in the upper tail, where DIV is worst. 21 0510 15 20 0.95 0.75 0.5 0.25 0.05 Quantile nMSE above quantile Method DIV Engression invDIV IPP Figure 10: CVaR curves of subject-level nMSE on VitalDB PPG–CO task. Higher β fo-cuses on increasingly difficult held-out sub-jects; lower curves indicate better robust pre-diction performance. Shaded bands show pointwise ±1.96 SE bands for tail mean. 0.1 0.5 0.9 0.95 0.75 0.5 0.25 0.05 0.95 0.75 0.5 0.25 0.05 0.95 0.75 0.5 0.25 0.05 0.25 0.50 0.75 1.00 1.25 0.5 1.0 1.5 2.0 0.25 0.50 0.75 1.00 1.25 Quantile nPin above quantile Method DIV Engression invDIV IPP 
+
+Figure 11: CVaR curves of normalized pinball loss (nPin). Panels correspond to predictive quantile levels τ ∈ { 0.1, 0.5, 0.9}; lower curves indicate better robust distributional predic-tion. Shaded bands show pointwise ±1.96 SE bands for tail mean. 
+
+## 6 Conclusion and Future Work 
+
+We studied prediction under environment shifts induced by an observed training-only variable 
+
+Z in the presence of latent dependence between covariate and outcome noise. In this setting, changes in the marginal distribution of Z propagate through the covariates and can alter the conditional distribution Y | X, so predictors optimized for the training distribution need not generalize across environments. To address this, we proposed InvDIV, a two-step generative procedure that learns a test time predictive distribution while using Z only during training. Our approach combines distributional regression with an invariance constraint. At the popu-lation level, under the structural and support conditions considered in this work, we characterize the learned latent representation and the resulting test time predictive distribution, and show that the induced mean and quantile predictors satisfy residual-distribution invariance across admissible environment shifts. The masking regularisation further provides a mechanism for favoring more predictive solutions while retaining the invariance structure of InvDIV. Empirically, InvDIV performs well across a range of synthetic and real-world settings. In the additive setting covered by our theory, it yields approximately stable mean and quantile risks across environment shifts. The experiments also suggest that the method can remain effective under non-additive outcome mechanisms beyond the current theoretical guarantees. In the high-dimensional environment setting, learning a low-dimensional representation of Z improves the stability of InvDIV under stronger shifts. In the nonlinear IV benchmark, InvDIV shows finite-sample improvements over DIV for both interventional mean and distributional estimation, while in the VitalDB application it provides improved robustness across unseen subjects for both mean and quantile prediction. Our work opens several directions for future research. First, although the InvDIV method-ology is not restricted to additive outcome models, the present invariance theory relies on this assumption, and extending it to more general non-additive outcome mechanisms is a natural next step. Second, our current theoretical guarantees require the test distribution of ( X, Z ) to be dominated by the corresponding training distribution. Extending these guarantees to pre-viously unseen environments would require additional assumptions that allow for extrapolation beyond the training distribution. A third possible direction is the domain adaptation setting, 22 in which unlabelled covariates from the test distribution are available. Here, one could use this additional information to learn a generative model that makes predictions targeted to the specific test distribution. More broadly, our results suggest that combining flexible generative models with invariance principles is a promising route to prediction under distribution shifts. We hope that InvDIV is a useful step toward distributional predictive methods that remain reliable under latent con-founding and shifts in the instrument distribution. 23 References 
+
+R. Blundell and J. L. Powell. Endogeneity in nonparametric and semiparametric regression models. In M. Dewatripont, L. P. Hansen, and S. J. Turnovsky, editors, Advances in Economics and Econometrics: Theory and Applications, Eighth World Congress , volume 2, pages 312– 357. Cambridge University Press, 2003. P. B¨ uhlmann. Invariance, causality and robustness. Statistical Science , 35(3):404–426, 2020. R. Christiansen, N. Pfister, M. E. Jakobsen, N. Gnecco, and J. Peters. A causal framework for distribution generalization. IEEE Transactions on Pattern Analysis and Machine Intelligence ,44(10):6614–6630, 2022. doi: 10.1109/TPAMI.2021.3094760. N. Gnecco, J. Peters, S. Engelke, and N. Pfister. Boosted control functions, 2023. T. Gneiting and A. E. Raftery. Strictly proper scoring rules, prediction, and estimation. 
+
+Journal of the American Statistical Association , 102(477):359–378, 2007. doi: 10.1198/ 016214506000001437. URL https://doi.org/10.1198/016214506000001437 .T. Haavelmo. The probability approach in econometrics. Econometrica , 12:1–115, 1944. J. Hartford, G. Lewis, K. Leyton-Brown, and M. Taddy. Deep iv: A flexible approach for counterfactual prediction. In Proceedings of the 34th International Conference on Machine Learning - Volume 70 , ICML’17, page 1414–1423. JMLR.org, 2017. A. Henzi, X. Shen, M. Law, and P. B¨ uhlmann. Invariant probabilistic prediction. Biometrika ,112(1):asae063, 02 2025. ISSN 1464-3510. doi: 10.1093/biomet/asae063. URL https://doi. org/10.1093/biomet/asae063 .A. Holovchak, S. Saengkyongam, N. Meinshausen, and X. Shen. Distributional instrumental variable method, 2026. URL https://arxiv.org/abs/2502.07641 .G. W. Imbens and W. K. Newey. Identification and estimation of triangular simultaneous equations models without additivity. Econometrica , 77(5):1481–1512, 2009. doi: https:// doi.org/10.3982/ECTA7108. URL https://onlinelibrary.wiley.com/doi/abs/10.3982/ ECTA7108 .M. Kasy. Identification in triangular systems using control functions. Econometric Theory , 32 (1):1–31, 2016. doi: 10.1017/S0266466615000086. L. Kook, B. Sick, and P. B¨ uhlmann. Distributional anchor regression. Statistics and Com-puting , 32(3):39, 2022. doi: 10.1007/s11222-022-10097-z. URL https://doi.org/10.1007/ s11222-022-10097-z .H.-C. Lee, Y. Park, S. B. Yoon, S. M. Yang, D. Park, and C.-W. Jung. Vitaldb, a high-fidelity multi-parameter vital signs database in surgical patients. Scientific Data , 9(1):279, 2022. doi: 10.1038/s41597-022-01411-5. URL https://doi.org/10.1038/s41597-022-01411-5 .S. Magliacane, T. van Ommen, T. Claassen, S. Bongers, P. Versteeg, and J. M. Mooij. Do-main adaptation by using causal inference to predict invariant conditional distributions. In 
+
+Proceedings of the 32nd International Conference on Neural Information Processing Systems ,NIPS’18, page 10869–10879, Red Hook, NY, USA, 2018. Curran Associates Inc. 24 W. Newey and J. Powell. Instrumental variable estimation of nonparametric models. Econo-metrica , 71:1565–1578, 02 2003. doi: 10.1111/1468-0262.00459. W. K. Newey, J. L. Powell, and F. Vella. Nonparametric estimation of triangular simulta-neous equations models. Econometrica , 67(3):565–603, 1999. doi: https://doi.org/10.1111/ 1468-0262.00037. URL https://onlinelibrary.wiley.com/doi/abs/10.1111/1468-0262. 00037 .S. Ng and J. Pinkse. Nonparametric-two-step estimation of unknown regression functions when the regressors and the regression error are not independent. Cahiers de recherche 9551, Universite de Montreal, Departement de sciences economiques, 1995. URL https: //ideas.repec.org/p/mtl/montde/9551.html .J. Pearl. Causality . Cambridge University Press, Cambridge, UK, 2 edition, 2009. ISBN 978-0-521-89560-6. doi: 10.1017/CBO9780511803161. J. Peters, P. B¨ uhlmann, and N. Meinshausen. Causal inference by using invariant prediction: identification and confidence intervals. Journal of the Royal Statistical Society Series B: Statistical Methodology , 78(5):947–1012, 2016. A. Puli and R. Ranganath. General control functions for causal effect estimation from IVs. In 
+
+Advances in Neural Information Processing Systems , volume 33, 2020. M. L. Rizzo and G. J. Sz´ ekely. Energy distance. WIREs Computational Statistics , 8(1):27–38, 2016. doi: https://doi.org/10.1002/wics.1375. URL https://wires.onlinelibrary.wiley. com/doi/abs/10.1002/wics.1375 .M. Rojas-Carulla, B. Sch¨ olkopf, R. Turner, and J. Peters. Invariant models for causal transfer learning. Journal of Machine Learning Research , 19(36):1–34, 2018. URL http://jmlr.org/ papers/v19/16-432.html .D. Rothenh¨ ausler, N. Meinshausen, P. B¨ uhlmann, and J. Peters. Anchor regression: Hetero-geneous data meet causality. Journal of the Royal Statistical Society, Series B (Statistical Methodology) , 83(2):215 – 246, 2021. ISSN 1369-7412. doi: 10.1111/rssb.12398. S. Saengkyongam, L. Henckel, N. Pfister, and J. Peters. Exploiting independent instruments: Identification and distribution generalization. In International Conference on Machine Learn-ing , pages 18935–18958. PMLR, 2022. S. Saengkyongam, J. L. Gamella, A. Miller, J. Peters, N. Meinshausen, and C. Heinze-Deml. Anti-causal domain generalization: Leveraging unlabeled data. In Forty-third Interna-tional Conference on Machine Learning , 2026. URL https://openreview.net/forum?id= VOrzQ8GBDh .X. Shen and N. Meinshausen. Engression: extrapolation through the lens of distributional regression. Journal of the Royal Statistical Society Series B: Statistical Methodology , 87(3): 653–677, 07 2025. ISSN 1369-7412. doi: 10.1093/jrsssb/qkae108. URL https://doi.org/ 10.1093/jrsssb/qkae108 .R. Singh, M. Sahani, and A. Gretton. Kernel instrumental variable regression. In H. Wallach, H. Larochelle, A. Beygelzimer, F. d'Alch´ e-Buc, E. Fox, and R. Garnett, editors, Advances in Neural Information Processing Systems , volume 32. Curran Asso-ciates, Inc., 2019. URL https://proceedings.neurips.cc/paper_files/paper/2019/ file/17b3c7061788dbe82de5abe9f6fe22b3-Paper.pdf .25 G. J. Sz´ ekely. E-statistics: The energy of statistical samples. Bowling Green State University, Department of Mathematics and Statistics Technical Report , 3(05):1–18, 2003. A. Wehenkel and G. Louppe. Unconstrained monotonic neural networks, 2021. URL https: //arxiv.org/abs/1908.05164 .26 The appendix provides proofs of the theoretical results presented in the main text and additional experimental results. Appendix A establishes the population characterization of the two-step InvDIV objective and proves the predictive-selection result for stochastic masking. Appendix B then establishes the representation result for the learned latent variable, proves residual distribution invariance of the induced mean and quantile predictors, and provides the proof of the comparison with population engression. Finally, Appendix C studies the sensitivity of InvDIV to the masking probability α in the synthetic settings (S1)–(S4). 
+
+## A Proofs of Section 3 
+
+A.1 Proofs of Section 3.1 
+
+This section justifies the population interpretation of the two-step InvDIV objective. The key point is that each term in the objective is a (conditional) energy-score loss and is therefore minimized, at the population level, by the corresponding true conditional distribution. The proof of Proposition 1 applies strict properness to the conditional distribution of X | Z, the Gaussian reference distribution for V˜︁ g | Z, and the conditional distribution of Y | (X, Z ). 
+
+Proof of Proposition 1. Throughout the proof, we work under the training distribution Ptr . We use strict properness of the energy score over distributions with finite first moment. Thus, if 
+
+P̸ = Q, then 
+
+−EY ∼Q[S(Q, Y )] < −EY ∼Q[S(P, Y )] .
+
+Let εX , ε ′ 
+
+> X
+
+, ε Y , ε ′ 
+
+> Y
+
+be mutually independent standard Gaussian random vectors of the ap-propriate dimensions, independent of ( X, Y, Z ). Correct specification means that there exists a triple ( g⋆, f ⋆, h ⋆) such that (︁ 
+
+g⋆(Z, ε X ) | Z = z)︁ d
+
+= ( X | Z = z), for P Z 
+
+> tr
+
+-a.e. z, (︁ 
+
+f ⋆(X, h ⋆(X, Z ), ε Y ) | X = x, Z = z)︁ d
+
+= ( Y | X = x, Z = z), for P (X,Z )tr -a.e. ( x, z ),(︁ 
+
+h⋆(g⋆(Z, ε X ), Z ) | Z = z)︁ d
+
+= N(0 , I d), for P Z 
+
+> tr
+
+-a.e. z. 
+
+Step 1 (matching P X|Z ). Let g⋄ ∈ G be any candidate and let P X|Z=zg⋄ denote the conditional distribution induced by g⋄(z, ε X ). Let ZX be the set where the conditional distributions differ: 
+
+ZX := {︂ z : P X|Z=zg⋄̸ = P X|Z=z
+
+> tr
+
+}︂ .
+
+Suppose that P Z 
+
+> tr
+
+(ZX ) > 0. By strict properness, for P Z 
+
+> tr
+
+-a.e. z ∈ Z X ,
+
+−EX∼P X|Z=z
+
+> tr
+
+[︂ S(︂ P X|Z=z 
+
+> tr
+
+, X )︂]︂ < −EX∼P X|Z=z
+
+> tr
+
+[︂ S(︂ P X|Z=zg⋄ , X )︂]︂ .
+
+Integrating over Z gives a strict increase in the first-step population objective (5). Therefore, 
+
+g⋄ cannot be a population minimizer. Hence every first-step population minimizer ˜︁ g satisfies (︁˜︁ 
+
+g(Z, ε X ) | Z = z)︁ d
+
+= ( X | Z = z) for P Z 
+
+> tr
+
+-a.e. z. 
+
+Step 2 (matching P Y |X,Z and ensuring V ⊥⊥ Z). Fix a first-step population minimizer ˜︁ g. By Step 1, (︁˜︁ 
+
+g(Z, ε X ) | Z = z)︁ d
+
+= ( X | Z = z) for P Z 
+
+> tr
+
+-a.e. z. 
+
+27 Since g⋆ satisfies the same conditional matching property, (︁ 
+
+h⋆(˜︁ g(Z, ε X ), Z ) | Z = z)︁ d
+
+=(︁ h⋆(g⋆(Z, ε X ), Z ) | Z = z)︁ 
+
+> d
+
+= N(0 , I d)for P Z 
+
+> tr
+
+-a.e. z. Moreover, ( f ⋆, h ⋆) attains the correct conditional outcome distribution. Thus, under correct specification, the lower bounds of the two terms in the second-step objective can be attained simultaneously. Consequently, every second-step population minimizer must minimize both terms. 
+
+Step 2a (ensuring V ⊥⊥ Z). 
+
+Let h⋄ ∈ H be any candidate and define 
+
+V˜︁  
+
+> g
+> ⋄
+
+:= h⋄(˜︁ g(Z, ε X ), Z ).
+
+Let 
+
+ZV := {︂ z : P V˜︁  
+
+> g
+> ⋄|Z=z
+
+̸ = N(0 , I d)}︂ .
+
+If P Z 
+
+> tr
+
+(ZV ) > 0, strict properness of the energy score implies that the V -term in (6) is strictly larger than its minimum. Since the two lower bounds can be attained simultaneously, no popu-lation minimizer can satisfy P Z 
+
+> tr
+
+(ZV ) > 0. Therefore, (︁˜︁ 
+
+h(˜︁ g(Z, ε X ), Z ) | Z = z)︁ d
+
+= N(0 , I d) for P Z 
+
+> tr
+
+-a.e. z. 
+
+By Step 1, (︁˜︁ 
+
+g(Z, ε X ) | Z = z)︁ d
+
+= ( X | Z = z) for P Z 
+
+> tr
+
+-a.e. z. 
+
+Applying the measurable map x ↦ →˜︁ h(x, z ) to the conditional equality in Step 1 and using the preceding result gives (︁˜︁ 
+
+h(X, Z ) | Z = z)︁ d
+
+= N(0 , I d) for P Z 
+
+> tr
+
+-a.e. z. 
+
+Hence ˜︁ V := ˜︁ h(X, Z ) satisfies ˜︁ V ∼ N(0 , I d) and ˜︁ V ⊥⊥ Z.
+
+Step 2b (matching P Y |X,Z ). For any candidate pair ( f ⋄, h ⋄), let P Y |X=x,Z =zf ⋄,h ⋄ denote the conditional distribution induced by 
+
+f ⋄(x, h ⋄(x, z ), ε Y ).
+
+Define 
+
+A := {︂ (x, z ) : P Y |X=x,Z =zf ⋄,h ⋄̸ = P Y |X=x,Z =z
+
+> tr
+
+}︂ .
+
+Suppose that P (X,Z )tr (A) > 0. By strict properness, for P (X,Z )tr -almost every ( x, z ) ∈ A ,
+
+−EY ∼P Y |X=x,Z =z
+
+> tr
+
+[︂ S(︂ P Y |X=x,Z =z 
+
+> tr
+
+, Y )︂]︂ < −EY ∼P Y |X=x,Z =z
+
+> tr
+
+[︂ S(︂ P Y |X=x,Z =zf ⋄,h ⋄ , Y )︂]︂ .
+
+Integrating over ( X, Z ) gives a strict increase in the “ Y -term” of the second-step population objective. Since both second-step lower bounds are simultaneously attainable, such a pair cannot be a population minimizer. Therefore, every second-step population minimizer ( ˜︁ f , ˜︁ h) satisfies (︁˜︁ 
+
+f (X, ˜︁ h(X, Z ), ε Y ) | X = x, Z = z)︁ d
+
+= ( Y | X = x, Z = z)for P (X,Z )tr -a.e. ( x, z ). Combining Step 1 and Steps 2a–2b proves the proposition. 28 A.2 Proofs of Section 3.4 
+
+We next justify the predictive-selection claim. Lemma 1 shows that, at the population level, replacing V with an independent reference draw with probability α interpolates the outcome loss between the Y | (X, Z ) and Y | X energy losses. Proposition 2 then shows that, as α ↓ 0, masking selects solutions with the smallest Y | X energy loss among those that minimize the unmasked InvDIV objective. 
+
+Proof of Lemma 1. Conditioning on B gives 
+
+Lα-mask  
+
+> f
+
+= α E[︃ ∥Y − f (X, V m 
+
+> α
+
+, ε Y )∥ − 12⃦⃦ f (X, V m 
+
+> α
+
+, ε Y ) − f (X, V m′ 
+
+> α
+
+, ε ′ 
+
+> Y
+
+)⃦⃦⃓⃓⃓⃓ B = 1 ]︃ 
+
++ (1 − α) E[︃ ∥Y − f (X, V m 
+
+> α
+
+, ε Y )∥ − 12⃦⃦ f (X, V m 
+
+> α
+
+, ε Y ) − f (X, V m′ 
+
+> α
+
+, ε ′ 
+
+> Y
+
+)⃦⃦⃓⃓⃓⃓ B = 0 ]︃ .
+
+If B = 1, then 
+
+V m 
+
+> α
+
+= V0, V m′ 
+
+> α
+
+= V ′ 
+
+> 0
+
+,
+
+whereas if B = 0, then 
+
+V m 
+
+> α
+
+= V m′ 
+
+> α
+
+= V. 
+
+Since B is independent of all random variables entering the two losses, the conditional expecta-tions therefore reduce to 
+
+Lα-mask  
+
+> f
+
+= α E[︃ ∥Y − f (X, V 0, ε Y )∥ − 12⃦⃦ f (X, V 0, ε Y ) − f (X, V ′ 
+
+> 0
+
+, ε ′ 
+
+> Y
+
+)⃦⃦]︃ 
+
++ (1 − α) E[︃ ∥Y − f (X, V, ε Y )∥ − 12⃦⃦ f (X, V, ε Y ) − f (X, V, ε ′ 
+
+> Y
+
+)⃦⃦]︃ .
+
+By the definitions in (10) and (11), the first expectation is LY |Xf and the second is LY |X,Z f . Hence 
+
+Lα-mask  
+
+> f
+
+= α LY |Xf + (1 − α) LY |X,Z f .
+
+We now turn to Proposition 2, which lifts the interpolation identity of Lemma 1 to the full second-step InvDIV objective. The key additional ingredient is Assumption (MP3), which ensures that the two components of the unmasked objective can be minimized simultaneously. 
+
+Proof of Proposition 2. Let 
+
+a0 := min  
+
+> θ∈Θ
+
+LV (θ), b0 := min  
+
+> θ∈Θ
+
+LY |X,Z (θ).
+
+By Assumption (MP3), there exists a parameter value attaining both minima simultaneously. Hence min 
+
+> θ∈Θ
+
+{︂ LV (θ) + LY |X,Z (θ)}︂ = a0 + b0.
+
+Consequently, every θ0 ∈ Θ0 satisfies 
+
+LV (θ0) = a0, LY |X,Z (θ0) = b0.
+
+29 Fix θ0 ∈ Θ0 and α ∈ (0 , 1). By optimality of ˆ︁ θα,
+
+LV (ˆ︁ θα) + (1 − α)LY |X,Z (ˆ︁ θα) + αLY |X (ˆ︁ θα)
+
+≤ a0 + (1 − α)b0 + αLY |X (θ0).
+
+Rearranging gives (︂ 
+
+LV (ˆ︁ θα) − a0)︂ + (1 − α)(︂ LY |X,Z (ˆ︁ θα) − b0)︂ 
+
+≤ α(︂ LY |X (θ0) − L Y |X (ˆ︁ θα))︂ . (13) The left-hand side is nonnegative. Therefore 
+
+LY |X (ˆ︁ θα) ≤ L Y |X (θ0).
+
+Since θ0 ∈ Θ0 was arbitrary, this inequality holds for every θ0 ∈ Θ0.By Assumptions (MP1)–(MP2), LY |X attains a finite minimum on Θ. Let 
+
+c0 := min  
+
+> θ∈Θ
+
+LY |X (θ).
+
+Using LY |X (ˆ︁ θα) ≥ c0 in (13) yields 0 ≤(︂ LV (ˆ︁ θα) − a0)︂ + (1 − α)(︂ LY |X,Z (ˆ︁ θα) − b0)︂ 
+
+≤ α(︂ LY |X (θ0) − c0)︂ .
+
+As α ↓ 0, the right-hand side converges to zero. Since both terms on the left-hand side are nonnegative, it follows that 
+
+LV (ˆ︁ θα) −→ a0, LY |X,Z (ˆ︁ θα) −→ b0.
+
+Now let αn ↓ 0. By compactness of Θ, there exists a subsequence αnk such that ˆ︁ 
+
+θαnk −→ θ⋆
+
+for some θ⋆ ∈ Θ. By continuity, 
+
+LV (θ⋆) = a0, LY |X,Z (θ⋆) = b0.
+
+Hence 
+
+θ⋆ ∈ Θ0,
+
+which proves (i). Finally, for every θ0 ∈ Θ0 we have already established 
+
+LY |X (ˆ︁ θα) ≤ L Y |X (θ0).
+
+Taking limits along the subsequence and using continuity of LY |X gives 
+
+LY |X (θ⋆) ≤ L Y |X (θ0), ∀ θ0 ∈ Θ0.
+
+Therefore 
+
+θ⋆ ∈ arg min 
+
+> θ∈Θ0
+
+LY |X (θ),
+
+which proves (ii). 30 B Proofs of Section 4 
+
+We first establish the representation result, showing that the learned latent representation de-pends only on the environment-invariant noise η. We then use this result to prove residual distribution invariance of the induced mean and quantile predictors. Finally, we establish a suf-ficient condition under which InvDIV outperforms population engression in terms of expected energy score. The key argument behind Lemma 2 is that, after composing the structural map g0 with the learned map ˜︁ h, P Z 
+
+> tr
+
+-almost every environment z induces a monotone triangular transport from η to ˜︁ V . Since ˜︁ V has the same distribution across these environments, uniqueness of the Knothe–Rosenblatt rearrangement implies that these transports coincide almost surely. Hence, ˜︁ 
+
+V can be written as a function of η alone. 
+
+Proof of Lemma 2. Throughout the proof, we work under the training distribution Ptr .For P Z 
+
+> tr
+
+-almost every z, define the measurable map 
+
+Tz (u) := ˜︁ h(g0(z, u ), z ), u ∈ Rd,
+
+where g0(z, u ) = ( g1(z, u 1), . . . , g d(z, u d)). Since X = g0(Z, η ), we have ˜︁ 
+
+V = TZ (η) Ptr -a.s. By η ⊥⊥ Z,
+
+Tz (η) d
+
+=˜︁ V | Z = z
+
+for P Z 
+
+> tr
+
+-almost every z. Since ˜︁ V ⊥⊥ Z, it follows that 
+
+Tz (η) ∼ P˜︁ V 
+
+> tr
+
+for P Z 
+
+> tr
+
+-almost every z. 
+
+We next verify that Tz is monotone triangular for P Z 
+
+> tr
+
+-almost every z. By Assumption ( M2 ), the map 
+
+x ↦ →˜︁ h(x, z )is monotone triangular for P Z 
+
+> tr
+
+-almost every z. By Assumption ( D1 ), each gj (z, ·) is strictly increasing for P Z 
+
+> tr
+
+-almost every z. Hence, g0(z, ·) is a strictly increasing diagonal map. Conse-quently, 
+
+Tz (u) = ˜︁ h(g0(z, u ), z )is strictly increasing triangular, and therefore injective, with the same coordinate ordering for 
+
+P Z 
+
+> tr
+
+-almost every z.By Assumption ( D2 ), the distribution of η is absolutely continuous. Uniqueness of the Knothe–Rosenblatt rearrangement then implies that a strictly increasing triangular map trans-porting Pη to P˜︁ V 
+
+> tr
+
+is unique Pη-almost surely. Choose any z0 for which Tz0 (η) ∼ P˜︁ V 
+
+> tr
+
+and Tz0 is strictly increasing triangular. Such a z0
+
+exists since both properties hold for P Z 
+
+> tr
+
+-almost every z.By uniqueness of the Knothe–Rosenblatt rearrangement, 
+
+Tz (η) = Tz0 (η) Pη-a.s. ,
+
+for P Z 
+
+> tr
+
+-almost every z.Define ¯h(u) := Tz0 (u), u ∈ Rd.
+
+31 Since η ⊥⊥ Z, integrating the preceding a.s. equality over P Z 
+
+> tr
+
+yields ˜︁ 
+
+V = ¯h(η) Ptr -a.s. Measurability and injectivity of ¯h follow from those of Tz0 .We now use Lemma 2, together with Assumption ( M1 ) and conditional outcome distribution matching, to show that the induced mean and quantile predictors have invariant residual distri-butions. The key is to express their residuals solely as functions of the environment-invariant noise variables ( η, ξ ). 
+
+Proof of Theorem 1. We first establish invariance of the mean predictor μ∗. Let ˜︁ 
+
+V := ˜︁ h(X, Z ),ˆ︁ Y := ˜︁ f (X, ˜︁ V , ε Y ).
+
+Throughout the initial argument, conditional distributions and expectations are taken under 
+
+Ptr . For P X,Z  
+
+> tr
+
+-a.e. ( x, z ), conditional outcome distribution matching, (ˆ︁ Y | X = x, Z = z) d
+
+= ( Y | X = x, Z = z),
+
+implies 
+
+E[ˆ︁ Y | X = x, Z = z] = E[Y | X = x, Z = z]. (14) By Assumption ( D1 ), for P Z 
+
+> tr
+
+-almost every z, the map η ↦ → g0(z, η ) admits a measurable inverse. Since X = g0(Z, η ), it follows that η is a measurable function of ( X, Z ) a.s. under the training structural model, and hence 
+
+σ(X, Z ) = σ(η, Z )modulo null sets. Moreover, by Assumption ( M1 ), ˆ︁ 
+
+Y = m(X) + ψ(˜︁ V , ε Y ).
+
+By Lemma 2, ˜︁ V = ¯h(η) a.s. under Ptr . Since εY is independent of ( η, Z ), we obtain 
+
+E[ˆ︁ Y | X, Z ] = E[ˆ︁ Y | η, Z ]= m(X) + EεY[︁ ψ(¯h(η), ε Y )]︁ .
+
+Combining these identities with (14) yields 
+
+m(X) = f0(X) + Eξ[ζ(η, ξ )] − EεY[︁ ψ(︁ ¯h(η), ε Y)︁]︁ (15) 
+
+Ptr -a.s. Since η is a measurable function of ( X, Z ) a.s., both sides of (15) can be expressed as measurable functions of ( X, Z ). By Assumption ( D3 ), 
+
+P (X,Z ) ≪ P (X,Z )tr for every P ∈ P .
+
+Therefore, (15) also holds P -a.s. for every P ∈ P .Recall that 
+
+μ∗(x) = m(x) + EV0,ε Y [ψ(V0, ε Y )] .
+
+32 Substituting (15), we obtain 
+
+R∗ 
+
+> μ
+
+:= Y − μ∗(X)= ζ(η, ξ ) − Eξ[ζ(η, ξ )] + EεY[︁ ψ(¯h(η), ε Y )]︁ − EV0,ε Y [ψ(V0, ε Y )] .
+
+(16) Thus, R∗ 
+
+> μ
+
+is a measurable function of ( η, ξ ) only. By the definition of P, environment shifts change only the distribution of Z, while the joint distribution of ( η, ξ ) remains fixed. Consequently, the distribution of R∗ 
+
+> μ
+
+is the same under every P ∈ P . Hence, μ∗ is invariant in the sense of (3). We next fix an arbitrary τ ∈ (0 , 1) and consider the quantile predictor q∗ 
+
+> τ
+
+. In the following calculations, quantiles involving ζ(η, ξ ) or ψ(¯h(η), ε Y ) are taken over the distributions of ξ
+
+and εY , respectively, with η held fixed. For P (X,Z )tr -almost every ( x, z ), conditional outcome distribution matching implies 
+
+Qτ (ˆ︁ Y | X = x, Z = z) = Qτ (Y | X = x, Z = z). (17) By Assumption ( M1 ), ˆ︁ 
+
+Y = m(X) + ψ(˜︁ V , ε Y ).
+
+Hence, using the almost-sure equality of σ(X, Z ) and σ(η, Z ) established above, ˜︁ V = ¯h(η) a.s., the independence of εY from ( η, Z ), and the location equivariance of quantiles, we obtain 
+
+Qτ (ˆ︁ Y | X, Z ) = m(X) + Qτ[︁ ψ(¯h(η), ε Y )]︁ .
+
+Similarly, the structural outcome model and the independence of ξ from ( η, Z ) give 
+
+Qτ (Y | X, Z ) = f0(X) + Qτ [ζ(η, ξ )] .
+
+Combining these expressions with (17) yields 
+
+m(X) = f0(X) + Qτ [ζ(η, ξ )] − Qτ[︁ ψ(︁ ¯h(η), ε Y)︁]︁ (18) 
+
+Ptr -a.s. Since both sides are measurable functions of ( X, Z ), Assumption ( D3 ) implies that it also holds P (X,Z )-a.s. for every P ∈ P .Since 
+
+q∗ 
+
+> τ
+
+(x) = m(x) + Qτ [ψ(V0, ε Y )] ,
+
+substitution of (18) gives 
+
+R∗ 
+
+> qτ
+
+:= Y − q∗ 
+
+> τ
+
+(X)= ζ(η, ξ ) − Qτ [ζ(η, ξ )] + Qτ[︁ ψ(¯h(η), ε Y )]︁ − Qτ [ψ(V0, ε Y )] .
+
+(19) Thus, R∗ 
+
+> qτ
+
+is also a measurable function of ( η, ξ ) only. Its distribution is therefore identical under every P ∈ P , proving that q∗ 
+
+> τ
+
+is invariant. Since τ was arbitrary, this proves invariance for every quantile level τ ∈ (0 , 1). We now prove Proposition 3. Additivity and mean-residual invariance ensure that InvDIV’s expected energy score remains unchanged across admissible environments. We then compare the two methods by quantifying how far their predictive distributions are from the true test conditional distribution. 33 Proof of Proposition 3. We first show that InvDIV’s expected energy score is invariant across admissible environments. By Assumption ( M1 ), ˜︁ 
+
+Y (x) = m(x) + ψ(V0, ε Y ),
+
+where the reference draw V0 and the exogenous noise εY are independent of the observed data. Define 
+
+ν := ψ(V0, ε Y ) − E[ψ(V0, ε Y )] .
+
+The definition of the predictive mean gives μ∗(x) = m(x) + E[ψ(V0, ε Y )] , and hence ˜︁ 
+
+Y (x) = μ∗(x) + ν. 
+
+The distribution of ν does not depend on x. Therefore, for an independent copy ν′,
+
+S(︂ ΠY |X=x, y )︂ = 12 E|ν − ν′| − E⃓⃓ ν −(︁ y − μ∗(x))︁⃓⃓ .
+
+Thus, the score is a fixed measurable function of the residual y − μ∗(x). By Theorem 1, 
+
+P Y −μ∗(X) = P Y −μ∗(X)tr . Using the assumed integrability and the definition of the training loss in (10), we obtain 
+
+EP[︂ S(︂ ΠY |X , Y )︂]︂ = EPtr [︂ S(︂ ΠY |X , Y )︂]︂ = −L Y |X˜︁  
+
+> f
+
+. (20) Next, under P , the structural outcome equation and ε ⊥⊥ X imply (Y | X = x) d
+
+= f0(x) + ε for P X -a.e. x. 
+
+Let ε′ and ε′′ be independent copies of ε, independent also of the observed outcome noise. Conditional on X = x, the expected score of the true conditional distribution is 
+
+EP[︂ S(︂ P Y |X=x, Y )︂ | X = x]︂ = 12 E|ε′ − ε′′ | − E|ε′ − ε|
+
+= − 12 E|ε − ε′|.
+
+Since the marginal distribution of ε is unchanged across P, integration over P X yields 
+
+EP[︂ S(︂ P Y |X , Y )︂]︂ = − 12 E|ε − ε′|. (21) We now relate engression’s expected score to the energy distance. For distributions Q1, Q 2
+
+with finite first moments, let U, U ′ ∼ Q1 and T, T ′ ∼ Q2 be mutually independent. By the definition of S,∫︂ 
+
+S(Q1, y ) Q2(dy ) = 12 E|U − U ′| − E|U − T |,
+
+whereas ∫︂ 
+
+S(Q2, y ) Q2(dy ) = − 12 E|T − T ′|.
+
+Subtracting gives ∫︂[︁ 
+
+S(Q2, y ) − S(Q1, y )]︁ Q2(dy ) = E|U − T | − 12 E|U − U ′| − 12 E|T − T ′|
+
+= 12 E(Q1, Q 2).
+
+34 Apply this identity at each relevant x, with 
+
+Q1 = P Y |X=x 
+
+> tr
+
+, Q2 = P Y |X=x.
+
+Assumption ( D3 ) ensures that the training conditional distribution is well-defined for P X -a.e. 
+
+x. Integrating over P X gives 
+
+EP[︂ S(︂ P Y |X , Y )︂ − S(︂ P Y |X 
+
+> tr
+
+, Y )︂]︂ 
+
+= 12∫︂ E(︂ P Y |X=x 
+
+> tr
+
+, P Y |X=x)︂ P X (dx ).
+
+Together with (21), this implies 
+
+EP[︂ S(︂ P Y |X 
+
+> tr
+
+, Y )︂]︂ = − 12 E|ε − ε′|− 12∫︂ E(︂ P Y |X=x 
+
+> tr
+
+, P Y |X=x)︂ P X (dx ).
+
+Finally, subtracting this expression from (20) yields 
+
+EP[︂ S(︂ ΠY |X , Y )︂ − S(︂ P Y |X 
+
+> tr
+
+, Y )︂]︂ 
+
+= 12∫︂ E(︂ P Y |X=x 
+
+> tr
+
+, P Y |X=x)︂ P X (dx ) −(︃ LY |X˜︁  
+
+> f
+
+− 12 E|ε − ε′|)︃ .
+
+The assumed inequality makes the right-hand side strictly positive. Therefore, 
+
+EP[︂ S(︂ ΠY |X , Y )︂]︂ > EP[︂ S(︂ P Y |X 
+
+> tr
+
+, Y )︂]︂ ,
+
+as claimed. 
+
+## C Sensitivity to the Masking Probability 
+
+We refit InvDIV in (S1)–(S4) with α ∈ { 0.001 , 0.01 , 0.1}, keeping all other settings as in Section 5. Figures 12–17 show the results. For α ∈ { 0.01 , 0.1}, the risks are similar for moderate shifts in all three settings; under strong shifts, α = 0 .1 has a higher risk in (S1) and (S3), in line with Lemma 1, since a larger α puts more weight on the engression loss LY |X , which is not invariant. For α = 0 .001, the risk is higher than for α = 0 .01 in nearly all environments. In the population, any α > 0 suffices, but in finite samples the masking constraint seems too weak to prevent the representation from absorbing information on X that should be explained by f . For every value of α, InvDIV remains below engression under the strongest shift (cf. Figures 2–6). In (S4), we report the estimation error of the interventional mean and quantile functions for the same values of α (Figures 18 and 19). Here, α = 0 .001 and α = 0 .01 perform similarly across all sample sizes, while α = 0 .1 leads to larger errors, in particular for the larger sample sizes. Overall, these results support α = 0 .01 as used in the main experiments. 35 1.5 2.0 2.5 3.0 0 5 10 15 20 25 eMSE invDIV α 0.001 0.01 0.1 Figure 12: (S1) MSE of InvDIV for α ∈{0.001 , 0.01 , 0.1}. The dashed vertical line marks etr = 1. 0.1 0.5 0.9 0 5 10 15 20 25 0 5 10 15 20 25 0 5 10 15 20 25 0.20 0.25 0.30 0.35 0.5 0.6 0.7 0.200 0.225 0.250 0.275 0.300 ePinball loss invDIV α 0.001 0.01 0.1 
+
+Figure 13: (S1) Pinball loss of InvDIV for 
+
+α ∈ { 0.001 , 0.01 , 0.1}. The dashed vertical line marks etr = 1. 012340 5 10 15 20 25 eExcess MSE over oracle invDIV α 0.001 0.01 0.1 
+
+Figure 14: (S2) Excess MSE of InvDIV with the unrestricted outcome generator for α ∈{0.001 , 0.01 , 0.1}, relative to the environment-specific oracle. The dashed vertical line marks 
+
+etr = 1. 0.1 0.5 0.9 0 5 10 15 20 25 0 5 10 15 20 25 0 5 10 15 20 25 0.00 0.05 0.10 0.15 0.20 0.25 0.0 0.1 0.2 0.3 0.4 0.5 0.00 0.05 0.10 0.15 0.20 eExcess pinball loss over oracle invDIV α 0.001 0.01 0.1 
+
+Figure 15: (S2) Excess pinball loss of In-vDIV with the unrestricted outcome genera-tor for α ∈ { 0.001 , 0.01 , 0.1}, relative to the environment-specific oracle. The dashed ver-tical line marks etr = 1. 2340 5 10 15 20 25 eMSE invDIV α 0.001 0.01 0.1 
+
+Figure 16: (S3) MSE of InvDIV for α ∈{0.001 , 0.01 , 0.1}. The dashed vertical line marks etr = 1. 0.1 0.5 0.9 0 5 10 15 20 25 0 5 10 15 20 25 0 5 10 15 20 25 0.200 0.225 0.250 0.275 0.300 0.5 0.6 0.7 0.8 0.20 0.25 0.30 0.35 0.40 ePinball loss invDIV α 0.001 0.01 0.1 
+
+Figure 17: (S3) Pinball loss of InvDIV for 
+
+α ∈ { 0.001 , 0.01 , 0.1}. The dashed vertical line marks etr = 1. 36 0.003 0.010 0.030 1000 5000 10000 Sample size MSE (E^ do(X) 
+
+> , Edo(X) ), log10 scale
+
+invDIV α 0.001 0.01 0.1 Figure 18: (S4) Estimation error of the in-terventional mean function for InvDIV with 
+
+α ∈ { 0.001 , 0.01 , 0.1}, over 40 runs. τ = 0.1 τ = 0.5 τ = 0.9 1000 5000 10000 1000 5000 10000 1000 5000 10000 0.01 0.03 0.10 0.003 0.010 0.030 0.005 0.010 0.030 0.050 Sample size MSE (Q^ τ
+
+> do (X), Qτ
+> do (X)), log10 scale
+
+invDIV α 0.001 0.01 0.1 
+
+Figure 19: (S4) Estimation error of the interventional quantile functions (τ ∈ {0.1, 0.5, 0.9}) for InvDIV with 
+
+α ∈ { 0.001 , 0.01 , 0.1}, over 40 runs. 37

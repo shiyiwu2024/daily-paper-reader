@@ -1,0 +1,1151 @@
+ON DATA-REGULARIZED ENTROPIC OPTIMAL TRANS-
+PORT AND EXPONENTIALLY-TILTED JOINT DIFFUSION
+MODELS
+Marco Bertolini , Tuan Le & Djork-Arn´e Clevert
+Machine Learning Research
+Pfizer Worldwide Research Development and Medical
+Friedrichstraße 110, 10117 Berlin, Germany
+{marco.bertolini,tuan.le,djork-arne.clevert}@pfizer.com
+ABSTRACT
+We show that any exponentially-tilted diffusion model trained on a joint distribu-
+tion solves an entropy-regularized optimal transport (OT) problem with the data
+coupling as reference, which we denote “data-regularized” entropic OT problem.
+We show that our proposed solution is optimal with respect to shifted marginals
+and we derive its exact relation to the classical entropic OT plan through a mutual
+information identity. Thanks to the flexibility in choosing data couplings and cost
+functions, our framework readily applies across diverse domains in chemistry and
+biology that typically require computationally intensive OT or Schr¨odinger Bridge
+algorithms. Crucially, by training a single joint diffusion model with standard score
+matching, our approach avoids complex iterative training schemes while achieving
+near state-of-the-art performance on several challenging tasks: molecular detoxifi-
+cation (mapping toxic molecules to inactive counterparts), single-cell perturbation
+response prediction, and transition path sampling in molecular dynamics.
+1
+INTRODUCTION
+A broad class of modern generative modeling methods can be framed in terms of dynamical transport
+of probability mass between two distributions. These approaches differ primarily in the choice of the
+prior distribution and the type of stochastic process that governs the evolution of the mass (Gardiner,
+1985; S¨arkk¨a & Solin, 2019). In diffusion models (Ho et al., 2020; Hyv¨arinen & Dayan, 2005; Yang
+et al., 2023; Luo, 2022), the prior is typically a tractable noise distribution, the dynamics is described
+by a pair of stochastic differential equations (SDEs) (Song et al., 2020b; Tang & Zhao, 2024), and the
+model is trained via score matching to learn a denoising network (Vincent, 2011; Song & Ermon,
+2019; Song et al., 2020a; 2021). Flow matching (Lipman et al., 2022; Liu et al., 2023), on the other
+hand, seeks to learn a deterministic ordinary differential equation (ODE) velocity field that drives
+the probability flow directly. Schr¨odinger Bridges (De Bortoli et al., 2021; Vargas et al., 2021; Shi
+et al., 2023; Tong et al., 2023b;a) generalize diffusion processes to arbitrary endpoint distributions
+and establish deep connections with Optimal Transport (OT) (Bonnemain et al., 2020; Mallasto
+et al., 2022; Benamou & Brenier, 2000), and are often interpreted as entropy-regularized variants of
+classical probability mass transport. More recently, the stochastic interpolants framework (Albergo
+& Vanden-Eijnden, 2022; Albergo et al., 2023a;b) has been proposed to unify these approaches by
+formalizing the necessary conditions to interpolate between arbitrary distributions.
+The question motivating our work arose in the following setup: given a joint distribution p(u) learned
+by a generative model, we can construct, at inference time, for any partition U = X × Y the mapping
+Bx⇌y : X
+pθ(y|x)
+−−−−−⇀
+↽−−−−−
+pθ(x|y) Y through the conditionals (Gelman & Speed, 1993; Van Buuren, 2007). We
+then ask ourselves whether the mapping Bx⇌y satisfies some notation of transport optimality and,
+if not, whether a variant exists that does. Two limiting cases provide some intuition. If x and y
+are deterministically coupled through p(x, y), Bx⇌y becomes a deterministic bijection, which is
+inherently optimal under the data distribution. Conversely, when x⊥⊥y, the conditionals collapse to
+the marginals (p(x | y) = p(x)), rendering Bx⇌y completely uninformative.
+1
+arXiv:2612.24153v1  [cs.LG]  15 Dec 2026
+
+
+The answer is given by connecting several known constructions, which we will review in Section 2:
+conditional sampling, where the transport maps of Bx⇌y is realized by an exponential tilt (Aguilar
+& Gatto, 2024; Liang, 2026) of the joint distribution p(x, y)elog p(y′
+0 | x,y) by the likelihood of
+an observation y′
+0 of the y-block (Dhariwal & Nichol, 2021; Chung et al., 2023), while πε ∝
+p(x, y)e−c(x,y)
+ε
+is also a solution to the Entropic OT (EOT) problem up to a renormalization of
+the potentials to restore the prescribed marginals. In Section 3 we will formalize this relationship,
+showing that any exponentially-tilted diffusion model solves an exact EOT problem between shifted
+marginals, and we quantify the relation to classical EOT.
+This rather theoretical point has a useful practical consequence: by training a single diffusion model
+on the joint distribution p(u), we can realize at inference time a variety of transport plans satisfying
+optimality constraints, parametrized by a reward function c(x, y) and the temperature parameter ε.
+In fact, we will show that such construction interpolates through the temperature parameters between
+known OT plans.
+Finally, in Section 4, we validate our framework across diverse chemical and biological domains.
+Leveraging the flexibility to adjust the reference joint distribution and the inference-time potential,
+we achieve strong empirical performance across tasks such as molecular translation between toxic
+and non-toxic compounds, single-cell dynamics prediction, and transition path sampling in molecular
+dynamics.
+2
+CONDITIONAL SAMPLING AS EXPONENTIAL TILTING
+2.1
+OPTIMAL TRANSPORT AS A TILTED REFERENCE COUPLING
+Let µ ∈P(X), ν ∈P(Y ) be probability measures on Polish spaces X and Y , respectively,
+R ∈P(X × Y ) a reference measure, and Π(µ, ν) the set of all the couplings between µ and ν. The
+static Schr¨odinger bridge with reference R refers to the constrained KL-minimization problem (Chen
+et al., 2021)
+π⋆= arg min
+π∈Π(µ,ν)
+KL(π ∥R) .
+(1)
+Its minimizer is unique and factorises as
+π⋆(x, y) = f(x) g(y) R(x, y) ,
+(2)
+with f, g ≥0 satisfying the marginal constraints
+∫︁
+π⋆dy = µ,
+∫︁
+π⋆dx = ν (L´eonard, 2013; Cuturi,
+2013). It is well-known that Schr¨odinger bridges can be framed as Entropy-Regularized Optimal
+Transport (EOT). Namely, for a cost c : X × Y →R≥0 and a parameter ε > 0, the following
+minimization problem
+π⋆
+ε = arg min
+π∈Π(µ,ν)
+[︁
+⟨c, π⟩+ ε KL(π ∥µ ⊗ν)
+]︁
+,
+(3)
+where ⟨c, π⟩=
+∫︁
+c dπ is the expected transport cost under the coupling π, is exactly (1) with the
+exponentially-tilted product reference R = µ ⊗ν e−c/ε (Gabriel & Marco, 2019).
+2.2
+DIFFUSION MODELS AND TWEEDIE’S IDENTITY
+We develop upon the variance-preserving (VP) convention (Ho et al., 2020; Song et al., 2020b) and
+denote the joint state u = (x, y) ∈U = X × Y . The forward SDE
+dut = −1
+2 βt ut dt +
+√︁
+βt dWt,
+t ∈[0, T] ,
+(4)
+integrates into the closed-form Gaussian transition kernels
+p(ut | u0) = N(ut; αtu0, σ2
+t I) ,
+αt = e−1
+2
+∫︁t
+0 βs ds ,
+σ2
+t = 1 −α2
+t ,
+(5)
+with α0 = 1 and pT ≈N(0, I). Sample generation is achieved by reversing the SDE in (4)
+(Anderson, 1982; Song et al., 2020b)
+dut =
+[︁1
+2βtut + βt∇ut log pt(ut)
+]︁
+dt +
+√︁
+βtdWt,
+t ∈[0, T] ,
+(6)
+whose only learned ingredient is the score sθ(ut, t) ≈∇ut log pt(ut). Tweedie’s identity (Efron,
+2011) relates the score to the denoising posterior p0|t(u0 | ut). Its first two moments are
+ˆ︁u0(ut) ≡E[u0 | ut] = ut + σ2
+t sθ(ut, t)
+αt
+,
+Σ0|t ≡Cov[u0 | ut] = σ2
+t
+αt
+∇utˆ︁u0(ut) .
+(7)
+2
+
+
+2.3
+CONDITIONAL SAMPLING IS A TILT OF THE SCORE
+A measurement y0 ∼p(y0 | x0) is an observation of the clean signal x0. Conditional sampling
+amounts to constraint the generative reverse process to recover a prescribed value y0 = y′
+0 from
+the noised state ut. The exact target is the conditional score of the full state, ∇ut log p(ut | y′
+0), and
+applying ∇ut log on both sides of Bayes’ rule on the joint posterior,
+p(y′
+0 | ut) = p(ut | y′
+0) p(y′
+0)
+pt(ut)
+,
+(8)
+we recover the unconditional score with a guidance term correction
+∇ut log p(ut | y′
+0) = ∇ut log pt(ut) + ∇ut log p(y′
+0 | ut) ,
+(9)
+i.e., conditioning is an exponential tilt of the unconditional joint
+p(ut | y′
+0) ∝pt(ut)elog p(y′
+0 | ut)
+t→0
+−−→p(u0)elog p(y′
+0 | u0) .
+(10)
+Guidance from the joint.
+Marginalizing the guidance factor over the clean state u0 we have
+p(y′
+0 | ut) =
+∫︂
+p(y′
+0 | u0) p0|t(u0 | ut) du0
+= Eu0∼p0|t(· | ut)
+[︁
+p(y′
+0 | u0)
+]︁
+,
+(11)
+with p(y′
+0 | u0) = N(y′
+0; y0, σ2
+yI) for a noisy read-out and p(y′
+0 | u0) = δ(y′
+0 −y0) in the exact case
+σy →0. The distribution p0|t(u0 | ut) is generally unknown, since it would amount to run the full
+denoiser diffusion process, but can be approximated using Tweedie’s formulas (7) by applying the
+matching of the first two momenta, p0|t(u0 | ut) ≃N(u0; ˆ︁u0, Σ0|t) and it follows that p(y′
+0 | ut) ≃
+N(y′
+0; ˆ︁y0, Σyy
+0|t + σ2
+yIy). Computing the score
+∇ut log p(y′
+0 | ut) ≃(∇utˆ︁y0)⊤(Σyy
+0|t + σ2
+yIy)−1(y′
+0 −ˆ︁y0)
+= αt
+σ2
+t
+Σuy
+0|t(Σyy
+0|t + σ2
+yIy)−1(y′
+0 −ˆ︁y0) .
+(12)
+Thus, we see that for the known block, in the limit σy →0 the process reduces to the exact forward
+noising. This construction, although framed here as a conditional sampling method, has been derived
+by Boys et al. (2024) in the context of inverse problems (Tarantola, 2005; Stuart, 2010). Further
+constructions make specific assumptions about the approximation of the denoising posterior p0|t
+(Lugmayr et al., 2022; Chung et al., 2023; 2022; Song et al., 2023).
+2.4
+EXPONENTIAL TILTING AS COMMON FRAMEWORK
+2
+0
+2
+x
+2
+0
+2
+y
+y = y′
+0
+2
+0
+2
+x
+x = y
+Figure 1: Left: conditional sampling with the poten-
+tial V = ∥y −y′
+0∥2/2σ2
+y. Right: EOT solution for
+c(x, y) = ∥x −y∥2. Dashed curves are the reference
+marginals, the gray area is the potential.
+Thus, we have seen that an exponential tilt of
+the form
+q(u) ∝p(u) e−V (u) ,
+(13)
+realized both the transport maps of Bx⇌y :
+X
+pθ(y|x)
+−−−−−⇀
+↽−−−−−
+pθ(x|y)
+Y for V
+= −log p(y′
+0|u), as
+well as a solution of the EOT problem with
+V = c(u)/ε. Generating samples is also uni-
+fied by the same techniques, based on Doob h-
+transform (Rogers & Williams, 2000; S¨arkk¨a
+& Solin, 2019; Nguyen et al., 2025), which
+states that the reverse SDE for the distribution
+(13) is guided by the modified score sθ(ut, t) +
+∇log ht(ut) with
+ht(u) = Eu0∼p0|t(·|u)
+[︁
+e−V (u0)]︁
+(14)
+≃
+∫︂
+e−V (u0) N(u0; ˆ︁u0, Σ0|t) du0 ,
+3
+
+
+where we have again approximated the denoising posterior by its first two moments, p0|t(u0 | ut) ≃
+N(u0; ˆ︁u0, Σ0|t). Explicit expressions for ht(u) can be found by expanding the potential around the
+Tweedie’s mean ˆu0.
+Figure 1 shows an example of how choosing a potential on the joint space (gray ares) gives rise
+to both conditional sampling (delta on y′
+0) and optimal transport (marginals are preserved). In the
+next section we will formalize this connection and show that these two constructions are not merely
+related, but that an exponentially-tilted unconditional model is indeed a realization of entropic optimal
+transport.
+3
+DATA-REGULARIZED OPTIMAL TRANSPORT
+In this section we formalize the intuition developed in the previous section, namely, that various
+(optimal) transport problems are solved simply by a diffusion model of the joint distribution using
+only score matching methods. In the following, let x ∈X and y ∈Y have joint p(x, y) with
+marginals µ(x) =
+∫︁
+p dy and ν(y) =
+∫︁
+p dx, and let c : X × Y →R≥0 be a cost, whose form can
+be either known explicitly at inference time or modeled through as a separately learned surrogate
+oracle ˆc = cϕ(x, y).
+Definition 1 (Data-regularized exponential tilt). Given a temperature parameter ε > 0, the data-
+regularized exponential tilt of p is defined as
+πε(x, y) = 1
+Zε
+p(x, y) e−c(x,y)/ε ,
+Zε =
+∫︂
+p(x, y)e−c(x,y)/ε .
+(15)
+Our first result shows that this construction is the solution to an OT problem.
+Proposition 1. For any cost c and any ε > 0, the plan (15) is the unique minimizer of the data-
+referenced free energy
+Jp(π) = ⟨c, π⟩+ ε KL(π ∥p) ,
+πε = arg min
+π∈P(X×Y )
+Jp(π) .
+(16)
+The marginals µε, νε admit the closed form
+µε(x) = 1
+Zε
+µ(x) e−φε(x)/ε ,
+νε(y) = 1
+Zε
+ν(y) e−ψε(y)/ε ,
+(17)
+where
+φε(x) ≡−ε log Ey∼p(·|x)
+[︁
+e−c(x,y)/ε]︁
+,
+ψε(y) ≡−ε log Ex∼p(·|y)
+[︁
+e−c(x,y)/ε]︁
+.
+(18)
+Proof. The optimality of the plan (15) with respect to Jε follows simply from the solution of (3) by
+replacing µ ⊗ν with p(x, y). However, for completeness we review the argument of the proof. The
+optimal solution is a stationary point of the Lagrangian
+L(π, λ) = Jp(π) + λ
+(︃∫︂
+π(x, y)dxdy −1
+)︃
+.
+(19)
+where we introduce a Lagrange multiplier λ to enforce the constraint that π is a probability distribution.
+Taking the functional derivative of L with respect to π yields the Euler–Lagrange equation
+δL
+δπ = c(x, y) + ϵ
+(︃
+log π(x, y)
+p(x, y) + 1
+)︃
++ λ = 0 .
+(20)
+Solving for π yields
+π(x, y) = p(x, y) · e(−λ−ϵ)/ϵ · e−c(x,y)/ϵ ∝p(x, y)e−c(x,y)/ϵ,
+(21)
+proving our claim. To derive the explicit expression for the marginal µϵ(x) we marginalize the tilted
+joint distribution (15). Recalling that µ(x) is the marginal for p(x, y), we have
+µϵ(x) = µ(x)
+Zϵ
+∫︂
+p(y | x)e−c(x,y)/ϵ dy
+= µ(x)
+Zϵ
+Ey∼p(·|x)
+[︁
+e−c(x,y)/ϵ]︁
+,
+which yields (17) (similarly for νε) as claimed.
+4
+
+
+Reference
+Marginals
+Coupling
+ε→∞
+ε→0
+µ ⊗ν
+free
+classical tilt (µ ⊗ν) e−c/ε
+product
+Ac⋆
+µ ⊗ν
+(µ, ν)
+classical EOT / SB πε
+SB
+product
+M-K OT(µ, ν)
+p
+free
+data-regularized tilt πε ∝p e−c/ε
+SBalign
+Asuppp
+c⋆
+p
+(µ, ν)
+data-regularized bridge πSB
+ε [p]
+SBalign
+M-K OT(µ, ν)
+Table 1: Four transport plans, organised by reference process and marginal constraint, with the two
+ε-limits. All four transport plans minimize Jε with the respective reference R and marginal constraint.
+Known transport plans are recovered as temperature limits.
+While the proof is a straightforward extension of well-known arguments in the literature, the implica-
+tion of the result from the point of view of generative modeling is however quite far-reaching: relaxing
+the marginal constraints, any exponentially-tilted diffusion model trained on the joint distribution p is
+a solution to an entropic optimal transport problem with reference p, with each drifted marginal being
+the data marginal exponentially tilted by its conditional free energy. The conditional free energies
+φε, ψε also appears in the KL-regularized RLHF formalism (Levine, 2018; Rafailov et al., 2023);
+there, however, one normalizes per conditioning variable (Z(x) =
+∫︁
+p(y | x)e−c/εdy), which pins
+the input marginal µ and drifts only the conditional. In our case both marginals drift and admit the
+closed form (17) (Richemond & Maginnis, 2017).
+The next result quantifies the deviation from the classical bridge.
+Proposition 2. Let PMI(x, y) = log
+p(x,y)
+µ(x)ν(y) be the pointwise mutual information of the data. Then
+⟨c, π⟩+ ε KL(π∥p) = ⟨c, π⟩+ ε KL(π∥µ ⊗ν) −ε Eπ[PMI(X, Y )] .
+(22)
+Proof. Taking the expectation Eπ on both side of the equality log π
+p = log
+π
+µ⊗ν −PMI and taking
+Eπ it follows that
+KL(π ∥p) = KL(π ∥µ ⊗ν) −Eπ[PMI] ,
+(23)
+from which (22) follows.
+Thus, the data-regularized tilt is classical entropic OT plus a term εEπ[PMI] that quantifies the
+correlation already present in the data. The temperature ε controls the trade-off between the cost
+optimization and the closeness to the prior p, and it can be tuned at inference time without retraining
+the model. The next result characterizes the two limits of the tilt.
+Corollary 1. The data-regularized transport plan (15) interpolates through the temperature dial ε
+between the SBalign map of Somnath et al. (2023) and the minimum-cost slice of the data support
+Ac∗≡{(x, y) ∈supp p | c(x, y) = c⋆≡min c}
+Ac∗= arg min
+π∈P(X×Y )
+⟨c, π⟩←−−−
+0←ε πε[p] −−−→
+ε→∞
+arg min
+π∈P(X×Y )
+KL(π∥p) = p (SBalign).
+(24)
+! = 0
+! →∞
+(a)  
+(b)  
+!&:
+!&'([#]:
+Figure 2: (a) Both πε and πSB
+ε [p] reduce for ε →∞to SBalign, which
+matches the double moons by a rotation of 90 degrees. πSB
+ε [p] for ε →0
+reduces to the classical OT solution (b), while πε select the subset of such
+solution that has minimum cost (here almost 0).
+The result above follows
+simply from the fact that πε
+is an EOT map ∀ε accord-
+ing to Prop. 1, it remains
+so also in the limit ε →
+∞, and it therefore coin-
+cides with the SBalign map
+of Somnath et al. (2023).
+As ε →0 the cost dom-
+inates over the prior and
+the plan collapses onto the
+minimum-cost slice of the
+data support.
+If preserving the marginals
+is desired constraint, it can
+5
+
+
+(a)  
+(a)  
+(b)  
+Figure 3: Transport plans on a GMM distribution with different costs. (a) The data-regularized tilt
+πε is the unique minimizer of Jε (dashed line; Prop. 1). When the distribution and the cost are
+misaligned, the data-regularized transport plans retain features of both, while the classical ones focus
+more on the cost minimizing regions.
+be achieved in a data-regularized fashion by applying the IPFP algorithm to our solution (15).
+Precisely, we have
+Definition 2. The data-regularized Schr¨odinger bridge is the reprojection onto the prescribed
+marginals of the tilt πε
+πSB
+ε [p] = arg min
+π∈Π(µ,ν)
+[︁
+⟨c, π⟩+ ε KL(π∥p)
+]︁
+= reproj(µ,ν)
+(︁
+πε(x, y)
+)︁
+,
+(25)
+which is computed by iterative proportional fitting (IPFP).
+The novelty here is not so much the definition of the bridge itself, but the fact how it can be trained,
+namely, by taking a single score-based model trained on the joint distribution p and then applying
+the IPFP algorithm to it to impose the marginal constraint. Moreover, the limit ε →∞of the bridge
+coincides again with the SBalign plan of Somnath et al. (2023).
+Corollary 2. The bridge (25) interpolates through the temperature dial two classical plans
+(MK OT) arg min
+π∈Π(µ,ν)
+⟨c, π⟩←−−−
+0←ε πSB
+ε [p] −−−→
+ε→∞
+arg min
+π∈Π(µ,ν)
+KL(π∥p) = p (SBalign).
+(26)
+While the proof is straightforward and it simply amounts to reading off the dominant term of the
+free energy Jε with marginal constraints on Π(µ, ν), the implication is quite interesting: our data-
+regularized bridge is constructed by training a single score-based model on the joint distribution p,
+and then applying the IPFP algorithm to it to impose the marginal constraint (which is a standard
+algorithm), and it interpolates between two classical plans: the Kantorovich optimal transport plan
+for (µ, ν) at ε →0 and the SBalign plan at ε →∞.
+Figure 3 shows the transport plans as heatmaps for a GMM distributions and two costs c = (x ± y)2.
+Especially where the cost is misaligned with the distribution, the data-regularized plans πε and πSB
+ε [p]
+tend to place more mass in high-cost regions of the original distribution than the classical plans.
+Moreover, we see that πε always minimizes the data-referenced free energy Jp (Prop. 1), and that the
+data-regularized bridge πSB
+ε [p] is more optimal with respect to Jp.
+4
+EXPERIMENTS
+4.1
+MOLECULAR BRIDGES ON TOX21
+We begin by constructing a bridge between unpaired distributions from the learned joint distribution.
+We consider toxicity endpoints from the Tox21 dataset (Huang et al., 2017), labeling a molecule
+as toxic if it is positive for any endpoint. We train a model on the joint distribution p(x, y), where
+x and y denote the 512-dimensional CDDD latent space vectors (Winter et al., 2019) of toxic and
+non-toxic compounds, respectively. We train an external oracle O : R512 →R2, implemented as an
+MLP classifier in CDDD space with two hidden layers of 256 and 128 units, dropout 0.3, trained
+for 40 epochs with BCE loss and no early stopping (on the held-out test split: accuracy = 0.74, F1 =
+6
+
+
+Reference molecular properties
+Generated molecules
+Reference molecule (no input)
+Reference molecular properties
+Reference molecule (no input)
+Generated molecules
+Figure 5: Examples of conditional sampling of molecule satisfying all 19 of the quantum mechanical
+properties.
+0.64, ROCAUC = 0.75) (Bordyuh et al., 2025). We benchmark models across four joint distributions
+with increasing correlation structure: (1) prand, which randomly pairs toxic and safe molecules; (2)
+pp= 1
+2 ,K=64, which pairs x with probability p = 1
+2 to either a random y or sampled uniformly from
+its K = 64 nearest CDDD neighbors; (3) pp=1,K=64, which only pairs x with its K = 64 nearest
+CDDD neighbors; and (4) pminiOT, which applies minibatch OT during training. For the detoxing task,
+given a molecule x, a molecule y is generated from the learned distribution tilted with the exponential
+factor e−|x−y|2/ε to enforce chemical similarity according to the methods reviewed in Section 2.
+For comparison, we include the bridges obtained by marginal distribution reprojection (Definition
+2). For these, we learn a parametrized dual potential (Seguy et al., 2017; Pooladian & Niles-Weed,
+2021) on the train dataset, and used the same sampling techniques for generation at inference time.
+(b)  
+detox
+toxify
+(a)  
+Figure 4: Detoxification and toxification on Tox21 for various transport plans.
+The temperature dial 1/ε spans left to right. (b) Examples of detoxification
+trajectories in CDDD space for a given toxic parent.
+Figure 4a shows that the
+data-regularized plans span
+a Pareto front through the
+temperature ε, where an
+increase in correlation in
+the underlying distribution
+helps the generation task,
+while the reprojected SB
+plans fail to generate sim-
+ilar analogs and all col-
+lapse to the same toxic-
+ity distribution. Figure 4b
+shows examples of non-
+toxic molecules generated
+from toxic compounds from
+the test set under the pminiOT
+plan. These are chemically
+close to their toxic parent
+(we report the Tanimoto dis-
+tance) and manage to significantly decrease the predicted toxicity.
+4.2
+PROPERTY-GUIDED DE-NOVO MOLECULAR GENERATION
+cond. intra
+uncond. intra
+cross inter
+0.65
+0.70
+0.75
+0.80
+0.85
+0.90
+0.95
+Diversity
+Figure 6: Tanimoto diver-
+sity between generated com-
+pounds.
+As a further application and to showcase that the optimality does not
+require dim X = dim Y (which must be the case when training a standard
+SB) we consider the problem of molecule generation together with its
+quantum properties. Namely, let x be the 3D structure of a small molecule
+(3D positions, 2D graph) and y be a collection of quantum molecular
+properties. We focus on the QM9 dataset (Ramakrishnan et al., 2014),
+which provides 19 different quantum properties. We train a variant of
+the EQGAT GNN (Le et al., 2022), equipped with an extra head for
+the property predictions. We consider the conditional sampling task
+pθ(x|y), namely, the molecular properties y are the fixed endpoints for
+the generative process of a suitable molecular structure x. Figure 5 shows
+two such examples. For each, we fix the full set of property values taken
+from a reference molecule in the held-out test set and use them to guide the inpainting procedure,
+generating six candidate molecules. Although the reference molecules are shown for illustration,
+7
+
+
+6
+8
+10
+12
+14
+16
+UMAP-1
+2
+0
+2
+4
+6
+UMAP-2
+GBF1  ·  E-Dist All 0.385 · DE20 0.314
+Control
+Predicted
+True perturbed
+2
+4
+6
+8
+10
+12
+14
+UMAP-1
+2
+4
+6
+8
+UMAP-2
+MANF  ·  E-Dist All 0.858 · DE20 1.006
+Figure 7: UMAP visualizations of the top 50 shifted
+genes of the control, perturbed generated and true per-
+turbed cell populations.
+Method
+ED All (↓)
+ED DE20 (↓)
+GRAPE ∗
+0.79 ± 0.05
+0.75 ± 0.06
+GEARS ∗
+0.87 ± 0.13
+0.79 ± 0.12
+GraphVCI ∗
+1.32 ± 0.98
+2.45 ± 0.24
+scGPT ∗
+2.14 ± 0.04
+1.26 ± 0.34
+Departures ∗
+0.60 ± 0.12
+0.50 ± 0.19
+Data-reg FM (ours)
+0.75 ± 0.10
+0.70 ± 0.05
+Prod. FM (ours)
+0.83 ± 0.14
+0.73 ± 0.05
+Table 2: Performance comparison on the Adamson
+dataset evaluated using E-distance on all genes and
+top 20 differentially expressed (DE) genes. Values
+for models denoted with ∗are as reported in Chi et al.
+(2026).
+the model has access only to their properties during inference. Notably, the generated structures
+recover salient features of the references: in the left panel, most samples contain ring or cyclic
+motifs, whereas in the right panel they display elongated structures, likely required to satisfy the
+higher dipole moment constraint. To quantify this qualitative observation, we generate 100 sets of
+property-conditioned molecules, Bcond and 100 unconditioned sets, Buncond. Each set for a given y
+contains 10 samples. Figure 6 reports the similarity intra-set similarities s(Bcond, Bcond) (blue) and
+s(Buncond, Buncond) (orange), as well as the inter-set similarity s(Bcond, Buncond) (green). Diversity is
+measured as s(x1, x2) = 1 −t(x1, x2), where t(x1, x2) denotes the Tanimoto distance between
+two molecules x1,2. As expected, conditioned sets exhibit lower diversity than unconditioned ones,
+reflecting the structural constraints imposed by enforcing the target molecular properties.
+4.3
+SINGLE-CELL PERTURBATION PREDICTION
+Predicting single-cell across various genetic or chemical perturbations is a fundamental question in
+biology. A major challenge is that single-cell perturbations are destructive in nature, and it is not
+possible to measure the control and perturb profile of the same cell. Thus, the prediction task is
+inherently one of matching unpaired distributions (Liberali et al., 2014; Bunne et al., 2023). In this
+experiment, we apply our method to the Adamson CRISPR knockout dataset (Adamson et al., 2016),
+which collects gene expression profiles (5000 genes) for 87 single gene perturbations, represented by
+the averaging hundreds of single cells.
+We train a joint flow matching model on the joint distribution between the genetic perturbation G, the
+expression profile of a control cell x and of a perturbed cell y. We consider two joint distributions:
+punp(x, y|G) where cells belonging to the same gene perturbations are randomly matched, and
+pminiOT(x, y|G) where cells belonging to the same gene perturbations are matched according to
+mini-batch OT during training. The gene perturbation condition is computed by constructing a
+co-expression matrix C ∈R87×5000 from unperturbed control cells, whose entries Cij = ρ(xi, xj)
+denote Pearson correlation coefficients across the 5000 genes. These features are projected via an
+MLP onto an embedding and injected as conditions into the denoising network using FiLM (Perez
+et al., 2018). We evaluate our models according to a distribution-aware metric introduced in previous
+single-cell literature, namely Energy Distance (E-distance). We compare our joint FM model against
+several methods, GraphVCI (Wu et al., 2022), scGPT (Cui et al., 2024), CPA (Lotfollahi et al., 2023)
+GEARS (Roohani et al., 2024), and GRAPE (Chi et al., 2025) and Departures (Chi et al., 2026). The
+baseline metrics in Table 2 are taken from Chi et al. (2026), the reported top-performing model to
+date. Although exact comparison is not possible due to the fact that the authors did not report the
+data splits used to evaluate the models, our joint model achieves a near state-of-the-art performance
+with a much simpler design, as Departures learns the conditioning gene regulatory network (GRN)
+via a foundation model, while we rely purely on the dataset, as explained above.
+4.4
+MOLECULAR DYNAMIC SIMULATION PREDICTION
+Finally, we conclude with an example of Transition Path Sampling (TPS) in Molecular Dynamics
+(MD), consisting in sampling MD trajectories with restricted initial and target states (Dellago et al.,
+1998; Jing et al., 2024; Xie et al., 2026). A common approach for tackling such problem is known as
+8
+
+
+Figure 8: Transition Path Sampling for the Alanine Dipeptide molecule. We depict transition
+dynamics for various value of the temperature parameter. For small ϵ the model reduces to the optimal
+path, minimizing the transition mean free-energy.
+Bias Potential Enhanced Sampling (BPES), where the stochastic dynamics are augmented with a bias
+potential such that the corresponding dynamics coincides with samples from the true transition path
+distribution (Laio & Parrinello, 2002). Holdijk et al. (2023) show that the BPES problem is indeed
+a SB problem, and Kappen & Ruiz (2016) derive a solution from the point of view of stochastic
+optimal control, given by
+π∗∝π(x0:T )e−C(x0:T ) ,
+(27)
+that is, the optimal transition path distribution is as a reweighing of any distribution between the initial
+and target states by an exponential cost. Our formalism adapts naturally to this setup. We consider
+a joint distribution over the whole trajectory p(x0:T ), with the unconditional model trained on a
+reference process (Brownian motion in our case). Thus, the scope of the unconditional model is to
+learn the correct marginal distributions of the initial and target states. Then we consider an exponential
+tilt defined by a cost C(x1:T −1) =
+1
+T −1
+∑︁T −1
+k=1 F(xk), which corresponds to the mean free-energy
+potential along the path. We apply this formalism to the Alanine Dipeptide (AD) molecule. We
+restrict the states to be descripted by the two dihedral angles ϕ and ψ. Figure 8 shows example of
+trajectories for various temperature values. When ε is large enough the model produces trajectories
+analogous to the reference process, while when the temperature decreases we obtain more optimal
+trajectories, which resemble closely the simulated MD ones. For ε = 3, which we found to be
+the best match to the MD dynamics, we depict an instance of a trajectory with the corresponding
+conformation evolution.
+5
+OUTLOOK
+In this work, we exposed a connection between exponentially-tilted diffusion models and entropic
+optimal transport. Specifically, we showed that training a standard diffusion model on a joint
+distribution naturally solves a data-regularized EOT problem. This result brings valuable insights
+both theoretically and practically.
+From a theoretical viewpoint, our result is a step toward more general hybrid aligned Schr¨odinger
+Bridges systems, where there is an interplay between a cost function and the prior given by data
+distribution. Furthermore, more on the speculative side, this is a further indication that these generative
+and optimal transport problems are indeed all related. Perhaps it is not unfeasible to postulate that
+there exists a more general formulation where these emerge as special cases.
+9
+
+
+From a practical standpoint, our framework shows that one can solve various optimal transport and
+Schr¨odinger Bridge problems simply by training a single diffusion model. This completely avoids
+the expensive iterative training routines (such as IPFP) typically required by Schr¨odinger Bridges
+(Ruschendorf, 1995; Ireland & Kullback, 1968; Essid & Pavon, 2019; Shi et al., 2023). At inference
+time, practitioners can easily adjust both the cost function and a temperature parameter to balance
+the transport cost against the data prior for their specific task. Furthermore, because the model is
+trained on the full joint distribution, there is no need to fix source and target variables beforehand;
+one can immediately sample transport plans between any chosen partition of the variables at test
+time, even when the input and output dimensions do not match (dim X̸ = dim Y ). As demonstrated
+in our experiments, learning the joint distribution, instead of a targeted map between the spaces,
+enables a fully generative treatment of any classifier or regressor included in the data space. This
+approach naturally yields uncertainty estimates and measures of prediction quality Talloen et al.
+(2007); Bertolini et al. (2023). Moreover, access to multiple complimentary data modalities improves
+interpretability, as some are inherently more interpretable than others Bertolini et al. (2024).
+For future work, it would be interesting to extend our duality to diffusion dynamics on manifolds
+and Lie groups (De Bortoli et al., 2022; Huang et al., 2022; Zhu et al., 2024; Bertolini et al., 2025).
+Another promising avenue is exploring what happens when the cost function is learned as a policy
+within reinforcement learning frameworks (Nachum & Dai, 2020), which could reveal the exact
+optimal transport problem being solved under policy optimization.
+REFERENCES
+Britt Adamson, Thomas M Norman, Marco Jost, Min Y Cho, James K Nu˜nez, Yuwen Chen,
+Jacqueline E Villalta, Luke A Gilbert, Max A Horlbeck, Marco Y Hein, et al. A multiplexed
+single-cell crispr screening platform enables systematic dissection of the unfolded protein response.
+Cell, 167(7):1867–1882, 2016.
+Javier Aguilar and Riccardo Gatto. Unified perspective on exponential tilt and bridge algorithms for
+rare trajectories of discrete markov processes. Physical Review E, 109(3):034113, 2024.
+Michael S Albergo and Eric Vanden-Eijnden. Building normalizing flows with stochastic interpolants.
+arXiv preprint arXiv:2209.15571, 2022.
+Michael S Albergo, Nicholas M Boffi, and Eric Vanden-Eijnden. Stochastic interpolants: A unifying
+framework for flows and diffusions. arXiv preprint arXiv:2303.08797, 2023a.
+Michael S Albergo, Mark Goldstein, Nicholas M Boffi, Rajesh Ranganath, and Eric Vanden-Eijnden.
+Stochastic interpolants with data-dependent couplings. arXiv preprint arXiv:2310.03725, 2023b.
+Brian DO Anderson. Reverse-time diffusion equation models. Stochastic Processes and their
+Applications, 12(3):313–326, 1982.
+Jacob Austin, Daniel D. Johnson, Jonathan Ho, Daniel Tarlow, and Rianne van den Berg. Structured
+denoising diffusion models in discrete state-spaces, 2023. URL https://arxiv.org/abs/
+2107.03006.
+Jean-David Benamou and Yann Brenier. A computational fluid mechanics solution to the monge-
+kantorovich mass transfer problem. Numerische Mathematik, 84(3):375–393, 2000.
+Marco Bertolini, Djork-Arn´e Clevert, and Floriane Montanari. Explaining, evaluating and enhanc-
+ing neural networks’ learned representations. In International Conference on Artificial Neural
+Networks, pp. 269–287. Springer, 2023.
+Marco Bertolini, Linlin Zhao, Floriane Montanari, and Djork-Arn´e Clevert. Enhancing interpretability
+in molecular property prediction with contextual explanations of molecular graphical depictions.
+In International Workshop on AI in Drug Discovery, pp. 1–12. Springer, 2024.
+Marco Bertolini, Tuan Le, and Djork-Arn´e Clevert. Diffusion generative modeling on lie group
+representations. In The Thirty-ninth Annual Conference on Neural Information Processing Systems,
+2025.
+10
+
+
+Thibault Bonnemain, Thierry Gobron, and Denis Ullmo. Schr¨odinger approach to mean field games
+with negative coordination. SciPost Physics, 9(4):059, 2020.
+Mykola Bordyuh, Djork-Arn´e Clevert, and Marco Bertolini.
+Exact solutions to the quantum
+schr¨odinger bridge problem. arXiv preprint arXiv:2509.25980, 2025.
+Benjamin Boys, Mark Girolami, Jakiw Pidstrigach, Sebastian Reich, Alan Mosca, and Omer Deniz
+Akyildiz. Tweedie moment projected diffusions for inverse problems. Transactions on Machine
+Learning Research (TMLR), 2024.
+Charlotte Bunne, Stefan G Stark, Gabriele Gut, Jacobo Sarabia Del Castillo, Mitch Levesque,
+Kjong-Van Lehmann, Lucas Pelkmans, Andreas Krause, and Gunnar R¨atsch. Learning single-cell
+perturbation responses using neural optimal transport. Nature methods, 20(11):1759–1768, 2023.
+Yongxin Chen, Tryphon T Georgiou, and Michele Pavon. Stochastic control liaisons: Richard
+sinkhorn meets gaspard monge on a schrodinger bridge. Siam Review, 63(2):249–313, 2021.
+Changxi Chi, Jun Xia, Jingbo Zhou, Jiabei Cheng, Chang Yu, and Stan Z Li. Grape: Heterogeneous
+graph representation learning for genetic perturbation with coding and non-coding biotype. arXiv
+preprint arXiv:2505.03853, 2025.
+Changxi Chi, Yufei Huang, Jun Xia, Jiangbin Zheng, Yunfan Liu, Zelin Zang, and Stan Z Li.
+Departures: Distributional transport for single-cell perturbation prediction with neural schr¨odinger
+bridges. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 40, pp. 20544–
+20552, 2026.
+Hyungjin Chung, Byeongsu Sim, Dohoon Ryu, and Jong Chul Ye. Improving diffusion models
+for inverse problems using manifold constraints. In Advances in Neural Information Processing
+Systems (NeurIPS), 2022.
+Hyungjin Chung, Jeongsol Kim, Michael T McCann, Marc L Klasky, and Jong Chul Ye. Diffusion
+posterior sampling for general noisy inverse problems. In International Conference on Learning
+Representations (ICLR), 2023.
+Haotian Cui, Chloe Wang, Hassaan Maan, Kuan Pang, Fengning Luo, Nan Duan, and Bo Wang.
+scgpt: toward building a foundation model for single-cell multi-omics using generative ai. Nature
+methods, 21(8):1470–1480, 2024.
+Marco Cuturi. Sinkhorn distances: Lightspeed computation of optimal transport. Advances in neural
+information processing systems, 26, 2013.
+Valentin De Bortoli, James Thornton, Jeremy Heng, and Arnaud Doucet. Diffusion schr¨odinger
+bridge with applications to score-based generative modeling. Advances in Neural Information
+Processing Systems, 34:17695–17709, 2021.
+Valentin De Bortoli, Emile Mathieu, Michael Hutchinson, James Thornton, Yee Whye Teh, and
+Arnaud Doucet. Riemannian score-based generative modelling. Advances in Neural Information
+Processing Systems, 35:2406–2422, 2022.
+Christoph Dellago, Peter G Bolhuis, F´elix S Csajka, and David Chandler. Transition path sampling
+and the calculation of rate constants. The Journal of chemical physics, 108(5):1964–1977, 1998.
+Prafulla Dhariwal and Alexander Quinn Nichol. Diffusion models beat GANs on image synthesis.
+In A. Beygelzimer, Y. Dauphin, P. Liang, and J. Wortman Vaughan (eds.), Advances in Neural
+Information Processing Systems, 2021. URL https://openreview.net/forum?id=
+AAWuCvzaVt.
+Bradley Efron. Tweedie’s formula and selection bias. Journal of the American Statistical Association,
+106(496):1602–1614, 2011.
+Montacer Essid and Michele Pavon. Traversing the schr¨odinger bridge strait: Robert fortet’s mar-
+velous proof redux. Journal of Optimization Theory and Applications, 181(1):23–60, 2019.
+11
+
+
+Peyr´e Gabriel and Cuturi Marco. Computational optimal transport with applications to data sciences.
+Foundations and trends® in machine learning, 11(5-6):355–607, 2019.
+Crispin W Gardiner. Handbook of stochastic methods for physics, chemistry and the natural sciences.
+Springer series in synergetics, 1985.
+Andrew Gelman and TP Speed. Characterizing a joint probability distribution by conditionals.
+Journal of the Royal Statistical Society Series B: Statistical Methodology, 55(1):185–188, 1993.
+Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising diffusion probabilistic models. Advances in
+neural information processing systems, 33:6840–6851, 2020.
+Lars Holdijk, Yuanqi Du, Ferry Hooft, Priyank Jaini, Berend Ensing, and Max Welling. Stochastic
+optimal control for collective variable free sampling of molecular transition paths. Advances in
+Neural Information Processing Systems, 36:79540–79556, 2023.
+Chin-Wei Huang, Milad Aghajohari, Joey Bose, Prakash Panangaden, and Aaron C Courville.
+Riemannian diffusion models. Advances in Neural Information Processing Systems, 35:2750–
+2761, 2022.
+Ruili Huang, Menghang Xia, DT Nguyen, et al. Editorial: Tox21 challenge to build predictive
+models of nuclear receptor and stress response pathways as mediated by exposure to environmental
+toxicants and drugs. Front. Environ. Sci, 5(3):5, 2017.
+Aapo Hyv¨arinen and Peter Dayan. Estimation of non-normalized statistical models by score matching.
+Journal of Machine Learning Research, 6(4), 2005.
+C Terrance Ireland and Solomon Kullback. Contingency tables with given marginals. Biometrika, 55
+(1):179–188, 1968.
+Bowen Jing, Hannes St¨ark, Tommi Jaakkola, and Bonnie Berger. Generative modeling of molecular
+dynamics trajectories. Advances in Neural Information Processing Systems, 37:40534–40564,
+2024.
+Hilbert Johan Kappen and Hans Christian Ruiz. Adaptive importance sampling for control and
+inference. Journal of Statistical Physics, 162(5):1244–1266, 2016.
+Alessandro Laio and Michele Parrinello. Escaping free-energy minima. Proceedings of the national
+academy of sciences, 99(20):12562–12566, 2002.
+Tuan Le, Frank No´e, and Djork-Arn´e Clevert. Equivariant graph attention networks for molecular
+property prediction. arXiv preprint arXiv:2202.09891, 2022.
+Tuan Le, Julian Cremer, Frank Noe, Djork-Arn´e Clevert, and Kristof T Sch¨utt. Navigating the
+design space of equivariant diffusion-based generative models for de novo 3d molecule generation.
+In The Twelfth International Conference on Learning Representations, 2024. URL https:
+//openreview.net/forum?id=kzGuiRXZrQ.
+Christian L´eonard. A survey of the schr¨odinger problem and some of its connections with optimal
+transport. arXiv preprint arXiv:1308.0215, 2013.
+Sergey Levine. Reinforcement learning and control as probabilistic inference: Tutorial and review.
+arXiv preprint arXiv:1805.00909, 2018.
+Tengyuan Liang.
+Nonparametric point identification of treatment effect distributions via rank
+stickiness. arXiv preprint arXiv:2604.21548, 2026.
+Prisca Liberali, Berend Snijder, and Lucas Pelkmans. A hierarchical map of regulatory genetic
+interactions in membrane trafficking. Cell, 157(6):1473–1487, 2014.
+Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching
+for generative modeling. arXiv preprint arXiv:2210.02747, 2022.
+12
+
+
+Xingchao Liu, Chengyue Gong, and qiang liu. Flow straight and fast: Learning to generate and transfer
+data with rectified flow. In The Eleventh International Conference on Learning Representations,
+2023. URL https://openreview.net/forum?id=XVjTT1nw5z.
+Mohammad Lotfollahi, Anna Klimovskaia Susmelj, Carlo De Donno, Leon Hetzel, Yuge Ji, Ignacio L
+Ibarra, Sanjay R Srivatsan, Mohsen Naghipourfar, Riza M Daza, Beth Martin, et al. Predicting
+cellular responses to complex perturbations in high-throughput screens. Molecular systems biology,
+19(6):MSB202211517, 2023.
+Andreas Lugmayr, Martin Danelljan, Andres Romero, Fisher Yu, Radu Timofte, and Luc Van Gool.
+Repaint: Inpainting using denoising diffusion probabilistic models.
+In Proceedings of the
+IEEE/CVF conference on computer vision and pattern recognition, pp. 11461–11471, 2022.
+Calvin Luo. Understanding diffusion models: A unified perspective. arXiv preprint arXiv:2208.11970,
+2022.
+Anton Mallasto, Augusto Gerolin, and H`a Quang Minh. Entropy-regularized 2-wasserstein distance
+between gaussian measures. Information Geometry, 5(1):289–323, 2022.
+Ofir Nachum and Bo Dai. Reinforcement learning via fenchel-rockafellar duality. arXiv preprint
+arXiv:2001.01866, 2020.
+Toan Nguyen, Kien Do, Duc Kieu, and Thin Nguyen. h-edit: Effective and flexible diffusion-based
+editing via doob’s h-transform. In 2025 IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pp. 28490–28501. IEEE, 2025.
+Frank No´e, Simon Olsson, Jonas K¨ohler, and Hao Wu. Boltzmann generators: Sampling equilibrium
+states of many-body systems with deep learning. Science, 365(6457):eaaw1147, 2019.
+Ethan Perez, Florian Strub, Harm De Vries, Vincent Dumoulin, and Aaron Courville. Film: Visual
+reasoning with a general conditioning layer. In Proceedings of the AAAI conference on artificial
+intelligence, volume 32, 2018.
+Aram-Alexandre Pooladian and Jonathan Niles-Weed. Entropic estimation of optimal transport maps.
+arXiv preprint arXiv:2109.12004, 2021.
+Rafael Rafailov, Archit Sharma, Eric Mitchell, Christopher D Manning, Stefano Ermon, and Chelsea
+Finn. Direct preference optimization: Your language model is secretly a reward model. Advances
+in neural information processing systems, 36:53728–53741, 2023.
+Raghunathan Ramakrishnan, Pavlo O. Dral, Matthias Rupp, and O. Anatole von Lilienfeld. Quantum
+chemistry structures and properties of 134 kilo molecules. Scientific Data, 1(1):140022, Aug 2014.
+ISSN 2052-4463. doi: 10.1038/sdata.2014.22. URL https://doi.org/10.1038/sdata.
+2014.22.
+Pierre H Richemond and Brendan Maginnis. A short variational proof of equivalence between policy
+gradients and soft q learning. arXiv preprint arXiv:1712.08650, 2017.
+L Chris G Rogers and David Williams. Diffusions, Markov processes, and martingales, volume 2.
+Cambridge university press, 2000.
+Yusuf Roohani, Kexin Huang, and Jure Leskovec. Predicting transcriptional outcomes of novel
+multigene perturbations with gears. Nature biotechnology, 42(6):927–935, 2024.
+Ludger Ruschendorf. Convergence of the iterative proportional fitting procedure. The Annals of
+Statistics, pp. 1160–1174, 1995.
+Simo S¨arkk¨a and Arno Solin. Applied stochastic differential equations, volume 10. Cambridge
+University Press, 2019.
+Vivien Seguy, Bharath Bhushan Damodaran, R´emi Flamary, Nicolas Courty, Antoine Rolet, and
+Mathieu Blondel.
+Large-scale optimal transport and mapping estimation.
+arXiv preprint
+arXiv:1711.02283, 2017.
+13
+
+
+Yuyang Shi, Valentin De Bortoli, Andrew Campbell, and Arnaud Doucet. Diffusion schr¨odinger
+odinger bridge matching. arXiv preprint arXiv:2303.16852, 2023.
+Vignesh Ram Somnath, Matteo Pariset, Ya-Ping Hsieh, Maria Rodriguez Martinez, Andreas Krause,
+and Charlotte Bunne. Aligned diffusion schr¨odinger bridges. In Uncertainty in Artificial Intelli-
+gence, pp. 1985–1995. PMLR, 2023.
+Jiaming Song, Arash Vahdat, Morteza Mardani, and Jan Kautz. Pseudoinverse-guided diffusion
+models for inverse problems. In International conference on learning representations, 2023.
+Yang Song and Stefano Ermon. Generative modeling by estimating gradients of the data distri-
+bution. In H. Wallach, H. Larochelle, A. Beygelzimer, F. d'Alch´e-Buc, E. Fox, and R. Gar-
+nett (eds.), Advances in Neural Information Processing Systems, volume 32. Curran Asso-
+ciates, Inc., 2019. URL https://proceedings.neurips.cc/paper_files/paper/
+2019/file/3001ef257407d5a371a96dcd947c7d93-Paper.pdf.
+Yang Song, Sahaj Garg, Jiaxin Shi, and Stefano Ermon. Sliced score matching: A scalable approach
+to density and score estimation. In Uncertainty in Artificial Intelligence, pp. 574–584. PMLR,
+2020a.
+Yang Song, Jascha Sohl-Dickstein, Diederik P Kingma, Abhishek Kumar, Stefano Ermon, and Ben
+Poole. Score-based generative modeling through stochastic differential equations. In International
+Conference on Learning Representations, 2020b.
+Yang Song, Conor Durkan, Iain Murray, and Stefano Ermon. Maximum likelihood training of
+score-based diffusion models. Advances in neural information processing systems, 34:1415–1428,
+2021.
+Andrew M Stuart. Inverse problems: a bayesian perspective. Acta numerica, 19:451–559, 2010.
+Willem Talloen, Djork-Arn´e Clevert, Sepp Hochreiter, Dhammika Amaratunga, Luc Bijnens, Stefan
+Kass, and Hinrich WH G¨ohlmann. I/ni-calls for the exclusion of non-informative genes: a highly
+effective filtering tool for microarray data. Bioinformatics, 23(21):2897–2902, 2007.
+Wenpin Tang and Hanyang Zhao. Score-based diffusion models via stochastic differential equations–a
+technical tutorial. arXiv preprint arXiv:2402.07487, 2024.
+Albert Tarantola. Inverse Problem Theory and Methods for Model Parameter Estimation. Society
+for Industrial and Applied Mathematics, 2005. doi: 10.1137/1.9780898717921. URL https:
+//epubs.siam.org/doi/abs/10.1137/1.9780898717921.
+Alexander Tong, Kilian Fatras, Nikolay Malkin, Guillaume Huguet, Yanlei Zhang, Jarrid Rector-
+Brooks, Guy Wolf, and Yoshua Bengio. Improving and generalizing flow-based generative models
+with minibatch optimal transport. arXiv preprint arXiv:2302.00482, 2023a.
+Alexander Tong, Nikolay Malkin, Kilian Fatras, Lazar Atanackovic, Yanlei Zhang, Guillaume Huguet,
+Guy Wolf, and Yoshua Bengio. Simulation-free schr¨odinger bridges via score and flow matching.
+arXiv preprint arXiv:2307.03672, 2023b.
+Stef Van Buuren. Multiple imputation of discrete and continuous data by fully conditional specifica-
+tion. Statistical methods in medical research, 16(3):219–242, 2007.
+Francisco Vargas, Pierre Thodoroff, Austen Lamacraft, and Neil Lawrence. Solving schr¨odinger
+bridges via maximum likelihood. Entropy, 23(9):1134, 2021.
+Pascal Vincent. A connection between score matching and denoising autoencoders. Neural Com-
+putation, 23(7):1661–1674, 07 2011. ISSN 0899-7667. doi: 10.1162/NECO a 00142. URL
+https://doi.org/10.1162/NECO_a_00142.
+Robin Winter, Floriane Montanari, Frank No´e, and Djork-Arn´e Clevert. Learning continuous and
+data-driven molecular descriptors by translating equivalent chemical representations. Chemical
+science, 10(6):1692–1701, 2019.
+14
+
+
+Yulun Wu, Robert A Barton, Zichen Wang, Vassilis N Ioannidis, Carlo De Donno, Layne C Price,
+Luis F Voloch, and George Karypis. Predicting cellular responses with variational causal inference
+and refined relational information. arXiv preprint arXiv:2210.00116, 2022.
+Yu Xie, Ludwig Winkler, Lixin Sun, Sarah Lewis, Adam E Foster, Jos´e Jim´enez Luna, Tim Hempel,
+Michael Gastegger, Yaoyi Chen, Iryna Zaporozhets, et al. Enhanced diffusion sampling: Ef-
+ficient rare event sampling and free energy calculation with diffusion models. arXiv preprint
+arXiv:2602.16634, 2026.
+Ling Yang, Zhilong Zhang, Yang Song, Shenda Hong, Runsheng Xu, Yue Zhao, Wentao Zhang,
+Bin Cui, and Ming-Hsuan Yang. Diffusion models: A comprehensive survey of methods and
+applications. ACM Computing Surveys, 56(4):1–39, 2023.
+Yuchen Zhu, Tianrong Chen, Lingkai Kong, Evangelos A Theodorou, and Molei Tao. Trivialized mo-
+mentum facilitates diffusion generative modeling on lie groups. arXiv preprint arXiv:2405.16381,
+2024.
+A
+EXPERIMENTAL DETAILS
+A.1
+TOX21 BRIDGE: EXPERIMENTAL DETAILS
+Task Formulation and Dataset.
+We utilize the Tox21 benchmark partitioned into two activity
+classes: 2,872 toxic (active) and 4,959 non-toxic (inactive) molecules. We consider a molecule toxic
+if it is active in any of the endpoints in the dataset. The reference joint distribution is modeled over
+the concatenated state vector u = [x, y] ∈R1024, where x ∈R512 and y ∈R512 denote toxic and
+non-toxic representations, respectively.
+We apply a single deterministic 80/20 train/test split per class: the training set is used to fit the joint
+diffusion models and the scoring oracle. Source parent molecules are drawn strictly from the held-out
+test split of the source class. No evaluated test molecule is accessible during training.
+Network Architecture.
+The score backbone is implemented as a MLP network, with three fully-
+connected layers of width 512 with SiLU non-linearities. Timestep conditioning is injected via
+a 64-dimensional sinusoidal embedding passed through a two-layer MLP with SiLU activations.
+The architecture has a task-specific two-layer MLP (512 →512 →1024, SiLU) predicting clean
+continuous representations ˆx0 prediction head. We follow a Variance-Preserving (VP) SDE in data
+prediction parameterization, using a cosine noise scheduler with T = 500 steps. Optimization is
+performed with Adam (lr = 10−4, weight decay 10−4, batch size 256) over a fixed number of 80
+epochs.
+Bridge Sampling via Diffusion Posterior Sampling.
+Conditional bridging is executed at inference
+via Diffusion Posterior Sampling (DPS). Beginning from standard Gaussian noise [xT , yT ] ∼
+N(0, I), each reverse step computes Tweedie’s clean estimates (ˆx0, ˆy0) and injects two likelihood
+score gradients adaptively scaled by ζ/∥r∥2:
+• Anchor Guidance: Treats the fixed source parent as a hard measurement on the conditioned
+channel of ˆx0, using strength ζanchor = 2.0 to pin the parent trajectory.
+• Cost Guidance: Implements the energy tilt exp(−∥x −y∥2
+2/ϵ) by gradient descent on
+the squared-Euclidean CDDD distance between generated and conditioned channels with
+scaling ζcost = 1/ϵ.
+A.2
+QM9
+The experiments use the QM9 dataset with hydrogens removed. These are added with the RDKit
+package to the generated molecules. The model is configured for joint learning of molecular
+coordinates, atom types, bond types, and continuous molecular properties within a single diffusion
+framework, with T = 500 diffusion timesteps. It combines two continuous Gaussian Ornstein–
+Uhlenbeck processes (one for 3D coordinates and one for properties, both trained with an MSE loss
+15
+
+
+under the x0-prediction formulation), with two discrete multinomial diffusion interpolants for atom
+and bond types (Austin et al., 2023). For the continuous processes we chose a cosine scheduler for
+the coordinate kernel and an adaptive scheduler with parameter ν = 4.0 for the properties kernel.
+For the discrete processes we chose both adative schedulers with parameters ν = 2.5. As a prior
+distribution we chose an uniform distribution over the atom type classes and a degenerate distribution
+collapsing to the “no-bond” class for the bond types classes. The model is a variant of an equivariant
+EQGAT GNN (Le et al., 2022; 2024) with an additional head for the property predictions.
+A.3
+ALANINE DIPEPTIDE: EXPERIMENTAL DETAILS
+Task.
+The system is vacuum alanine dipeptide (Ac-Ala-NMe) with the amber99sb-ildn force field
+(Holdijk et al., 2023), the canonical PIPS transition-path-sampling benchmark. Each configuration
+is reduced to its two backbone dihedrals (ϕ, ψ); the two metastable states are the amber minima
+C7eq (ϕ < 0) and C7ax (ϕ > 0). The task is to learn a distribution over whole C7eq →C7ax
+transition paths u = ((ϕ0, ψ0), . . . , (ϕL, ψL)) with L = 16 (so L+1 = 17 frames), and generate
+mean free-energy minimized endpoint-pinned transition paths between the two minima.
+Data.
+Three physical ingredients are computed once and cached. (i) Effective potential. The amber
+adiabatic energy surface F(ϕ, ψ) is built on a 32 × 32 grid: at each grid cell the two dihedrals are
+held by stiff harmonic torsion restraints (force constant 3000 kJ mol−1) while every other degree
+of freedom is energy-minimized; the recorded amber potential is converted to F = E/kBT300 and
+shifted so min F = 0. On this surface C7ax lies ≈2.3 kBT above C7eq and the ϕ = 0 barrier is
+≈15 kBT. (ii) Endpoint clouds; the marginals of the basin R, P are harvested by short unbiased
+Langevin MD (300 K, friction 2 ps−1, 1 fs timestep, 500-step equilibration, then 1500 frames each
+on a stride of 4) launched from the minimized structures C7eq / C7ax; frames that leak beyond the
+radius of the basin 40◦are removed. This is real local dynamics, sampling only the easy in-basin
+equilibrium. (iii) Reference path ensemble. Each reference path is built as a Brownian bridge between
+the two metastable states. We draw endpoints a0 ∼ˆµC7eq and aL ∼ˆµC7ax, and take the shortest
+torus arc ∆= wrap(aL −a0), where wrap(·) maps an angle to (−π, π]. On the grid sk = k/L,
+k = 0, . . . , L, the path is a straight interpolation plus a pinned Gaussian bridge,
+ak = wrap
+(︁
+a0 + sk ∆+ σbb Bk
+)︁
+,
+Bk = Wk −sk WL,
+(28)
+with Wk = ∑︁
+j≤k ξj a random walk (ξj ∼N(0, 1
+LI2), W0 = 0) and σbb = 1.5 rad. The subtraction
+skWL pins the bridge, B0 = BL = 0, so the endpoints are kept exactly. Each angle is finally
+embedded on the circle, uk = (cos ϕk, sin ϕk, cos ψk, sin ψk), giving u = (u0, . . . , uL) ∈R4(L+1);
+the score model is trained on these embeddings and angles are read back by ϕ = atan2.
+Network parametrisation.
+A single diffusion model is trained over the flattened embedded paths.
+The denoiser is a residual MLP (ε-prediction; hidden width 512, depth 5, SiLU) with a standard
+DDPM variance-preserving schedule of T = 200 timesteps; inputs are standardized (per-coordinate
+mean/std) before training. The model is unconditional over the whole path, no cost, temperature, or
+transition information is built in.
+Training.
+Adam at learning rate 5 × 10−4, batch size 256, gradient-norm clipping at 1.0, for 8000
+steps, minimizing the usual ∥εθ −ε∥2 denoising loss.
+Trajectory generation.
+The running cost is C(u) =
+1
+L−1
+∑︁L−1
+k=1 F(ϕk, ψk) (mean interior free
+energy; endpoints excluded). The sampling is realized by exact importance reweighting (No´e et al.,
+2019): unconditional model paths are systematically resampled under w ∝e−C/ε (ε = ∞leaves the
+reference ensemble unchanged), spanning ε ∈{∞, 3, 1, 0.6, 0.4}. The endpoint-conditioned reactive
+bridge is obtained by inpainting: the four embedded coordinates of the first and last frame are pinned
+to the target C7eq/C7ax values by RePaint replacement at every reverse step while the interior is
+sampled under the score (and optionally reweighted by C). The physical reference the path model
+is meant to approximate is the true reduced-coordinate process, obtained by running overdamped
+Langevin dynamics directly on the amber free-energy surface F(ϕ, ψ).
+16

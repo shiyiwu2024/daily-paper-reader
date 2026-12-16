@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-15</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-16</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 15 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 11 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>8</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>5</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-15 11:25:10 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-16 07:17:23 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精读15篇前沿论文，深入探讨细胞自感知机制与因果推断在药物发现中的应用。重点关注细胞损失识别和深度学习结合因果推断的突破性研究。建议关注生物医学与人工智能交叉领域的新进展，提升科学素养。</p>
+<p>今日精读11篇生物信息与细胞模型相关论文，深入解析基因缺失表型预测与虚拟细胞响应模型。重点关注酵母基因缺失表型预测中的响应空间恢复问题及跨细胞环境扰动响应的虚拟模型Macro。建议普通读者关注基因功能预测新方法及细胞模拟技术在生物医学中的应用潜力。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">7 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Cellular programmes sense their own loss across perturbation atlases">Cellular programmes sense their own loss across perturbation atlases</span></li><li><span class="dpr-home-dashboard-paper-title" title="Deep Learning and Causal Inference in Preclinical Drug Discovery: From Prediction to Causal Evidence">Deep Learning and Causal Inference in Preclinical Drug Discovery: From Prediction to Causal Evidence</span></li><li><span class="dpr-home-dashboard-paper-title" title="TANI: Tabular Foundation Model Adaptation for Causal Inference under Network Interference">TANI: Tabular Foundation Model Adaptation for Causal Inference under Network Interference</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Diagnosing and Mitigating Uneven Response-Space Recovery in Yeast Gene-Deletion Phenotype Prediction">Diagnosing and Mitigating Uneven Response-Space Recovery in Yeast Gene-Deletion Phenotype Prediction</span></li><li><span class="dpr-home-dashboard-paper-title" title="Macro, a virtual cell model for predicting perturbation responses across cellular contexts">Macro, a virtual cell model for predicting perturbation responses across cellular contexts</span></li><li><span class="dpr-home-dashboard-paper-title" title="Solving the marginal-constrained stochastic inverse problem via optimal transport">Solving the marginal-constrained stochastic inverse problem via optimal transport</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">causal-perturbation <strong>6</strong></span><span class="dpr-home-dashboard-tag">cell-dynamics <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>3</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">8 篇</strong>
+    <strong class="dpr-home-dashboard-count">5 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="MemoFlow: Memory-Anchored Flow Matching for Coupled Trajectory Imputation and Forecasting">MemoFlow: Memory-Anchored Flow Matching for Coupled Trajectory Imputation and Forecasting</span></li><li><span class="dpr-home-dashboard-paper-title" title="Causal Discovery with Metadata-Informed Latent Types">Causal Discovery with Metadata-Informed Latent Types</span></li><li><span class="dpr-home-dashboard-paper-title" title="Not How Much, but Where: A Jump-Process Theory of Probability Redistribution and Convergence in Generative Models">Not How Much, but Where: A Jump-Process Theory of Probability Redistribution and Convergence in Generative Models</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Quantitative causal inference in terms of information flow through significance test">Quantitative causal inference in terms of information flow through significance test</span></li><li><span class="dpr-home-dashboard-paper-title" title="Inverse Folding with Assignment Flow Matching">Inverse Folding with Assignment Flow Matching</span></li><li><span class="dpr-home-dashboard-paper-title" title="Identifying non-autonomous dynamics via hierarchical Koopman representations: Dynamical reorganization during sleep-state transitions">Identifying non-autonomous dynamics via hierarchical Koopman representations: Dynamical reorganization during sleep-state transitions</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>5</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">cell-dynamics <strong>4</strong></span><span class="dpr-home-dashboard-tag">causal-perturbation <strong>1</strong></span></div>
 </section>
 </div>
 

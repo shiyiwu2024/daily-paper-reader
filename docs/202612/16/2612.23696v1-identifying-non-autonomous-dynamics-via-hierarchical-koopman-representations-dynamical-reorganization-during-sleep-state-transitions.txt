@@ -1,0 +1,1721 @@
+Title: Identifying non-autonomous dynamics via hierarchical Koopman representations: Dynamical reorganization during sleep-state transitions
+
+URL Source: https://arxiv.org/pdf/2612.23696v1
+
+Published Time: Wed, 16 Dec 2026 02:02:44 GMT
+
+Number of Pages: 49
+
+Markdown Content:
+# Identifying non-autonomous dynamics via hierarchical Koopman representations: Dynamical reorganization during sleep-state transitions 
+
+Geonhee Ryu a, Hyunmin Lee b, Hiromasa Funato c,d , Masashi Yanagisawa c,e,f , Staci J. Kim b,Hyukpyo Hong g,1,2 , and Dae Wook Kim b,h,i,1 
+
+> a
+
+Department of Mathematics, Pohang University of Science and Technology, Pohang, Republic of Korea 
+
+> b
+
+Department of Brain & Cognitive Sciences, KAIST, Daejeon, Republic of Korea 
+
+> c
+
+International Institute for Integrative Sleep Medicine (WPI-IIIS), University of Tsukuba, Tsukuba, Ibaraki, Japan 
+
+> d
+
+Department of Anatomy, Graduate School of Medicine, Toho University, Tokyo, Japan 
+
+> e
+
+Department of Molecular Genetics, University of Texas Southwestern Medical Center, Dallas, TX, USA 
+
+> f
+
+Life Science Center for Survival Dynamics, Tsukuba Advanced Research Alliance, University of Tsukuba, Tsukuba, Japan 
+
+> g
+
+Department of Mathematics, University of Wisconsin–Madison, Madison, WI, USA 
+
+> h
+
+KAIST Institute for Human Augmentation Convergence, KAIST, Daejeon, Republic of Korea 
+
+> i
+
+KAIST-Formosa Bio R&D Center, KAIST, Daejeon, Republic of Korea 
+
+> 1
+
+To whom correspondence should be addressed. E-mail: hhong78@kias.re.kr (H.H.), daewook@kaist.ac.kr (D.W.K.). 
+
+> 2
+
+Present address: Center for AI and Natural Sciences, Korea Institute for Advanced Study, Seoul 02455, Republic of Korea 
+
+Abstract 
+
+Biophysical systems often evolve under unknown time-varying influences. Learning such non-autonomous dynamics from limited and sparsely sampled observations is particularly challenging, as it requires not only reconstructing nonlinear state dynamics but also resolving how the dynamics themselves change over time. To address this challenge, we combine Koopman theory, which represents nonlinear dynamics as linear evolution in a function space, with hierarchical representation learning. The proposed method, Koopman Identification of Non-autonomous Dynamics (KIND), linearizes and then autonomizes the dynamics across state, Koopman, and latent spaces. This hierarchy yields interpretable low-dimensional representations of non-autonomous dynamics and reconstructs continuous trajectories from a single initial condition. This continuous reconstruction works even over time horizons beyond the training window, as KIND learns the underlying governing dynamics rather than merely interpolating between discrete measurements. We demonstrate the effectiveness of KIND on nonlinear and chaotic systems, including a non-autonomous Lorenz attractor, where it consistently achieves lower reconstruction errors than baseline methods. Finally, we apply KIND to mouse electroencephalography recordings across sleep-state transitions. KIND reveals pronounced non-autonomy during non-rapid eye movement (NREM)-to-REM transitions, which may serve as a macroscopic marker of the progressive shift in cortical activity toward occipital regions. This pattern is consistent across two independent cohorts, supporting its robustness to batch-related variability. Together, our work highlights the potential of combining the flexibility of deep learning with the physical interpretability of Koopman embeddings to characterize non-autonomous dynamics. 
+
+Keywords. Non-autonomous dynamics | Koopman operator | Representation learning | Sleep dynamics 
+
+1arXiv:2612.23696v1 [math.DS] 15 Dec 2026 1. Introduction 
+
+Advances in deep learning have facilitated the identification of nonlinear dynamical systems from observed data, even when their governing equations are unknown. Such data-driven approaches have transformed research across the biological sciences, including neuroscience [1] and structural biology [2], where dynamical models often remain elusive. This transformation has been driven largely by advances in representation learning [3–5]. For example, low-dimensional latent representations that enable linear embeddings of nonlinear dynamics have been successfully identified using autoencoders [6]. Combining this autoencoder approach with the symbolic regression method, sparse identification of nonlinear dynamics (SINDy) [7], further enables the joint discovery of latent coordinates and parsimonious dynamical models [8]. One key factor behind these successes is that representation learning is grounded in a rigorous theoretical foundation: nonlinear dynamics in a state space can be represented as linear evolution in a lifted function space [9, 10]. This principle, rooted in Koopman operator theory, has facilitated a shift from first-principles derivations and asymptotic reductions toward data-driven formulations of dynamical models within operator-theoretic frameworks [11–16]. Notably, this paradigm shift has accelerated over the past decade as a central open challenge of obtaining finite-dimensional coordinate systems and Koopman embeddings in which nonlinear dynamics appear approximately linear has been actively addressed through the advent of big data and advances in deep neural networks [17–25]. This progress has been further fueled by the development and extension of numerical algorithms, such as the dynamic mode decomposition (DMD) [26–31], the eigensystem realization algorithm (ERA) [32, 33], and the Ho–Kalman algorithm [34], that bridge Koopman theory and practical applications [35–40]. Despite the wave of data-driven approaches combined with Koopman operator theory, numerous systems remain challenging to analyze [41]. This challenge mainly arises because existing meth-ods generally assume that the underlying dynamics do not depend explicitly on time (i.e., are autonomous) [6, 8, 17, 22, 40], whereas in real-world systems, particularly biophysical systems, the dynamics themselves often evolve over time under external forcings, time-varying inputs, or changing environmental conditions [42–44]. For example, sleep dynamics are modulated by circadian, home-ostatic, neuromodulatory, and metabolic processes [45–49]. At the systems level, cortical activity undergoes structured reorganization during sleep-state transitions, including a progressive shift toward occipital regions during non-rapid eye movement (NREM)-to-REM transitions [50]. The importance of developing data-driven methods for non-autonomous systems has recently gained recognition [16, 28, 29, 51–60]. Specifically, DMD has been extended to account for non-autonomy by incorporating external inputs or control, as in DMD with control [28], or by resolving dynamics across multiple time scales, as in multi-resolution DMD [29]. More recent methods locally parameterize time-varying inputs and learn the resulting local dynamics using neural networks [55] or reduced-order surrogate models [57]. Another deep learning method tracks nonlinear time-varying dynamics by iteratively updating Koopman representations using successive batches of state–control data, under the assumption that the dynamics are locally time-invariant [58]. Under a similar assumption, time-varying SINDy (TVSINDy) identifies evolving governing equations by iteratively applying SINDy over short time windows [61]. Another approach is to directly parameterize time-dependent vector fields with neural networks, as in neural ordinary differential equations (ODEs) [62]. However, existing approaches face limitations when the sources of non-autonomy are unknown and observations are limited or sparsely sampled. Methods based on external inputs or control require such inputs to be observed or specified [28, 55], whereas local or window-based approaches rely on sufficiently dense observations to resolve temporal variations in the dynamics [63]. Directly parameterizing time-dependent dynamics with neural networks can relax some of these requirements, 2but does not explicitly characterize how the underlying dynamical structure evolves over time [64]. Here, we introduce Koopman Identification of Non-autonomous Dynamics (KIND), a data-driven framework for learning non-autonomous nonlinear dynamics from limited and sparsely sampled observations without prior knowledge of time-varying inputs or governing equations. KIND is structured as a hierarchical autoencoder with two successive levels of representation learning. The first encoder builds on time-varying ERA (TVERA), which identifies nonlinear, time-varying dynamics through a sequence of linear, time-varying realizations [51, 54], to learn linear, time-varying Koopman representations of the observed dynamics. The second encoder maps the resulting time-varying Koopman matrices into linear, autonomous latent dynamics. This hierarchical representation enables continuous estimation of the time-varying Koopman dynamics and reconstruction of continuous trajectories from a single initial condition. We demonstrated the performance and interpretability of KIND across nonlinear and chaotic systems, including a non-autonomous Lorenz attractor. We further showed that KIND outperformed existing methods, including neural ODE, in learning non-autonomous dynamics across varying amounts of training data. Finally, we moved beyond numerical experiments and applied KIND to mouse electroencephalography (EEG) recordings. KIND revealed elevated non-autonomy during NREM-to-REM transitions at both the Koopman and latent levels, corresponding to the progressive shift in cortical activity toward occipital regions. Notably, these patterns are consistent across two independent cohorts collected approximately five years apart, supporting robustness to batch-related variability. These findings suggest that KIND can uncover evolving dynamical rules directly from EEG features in a fully data-driven manner. 
+
+# 2. Problem Formulation and Proposed Framework 
+
+In this section, we describe the class of non-autonomous dynamical systems considered in this work, introduce the Koopman operator framework as a theoretical basis for lifting these dynamics into a linear representation, and present KIND as a method for learning such representations from data. 
+
+Non-autonomous dynamical systems and Koopman operators 
+
+Autonomous dynamical systems, often formulated as ˙ x(t) = f (x(t)), are widely used to model physical and biological processes. However, many real-world systems are also influenced by external factors or their own developmental processes, causing the vector field f to evolve over time (Fig. 1a). Such effects can be represented by introducing time-varying parameters into the governing equation, leading to the more general class of non-autonomous dynamical systems [65, 66]. A non-autonomous dynamical system can be described by the following system of ODEs with time-varying parameters θ(t): ˙x(t) = f (x(t); θ(t)) = ft(x(t)) , (1) where ft denotes the same system with the time-varying parameters encoded as its subscript t. Unlike autonomous systems, the evolution of non-autonomous systems depends not only on the current state 
+
+x but also on time, as the governing parameters vary continuously. This time-dependence gives rise to substantially more complex behavior than that of autonomous counterparts, making non-autonomous systems considerably more challenging to analyze and learn from data. In order to tackle this problem, we employ the Koopman operator theory, which offers an operator-theoretic viewpoint of dynamical systems [9, 10]. This shifts the perspective from the state x ∈ Rn
+
+to Koopman coordinates 1, i.e., scalar-valued functions ξ : Rn → C defined on the state space. The    
+
+> 1Such scalar-valued functions in the Koopman space are usually referred to as observables in the literature, but we use the term, Koopman coordinates , for the sake of clarity in this work.
+
+3a    
+
+> Data-driven
+> non-autonomous
+> dynamics learning
+> Continuous estimation
+> (from only initial conditions) In
+> distribution
+> Out of
+> distribution
+> Autonomous system
+> Time-varying
+> parameters
+> Non-autonomous system
+> Latent space
+> Linear
+> Autonomous
+> Linear
+> Non-autonomous
+> Koopman space
+> State space
+> Koopman space
+> State space
+> Nonlinear
+> Non-autonomous
+> Prediction
+> Decoding of Koopman matrix
+> Koopman
+> embedding
+> b
+
+KIND framework  
+
+> :Unknown
+> (continuous prediction) (discrete measurements)
+> : Given
+> NN surrogate of system dynamics
+> Continuation
+> Encoding of
+> Koopman matrix
+
+Fig. 1: Data-driven non-autonomous dynamics learning via Koopman operator and neural networks. (a) Non-autonomous systems with time-varying parameters θ(t) exhibit more complex dynamics. Learning such dynamics is challenging when θ(t) is unknown and only discrete state observations x(k) are available. To address this, Koopman Identification of Non-autonomous Dynamics (KIND), a data-driven framework that combines time-varying Koopman operator theory with neural networks, is proposed. This provides a neural network (NN) surrogate model that discovers the underlying dynamics thereby enabling continuous trajectory estimation from only a single initial condition over both in-distribution and out-of-distribution time windows. (b) Schematic of the KIND architecture. KIND operates across three spaces: the state, Koopman, and latent spaces. The states x in the state space, showing nonlinear non-autonomous 
+
+dynamics, are embedded as functionals ξ into the Koopman space by ψ : x ↦ → ξ. The functionals ξ’s are governed by the linear, non-autonomous dynamics ξk+1 = Λ kξk with time-varying Koopman matrices Λ k.These Koopman matrices are mapped to latent matrices L by the encoder u : Λ ↦ → L and governed by linear, autonomous dynamics, Lk+1 = M L k. This enables the continuation of the dynamics in the latent space as 
+
+L(t) = M (t−tk )/∆tu(Λ k) for t ∈ [tk, t k+1 ]. Finally, starting from the continuous dynamics in the latent space, the decoder v and the inverse Koopman embedding ϕ invert this process back into the state space, yielding continuous estimations of x(t). 
+
+Koopman operator K(cont)  
+
+> t
+
+associated with the non-autonomous system ((1)) acts as K(cont)  
+
+> t
+
+ξ = ξ ◦ Ft,
+
+transforming the nonlinear state-space dynamics into a linear evolution in a function space. The price paid for linearity is infinite-dimensionality, but finite-dimensional projections of the Koopman operator still capture physically meaningful dynamical features [11, 30, 40, 52, 63, 67, 68]. In practice, the state is observed only at discrete times, so it is convenient to work with the discrete-time counterpart of (1). Denoting by Fk : Rn → Rn the flow map from time tk to tk+1 , the dynamics read xk+1 = Fk(xk), and the associated Koopman operator acts as Kk ξ = ξ ◦ Fk, so that 
+
+ξ(xk+1 ) = Kk ξ(xk). The time-dependence of the vector field is thus inherited by the operator, which now forms a sequence {K k} rather than a single fixed operator as in the autonomous case [54]. Since Kk is infinite-dimensional, it cannot be used directly in computation, and finite-dimensional approximations are required. Restricting the operator to a finite set of Koopman coordinates yields a 4linear time-varying system [51, 54, 69], 
+
+ξk+1 = Λ kξk,
+
+ˆxk = Ckξk, (2) where Λ k ∈ Cm×m is a sequence of evolution matrices, Ck ∈ Cn×m is a linear decoder acting at the measurement times, and ˆ xk denotes the resulting reconstruction of xk. Such a realization can be obtained from state measurements by TVERA [51, 54], which recovers the evolution matrices together with their eigendecompositions, so that Λ k can be taken diagonal and its entries identified with the time-varying Koopman eigenvalues (see Materials and Methods for details). In this representation, the nonlinearity of the state-space dynamics is encoded into the Koopman coordinates, and the non-autonomy is carried entirely by the time-dependence of Λ k.The linear time-varying representation, however, yields only a sequence of matrices sampled at the measurement times, without a rule describing how Λ k itself evolves. Thus, estimates are restricted to the observed time points and cannot be extended between or beyond them [54]. KIND addresses this limitation by introducing a latent space in which the Koopman matrices themselves evolve linearly and autonomously, thereby recovering their continuous-time evolution, as described below. 
+
+Koopman identification of non-autonomous dynamics (KIND) 
+
+We now describe how KIND operates, following the schematic in Fig. 1b. KIND proceeds across three spaces: the state, Koopman, and latent spaces. Moving from the state space to the Koopman space removes the nonlinearity, and moving further to the latent space removes the remaining time-dependence, so that the dynamics become progressively simpler at each level. The mappings between the spaces are parameterized by fully connected neural networks and learned from data. KIND first identifies the Koopman matrices Λ k in (2) from the measured trajectories using TVERA [51], which allows Λ k to be taken diagonal (see SI Appendix, Section 1.1 for details). At this stage, however, the Koopman matrices are available only at the measurement times, with no rule describing how they evolve between them. To obtain such a rule, KIND learns a second representation of Λ k itself. An encoder u maps each Koopman matrix to a latent variable Lk = u(Λ k) ∈ Cl, and a decoder v maps it back, while a trainable diagonal matrix M advances the latent variable by one step, Lk+1 = M L k. The three components (i.e., u, v, and M ) are trained jointly to satisfy three conditions: v inverts u, v(M u (Λ k)) matches Λ k+1 , and the latent evolution remains consistent with the encoded trajectory (see Materials and Methods for detailed loss functions). The resulting latent dynamics governed by the single matrix 
+
+M are both linear and autonomous, in contrast to the linear but non-autonomous dynamics in the Koopman space and the nonlinear non-autonomous dynamics in the state space. Since the matrix M governs the evolution at every step, its fractional powers make the latent variable evolve continuously. Specifically, within each measurement interval, fractional powers of M
+
+extend the latent evolution to intermediate times, L(t) = M (t−tk )/∆tu(Λ k) for t ∈ [tk, t k+1 ], where ∆t is the measurement interval. Decoding the continuously indexed latent variable through v yields Koopman matrices at arbitrary times (i.e., Λ( t)), which govern ˙ξ(t) = Λ( t)ξ(t), ξ(0) = ξ0. (3) It remains to connect (3) to the state space. Since the decoder matrices Ck in (2) are defined only at the measurement times, KIND learns two fully connected neural networks that play this role continuously. An initial Koopman embedding ψ : x0 ↦ → ξ0 maps the initial state into the Koopman space, and an inverse Koopman embedding ϕ maps the Koopman coordinates back to the state space. 5Since the same Koopman coordinate can, in principle, recur at different times under non-autonomous dynamics, ϕ additionally takes the time t as input, ϕ : ( ξ(t), t ) ↦ → x(t), to resolve this ambiguity. Both networks are trained to minimize the discrepancy between ϕ(ξ(tk), t k) and the measured states 
+
+xk (see Materials and Methods for details). Once trained, KIND estimates a trajectory from an initial state alone. The initial embedding 
+
+ψ maps x0 to ξ0, (3) is then integrated to obtain ξ(t), and the inverse embedding ϕ maps it back to x(t) at any time of interest. The estimate is defined at arbitrary times rather than only at the measurement times, and requires no access to the governing equations. 
+
+# 3. Results 
+
+We demonstrate the KIND framework on three nonlinear, non-autonomous dynamical systems: an illustrative example, the Duffing oscillator with a periodic driving force, and a non-autonomous variant of the Lorenz attractor. For each system, we estimate state trajectories and further investigate what dynamical features the learned Koopman coordinates capture. 
+
+KIND accurately estimates states and reveals Koopman dynamics of a non-autonomous system 
+
+We first examine how KIND learns non-autonomous dynamics, providing accurate state estimates and meaningful Koopman representations. As an illustrative example, we consider the following nonlinear system with time-varying parameters from [54]: ˙x = μ(t)x, 
+
+˙y = λ(t)( y − x2), (4) where μ(t) = −0.5 + 1 .5 sin(4 πt ) and λ(t) = −0.2 + 0 .5 cos(6 πt ). These time-varying parameters have negative time-averaged values, causing trajectories to approach the origin (Fig. 2a). KIND was trained with 36 simulated trajectories over t ∈ [0 , 3] with a measurement interval of ∆t = 0 .1, using initial conditions sampled uniformly from [0 , 1] 2. After training, KIND accurately estimated a trajectory with the initial condition x0 = (0 .5, 0.5) (Fig. 2a). Notably, since KIND learns the governing dynamics rather than fitting observations directly, it produces continuous estimates over t ∈ [0 , 3], not only at the discrete measurement times. Beyond the state-space analysis, we analyzed three Koopman coordinates, ξ = ( ξ(1) , ξ (2) , ξ (3) ), obtained by mapping the estimated trajectory in the state space into the Koopman space. The Koopman coordinates evolve according to ξ′ = Λ( t)ξ, and their real and imaginary parts approach zero (left and middle, Fig. 2b). This captures that the estimated trajectory approaches the origin. To further examine the relationship between the learned Koopman dynamics and the state-space dynamics, we visualized the real parts of the Koopman coordinates as heat maps over the state space [0 , 1] 2 (right, Fig. 2b), as in [1, 52, 70, 71]. The real part of the first coordinate, ξ(1) 0 , showed gradients toward the origin, depicted as white arrows. This indicates that ξ(1) 0 mainly captures the decaying behavior of the dynamical system. The second coordinate, ξ(2) 0 , shows variations toward the right-bottom corner in its real part, meaning that ξ(2) 0 captures the other direction of the zigzag pattern of the trajectory (i.e., from the left-top corner to the right-bottom corner). Lastly, the real part of ξ(3) 0 showed a direction that is slightly different from that of ξ(1) 0 , indicating that it explains residual complexity such as the swirling pattern of the trajectory. The patterns observed at the initial time were also present for t > 0, further confirming the persistence of the relationship between each Koopman coordinate and the corresponding state-space trajectory dynamics (Fig. S1). 6a b                                
+
+> d
+> State-space estimations Koopman-space estimations
+> Latent-space estimations
+> c
+> f
+> 0123
+> 0.5
+> 0.1
+> 0.3
+> 0.5
+> 0.3
+> 0.4
+> Data
+> True
+> Estim.
+> True
+> Estim.
+> 0.1 0.3 0.5
+> 0.3
+> 0.4
+> 0.5
+> Real
+> 0.1
+> 0.2
+> 0.1
+> -1
+> -0.6
+> 14
+> 0123
+> -16
+> Real Imag
+> 0123
+> 0
+> 0.7
+> 0123
+> 1
+> 1
+> 0.9
+> 0.4
+> 0.65
+> 0.92
+> 0.96
+> 0.96
+> 0.98
+> Real
+> 0123
+> -0.05
+> 0
+> 0.05
+> -0.05
+> 0
+> 0.05
+> 0123
+> 1
+> 10 -10
+> 10 -20
+> n=3
+> n=9
+> e
+> 0
+> -10
+> True
+> Estim.
+> Connection between Koopman and Latent spaces
+> 0.96 0.98 1
+> 0.92
+> 0.96
+> 1
+> 0.96 0.98 1
+> 0.4
+> 0.65
+> 0.9
+> 0.92 0.96 1
+> 0.4
+> 0.65
+> 0.9
+> -0.05 00.05
+> -0.05
+> 0
+> 0.05
+> 0
+> 1
+> ㅡ
+> 6
+> Effect.
+> Vanish.
+> Effect.
+> Vanish.
+> 0
+> 1
+> 0Norm.
+> 01
+> 1
+
+Fig. 2: Estimation results on an illustrative example in (4) . (a) KIND, trained with discrete measurements at a sampling interval of ∆ t = 0 .1, accurately estimates the continuous evolution of the state variables x(t) = ( x(t), y (t)) over t ∈ [0 , 3] using only the initial state ( x0, y 0) = (0 .5, 0.5). (b) The initial state used in (a) is mapped to the initial Koopman coordinate ξ0, which evolves according to ξ′ = Λ( t)ξ to generate the continuous trajectory of ξ(t). The real and imaginary parts of all three entries of ξ(t) decay toward zero (left and middle columns), consistent with the convergence of x(t) to the origin in (a). To identify distinct roles of the Koopman coordinates in capturing the dynamics in the state space, the real parts of ξ0 are visualized as heatmaps over the state space, with the gradient shown as white arrows (right column). The first entry captures the global convergence toward the origin, the second captures the zigzag transient pattern, and the third accounts for the residual dynamics not explained by the first two. (c) Estimated eigenvalue trajectories Λ(1) , Λ(2) , Λ(3) of the Koopman evolution matrices over time (real parts shown). All three components exhibit persistent oscillatory behavior throughout t ∈ [0 , 3] with the period of 1 .0. (d, e) The Koopman matrices are embedded in the latent space as the latent variable L ∈ C12 over time. The moduli of all 12 entries of L clearly separate the three effective components (pink; d) from nine vanishing components (gray; d). This separation reveals that the latent representation is intrinsically low-dimensional, with its dynamics concentrated in the three effective components. The effective components follow simple, regular periodic patterns in contrast to the complex periodic patterns of Λ (j) in (c), indicating that the encoder u successfully maps the high-complexity Koopman eigenvalue dynamics into a compact, structured latent space (e). (f) Geometric correspondence between the Koopman evolution matrices Λ (j) and the latent matrix L via the encoder u and decoder v. The three pairwise trajectory plots (left) show that the eigenvalue components Λ (1) , Λ(2) , Λ(3) trace intricate, highly entangled curves in the Koopman space, colored by t (mod 1 /6) to highlight the underlying periodicity. In contrast, the effective components of L lie on a simple closed curve near the unit circle in the complex plane (right), with labeled points indicating corresponding time indices across panels. The encoder u thus learns a deformation map that untangles the complex geometry of the Koopman eigenvalue trajectories into a regular, low-dimensional periodic orbit in the latent space. 
+
+7-0.5     
+
+> -1.5
+> -1
+> 1
+> -1
+> 0
+> 02468
+
+a
+
+c 
+
+> State space estimations
+
+b Koopman space estimations 
+
+d Real Imag Modulus          
+
+> -1.5 -0.5 -1
+> 1
+> -1
+> 0
+> 20
+> -20
+> 0
+> 25
+> -25
+> 0
+> 50
+> 10
+> 30
+> 012345
+> Data
+> True
+> Estim.
+> -20
+> 0
+> 20 -25
+> 0
+> 25
+> 10
+> 30
+> 50
+> Real Imag Modulus
+> Data
+> True
+> Estim.
+> True
+> Estim.
+> True
+> Estim.
+> 01
+> Normalized value 1.5 -1.5
+> 1.5
+> 01
+> Normalized value
+
+Fig. 3: Estimation results on chaotic systems. (a) State-space estimation for the chaotic Duffing oscillator in (5). KIND accurately recovers the full trajectory of the state variables from the single initial condition ( x0, y 0) = ( −1, −1) alone. (b) Koopman coordinates ξ(j)0 are visualized as heatmaps over the state space, with the gradient shown as white arrows. The gradient captures key geometric features of dynamics encoded by the Koopman coordinates, such as the variation along the y-axis (e.g., Re( ξ(2) 0 ) and Im( ξ(2) 0 )) or the distance from the origin (e.g., Im( ξ(3) 0 )). (c) For the non-autonomous Lorenz attractor in (6), KIND accurately recovers the evolution of the state variable x(t). (d) Corresponding Koopman coordinates ξ(j)(t) are visualized along x(t) according to their values at each time t. Note that the Koopman coordinates are colored along x(t), rather than over the state space as in (b), since points away from x(t) correspond to transient trajectories that are dynamically distinct from the asymptotic behavior on the Lorenz attractor itself. Key geometric features of the attractor are reflected in individual Koopman coordinates: for example, the imaginary part of ξ(3) (t) and the real part of ξ(4) (t) capture the separation between the two lobes, while ξ(6) (t) encodes the radial structure within the left lobe. 
+
+We next examined the time-varying Koopman matrix Λ( t) = diag(Λ (1) (t), Λ(2) (t), Λ(3) (t)) ∈ C3×3,which governs the evolution of the learned Koopman coordinates. The real parts, Re(Λ (i)(t)), of the three diagonal entries are shown in Fig. 2c. These exhibit oscillatory behavior with a period of 1. This indicates that KIND successfully learned the non-autonomous nature of the system ((4)): the period of 1 is the least common period of the time-varying parameters μ(t) and λ(t), whose periods are 1 /2 and 1 /3, respectively. We then investigated the latent-space dynamics by analyzing a latent vector, L = ( L(1) , . . . , L (12) ) ∈
+
+C12 , encoded from the Koopman matrix Λ( t). The components of L are divided into two groups according to the moduli |L(i)|: vanishing and effective components (gray and pink lines, Fig. 2d). Nine vanishing components decay exponentially to zero, while three effective components maintain moduli close to 1 across the entire time interval. This separation is also reflected in the trajectories of their real and imaginary parts (Fig. 2e): the vanishing components rapidly converge to zero, whereas the effective components exhibit periodic behavior with periods 1, 1/2, and 1/3. These results confirm that, despite the 12-dimensional latent representation, only three dimensions contribute meaningfully to the dynamics, indicating that the encoder u extracts an intrinsic low-dimensional structure of the system. 8To understand the connection between the periodicity of the Koopman matrix entries Λ (i)(t)and the effective latent components L(j)(t), we examined their trajectories in the respective spaces (Fig. 2f). Pairs of Re(Λ (i)(t)) plotted against each other trace intricate, entangled closed curves. In contrast, the three effective components of L(t) trace nearly perfect circles in the complex plane. Points corresponding to the same phase t (mod 1 /6) are assigned the same color, revealing that the periodicity is preserved across spaces. This indicates that the encoder u, which maps the Koopman space to the latent space, acts as a deformation map: it unravels the complex, entangled curves in the Koopman space into simple circular orbits in the latent space. As a result, KIND successfully represents the original nonlinear non-autonomous dynamics as linear autonomous dynamics in the latent space. 
+
+KIND scales to increasingly complex non-autonomous chaotic dynamics 
+
+We next evaluated the performance of KIND on a non-autonomous chaotic system, the Duffing oscillator with a periodic driving force, adopted from [72]: ˙x = y, 
+
+˙y = γ cos( ωt ) − δy + x − x3, (5) where γ = 0 .37, ω = π 
+
+> 2
+
+, and δ = 0 .1. Note that the time-varying driving force term makes the Duffing oscillator exhibit rich and chaotic behavior despite its simple governing equation. KIND was trained with 1,000 simulated trajectories with initial conditions sampled uniformly from [ −1.5, 1.5] 2 and a measurement interval of ∆ t = 0 .1. After training, KIND accurately estimated the trajectory from the initial condition ( x0, y 0) = ( −1, −1) (Fig. 3a). We next investigated how the non-autonomous chaotic dynamics is encoded in the Koopman space. Specifically, we visualized heatmaps of the real parts, imaginary parts, and moduli corresponding to the seven Koopman coordinates, ξ(1) 0 , . . . , ξ(7) 0 (Fig. 3b). This shows that each Koopman coordinate has its own role in encoding finer spatial patterns than in the illustrative example. In other words, several coordinates vary primarily along a particular direction: for instance, Re( ξ(2) 0 ) and Im( ξ(2) 0 )exhibit gradients along the y-axis, while Re( ξ(5) 0 ) varies along the direction y = x. Beyond such directional features, the increased complexity of the Duffing dynamics gives rise to coordinates with localized extreme values, as seen in Im( ξ(3) 0 ) and Re( ξ(7) 0 ), which encode the distance from specific points in the state space. Together, these directional and radial patterns enable a fine-grained separation of initial conditions across the state space. We further evaluated the performance of KIND on the following non-autonomous variant of the Lorenz system, which exhibits more complex dynamics than the Duffing oscillator: ˙x = σ(t)( y − x)˙y = x(ρ(t) − z) − y
+
+˙z = xy − β(t)z
+
+(6) where σ(t) = 10 · (1 + 0 .15 sin( πt )) , ρ (t) = 28 · (1 + 0 .12 sin(2 πt )) and β(t) = 83 · (1 + 0 .1 sin(3 πt )). This system evolves rapidly, so that the state changes substantially between consecutive measurements, unlike in the two previous examples. This makes estimating the dynamics between consecutive measurements considerably more challenging. Nevertheless, KIND accurately estimated the state trajectory after training on 100 trajectories with initial conditions sampled uniformly from [ −2.5, 2.5] × [−2.5, 2.5] × [12 .5, 17 .5] (Fig. 3c). Beyond state estimation, the learned Koopman representation reveals how KIND encodes the time-dependent geometric features of the attractor (Fig. 3d). The real parts, imaginary parts, and moduli of the 9a State space estimations 
+
+## b 
+
+> In-distribution Out-of-distribution
+> Out-of-distribution In-distribution
+
+## b    
+
+> 0.6
+> 0.3
+> 0.6
+> 0.3
+> 0
+> 00510 3
+> True
+> Estim.
+> 0
+> -0.5
+> -1
+> -1.5
+> 0.5
+> 0
+> -0.5
+> -1
+> True
+> Estim.
+> 020 15 10 54
+> 0.6 0.3
+> 0.3
+> 0.6
+> 0
+> 0
+> True
+> Estim.
+> 0.5
+> 0
+> -0.5
+> -1
+> 0-0.5 -1 -1.5
+> True
+> Estim.
+
+Fig. 4: Estimations for both in-distribution and out-of-distribution time windows. (a) For the illustrative model in (4), after KIND is trained on t ∈ [0 , 3], it provides accurate estimates over t ∈ [0 , 10], spanning both the in-distribution (blue) and out-of-distribution (red) time windows. (b) Parallel results for the Duffing oscillator in (5), a chaotic system for which long-term estimation is inherently difficult. While KIND is trained only on the in-distribution time window t ∈ [0 , 4], it provides accurate estimates up to t = 20. This indicates that KIND successfully learns the underlying system dynamics rather than merely fitting the observed trajectories. 
+
+Koopman coordinates are visualized along the state-space trajectory near the attractor over time, rather than across the full state space at a fixed time, as in [52]. For example, Im( ξ(3) (t)) and Re( ξ(4) (t)) separate the two lobes of the attractor, while Im( ξ(6) (t)) encodes the radial structure within the left lobe. These results indicate that KIND can capture the essential structure of highly complex chaotic dynamics, thereby recovering them from relatively scarce training data. 
+
+KIND estimates non-autonomous dynamics beyond training time windows 
+
+In the preceding experiments, KIND was trained on discrete measurements within a finite time window and produced continuous estimates over the same window. In this in-distribution setting, the estimated trajectories match the true trajectories (Figs. 2 and 3). We then examined whether this in-distribution performance generalizes to out-of-distribution time windows by training on short-time discrete measurements and evaluating accuracy over a substantially longer time horizon. We conducted this evaluation on the illustrative example ((4)) and the Duffing oscillator ((5)). Note that the non-autonomous Lorenz system ((6)) is excluded, as its transient trajectories occupy a region of state space that differs substantially from the long-time attractor [73, 74], making a meaningful out-of-distribution evaluation infeasible [75, 76]. 10 For the illustrative example ((4)), KIND was trained on discrete measurements up to Ttrain = 3 and evaluated over an out-of-distribution time window extending to Tend = 10. KIND provided accurate estimates in both the in-distribution (blue region; Fig. 4a) and out-of-distribution time windows (red region; Fig. 4a). This successful out-of-distribution estimation is attributable to KIND having learned the periodic structure of the underlying non-autonomous dynamics from the observed discrete measurements (Figs. 2b–2f). Specifically, the time-varying parameters μ(t) = −0.5 + 1 .5 sin(4 πt ) and 
+
+λ(t) = −0.2 + 0 .5 cos(6 πt ) in (4) have periods of 12 and 13 , respectively, whose least common period is 1. This periodicity is captured by the corresponding time-varying Koopman operator, enabling KIND to generalize from a short training window to unseen time windows. This result emphasizes that KIND performs estimations by learning the governing non-autonomous dynamics rather than merely connecting discrete measurements. Unlike the illustrative model ((4)), the Duffing oscillator ((5)) exhibits chaotic behavior, which is expected to make estimation over out-of-distribution time windows more challenging. Nevertheless, KIND accurately estimated the state trajectory in both the in-distribution and out-of-distribution time windows (Fig. 4b). Specifically, we trained KIND with discrete measurements up to Ttrain = 4 and performed an out-of-distribution estimation until Tend = 20. Although the out-of-distribution time window is four times longer than the in-distribution time window, KIND accurately estimated the complex behavior of the chaotic system. This confirms that KIND successfully learned the underlying periodic structure of the non-autonomous dynamics induced by the periodic driving force 
+
+γ cos( ωt ), whose period is 4, enabling accurate generalization well beyond the training horizon even for chaotic systems. 
+
+KIND achieves high estimation accuracy at comparable computational cost 
+
+Having demonstrated the capability of KIND on the three example systems, we evaluated its per-formance against existing methods for continuous-time estimation of non-autonomous dynamics. Specifically, we compared KIND with two baselines: neural ODE introduced in [62] and TVSINDy introduced in [61], each reflecting a distinct paradigm for continuous-time modeling of non-autonomous systems. The comparison was conducted in terms of estimation accuracy, measured by the mean squared error (MSE), and computational cost, measured by wall-clock time, under the same computa-tional environment (see Materials and Methods for details). Across all systems, KIND achieved lower MSE than both neural ODE and TVSINDy (Fig. 5a). The MSE gap widened for the two more complex systems: the Duffing oscillator and the non-autonomous Lorenz system. This indicates that KIND is more suitable for estimating highly complex non-autonomous dynamics. The reasons for the high MSEs of neural ODE and TVSINDy differ. Neural ODE captured global trends but failed to resolve fine local patterns (Fig. S2a), suggesting that more training data are needed to capture these patterns accurately. TVSINDy, on the other hand, failed to track rapid parameter variations (Fig. S2b), as it assumes constant parameters within each local time window (i.e., treating the dynamics as autonomous over short intervals) and thus requires more densely sampled measurements. In contrast, KIND accurately captured both global trends and local patterns from relatively scarce and temporally sparse observations, demonstrating its versatility across a broader range of practical settings. We next compared estimation accuracy against the wall-clock time required for training or fitting and subsequent estimation (Fig. 5b). For KIND and neural ODE, iterative neural-network training dominated the computational cost. In contrast, TVSINDy directly fits the observed data without such iterative training, resulting in negligible wall-clock times. KIND achieved lower MSEs than neural ODE with shorter wall-clock times for both the illustrative example and the Duffing oscillator 11 MSE 
+
+> Illustrative
+> example
+> Duffing
+> oscillator
+> Lorenz
+> attractor
+> 10 2
+> 10 0
+> 10 -2
+> 10 -4
+> Duffing
+> oscillator
+> (Out-of-distribution)
+> Illustrative
+> example
+> (Out-of-distribution)
+> 10 -6
+> Wall-clock time (min)
+
+## a
+
+## b         
+
+> KIND
+> Neural ODE
+> TVSINDy
+> 90
+> 10 -3
+> 10 -4
+> 10 -5
+> 10 0
+> 10 -2
+> 10 -4
+> 10 2
+> 10 1
+> 10 0
+> 100 140 180 1.6 300 400 500 70 50 70 3.1
+> MSE
+> KIND
+> Neural ODE
+> TVSINDy
+> Illustrative example Duffing oscillator Lorenz attractor
+
+Fig. 5: Performance comparison between KIND, neural ODE, and TVSINDy. (a) Mean squared error (MSE) across five test cases. KIND achieved lower MSEs than neural ODE and TVSINDy in all cases, with the gap widening as a system becomes more complex. (b) Test MSE versus wall-clock time. KIND yielded lower MSE than neural ODE with comparable (or even shorter) wall-clock times across the tested examples. Although TVSINDy requires less time as neural-network training is not involved, it resulted in higher errors. Here, wall-clock time includes data generation, training (or fitting), plotting graphs, and MSE evaluation. 
+
+(Fig. 5b, left and middle). For the non-autonomous Lorenz system, neural ODE terminated training earlier under the early-stopping criterion and required less time, but yielded substantially higher MSEs (Fig. 5b, right). Together with the accuracy results above, these findings demonstrate that the improved estimation accuracy of KIND cannot be attributed solely to additional computational cost. 
+
+KIND captures non-autonomy underlying mouse EEG dynamics during sleep-state transitions 
+
+Beyond the numerical experiments, we applied KIND to mouse EEG recordings to examine whether and how the latent governing rules underlying EEG dynamics change across three sleep-state conditions: sustained NREM sleep (NR:NR), NREM-to-wakefulness (NR:W), and NREM-to-REM (NR:R). We analyzed 1,723 EEG segments, each 16 s long, recorded using chronically implanted electrodes from 12 wild-type mice in two cohorts collected approximately five years apart (Fig. 6a; Materials and Methods). Each NR:W and NR:R segment spanned 8 s before and after the transition, whereas NR:NR segments were drawn from uninterrupted NREM sleep. Following [77], we represented each segment as a 50-dimensional state trajectory constructed from EEG features including relative spectral band powers, peak band frequencies, temporal coherence, cross-frequency phase-amplitude coupling, and the canonical time-series characteristics ( catch22 ) (Fig. 6b, left) [78]. Each trajectory was used to train an individual KIND model. 12 Feature extraction 
+
+> NR:W est.
+
+c
+
+a b  
+
+> Raw EEG State
+> space
+> Koopman
+> space
+> Latent
+> space
+> NR:R
+> Time
+> Non-autonomous
+> NR:NR
+> Autonomous
+> Increasing
+> Increasing
+> NR:R est.
+> NR:NR est. Data
+> power
+> power
+> Feature value (a.u.)
+> Time
+> power
+> power
+> Time Time
+> …
+
+d   
+
+> 0
+> 0.5
+> 1
+> Norm.
+> NR:NR NR:W NR:R
+> ***p=4.9x10 -4
+> **p=5.0x10 -3 *p=3.4x10 -2
+
+eNorm.     
+
+> 0
+> 0.5
+> 1
+> ***p=4.9x10 -4
+> p=0.15 ***p=4.9x10 -4
+> NR:NR NR:W NR:R
+> Norm.
+> Norm.
+> 0
+> 0.5
+> 1
+> 010.5
+
+f NR:NR 
+
+> NR:W
+> NR:R
+> Cohort 1
+> Cohort 2
+> Cohort 1
+> Cohort 2
+> Cohort 1
+> Cohort 2
+> NR:W
+> Time
+> …
+> …
+> …
+
+Fig. 6: KIND identifies distinct non-autonomy in electroencephalogram (EEG) dynamics across sleep-state conditions: sustained NREM sleep (NR:NR), NREM-to-wakefulness (NR:W), and NREM-to-REM (NR:R). (a) EEG electrode and tether schematic alongside representative photographs demonstrating free movement and natural sleep positions. The blue and yellow dashed lines indicate elec-tromyogram leads used for sleep staging. (b) Raw EEG recordings are represented as 50 feature time series and analyzed using KIND to obtain time-varying Koopman matrices Λ( t) and a latent evolution matrix 
+
+M . Temporal variation in Λ( t) and departure of M from the identity provide complementary indicators of non-autonomy in the learned dynamics. (c) Observed values (black) of three representative EEG features and KIND reconstructions for the NR:NR (blue), NR:W (green), and NR:R (red) segments. (d) Temporal variability of the Koopman eigenvalues, quantified by Var(Λ( t)), increased progressively across segment types, from NR:NR to NR:W to NR:R transitions. Each dot represents the median within an individual mouse, and circles and squares indicate two cohorts with identical experimental conditions. (e) Frobenius distances 
+
+∥M − I∥F, effect , calculated over effective latent components, were significantly higher in NR:R while NR:NR and NR:W showed similar values. In (d,e), two-sided Wilcoxon signed-rank tests on within-mouse medians for each segment type were performed. (f) Joint distribution of the two measures, with Koopman eigenvalue variability on the horizontal axis and latent Frobenius distance on the vertical axis. The consistency within each transition type and between the two cohorts indicates the robustness and precision of the results obtained by KIND. 
+
+In each model, the time-varying matrix Λ( t) governs the evolution of the learned Koopman coordinates. The model encodes Λ( t) as a latent trajectory that evolves under the constant matrix M
+
+(Fig. 6b, right). This hierarchy provides two complementary views of non-autonomy in the learned representation. Temporal fluctuations in Λ( t), quantified by Var(Λ( t)), characterize how strongly the Koopman dynamics vary over time, whereas the distance ∥M − I∥F, effect summarizes the departure of the latent evolution map from the identity, which corresponds to autonomous dynamics (see Materials and Methods for details). We first confirmed that KIND accurately reconstructed all feature time series, among which representative examples (i.e., δ power, θ/α , and α power) are depicted in Fig. 6c. These reconstructions indicate that KIND offers reliable performance for real-world data, allowing us to examine how EEG dynamics encode brain states in the Koopman and latent spaces. On this basis, we next investigated how the learned Koopman and latent dynamics differed across the three sleep-state conditions. First, the temporal variability of the Koopman eigenvalues, Var(Λ( t)), which indicates the strength of non-autonomy, increased from NR:NR to NR:W to NR:R 13 ba  
+
+> NREM Wake
+> NREM REM
+> NR:NR NR:W NR:R
+> Raw EEG
+> NREM
+> NR:NR KIND
+> NR:R
+> NR:W
+
+# c 1mm 
+
+> Norm.
+> Norm.
+
+Fig. 7: KIND-derived non-autonomy reflects cortical activity reorganization during sleep-state transitions. (a) Atlas of the mouse dorsal cortex used to align the calcium images. Labels identify motor areas MOs (secondary motor cortex) and MOp (primary motor cortex), somatosensory areas SSb (barrel field), SSu (upper limb), and SSl (lower limb), visual areas VISp (primary visual cortex) and VISs (visual association cortex), and retrosplenial areas RSPd (dorsal) and RSPl (lateral). (b) Representative calcium activity maps during each sleep stage. (c) From raw EEG signals, KIND characterizes non-autonomy of each transition type. This pattern reflects transition-specific cortical activity reorganization. The cortex-wide calcium images were adapted from Fig. 1 of Wang et al. [50] under the CC BY 4.0 license. 
+
+transitions (Fig. 6d). Second, the normalized Frobenius distance of the latent matrix M from I,
+
+∥M −I∥F, effect , which reflects the change in high-level organization, showed a significantly greater value for NR:R than for either NR:NR or NR:W, with no significant difference between NR:NR and NR:W (Fig. 6e). Jointly, these two measures revealed distinct patterns across the three sleep-state conditions (Fig. 6f). Notably, these patterns were consistent across two cohorts recorded approximately five years apart, supporting the robustness of KIND across cohorts. Together, these results suggest that the hierarchical representations encoded by KIND may reflect macroscopic reorganization of brain states across sleep-state transitions. 
+
+Hierarchical representations encoded by KIND reflect reorganization of cortical activity during sleep-state transitions 
+
+To examine the biological relevance of the hierarchical representations of EEG signals, we compared them with cortex-wide calcium imaging patterns across the sleep-state conditions (Fig. 7a,b) [50]. REM sleep exhibited a distinct spatiotemporal pattern of cortical activity, with greater activity in occipital regions, including the retrosplenial and visual cortices, than wakefulness and NREM sleep (Fig. 7b). More importantly, during NR:R transitions, cortical activity undergoes pronounced spatiotemporal reorganization between posterior- and anterior-dominant patterns, whereas such reorganization is not observed during NR:W transitions (Fig. 7b) [50]. These distinct sleep-state-dependent spatiotemporal patterns of global cortical activity are consistent with the KIND results (Fig. 7c). This suggests that KIND may provide an EEG-based dynamical proxy for cortical activity reorganization during sleep-state transitions. 14 4. Discussion 
+
+We developed KIND as a representation learning tool for identifying nonlinear, non-autonomous dynamics, without requiring prior knowledge of time-varying inputs or governing equations. The central idea is to progressively simplify the dynamics through a hierarchical autoencoder: nonlinear, non-autonomous dynamics in the state space are first represented as linear, non-autonomous dynamics in the Koopman space, after which the evolution of the time-varying Koopman matrices is itself embedded into linear, autonomous latent dynamics. These hierarchical embeddings, grounded in Koopman operator theory, effectively represent the underlying dynamical structure, thereby enabling KIND to reliably reconstruct continuous trajectories. We demonstrated the performance of KIND using the illustrative example (Fig. 2a), the Duffing oscillator (Fig. 3a), and the non-autonomous variant of the Lorenz attractor (Fig. 3c). KIND maintained its estimation accuracy even when trained on relatively scarce data (Figs. S3, S4, and S5) and sparse temporal sampling (Fig. S6). Beyond data-driven surrogate modeling, the hierarchical representations learned by KIND may pro-vide a basis for uncovering interpretable dynamical structures underlying non-autonomous dynamics. In particular, identifying Koopman eigenfunctions from these representations may reveal previously hidden symmetries and conservation laws, given the connection between conserved eigenfunctions and conservation laws through a generalized Noether theorem [6, 79]. Extending KIND in this direction could facilitate the discovery of interpretable dynamical structures in complex systems, particularly in neuroscience [1], fluid dynamics [6], and epidemiology [80], where observations are abundant but the underlying dynamics and time-varying influences often remain elusive. The capability of KIND to interpret non-autonomy of dynamics is demonstrated by our mouse EEG results (Figs. 6 and 7). Specifically, KIND identified distinct non-autonomy signatures of EEG dynamics across sleep-state transitions (Fig. 6f). This suggests that the underlying brain state reflected in cortical activity patterns may be differently organized depending on transition type. This is supported by cortex-wide calcium imaging (Fig. 7). Indeed, during NR:R transitions, cortical activity patterns fluctuate between posterior- and anterior-dominant states, whereas such spatiotemporal reorganization is not observed during NR:W transitions [50]. Thus, the global organization of cortical activity appears to differ more markedly between NR:NR and NR:R than between NR:NR and NR:W (see Fig. 6 in Wang et al. [50]), consistent with the higher-level reorganization identified by KIND during NR:R (Fig. 6e). Interestingly, such cortical reorganization may not merely be a consequence of sleep-state switching but may actively contribute to it, as optogenetic manipulation of cortical activity has been shown to modulate sleep-state transitions (see Fig. 7 in Wang et al. [50]). Together, KIND’s hierarchical non-autonomy may serve as a macroscopic dynamical proxy for transition-specific cortical reorganization linked to sleep-state switching. Recent studies have characterized sleep-state transitions by assuming specific dynamical models. The wake-to-sleep transition has been described as a bifurcation process with a critical tipping point [77] and as a stochastic bistable process driven by sleep pressure and intrinsic fluctuations [81]. In contrast, KIND learns the evolving dynamics directly from EEG features without assuming an underlying transition mechanism or time-varying physiological inputs, offering a flexible approach to complex and heterogeneous transitions, including the progressive and asynchronous NR:R transition across cortical regions in humans [82]. A central goal in artificial intelligence (AI) for science and engineering is to elevate it from a computational tool to a collaborator by translating learned representations into interpretable knowledge. One promising strategy is to discover governing equations from learned representations [5]. In this direction, integrating KIND with SINDy [7, 8] could enable the discovery of parsimonious governing equations from the hierarchical representations learned by KIND. Such an extension could help move AI-driven modeling from trust by performance toward trust by understanding, thereby 15 advancing the role of AI in generating interpretable scientific hypotheses and supporting decision making. KIND has several limitations that motivate future work. As KIND relies on Hankel matrix construction during training (see Materials and Methods), identifying dynamics near the end of an observation window requires measurements extending beyond the target time interval. When such measurements are unavailable, the required Koopman matrices could instead be predicted using a Koopman-latent autoencoder (i.e., u and v in Fig. 1) trained without these end-of-window measurements (Fig. S7). In addition, KIND assumes that the temporal evolution of the time-varying Koopman matrices admits an effective finite-dimensional Koopman representation. This assumption may become restrictive for strongly aperiodic non-autonomy, potentially leading to growing latent modes and degraded long-term estimation. This issue could be addressed by extending KIND from its current two-stage embedding to an adaptive-depth hierarchy that progressively simplifies non-autonomy according to its complexity [83]. Another limitation is the robustness of KIND to measurement noise, as noise in the state space can propagate through the hierarchical embeddings and compromise the identification of the underlying dynamical structure [8]. In practice, this limitation can be mitigated by constructing robust feature representations from raw measurements before applying KIND, as in Fig. 6b following [77]. Moreover, incorporating denoising preprocessing [84] or explicitly modeling measurement noise within the learning framework [85] could further improve the robustness of KIND to noisy observations. Advances in deep neural network architectures and scaling have enabled AI to achieve remarkable predictive performance [86], yet robust generalization from limited data and under distribution shifts remains challenging [41, 87]. Addressing this challenge may require appropriate inductive biases that constrain learning toward structured and generalizable representations. Indeed, recent efforts have incorporated physics-informed inductive biases into modern deep neural network architectures [88]; PINNsFormer, for instance, integrates physical constraints into a transformer-based framework [89]. However, such approaches typically rely on known governing equations [90, 91], whereas scientific reasoning often seeks to infer underlying rules from observations. Hierarchical representation learning based on Koopman operator theory may offer a complementary direction by progressively abstracting complex dynamics into simpler representations, similar to how humans abstract complex observations for scientific reasoning. 
+
+# 5. Materials and Methods 
+
+Koopman identification of non-autonomous dynamics 
+
+A KIND model is constructed in three stages. First, a sequence of time-varying Koopman matrices is identified from discrete trajectory measurements. Second, the evolution of these matrices is learned in a latent space. Third, a state-space encoder and decoder are trained so that trajectories can be estimated continuously from a single initial condition. In this section, we describe each stage in detail below. Following TVERA [51, 54], we construct a Hankel-like matrix Hk at each time index by stacking p
+
+successive measurements across an ensemble of trajectories sampled at tk = k∆t. A truncated singular value decomposition yields the factorization Hk ≈ OkXk, providing a low-dimensional realization of the measured dynamics (see SI Appendix for details). The one-step evolution is estimated by least squares, ˆAk = Xk+1 X†
+
+> k
+
+, and is then corrected for the time-varying coordinate system using ˜Ak = O†
+
+> k
+
+Ok+1 ˆAk. (7) The eigenvalues of ˜Ak are used as the diagonal entries of the time-varying Koopman matrices Λ k.16 KIND next learns the temporal evolution of Λ k through a second autoencoder (Fig. 1b). Specifically, the complex diagonal entries of Λ k are represented by concatenating their real and imaginary parts and are passed through a fully connected encoder u and decoder v. The latent variable Lk = u(Λ k)evolved according to Lk+1 = M L k where M is a trainable matrix. The loss for this Λ autoencoder is designed to impose three constraints, following the common structure of Koopman autoencoder objectives [6, 8]. The reconstruction loss makes v invert u on the sequence of Koopman matrices, 
+
+Lrec = ∥v(u(Λ k)) − Λk∥22 . (8) The prediction loss requires the autonomous latent evolution to reproduce the future Koopman matrices after decoding, 
+
+Lpred =
+
+> q∑︂
+> ℓ=1 ⃦⃦⃦
+
+v(M ℓu(Λ k)) − Λk+ℓ⃦⃦⃦  
+
+> 22
+
+. (9) The linearity loss acts directly in the latent space and enforces consistency between the evolved latent variable and the encoded future matrices, 
+
+Llin =
+
+> q∑︂
+> ℓ=1 ⃦⃦⃦
+
+M ℓu(Λ k) − u(Λ k+ℓ)⃦⃦⃦ 22 . (10) These terms were combined as 
+
+LΛ = Lrec + Lpred + ωlin Llin . (11) In practice, the first two terms are implemented as a single rollout reconstruction over the window Λk, . . . , Λk+q, where the first decoded element gives Lrec and the remaining decoded elements give 
+
+Lpred (see SI Appendix for training details). Regularization is implemented through AdamW weight decay [92]. Eigenvalues with very small moduli are clamped before training to avoid numerical instabilities in the logarithm used for continuous-time reconstruction. After training the Λ autoencoder, KIND generates Koopman dynamics at arbitrary times. For 
+
+t ∈ [tk, t k+1 ], the local fractional index s = ( t − tk)/(tk+1 − tk) is used to compute M su(Λ k), and decoding yields the diagonal matrix of discrete-time multipliers ˜︁ Λ( t). These multipliers are converted into continuous-time rates as Λ( t) = log ˜︁ Λ( t)
+
+tk+1 − tk
+
+, (12) where the unwrapped complex logarithm is applied to each diagonal entry. The Koopman coordinates then evolve according to ˙ξ(t) = Λ( t)ξ(t). (13) The final stage trains a state-space encoder and decoder. The initial embedding ψ maps the initial state x0 to the initial Koopman coordinate ξ(0), and the inverse embedding ϕ maps the evolving coordinate and time back to the state, ( ξ(t), t ) ↦ → ˆx(t). These two networks are trained jointly using the estimation loss 
+
+Lest =∑︂  
+
+> i∑︂ k
+
+∥ϕ(ξi(tk), t k) − xi(tk)∥22 , (14) with regularization implemented through AdamW weight decay [92]. Here, ξi(t) is obtained from the encoder output ξi(0) = ψ(xi(0)) and the learned continuous Koopman dynamics. The training process uses windows of trajectory segments to reduce memory cost while preserving temporal structure. Once trained, KIND estimates a trajectory by applying ψ to a single initial condition, integrating the learned Koopman-coordinate equation, and applying ϕ at the requested times. 17 Numerical experiments 
+
+All numerical systems were simulated with a fourth-order Runge–Kutta method using a dense time step of ∆ tsim = 10 −4. Training measurements were obtained by subsampling this dense trajectory at ∆ t = 0 .1. Initial conditions were sampled uniformly from the specified ranges, and a separate fixed initial condition was used for the trajectory visualized in each example (see SI Appendix for additional numerical settings). For the illustrative example in (4), KIND was trained on 36 trajectories with initial conditions sampled from [0 , 1] 2. The simulation window was chosen long enough to support the Hankel construction over the reported training interval, and the trajectory shown in Fig. 2 used x0 = (0 .5, 0.5). The Hankel depth was p = 7, and the retained rank was 3. For the periodically forced Duffing oscillator in (5), KIND was trained on 1000 trajectories with initial conditions sampled from [ −1.5, 1.5] 2. The reported simulations used γ = 0 .37, ω = π/ 2, and 
+
+δ = 0 .1, with the visualized trajectory initialized at ( −1, −1). The Hankel depth was p = 30, and the retained rank was 7. For the non-autonomous Lorenz system in (6), KIND was trained on 100 trajectories with initial conditions sampled from [ −2.5, 2.5] × [−2.5, 2.5] × [12 .5, 17 .5]. The visualized trajectory used 
+
+x0 = (0 .5, 0.5, 15 .5). The Hankel depth was p = 30, and the retained rank was 7. Out-of-distribution estimation was evaluated by training KIND on a finite time window and continuing the learned dynamics beyond that window. For the illustrative example, the model was trained up to Ttrain = 3 and evaluated up to Tend = 10. For the Duffing oscillator, the model was trained up to Ttrain = 4 and evaluated up to Tend = 20. The extrapolation protocol used the periodicity of the learned non-autonomous dynamics to continue the Koopman evolution beyond the training horizon (see SI Appendix, Section 2.5 for details). 
+
+Baseline methods and evaluation 
+
+KIND was compared with neural ODE and TVSINDy as representative continuous-time methods for learning non-autonomous dynamics from data. All methods were trained or fitted on the same sampled trajectories and evaluated against trajectories generated on the dense simulation grid. Detailed baseline architectures, training and fitting settings, and hyperparameters are provided in the SI Appendix (Tables S5 and S6). Estimation accuracy was quantified by the mean squared error, MSE = 1
+
+N d 
+
+> N∑︂
+> k=1
+
+∥ˆx(tk) − x(tk)∥22 , (15) where d is the state dimension and the average is taken over the evaluation time grid. We report errors both on the sampled measurement grid and on the dense simulation grid with ∆ teval = 10 −4,after training or fitting each method on data sampled at ∆ tdata = 10 −1.Wall-clock time was measured for the full analysis workflow, including data generation, model training or fitting, trajectory evaluation, plotting, and metric calculation. All timing comparisons were performed under the same computational environment equipped with two Intel Xeon 6530P processors, an NVIDIA RTX PRO 6000 Blackwell Server Edition, and 640 GB of DDR5-5600 memory. For each simulation, 8 of the 64 available CPU cores and the entire GPU were utilized. 
+
+Mouse EEG data collection 
+
+Twelve male C57BL/6N mice (six each from Cohort 1 [2019] and Cohort 2 [2024]) aged 12–14 weeks were bred and housed under controlled conditions at 23 ± 2 °C and 55 ± 5% humidity and maintained 18 on a 12-h light:12-h dark cycle with a white fluorescent lamp as the light source. Food and water were provided ad libitum. All animal experimental procedures were approved by the Institutional Animal Care and Use Committee of the University of Tsukuba (protocol ID #18-0094) and conducted in accordance with its guidelines. Mouse EEG and electromyogram (EMG) data were collected using chronically implanted EEG/EMG electrodes following previously established procedures [93–96]. Briefly, electrodes were surgically implanted under isoflurane anesthesia, with EEG electrodes positioned on the skull and EMG wires inserted into the neck extensor muscles. Following recovery from surgery and habituation to the recording environment, EEG/EMG signals were continuously recorded from freely moving mice. EEG signals were amplified and band-pass filtered between 0.5 and 100 Hz and digitized at a sampling rate of 250 Hz. Sleep states were determined from the simultaneously recorded EEG and EMG signals using 4-second epochs classified as wakefulness, NREM sleep, or REM sleep. From the EEG recordings, 1,723 segments of 16 s each met the eigenvalue continuity criterion described in the SI Appendix, Section 2.7, comprising 590 NR:NR, 670 NR:W, and 463 NR:R segments. 
+
+Application to mouse EEG data 
+
+We adapted the 50-feature set used in the first cohort of Li et al. [77] to single-channel mouse EEG recordings. We computed the features from the 250-Hz signal in 6-s windows centered at 0.04-s intervals. The resulting feature vectors defined the observed state x(tk) ∈ R50 at 25 Hz (see SI Appendix, Section 2.7.1 for feature extraction and standardization). TVERA was applied to these multivariate trajectories to estimate time-varying Koopman eigenvalues, which formed the diagonal entries of the Koopman matrices. We trained the Koopman-matrix autoencoder (i.e., u and v in Fig. 1) on the eigenvalue sequences to model their temporal evolution, followed by the state-space encoder and decoder to reconstruct the feature trajectories from the learned Koopman dynamics. We denote the temporal variability of the Koopman eigenvalues by SΛ (labeled Var(Λ( t)) in Fig. 6). For each EEG segment, we calculated SΛ as the mean of the temporal standard deviations of the two matched eigenvalues, 
+
+SΛ = 12 
+
+> 2∑︂
+> j=1
+> ⌜⃓⃓ ⎷
+
+1
+
+NtNt∑︂ 
+
+> k=1 ⃓⃓⃓
+
+λ(j)(tk) − ¯λ(j)⃓⃓⃓ 2
+
+,
+
+where Nt is the number of time points at which the eigenvalues were estimated and ¯λ(j) is the temporal mean of the jth eigenvalue within the segment. We computed SΛ on the original eigenvalue scale before preprocessing for the autoencoder. For each trained EEG model, we evaluated the latent evolution matrix in complex diagonal form, M = diag( m1, . . . , m l). Motivated by the separation between persistent and vanishing latent components in the illustrative example (Fig. 2d,e), we defined the set of effective components using a lower threshold on the multiplier modulus: 
+
+E = {j : |mj | > 0.95 } . (16) This criterion was applied separately to each model and was the same for all three conditions. We calculated the normalized Frobenius distance using only the effective components. For 
+
+Neffect = |E| > 0, the normalized distance was defined as 
+
+∥M − I∥F, effect = ∥ME − INeffect ∥F
+
+Neffect 
+
+= 1
+
+Neffect √︄∑︂ j∈E 
+
+|mj − 1|2, (17) where ME = diag( mj : j ∈ E ) and INeffect is the identity matrix of the corresponding dimension. 19 Data, Materials, and Software Availability 
+
+The code used to implement KIND and reproduce the analyses presented in this study will be available on GitHub upon publication. The data supporting the findings of this study are available from the corresponding authors upon reasonable request. 
+
+# Acknowledgments 
+
+This work was supported by grants to D.W.K. from the National Research Foundation of Korea [RS-2025-00561696, RS-2025-02215354, RS-2026-25522728, RS-2026-25512726, RS-2026-25609011, and RS-2026-25613293], the Korea Basic Science Institute [RS-2026-25500300], Kaifo Holdings Co., Ltd., the Korean subsidiary of Formosa Biotechnology Co., Ltd., a member of the Formosa Group, Taiwan [G01260187], and the KAIST Start-up Research Fund [G04240060]. H.H. was supported by a KIAS Individual Grant [AP111101] via the Center for Artificial Intelligence and Natural Sciences at Korea Institute for Advanced Study. During the preparation of this work, the authors used ChatGPT (OpenAI) and Claude (Anthropic) for assistance with language editing and code implementation. The authors reviewed and edited the output as needed and take full responsibility for the content of the published article. 
+
+# Author Contributions 
+
+G.R., H.H., and D.W.K. designed the research, developed the methodology, analyzed the data, and generated the computational results. H.L., H.F., M.Y., and S.J.K. contributed to experimental data collection. All authors wrote the manuscript. 
+
+# Competing Interests 
+
+The authors declare no competing interests. 
+
+# References 
+
+[1] Ryan V Raut, Zachary P Rosenthal, Xiaodan Wang, Hanyang Miao, Zhanqi Zhang, Jin-Moo Lee, Marcus E Raichle, Adam Q Bauer, Steven L Brunton, Bingni W Brunton, et al. Arousal as a universal embedding for spatiotemporal brain dynamics. Nature , 647(8089):454–461, 2025. [2] John Jumper, Richard Evans, Alexander Pritzel, Tim Green, Michael Figurnov, Olaf Ronneberger, Kathryn Tunyasuvunakool, Russ Bates, Augustin Žídek, Anna Potapenko, et al. Highly accurate protein structure prediction with alphafold. nature , 596(7873):583–589, 2021. [3] William Gilpin. Generative learning for nonlinear dynamics. Nature Reviews Physics , 6(3):194–206, 2024. [4] Steven L Brunton and J Nathan Kutz. Promising directions of machine learning for partial differential equations. Nature Computational Science , 4(7):483–494, 2024. [5] Ricardo Vinuesa, Steven L Brunton, and Gianmarco Mengaldo. Explainable ai: learning from the learners. 
+
+Nature Communications , 17(1):7933, 2026. [6] Bethany Lusch, J Nathan Kutz, and Steven L Brunton. Deep learning for universal linear embeddings of nonlinear dynamics. Nature communications , 9(1):4950, 2018. [7] Steven L. Brunton, Joshua L. Proctor, and J. Nathan Kutz. Discovering governing equations from data by sparse identification of nonlinear dynamical systems. Proceedings of the National Academy of Sciences ,113(15):3932–3937, 2016. doi: 10.1073/pnas.1517384113. URL https://www.pnas.org/doi/abs/10. 1073/pnas.1517384113 .
+
+20 [8] Kathleen Champion, Bethany Lusch, J Nathan Kutz, and Steven L Brunton. Data-driven discovery of coordinates and governing equations. Proceedings of the National Academy of Sciences , 116(45): 22445–22451, 2019. [9] Bernard O Koopman. Hamiltonian systems and transformation in hilbert space. Proceedings of the National Academy of Sciences , 17(5):315–318, 1931. [10] Bernard O Koopman and J v Neumann. Dynamical systems of continuous spectra. Proceedings of the National Academy of Sciences , 18(3):255–263, 1932. [11] Steven L. Brunton, Marko Budišić, Eurika Kaiser, and J. Nathan Kutz. Modern koopman theory for dynamical systems. SIAM Review , 64(2):229–340, 2022. doi: 10.1137/21M1401243. URL https: //doi.org/10.1137/21M1401243 .[12] Milan Korda and Igor Mezić. Linear predictors for nonlinear dynamical systems: Koopman operator meets model predictive control. Automatica , 93:149–160, 2018. [13] Matthew O Williams, Ioannis G Kevrekidis, and Clarence W Rowley. A data–driven approximation of the koopman operator: Extending dynamic mode decomposition. Journal of Nonlinear Science , 25(6): 1307–1346, 2015. [14] Eurika Kaiser, J Nathan Kutz, and Steven L Brunton. Data-driven discovery of koopman eigenfunctions for control. Machine Learning: Science and Technology , 2(3):035023, 2021. [15] Igor Mezić. On applications of the spectral theory of the koopman operator in dynamical systems and control theory. In 2015 54th IEEE Conference on Decision and Control (CDC) , pages 7034–7041. IEEE, 2015. [16] Joshua L Proctor, Steven L Brunton, and J Nathan Kutz. Generalizing koopman theory to allow for inputs and control. SIAM Journal on Applied Dynamical Systems , 17(1):909–930, 2018. [17] Yiqiang Han, Wenjian Hao, and Umesh Vaidya. Deep learning of koopman representation for control. In 
+
+2020 59th IEEE Conference on Decision and Control (CDC) , pages 1890–1895. IEEE, 2020. [18] Anthony JG Hey, Stewart Tansley, Kristin Tolle, and Tony Hey. The fourth paradigm: data-intensive scientific discovery , volume 1. Microsoft research Redmond, WA, 2009. [19] Christoph Wehmeyer and Frank Noé. Time-lagged autoencoders: Deep learning of slow collective variables for molecular kinetics. The Journal of chemical physics , 148(24):241703, 2018. URL https: //doi.org/10.1063/1.5011399 .[20] Andreas Mardt, Luca Pasquali, Hao Wu, and Frank Noé. Vampnets for deep learning of molecular kinetics. Nature communications , 9(1):5, 2018. [21] Naoya Takeishi, Yoshinobu Kawahara, and Takehisa Yairi. Learning koopman invariant subspaces for dynamic mode decomposition. Advances in neural information processing systems , 30, 2017. [22] Enoch Yeung, Soumya Kundu, and Nathan Hodas. Learning deep neural network representations for Koopman operators of nonlinear dynamical systems. In 2019 American Control Conference (ACC) , pages 4832–4839. IEEE, 2019. URL https://doi.org/10.23919/ACC.2019.8815339 .[23] Samuel E Otto and Clarence W Rowley. Linearly recurrent autoencoder networks for learning dynamics. 
+
+SIAM Journal on Applied Dynamical Systems , 18(1):558–593, 2019. [24] Qianxiao Li, Felix Dietrich, Erik M Bollt, and Ioannis G Kevrekidis. Extended dynamic mode decompo-sition with dictionary learning: A data-driven adaptive spectral decomposition of the koopman operator. 
+
+Chaos: An Interdisciplinary Journal of Nonlinear Science , 27(10), 2017. [25] Mars Liyao Gao, Jan P Williams, and J Nathan Kutz. Sparse identification of nonlinear dynamics and koopman operators with shallow recurrent decoder networks. Proceedings of the National Academy of Sciences , 123(16):e2508144123, 2026. [26] Peter J Schmid. Dynamic mode decomposition of numerical and experimental data. Journal of fluid mechanics , 656:5–28, 2010. [27] Peter J Schmid. Application of the dynamic mode decomposition to experimental data. Experiments in fluids , 50(4):1123–1130, 2011. [28] Joshua L Proctor, Steven L Brunton, and J Nathan Kutz. Dynamic mode decomposition with control. 
+
+21 SIAM Journal on Applied Dynamical Systems , 15(1):142–161, 2016. [29] J Nathan Kutz, Xing Fu, and Steven L Brunton. Multiresolution dynamic mode decomposition. SIAM Journal on Applied Dynamical Systems , 15(2):713–735, 2016. [30] Peter J. Schmid. Dynamic mode decomposition and its variants. Annual Review of Fluid Me-chanics , 54(Volume 54, 2022):225–254, 2022. ISSN 1545-4479. doi: https://doi.org/10.1146/ annurev-fluid-030121-015835. URL https://www.annualreviews.org/content/journals/10.1146/ annurev-fluid-030121-015835 .[31] Daiki Sekizawa, Sosuke Ito, and Masafumi Oizumi. Koopman mode decomposition of thermodynamic dissipation in nonlinear langevin dynamics. Proceedings of the National Academy of Sciences , 123(25): e2530617123, 2026. [32] Jer-Nan Juang, Minh Phan, Lucas G Horta, and Richard W Longman. Identification of observer/kalman filter markov parameters-theory and experiments. Journal of Guidance, Control, and Dynamics , 16(2): 320–329, 1993. [33] Jer-Nan Juang and Richard S Pappa. An eigensystem realization algorithm for modal parameter identification and model reduction. Journal of guidance, control, and dynamics , 8(5):620–627, 1985. [34] BL Ho and Rudolf E Kálmán. Effective construction of linear state-variable models from input/output functions: Die konstruktion von linearen modeilen in der darstellung durch zustandsvariable aus den beziehungen für ein-und ausgangsgrößen. at-Automatisierungstechnik , 14(1-12):545–548, 1966. [35] Igor Mezić. Spectral properties of dynamical systems, model reduction and decompositions. Nonlinear Dynamics , 41(1):309–325, 2005. [36] Clarence W Rowley, Igor Mezić, Shervin Bagheri, Philipp Schlatter, and Dan S Henningson. Spectral analysis of nonlinear flows. Journal of Fluid Mechanics , 641:115–127, 2009. URL https://doi.org/10. 1017/S0022112009992059 .[37] Jonathan H Tu. Dynamic mode decomposition: Theory and applications . Princeton University, 2013. [38] J Nathan Kutz, Steven L Brunton, Bingni W Brunton, and Joshua L Proctor. Dynamic mode decom-position: data-driven modeling of complex systems . Society for Industrial and Applied Mathematics, Philadelphia, PA, 2016. doi: 10.1137/1.9781611974508. URL https://epubs.siam.org/doi/abs/10. 1137/1.9781611974508 .[39] Milan Korda and Igor Mezić. On convergence of extended dynamic mode decomposition to the Koop-man operator. Journal of Nonlinear Science , 28(2):687–710, 2018. URL https://doi.org/10.1007/ s00332-017-9423-0 .[40] Matthew J. Colbrook. Chapter 4 - the multiverse of dynamic mode decomposition algorithms. In Siddhartha Mishra and Alex Townsend, editors, Numerical Analysis Meets Machine Learning , volume 25 of Handbook of Numerical Analysis , pages 127–230. Elsevier, 2024. doi: https://doi.org/10.1016/bs.hna. 2024.05.004. URL https://www.sciencedirect.com/science/article/pii/S1570865924000048 .[41] Mayank Kejriwal, Eric Kildebeck, Robert Steininger, and Abhinav Shrivastava. Challenges, evaluation and opportunities for open-world learning. Nature Machine Intelligence , 6(6):580–588, 2024. [42] Xiao-Qiang Zhao. Dynamical systems in population biology , volume 16. Springer, 2003. [43] Peter E Kloeden and Martin Rasmussen. Nonautonomous dynamical systems . Number 176. American Mathematical Soc., 2011. [44] Peter E Kloeden and Christian Pötzsche. Nonautonomous dynamical systems in the life sciences. In 
+
+Nonautonomous dynamical systems in the life sciences , pages 3–39. Springer, 2013. [45] Alexander A Borbély et al. A two process model of sleep regulation. Hum neurobiol , 1(3):195–204, 1982. [46] AJK Phillips and Peter A Robinson. A quantitative model of sleep-wake dynamics based on the physiology of the brainstem ascending arousal system. Journal of biological rhythms , 22(2):167–179, 2007. [47] Alexander A Borbély, Serge Daan, Anna Wirz-Justice, and Tom Deboer. The two-process model of sleep regulation: a reappraisal. Journal of sleep research , 25(2):131–143, 2016. [48] Edward F Pace-Schott and J Allan Hobson. The neurobiology of sleep: genetics, cellular physiology and subcortical networks. Nature Reviews Neuroscience , 3(8):591–605, 2002. 
+
+22 [49] Bibi A Sulaman, Su Wang, Jean Tyan, and Ada Eban-Rothschild. Neuro-orchestration of sleep and wakefulness. Nature neuroscience , 26(2):196–212, 2023. [50] Ziyue Wang, Xiang Fei, Xiaotong Liu, Yanjie Wang, Yue Hu, Wanling Peng, Ying-wei Wang, Siyu Zhang, and Min Xu. Rem sleep is associated with distinct global cortical dynamics and controlled by occipital cortex. Nature communications , 13(1):6896, 2022. [51] Manoranjan Majji, Jer-Nan Juang, and John L Junkins. Time-varying eigensystem realization algorithm. 
+
+Journal of guidance, control, and dynamics , 33(1):13–28, 2010. [52] Igor Mezic and Amit Surana. Koopman mode decomposition for periodic/quasi-periodic time dependence. 
+
+IFAC-PapersOnLine , 49(18):690–697, 2016. ISSN 2405-8963. doi: https://doi.org/10.1016/j.ifacol.2016.10. 246. URL https://www.sciencedirect.com/science/article/pii/S2405896316318262 . 10th IFAC Symposium on Nonlinear Control Systems NOLCOS 2016. [53] Dimitrios Giannakis, Abbas Ourmazd, Joanna Slawinska, and Zhizhen Zhao. Spatiotemporal pattern extraction by spectral analysis of vector-valued observables. Journal of Nonlinear Science , 29(5): 2385–2445, 2019. [54] Damien Guého, Puneet Singla, and Manoranjan Majji. Time-varying koopman operator theory for nonlinear systems prediction. In 2021 60th IEEE Conference on Decision and Control (CDC) , pages 2294–2299. IEEE, 2021. [55] Tong Qin, Zhen Chen, John D Jakeman, and Dongbin Xiu. Data-driven learning of nonautonomous systems. SIAM Journal on Scientific Computing , 43(3):A1607–A1624, 2021. [56] Guang Lin, Christian Moya, and Zecheng Zhang. Learning the dynamical response of nonlinear non-autonomous dynamical systems with deep operator neural networks. Engineering Applications of Artificial Intelligence , 125:106689, 2023. [57] Hannah Lu and Daniel M Tartakovsky. Data-driven models of nonautonomous systems. Journal of Computational Physics , 507:112976, 2024. [58] Wenjian Hao, Bowen Huang, Wei Pan, Di Wu, and Shaoshuai Mou. Deep koopman learning of nonlinear time-varying systems. Automatica , 159:111372, 2024. [59] Zheng-Meng Zhai, Benjamin D. Stern, and Ying-Cheng Lai. Bridging known and unknown dynamics by transformer-based machine-learning inference from sparse observations. Nature Communications , 16(1): 8053, Aug 2025. ISSN 2041-1723. doi: 10.1038/s41467-025-63019-8. URL https://doi.org/10.1038/ s41467-025-63019-8 .[60] Shirin Panahi, Ling-Wei Kong, Bryan Glaz, Mulugeta Haile, and Ying-Cheng Lai. Unsupervised learning for anticipating critical transitions. Phys. Rev. Lett. , 136:077301, Feb 2026. doi: 10.1103/2v76-dmg6. URL https://link.aps.org/doi/10.1103/2v76-dmg6 .[61] Shanwu Li, Eurika Kaiser, Shujin Laima, Hui Li, Steven L Brunton, and J Nathan Kutz. Discovering time-varying aerodynamics of a prototype bridge by sparse identification of nonlinear dynamical systems. 
+
+Physical Review E , 100(2):022220, 2019. [62] Ricky T. Q. Chen, Yulia Rubanova, Jesse Bettencourt, and David K Duvenaud. Neural ordinary differential equations. In S. Bengio, H. Wallach, H. Larochelle, K. Grauman, N. Cesa-Bianchi, and R. Garnett, editors, Advances in Neural Information Processing Systems , volume 31. Curran Associates, Inc., 2018. URL https://proceedings.neurips.cc/paper_files/paper/2018/file/ 69386f6bb1dfed68692a24c8686939b9-Paper.pdf .[63] Senka Maćešić, Nelida Črnjarić-Žic, and Igor Mezić. Koopman operator family spectrum for nonau-tonomous systems. SIAM Journal on Applied Dynamical Systems , 17(4):2478–2515, 2018. doi: 10.1137/17M1133610. URL https://doi.org/10.1137/17M1133610 .[64] Colby Fronk and Linda Petzold. Interpretable polynomial neural ordinary differential equations. Chaos: An Interdisciplinary Journal of Nonlinear Science , 33(4), 2023. [65] Philip T Clemson and Aneta Stefanovska. Discerning non-autonomous dynamics. Physics Reports , 542 (4):297–368, 2014. [66] Peter Ashwin, Clare Perryman, and Sebastian Wieczorek. Parameter shifts for nonautonomous systems in low dimension: bifurcation-and rate-induced tipping. Nonlinearity , 30(6):2185–2210, 2017. 
+
+23 [67] Hao Zhang, Clarence W. Rowley, Eric A. Deem, and Louis N. Cattafesta. Online dynamic mode decomposition for time-varying systems. SIAM Journal on Applied Dynamical Systems , 18(3):1586–1609, 2019. doi: 10.1137/18M1192329. URL https://doi.org/10.1137/18M1192329 .[68] Igor Mezić. Analysis of fluid flows via spectral properties of the Koopman operator. Annual Review of Fluid Mechanics , 45(Volume 45, 2013):357–378, 2013. ISSN 1545-4479. doi: https://doi.org/10.1146/ annurev-fluid-011212-140652. URL https://www.annualreviews.org/content/journals/10.1146/ annurev-fluid-011212-140652 .[69] Shahriar Shokoohi and Leonard M Silverman. Identification and model reduction of time-varying discrete-time systems. Automatica , 23(4):509–521, 1987. [70] Matthew J Colbrook, Qin Li, Ryan V Raut, and Alex Townsend. Beyond expectations: residual dynamic mode decomposition and variance for stochastic dynamical systems. Nonlinear Dynamics , 112(3):2037– 2061, 2024. doi: 10.1007/s11071-023-09135-w. URL https://doi.org/10.1007/s11071-023-09135-w .[71] Matthew J. Colbrook and Alex Townsend. Rigorous data-driven computation of spectral properties of Koopman operators for dynamical systems. Communications on Pure and Applied Mathematics , 77 (1):221–283, 2024. doi: https://doi.org/10.1002/cpa.22125. URL https://onlinelibrary.wiley.com/ doi/abs/10.1002/cpa.22125 .[72] Yassin Riyazi, Navidreza Ghanbari, and Arash Bahrami. Hybrid koopman-neural network approach for robust parameter estimation and prediction in duffing oscillators. Journal of Theoretical and Applied Vibration and Acoustics , 10(1):13–28, 2024. [73] N. V. Kuznetsov, T. N. Mokaev, O. A. Kuznetsova, and E. V. Kudryashova. The lorenz system: hidden boundary of practical stability and the lyapunov dimension. Nonlinear Dynamics , 102(2):713– 732, Oct 2020. ISSN 1573-269X. doi: 10.1007/s11071-020-05856-4. URL https://doi.org/10.1007/ s11071-020-05856-4 .[74] Colin Sparrow. The Lorenz equations: bifurcations, chaos, and strange attractors . Springer Science & Business Media, 2012. [75] Gary Marcus. Deep learning: A critical appraisal, 2018. URL https://arxiv.org/abs/1801.00631 .[76] Keyulu Xu, Jingling Li, Mozhi Zhang, Simon S. Du, Ken ichi Kawarabayashi, and Stefanie Jegelka. What can neural networks reason about? In International Conference on Learning Representations , 2020. URL https://openreview.net/forum?id=rJxbJeHFPS .[77] Junheng Li, Anastasia Ilina, Robert Peach, Tianyu Wei, Edward Rhodes, Valeria Jaramillo, Ines R Violante, Mauricio Barahona, Derk-Jan Dijk, and Nir Grossman. Falling asleep follows a predictable bifurcation dynamic. nature neuroscience , 28(12):2515–2525, 2025. [78] Carl H Lubba, Sarab S Sethi, Philip Knaute, Simon R Schultz, Ben D Fulcher, and Nick S Jones. catch22: Canonical time-series characteristics: Ch lubba et al. Data mining and knowledge discovery , 33(6): 1821–1852, 2019. [79] Eurika Kaiser, J Nathan Kutz, and Steven L Brunton. Discovering conservation laws from data for control. In 2018 IEEE Conference on Decision and Control (CDC) , pages 6415–6421. IEEE, 2018. [80] Igor Mezić, Zlatko Drmač, Nelida Črnjarić, Senka Maćešić, Maria Fonoberova, Ryan Mohr, Allan M Avila, Iva Manojlović, and Aleksandr Andrejčuk. A koopman operator-based prediction algorithm and its application to covid-19 pandemic and influenza cases. Scientific reports , 14(1):5788, 2024. [81] Zhenxing Hu, Manaoj Aravind, Xu Lei, J Nathan Kutz, and Jean-Julien Aucouturier. Learning the bistable cortical dynamics of the sleep-onset period. PLOS Computational Biology , 22(4):e1014246, 2026. [82] Laure Peter-Derex, Nicolás von Ellenrieder, Frank van Rosmalen, Jeffery Hall, François Dubeau, Jean Gotman, and Birgit Frauscher. Regional variability in intracerebral properties of nrem to rem sleep transitions in humans. Proceedings of the National Academy of Sciences , 120(26):e2300387120, 2023. [83] Woochul Kang and Hyungseop Lee. Adaptive depth networks with skippable sub-paths. Advances in Neural Information Processing Systems , 37:33213–33231, 2024. [84] Franz Hamilton, Tyrus Berry, and Timothy Sauer. Ensemble kalman filtering without a model. Physical Review X , 6(1):011021, 2016. 
+
+24 [85] Wenjian Hao, Devesh Upadhyay, and Shaoshuai Mou. Deep koopman learning using noisy data. Trans-actions on Machine Learning Research , 2025. ISSN 2835-8856. URL https://openreview.net/forum? id=j6Rm6T2lFU .[86] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. Advances in neural information processing systems , 30, 2017. [87] Zheng-Meng Zhai, Bryan Glaz, Mulugeta Haile, Alan Hastings, and Ying-Cheng Lai. Learning to learn ecosystems from limited data. Proceedings of the National Academy of Sciences , 122(51):e2525347122, 2025. doi: 10.1073/pnas.2525347122. URL https://www.pnas.org/doi/abs/10.1073/pnas.2525347122 .[88] George Em Karniadakis, Ioannis G Kevrekidis, Lu Lu, Paris Perdikaris, Sifan Wang, and Liu Yang. Physics-informed machine learning. Nature Reviews Physics , 3(6):422–440, 2021. [89] Zhiyuan Zhao, Xueying Ding, and B. Aditya Prakash. PINNsformer: A transformer-based framework for physics-informed neural networks. In The Twelfth International Conference on Learning Representations ,2024. URL https://openreview.net/forum?id=DO2WFXU1Be .[90] J. Nathan Kutz. Machine learning for parameter estimation. Proceedings of the National Academy of Sciences , 120(12):e2300990120, 2023. doi: 10.1073/pnas.2300990120. URL https://www.pnas.org/doi/ abs/10.1073/pnas.2300990120 .[91] Thomas Gaskin, Grigorios A. Pavliotis, and Mark Girolami. Neural parameter calibration for large-scale multiagent models. Proceedings of the National Academy of Sciences , 120(7):e2216415120, 2023. doi: 10.1073/pnas.2216415120. URL https://www.pnas.org/doi/abs/10.1073/pnas.2216415120 .[92] Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. In International Conference on Learning Representations , 2019. URL https://openreview.net/forum?id=Bkg6RiCqY7 .[93] Chika Miyoshi, Staci J Kim, Takahiro Ezaki, Aya Ikkyu, Noriko Hotta-Hirashima, Satomi Kanno, Miyo Kakizaki, Mana Yamada, Shigeharu Wakana, Masashi Yanagisawa, et al. Methodology and theoretical basis of forward genetic screening for sleep/wakefulness in mice. Proceedings of the National Academy of Sciences , 116(32):16062–16067, 2019. [94] Kanako Iwasaki, Noriko Hotta-Hirashima, Hiromasa Funato, and Masashi Yanagisawa. Protocol for sleep analysis in the brain of genetically modified adult mice. STAR protocols , 2(4), 2021. [95] Staci J Kim, Noriko Hotta-Hirashima, Fuyuki Asano, Tomohiro Kitazono, Kanako Iwasaki, Shinya Nakata, Haruna Komiya, Nodoka Asama, Taeko Matsuoka, Tomoyuki Fujiyama, et al. Kinase signalling in excitatory neurons regulates sleep quantity and depth. Nature , 612(7940):512–518, 2022. [96] Shinya Nakata, Tomoyuki Fujiyama, Fuyuki Asano, Haruna Komiya, Noriko Hotta-Hirashima, Motoki Juichi, Daiki Komine, Miyo Kakizaki, Aya Ikkyu, Seiya Mizuno, Satoru Takahashi, Chika Miyoshi, Hiromasa Funato, and Masashi Yanagisawa. Partial activation of salt-inducible kinase 3 delays the onset of wakefulness and alleviates hypersomnia due to the lack of protein kinase a-phosphorylation site. Sleep ,48(2):zsae279, 02 2025. ISSN 0161-8105. doi: 10.1093/sleep/zsae279. URL https://doi.org/10.1093/ sleep/zsae279 .[97] Charles R Harris, K Jarrod Millman, Stéfan J Van Der Walt, Ralf Gommers, Pauli Virtanen, David Cournapeau, Eric Wieser, Julian Taylor, Sebastian Berg, Nathaniel J Smith, et al. Array programming with numpy. nature , 585(7825):357–362, 2020. [98] Stefan Elfwing, Eiji Uchibe, and Kenji Doya. Sigmoid-weighted linear units for neural network function approximation in reinforcement learning. Neural networks , 107:3–11, 2018. [99] Diederik P Kingma and Jimmy Ba. Adam: A method for stochastic optimization. arXiv preprint arXiv:1412.6980 , 2014. [100] Michael Poli, Stefano Massaroli, Atsushi Yamashita, Hajime Asama, Jinkyoo Park, and Stefano Ermon. Torchdyn: implicit models and neural numerical methods in pytorch. In Neural Information Processing Systems, Workshop on Physical Reasoning and Inductive Biases for the Real World , volume 2, 2021. [101] Abraham Lempel and Jacob Ziv. On the complexity of finite sequences. IEEE Transactions on information theory , 22(1):75–81, 1976. 
+
+25 Supplementary Information 
+
+# 1 Theoretical background 
+
+In this section, we provide the theoretical background of Koopman identification of non-autonomous dynamics (KIND). Specifically, we explain how KIND estimates time-varying Koopman matrices from sampled trajectories, and under what conditions its reconstruction errors remain controlled between measurements. To this end, we first describe the time-varying eigensystem realization algorithm (TVERA) [51] together with its coordinate correction, and then derive error bounds for the reconstructed Koopman matrices and state trajectories. 
+
+1.1 Time-varying eigensystem realization algorithm (TVERA) 
+
+The first step of KIND is to estimate a sequence of linear evolution matrices from discrete trajectory measurements. For this, we adopt the free-response ensemble construction of TVERA [51], in which the columns of a Hankel-like matrix consist of the responses measured from different initial conditions. The coordinate transformations developed in TVERA also underlie its application to finite-dimensional Koopman approximations [54]. Below, we derive this ensemble construction, state the rank conditions that it requires, and explain how the coordinate alignment affects the estimated spectra. 
+
+1.1.1 Realization from finite trajectory data 
+
+Let us consider an ensemble of measurements {x(j) 
+
+> i
+
+}i=1 ,...,P ; j=1 ,...,Q , where each x(j) 
+
+> i
+
+∈ Rn is sampled at the same time ti across trajectories. To derive the realization relations, we suppose that these measurements admit the finite-dimensional linear time-varying representation 
+
+z(j) 
+
+> k+1
+
+= Akz(j) 
+
+> k
+
+,
+
+x(j) 
+
+> k
+
+= Ckz(j) 
+
+> k
+
+,
+
+(1) with a fixed state dimension r. Here, the matrices Ak ∈ Rr×r and Ck ∈ Rn×r are shared across all trajectories, while the initial states may differ from one trajectory to another. We note that the existence of an exact finite-dimensional representation is assumed for the sake of this derivation. Even when such a representation is unavailable, the same construction still yields a reduced approximation of the data. By recursive substitution, we obtain 
+
+x(j) 
+
+> k+ℓ
+
+= Ck+ℓAk+ℓ−1 · · · Akz(j) 
+
+> k
+
+. (2) Hence, stacking p successive measurements from q ≤ Q trajectories leads to the Hankel-like matrix 
+
+H(p,q ) 
+
+> k
+
+=
+
+⎛⎜⎜⎜⎜⎜⎝
+
+x(1)  
+
+> k
+
+x(2)  
+
+> k
+
+· · · x(q)
+
+> k
+
+x(1)  
+
+> k+1
+
+x(2)  
+
+> k+1
+
+· · · x(q)
+
+> k+1
+
+... ... . . . ...
+
+x(1)  
+
+> k+p−1
+
+x(2)  
+
+> k+p−1
+
+· · · x(q)
+
+> k+p−1
+
+⎞⎟⎟⎟⎟⎟⎠
+
+= OkZk, (3) where 
+
+Ok =
+
+⎛⎜⎜⎜⎜⎝
+
+Ck
+
+Ck+1 Ak
+
+...
+
+Ck+p−1Ak+p−2 · · · Ak
+
+⎞⎟⎟⎟⎟⎠ , Zk =(︂ z(1)  
+
+> k
+
+z(2)  
+
+> k
+
+· · · z(q)
+
+> k
+
+)︂ . (4) 26 Here, Ok ∈ Rpn ×r is the observability matrix, which maps the realization state to the stacked measurements, and Zk ∈ Rr×q collects the states of the ensemble. To recover an r-dimensional realization exactly, we assume that Ok has full column rank and Zk has full row rank at each time under consideration. Although the dimension conditions pn ≥ r and q ≥ r are necessary for this assumption, they are not sufficient on their own: the measurements must also resolve all realization directions, and the ensemble states must span them. Under these conditions, the ensemble states satisfy 
+
+Zk+1 = AkZk, (5) and the Moore–Penrose pseudoinverse then gives 
+
+Ak = Zk+1 Z†
+
+> k
+
+, (6) where we used ZkZ† 
+
+> k
+
+= Ir.In practice, however, the factors Ok and Zk are not known. Following the realization based on singular value decomposition (SVD) in TVERA [51], we therefore estimate them from the leading m
+
+singular components, 
+
+H(p,q ) 
+
+> k
+
+≈ Uk,m Σk,m V T
+
+> k,m
+
+, (7) and define ˆOk = Uk,m Σ1/2
+
+> k,m
+
+, ˆZk = Σ 1/2
+
+> k,m
+
+V T
+
+> k,m
+
+. (8) Here, the retained singular values are positive, and m is kept fixed across time. The transition matrix is then estimated as ˆAk = ˆZk+1 ˆZ†
+
+> k
+
+. (9) When the data are noise-free and of rank r, choosing m = r makes the SVD factorization exact. In the presence of noise, rank truncation, or a finite-dimensional approximation of nonlinear dynamics, on the other hand, the estimated factors do not necessarily satisfy an exact linear evolution. In this case, ˆAk is the minimizer of ∥ ˆZk+1 − B ˆZk∥F over B ∈ Rm×m, and the corresponding transition residual is ˆZk+1 − ˆAk ˆZk = ˆZk+1 (︁ Iq − ˆZ† 
+
+> k
+
+ˆZk)︁ . (10) Note that this residual measures the mismatch between successive realization states, and thus it should be distinguished from the SVD truncation error of each Hankel-like matrix. The exact coordinate identities derived below hold under the assumed realization model with m = r.
+
+1.1.2 Coordinate transformations and spectral comparison 
+
+The SVD defines a realization basis separately at each time, and the effect of this time-dependent choice of basis on the transition matrices is described by the time-varying coordinate transformations in TVERA [51]. To see this directly in the exact-rank setting, we first note that the factorization 
+
+H(p,q ) 
+
+> k
+
+= OkZk implies col( H(p,q ) 
+
+> k
+
+) ⊆ col( Ok). Since both spaces have dimension r, they coincide. Moreover, the exact SVD factorization gives the same column space for ˆOk. As a result, the columns of Ok and ˆOk form two bases of the same space, so that there exists an invertible matrix Tk satisfying ˆOk = OkTk. (11) Substituting this relation into OkZk = ˆOk ˆZk and multiplying by O†
+
+> k
+
+, we then obtain ˆZk = T −1 
+
+> k
+
+Zk. (12) 27 Because Zk has full row rank, these two relations lead to ˆAk = T −1
+
+> k+1
+
+Zk+1 Z†
+
+> k
+
+Tk
+
+= T −1
+
+> k+1
+
+AkTk. (13) In other words, the estimated transition matrix maps between the basis at tk and the basis at tk+1 .Thus, whenever these two bases differ, (13) is not a similarity transformation, and the eigenvalues of ˆAk do not necessarily coincide with those of Ak.TVERA resolves this issue by comparing the matrices after a coordinate correction [51, 54]. With the notation above, the corrected matrices are given by ˜Ak = O†
+
+> k
+
+Ok+1 Ak, ˜ˆAk = ˆO† 
+
+> k
+
+ˆOk+1 ˆAk. (14) Since Ok has full column rank, we have ( OkTk)† = T −1 
+
+> k
+
+O†
+
+> k
+
+, and hence ˜ˆAk = T −1 
+
+> k
+
+O†
+
+> k
+
+Ok+1 Tk+1 T −1
+
+> k+1
+
+AkTk
+
+= T −1 
+
+> k
+
+˜AkTk. (15) That is, the corrected matrices share the same eigenvalues in the exact-rank setting. We emphasize that this spectral equivalence holds between ˜Ak and ˜ˆAk, and it does not mean that their spectra coincide with that of the uncorrected matrix Ak. In KIND, we take the eigenvalues of the estimated corrected matrices as the diagonal entries of Λ k, and match these entries across time to obtain the sequences on which the Koopman-matrix autoencoder is trained. Note that, in Materials and Methods of the main text, the estimated factors ˆOk and ˆZk are denoted by Ok and Xk, and the corrected estimate ˜ˆAk is denoted by ˜Ak.The correction factor also admits a simple local interpretation. Suppose that O(t) is a fixed continuous family of matrices with full column rank near t. Then, by continuity, 
+
+O(t)†O(t + h) = Ir + O(t)†[︁ O(t + h) − O(t)]︁ −→ Ir (h → 0) . (16) If O(t) is furthermore differentiable, the difference from the identity is O(h). This explains why the alignment correction is small when the observability matrix varies smoothly over a short interval. We note, however, that applying this observation to Hankel matrices reconstructed at different sampling intervals additionally requires control of their dependence on h and of their conditioning. In particular, this limit by itself does not establish the convergence of continuous-time generator spectra obtained by taking a logarithm and dividing by h.The finite-data construction described so far is summarized in the following algorithm. While the coordinate identities above describe its exact-rank case, the algorithm itself is run with a chosen retained dimension m.28 Algorithm 1 Estimating time-varying spectra from a trajectory ensemble 
+
+Require: Measurements {x(j) 
+
+> i
+
+}i=1 ,...,P ; j=1 ,...,Q , block count p < P , ensemble size q ≤ Q, retained dimension m 
+
+> 1:
+
+for k = 1 , . . . , P − p + 1 do  
+
+> 2:
+
+Construct H(p,q ) 
+
+> k
+
+from the measurements using (3).  
+
+> 3:
+
+Compute its leading m singular components Uk,m , Σk,m , V k,m . 
+
+> 4:
+
+ˆOk ← Uk,m Σ1/2
+
+> k,m
+
+, ˆZk ← Σ1/2
+
+> k,m
+
+V T
+
+> k,m
+
+. 
+
+> 5:
+
+for k = 1 , . . . , P − p do  
+
+> 6:
+
+ˆAk ← ˆZk+1 ˆZ†
+
+> k
+
+. 
+
+> 7:
+
+˜ˆAk ← ˆO† 
+
+> k
+
+ˆOk+1 ˆAk. 
+
+> 8:
+
+Form Λ k from the eigenvalues of ˜ˆAk. 
+
+> 9:
+
+Match eigenvalue entries across adjacent times as described in the implementation section.  
+
+> 10:
+
+return {Λk}P −pk=1 .
+
+1.2 KIND: Koopman identification of non-autonomous dynamics 
+
+Although KIND learns from measurements taken at discrete times, it reconstructs trajectories between them. The following two propositions quantify how small errors at the measurement times translate into accurate reconstruction throughout the sampled interval, provided that the second time derivative of the reconstruction error is bounded. The first proposition deals with the reconstructed Koopman matrices, and the second with the decoded state trajectories. Both proofs rely on the remainder estimate of linear interpolation applied to the error curve, so that each bound consists of a contribution from the sampled errors and an additional term proportional to the squared sampling interval. Here, the sampled errors refer to maximum residual norms, and we discuss their relation to the training losses below. Throughout both results, we consider uniformly spaced times tk = kh for k = 0 , . . . , N , with 
+
+h = ∆ t and T = N h , and relabel the available Koopman matrices accordingly. In what follows, matrix norms are Frobenius norms, and state-vector norms are Euclidean norms. 
+
+1.2.1 Reconstructing Koopman matrices between measurements 
+
+Recall that the encoder u maps each Koopman matrix to a latent variable Lk, the trainable matrix M
+
+advances this variable by one sampling step, and the decoder v maps it back to a Koopman matrix. As in the training of Koopman autoencoders [6], the reconstruction v(u(Λ k)) and the prediction 
+
+v(M u (Λ k)) are compared with Λ k and Λ k+1 , respectively, and the resulting differences define the reconstruction residual and the one-step prediction residual used in Materials and Methods. For an intermediate time t = tk + τ h , KIND decodes the fractional latent evolution M τ u(Λ k). Hence, the two sampled residuals control this local reconstruction at its endpoints. The fractional powers of M are defined through the latent parameterization. Specifically, for a complex latent multiplier mj = exp( aj + i bj ), the fixed phase parameter bj gives mτj = exp( τ a j + i τ b j ). Equivalently, each real two-dimensional scale-rotation block is evaluated with log-scale τ a j and angle τ b j . To define the error between measurements, we also need a reference against which the reconstruction is compared. For this purpose, we fix a twice continuously differentiable diagonal reference curve Λ d(t) with Λ d(tk) = Λ k, independently of the learned reconstruction. While its values at the measurement times are specified by the sampled matrices, its behavior between them is an assumption of our analysis. The subscript is used to distinguish these discrete-time multipliers from the continuous-time rates that evolve the Koopman coordinates. 29 Proposition 1 (Koopman-matrix reconstruction) For each interval [tk, t k+1 ], define the local reconstruction and its error by ˜︁ 
+
+Λk(t) = v(︂ M (t−tk )/h u(Λ k))︂ , ek(t) = ˜︁ Λk(t) − Λd(t). (17) 
+
+Suppose that the fractional powers use a fixed smooth parameterization, that each ek is twice continu-ously differentiable on its closed interval, and that 
+
+max  
+
+> 0≤k<N
+
+sup  
+
+> t∈[tk,t k+1 ]
+
+∥e′′ 
+
+> k
+
+(t)∥ ≤ CΛ. (18) 
+
+Assume that the sampled reconstruction and one-step prediction errors satisfy 
+
+max  
+
+> 0≤k≤N
+
+∥v(u(Λ k)) − Λk∥ ≤ εrec ,
+
+max  
+
+> 0≤k<N
+
+∥v(M u (Λ k)) − Λk+1 ∥ ≤ εpred . (19) 
+
+Then, for t = tk + τ h with 0 ≤ τ ≤ 1,
+
+∥˜︁ Λk(t) − Λd(t)∥ ≤ (1 − τ )εrec + τ ε pred + CΛ
+
+2 τ (1 − τ )h2. (20) 
+
+Consequently, the uniform error over all local reconstructions satisfies 
+
+max  
+
+> 0≤k<N
+
+sup  
+
+> t∈[tk,t k+1 ]
+
+∥˜︁ Λk(t) − Λd(t)∥ ≤ max {εrec , ε pred } + CΛ
+
+8 h2. (21) 
+
+Proof. On a fixed interval, we rescale the error and subtract the line joining its endpoint values: 
+
+E(τ ) = ek(tk + τ h ), R(τ ) = E(τ ) − (1 − τ )E(0) − τ E (1) . (22) Then the remainder satisfies R(0) = R(1) = 0 and R′′ (τ ) = h2e′′ 
+
+> k
+
+(tk + τ h ). Integrating twice and imposing these endpoint values, we obtain 
+
+R(τ ) = −(1 − τ )∫︂ 
+
+> τ
+> 0
+
+sR ′′ (s) ds − τ∫︂ 
+
+> 1
+> τ
+
+(1 − s)R′′ (s) ds. (23) Together with the curvature bound (18), this implies 
+
+∥R(τ )∥ ≤ CΛh2[︃ (1 − τ )∫︂ 
+
+> τ
+> 0
+
+s ds + τ∫︂ 
+
+> 1
+> τ
+
+(1 − s) ds ]︃ 
+
+= CΛ
+
+2 τ (1 − τ )h2.
+
+(24) On the other hand, the local definition gives E(0) = v(u(Λ k)) − Λk and E(1) = v(M u (Λ k)) − Λk+1 .Hence, applying the triangle inequality to (22) proves (20). Finally, (21) follows from the inequalities 
+
+τ (1 − τ ) ≤ 1/4 and (1 − τ )εrec + τ ε pred ≤ max {εrec , ε pred }. ■
+
+Remark 1 (Consistency at interval boundaries). At a measurement time shared by two adjacent intervals, the prediction from the preceding interval and the reconstruction from the following interval may differ, but by at most εpred + εrec . Both values satisfy the uniform bound, and any such jump vanishes as these endpoint errors vanish. Smoothness is required only within each local interval, so the adjacent reconstructions do not have to agree exactly where they join. Proposition 1 concerns the discrete-time multipliers relative to the prescribed reference. In the state reconstruction, the local decoded multipliers define ˜︁ Λ( t), which is then converted to rates as Λ( t) = h−1 log ˜︁ Λ( t). Transferring the bound to these rates therefore requires, in addition, control of the logarithm on a consistent branch away from zero and of the error amplification by h−1. Moreover, the accuracy of the TVERA estimates of the sampled targets has to be analyzed separately. 30 1.2.2 Reconstructing state trajectories between measurements 
+
+Once the Koopman dynamics are learned, KIND maps an initial state to ξ(0) = ψ(x(0)), evolves the Koopman coordinates according to ˙ξ(t) = Λ( t)ξ(t), and decodes the trajectory as ˆ x(t) = ϕ(ξ(t), t ). During training, this decoded trajectory is compared with the measurements at the sampled times. The next proposition applies directly to the total error of the decoded state trajectory, in which the effects of the learned embedding, evolution, and decoder are all included. As a result, it relates the state-estimation residuals to the error between measurements without requiring a separate error bound for each learned component. 
+
+Proposition 2 (State-trajectory reconstruction) Let ˆx(t) = ϕ(ξ(t), t ) be a continuous recon-struction on [0 , T ], and define e(t) = ˆ x(t) − x(t). Suppose that the restriction of e to each [tk, t k+1 ] is twice continuously differentiable, with one-sided derivatives at the endpoints, and that 
+
+max  
+
+> 0≤k<N
+
+sup  
+
+> t∈[tk,t k+1 ]
+
+∥e′′ (t)∥ ≤ Cx, max  
+
+> 0≤k≤N
+
+∥e(tk)∥ ≤ εest . (25) 
+
+Then, for t = tk + τ h with 0 ≤ τ ≤ 1,
+
+∥ˆx(t) − x(t)∥ ≤ (1 − τ )∥e(tk)∥ + τ ∥e(tk+1 )∥ + Cx
+
+2 τ (1 − τ )h2. (26) 
+
+Consequently, 
+
+sup  
+
+> t∈[0 ,T ]
+
+∥ˆx(t) − x(t)∥ ≤ εest + Cx
+
+8 h2. (27) 
+
+Proof. On each interval, we set E(τ ) = e(tk + τ h ) and subtract its endpoint interpolant as in (22). By the same integral identity used in the proof of Proposition 1, the remainder is bounded by 
+
+Cxτ (1 − τ )h2/2, and adding the endpoint terms proves (26). Taking the supremum and using the sampled error bound then gives (27). ■
+
+Remark 2 (Sampling density and convergence). Each of the two bounds separates the sampled endpoint errors from the additional error allowed between measurements. To see what this implies for convergence, let us consider reconstructions indexed by h on a fixed interval [0 , T ] as h → 0. Since the discrete-time targets and their prescribed reference may also depend on h, the multiplier errors are measured relative to the corresponding reference Λ d,h . If 
+
+εrec (h) → 0, εpred (h) → 0, εest (h) → 0, (28) and 
+
+CΛ(h)h2 → 0, Cx(h)h2 → 0, (29) then the corresponding uniform multiplier and state-trajectory reconstruction errors tend to zero throughout the sampled interval. In particular, uniformly bounded curvature constants are sufficient for the curvature contributions to vanish, and under these uniform bounds, sampled errors of order 
+
+O(h2) lead to uniform reconstruction errors of order O(h2). At a fixed sampling interval, on the other hand, the additional term CΛh2/8 or Cxh2/8 remains in the bound even when the sampled errors are zero. For nonuniform sampling, the local bounds hold with the corresponding interval lengths, and the uniform bound with the largest gap between measurements. 
+
+Remark 3 (Relation to training losses). The reconstruction, prediction, and state-estimation losses penalize the sampled residuals that appear in the propositions. Some care is needed, however, when the bounds are applied in practice. First, the evaluated residuals must include the endpoints of the reconstruction under consideration. For instance, in windowed training, a multistep prediction 31 from an earlier window start is generally different from the one-step prediction initialized at the current measurement. In addition, the losses are averages, whereas the propositions involve maxima. For K endpoint residuals with mean squared norm ℓ, their maximum norm is bounded by √Kℓ , and if the reported loss additionally averages over D real scalar components per residual, the corresponding bound becomes √KDℓ . Thus, when the number of residuals changes under refinement, it is sufficient that the relevant product Kℓ (or KDℓ ) converges to zero for these loss-based bounds to imply vanishing maximum errors. We also remark that the curvature bounds remain additional assumptions, as they are not controlled by these discrete losses alone. When multiple trajectories are considered, endpoint and curvature bounds common to all of them give a result that is uniform over the ensemble. Extrapolation and generalization to new initial conditions, however, need to be assessed separately. In summary, within the sampled interval, the two propositions quantify how small sampled residuals, together with a controlled error curvature, support accurate reconstruction between measurements. 
+
+# 2 Supplementary information for implementation 
+
+We implemented KIND in three successive stages: spectral estimation from the sampled trajectories, learning the evolution of the estimated Koopman matrices, and learning the initial-state encoder and the state decoder. The spectral stage was completed before the Koopman-matrix autoencoder was trained, and the parameters of this autoencoder were then held fixed during state-space training. In this section, we describe the data construction, numerical representations, training objectives, and trajectory reconstruction used in these stages. 
+
+2.1 TVERA implementation for the numerical experiments 
+
+To apply Algorithm 1 to each numerical system, we specified the number of time blocks in the Hankel-like matrix and the retained rank. We then matched the estimated eigenvalues across successive time points to form the sequences used to train the Koopman-matrix autoencoder. 
+
+2.1.1 Trajectory layout and rank truncation 
+
+In the numerical experiments, the input consisted of q trajectories with P sampled times and n
+
+observed state variables. All trajectories shared the same time grid and governing dynamics, but started from different initial conditions. Each column of the Hankel-like matrix in (3) stacked p
+
+successive state vectors, resulting in a matrix of size pn × q. We used all available training trajectories as columns, and constructed the matrix directly from the raw state variables. At every time, we retained the largest m singular components in the SVD, keeping the retained dimension the same throughout a sequence. We also verified that m did not exceed the numerical rank of either of the two Hankel-like matrices used to estimate a transition. Table S1 lists the values of p and m chosen for the three numerical systems. Here, the block count p determines the temporal extent of each column, whereas m determines the dimension of the estimated Koopman matrices. Given P measurements, this construction yields P − p + 1 Hankel-like matrices and P − p evolution matrices. Estimating the evolution matrix at tk requires measurements through tk+p, since the calculation involves both H(p,q ) 
+
+> k
+
+and H(p,q ) 
+
+> k+1
+
+.32 Table S1: Hankel construction for the numerical comparisons. Here, n is the observed state dimension, 
+
+q is the number of trajectory columns, p is the number of time blocks, and m is the retained rank. The trajectory counts listed are the baseline values, which were varied in the training-trajectory-count experiments. 
+
+System n q p m
+
+Illustrative example 2 36 7 3Duffing oscillator 2 1,000 30 7Non-autonomous Lorenz system 3 100 30 7
+
+2.1.2 Matching eigenvalues across time 
+
+We computed the SVD, pseudoinverses, and eigenvalues of the corrected matrices ˜ˆAk defined in (14) using NumPy [97]. Since an eigendecomposition does not return the eigenvalues in an order that is consistent across time, we matched them before training the Koopman-matrix autoencoder. Let λ(i)
+
+> k
+
+denote the ith tracked eigenvalue at time tk, and let η(j) 
+
+> k+1
+
+denote an unmatched candidate at the next time. We defined the matching costs as 
+
+C(i,j,k )val =⃓⃓⃓ η(j) 
+
+> k+1
+
+− λ(i)
+
+> k
+
+⃓⃓⃓ ,C(i,j,k )inc =⃓⃓⃓ (η(j) 
+
+> k+1
+
+− λ(i) 
+
+> k
+
+) − (λ(i) 
+
+> k
+
+− λ(i)
+
+> k−1
+
+)⃓⃓⃓ .
+
+(30) The second cost compares successive increments at the fixed sampling interval. Since no preceding increment is available at the first matching step, only the value cost was used there. For all subsequent steps, we used the gated cost 
+
+C(i,j,k )Total =
+
+⎧⎨⎩
+
+ωval C(i,j,k )val + ωinc C(i,j,k )inc , C(i,j,k )val ≤ τmatch ,ωval C(i,j,k )val + Pmatch , C(i,j,k )val > τ match . (31) We set ωval = ωinc = 1, τmatch = 10 −3, and Pmatch = 10 6. Thus, a candidate outside the threshold was still admissible, but incurred the additional penalty. We computed the assignment greedily, following the order of the previously tracked components. Specifically, each component was paired with the lowest-cost candidate that had not already been assigned at that step. This yields a one-to-one correspondence without having to solve the global minimum-cost assignment problem. The resulting sequence defines the diagonal entries of Λ k. This matching is intended to promote the temporal consistency of the estimated components. It neither resolves ambiguities at repeated eigenvalues nor establishes a unique Koopman coordinate system. 
+
+2.2 Koopman-matrix autoencoder 
+
+TVERA provides the Koopman matrices only at the discrete measurement times. In the second stage, the Koopman-matrix autoencoder learns their temporal evolution in a latent space governed by a constant matrix, which allows the matrices to be reconstructed between measurements as well. Below, we describe the numerical representation, training objective, and network settings used in this stage. 
+
+2.2.1 Complex representation and latent evolution 
+
+Both the encoder and the decoder of the Koopman-matrix autoencoder were fully connected networks with sigmoid-weighted linear unit (SiLU) hidden activations [98] and affine output layers. Since the 33 diagonal of Λ k is complex, we represented it at the encoder input and the decoder output by the real vector 
+
+rk =(︁ Re λ(1)  
+
+> k
+
+, . . . , Re λ(m) 
+
+> k
+
+, Im λ(1)  
+
+> k
+
+, . . . , Im λ(m)  
+
+> k)︁ ⊤
+
+∈ R2m. (32) Similarly, the encoder output had 2 l real components, which were grouped into adjacent pairs to represent l complex latent coordinates. Each pair evolved through a trainable scale-rotation block, 
+
+MR = blockdiag lj=1 [︄ eaj(︄ cos bj − sin bj
+
+sin bj cos bj)︄]︄ . (33) This is the real representation of M = diag( eaj +i bj ). For a fractional step s, we replaced aj and bj
+
+with sa j and sb j , so that the learned phase bj specifies the branch used for the fractional evolution. We left the log-scales unconstrained, which allows both growth and decay. Before training, we replaced every TVERA eigenvalue with modulus below ϵλ = 0 .1 by the positive real value ϵλ, thereby setting its phase to zero. We applied neither input normalization nor upper-magnitude clipping. In the training objective below, rk denotes the real vector obtained after this preprocessing, which serves both as the encoder input and as the reconstruction or prediction target. Finally, the decoded eigenvalues were recovered by combining the first m outputs as real parts with the last m outputs as imaginary parts. 
+
+2.2.2 Windowed training objective 
+
+We trained the autoencoder on all overlapping windows of WΛ consecutive Koopman matrices, with a stride of one measurement. For a window beginning at index k, the latent prediction and the decoded prediction at offset s were 
+
+zk,s = M s
+
+> R
+
+u(rk),ˆ︁ rk,s = v(zk,s ). (34) Since WΛ counts observations, the longest prediction spans WΛ − 1 sampling steps, which corresponds to the rollout length in Materials and Methods of the main text. For a minibatch B of B windows and WΛ ≥ 2, we minimized the objective 
+
+JΛ = 12mBW Λ∑︂ k∈B 
+
+> WΛ−1∑︂
+> s=0
+
+∥ˆ︁ rk,s − rk+s∥22
+
++ ωlin 
+
+2lB (WΛ − 1) ∑︂ k∈B 
+
+> WΛ−1∑︂
+> s=1
+
+∥zk,s − u(rk+s)∥22.
+
+(35) The first term combines the reconstruction at s = 0 with the predictions at subsequent times. The second term encourages the evolved latent coordinates to be consistent with the directly encoded ones, as in the training of Koopman autoencoders [6], and gradients were propagated through both encoder evaluations in this term. With the averaging factors above, these losses are means over real scalar components. The training windows were shuffled at each epoch. Given NΛ windows and a target of bΛ
+
+minibatches, we set the minibatch size to max {1, ⌈NΛ/ max(1 , b Λ)⌉} . For optimization, we used Adam with decoupled weight decay (AdamW) [92], with separate parameter groups for the latent scale-rotation parameters and for the encoder and decoder networks (see Table S2 for the learning rates and weight decay). We applied weight decay to both groups and clipped the total gradient norm at 1. The learning rates were reduced by a StepLR scheduler at the intervals and by the factors listed in the same table. 34 2.2.3 Network architectures and training settings 
+
+The settings used to train the Koopman-matrix autoencoder for the three numerical systems are summarized in Table S2, and the corresponding settings for state-space training are given in Table S3.                                                      
+
+> Table S2: Koopman-matrix training settings for the numerical comparisons. The hidden widths apply to both the encoder and the decoder. Separate learning rates were specified for the latent evolution matrix Mand for the encoder and decoder networks. Setting Illustrative Duffing Lorenz Hidden widths 256 ,256 ,256 256 ,256 ,256 256 ,256 ,256 Complex latent dimension l12 15 21 Window length WΛ777Consistency weight ωlin 10 0.1 1Maximum epochs 20,000 20,000 10,000 Base learning rate 10 −310 −310 −3
+> Learning rate for M10 −110 −110 −1
+> Learning rate for networks 10 −310 −310 −3
+> Weight decay 10 −510 −510 −5
+> Target batch count bΛ335StepLR interval (epochs) 2,000 2,000 100 StepLR decay factor 0.9 0.9 0.95
+
+We trained all Koopman-matrix autoencoders for the prescribed maximum number of epochs, without early stopping. 
+
+2.3 State-space autoencoder 
+
+In the final stage, the state-space autoencoder uses the learned Koopman dynamics to reconstruct trajectories from an initial state. Below, we describe how the estimated Koopman multipliers are converted to continuous-time rates, how the Koopman coordinates are propagated, and how the encoder and decoder are trained. 
+
+2.3.1 Continuous-time rates and a shared propagator 
+
+Once the Koopman-matrix autoencoder was trained, we fixed its parameters. The discrete-time multipliers were then obtained from the local reconstruction in (17) at all times required for state propagation, including the intermediate Runge–Kutta stages. Each local reconstruction was initialized from the encoded, preprocessed TVERA estimate at the left endpoint of its interval. Note that decoding this initial encoding does not necessarily recover the target exactly, and that adjacent local reconstructions do not necessarily agree at their shared endpoint. We converted the decoded diagonal entries ˜︁ λ(j)(t) to continuous-time rates by Λjj (t) = log |˜︁ λ(j)(t)| + i unwrap (︂ arg ˜︁ λ(j)(t))︂ 
+
+∆tdata 
+
+. (36) Here, phase unwrapping was applied componentwise, and separately along the endpoint and midpoint time grids. This conversion is based on the observation interval rather than on the finer integration step, and it requires the decoded multipliers to be nonzero. Depending on the system (Table S3), we additionally subtracted from each complex rate its temporal mean over the dense training grid. We denote the rates used for propagation by αj (t), 35 which equal Λ jj (t) without centering and Λ jj (t) − Λjj with centering. The same mean was used during evaluation. This operation centers the rates, not the observed state variables. Since the propagation matrix is diagonal, the response to any encoded initial state can be written in terms of a common diagonal propagator, 
+
+gj (t) = exp (︃∫︂ 
+
+> t
+> 0
+
+αj (s) ds )︃ , G(t) = diag( g1(t), . . . , g m(t)) , ξi(t) = G(t)ψ(xi(0)) . (37) We evaluated these gains numerically by integrating ˙ gj = αj (t) gj from gj (0) = 1 with the fourth-order Runge–Kutta (RK4) method, so that an analytic evaluation of the integral is not required. The gains were computed only once and then reused across trajectories and optimization steps during state-space training, which avoids repeating the integration whenever the initial-state encoder and decoder are updated. For dense evaluation, one can equivalently integrate the encoded initial state directly. 
+
+2.3.2 State reconstruction and training windows 
+
+The initial-state encoder mapped xi(0) ∈ Rn to 2 m real outputs, ordered as all real parts followed by all imaginary parts. The decoder took these 2 m components of ξi(t) together with the scalar time t
+
+as inputs, and returned ˆ︁ xi(t) ∈ Rn. Both networks used SiLU hidden activations and affine output layers, and time was measured from the start of the original trajectory. For state-space training, we used windows containing at most Wx measurement times, which were allowed to overlap. It is worth noting that a window beginning later in the trajectory was not initialized from the observed state at the window start. Instead, it still used the encoding of xi(0) and the propagator from time zero. For a minibatch Bx containing Bx windows of the same length w,the loss was 
+
+Jx = 1
+
+nB xw∑︂ (i,k )∈B x
+
+> w−1∑︂
+> s=0
+
+∥ϕ(G(tk+s)ψ(xi(0)) , t k+s) − xi(tk+s)∥22 . (38) This corresponds to a mean squared error (MSE) over trajectory windows, times, and state components. The window starts were taken from the measurement indices, and when the target number of starts was smaller than the number of measurements, we selected them on an evenly spaced integer grid. Windows that reached the trajectory endpoint were retained with their available lengths and grouped by length. We shuffled both the order of the windows within each group and the order of the groups. The minibatch size was determined from the total number of trajectory windows and the target batch count by the same ceiling rule as above. As in Koopman-matrix training, we used AdamW and StepLR for optimization, but gradient norms were not clipped in state-space training. 36 Table S3: State-space training settings for the numerical comparisons.                                                         
+
+> Setting Illustrative Duffing Lorenz Encoder hidden widths 32 ,32 128 ,128 64 ,128 ,64 Decoder hidden widths 64 ,128 ,64 256 ,512 ,256 256 ,512 ,256 Maximum epochs 40,000 20,000 20,000 Learning rate 10 −310 −310 −3
+> Weight decay 0.007 0.007 0.1 Window length Wx10 10 7Target window starts 100 100 100 Target batch count 30 52StepLR interval (epochs) 2,000 800 1,000 StepLR decay factor 0.9 0.9 0.9 Logging interval (epochs) 500 500 500 Stopping patience (evaluations) off 78Rate centering off on on Exponential moving average decay 0.999 0.999 0.999
+
+2.4 Stopping criteria and checkpoint selection 
+
+During state-space training, we monitored the mean minibatch training loss at the logging intervals listed in Table S3. Whenever the logged loss fell below the lowest previously logged value, the patience counter was reset, whereas a higher loss increased the counter by one and an equal loss left it unchanged. Training was terminated at the maximum epoch count or, when early stopping was enabled, as soon as the counter reached the stopping patience listed in the same table. For the Koopman-matrix autoencoder, we used the parameters obtained at the end of training. For the state-space autoencoder, on the other hand, we maintained exponential moving averages of the encoder and decoder parameters, which were updated after each optimizer step with a decay factor of 0.999, and we used these averaged parameters for evaluation. During training, we saved a checkpoint whenever the dense-grid MSE on the trajectory used for visualization improved, and we used the best checkpoint for the reported results. 
+
+2.5 Numerical data and evaluation 
+
+We generated the reference trajectories using fourth-order Runge–Kutta integration with a time step of 10 −4, with initial conditions sampled uniformly from the domains in Table S4. For the baseline comparisons, observations were sampled at intervals of 0 .1, and this interval was varied in the sampling-interval experiments. The simulations were extended beyond the final Koopman-matrix estimation time in order to supply the additional observations required by the Hankel construction.            
+
+> Table S4: Initial conditions for the numerical examples. The ensemble sizes and Hankel parameters are given in Table S1. System Training domain Illustrative example [0 ,1] 2
+> Duffing oscillator [−1.5,1.5] 2
+> Non-autonomous Lorenz system [−2.5,2.5] 2×[12 .5,17 .5]
+
+37 2.5.1 Periodic replay 
+
+For trajectory continuation, KIND repeatedly used a reconstructed sequence of continuous-time Koopman rates over an interval of length Tmod . Specifically, at each repetition boundary, the final predicted state was re-encoded into Koopman coordinates, which were then evolved using the same rate sequence. The state decoder was given the time measured from the start of each repetition interval, and no additional observations were supplied during this continuation. We used Tmod = 3 for the illustrative example, continuing from t = 3 to t = 10, and Tmod = 4 for the Duffing oscillator, continuing from t = 4 to t = 20. These prescribed repetition intervals are integer multiples of the periods of the time-varying parameters. 
+
+2.6 Baseline methods and comparison 
+
+To assess the estimation accuracy and computational cost of KIND, we compared it with two baseline methods: neural ordinary differential equations (neural ODE) [62] and time-varying sparse identification of nonlinear dynamics (TVSINDy) [61]. In this section, we describe how these two baselines were implemented and how their performance was evaluated. 
+
+2.6.1 Neural ODE 
+
+The neural ODE baseline [62] represents the state dynamics as ˙ x = fθ(x, t ), where fθ is a fully connected network that receives the state and the scalar time as inputs. We used a network with three hidden layers with SiLU activations and an affine output layer (see Table S5 for the system-specific architecture and training settings). We trained the network on full-trajectory rollouts, each initialized from the first observed state of the trajectory. The loss was the mean squared prediction error over the minibatch, all measurement times including the initial time, and all state components. The trajectories were assigned to fixed minibatches of approximately equal size, without shuffling. For optimization, we used Adam [99] with an initial learning rate of 10 −3, zero weight decay, and no gradient clipping, and the learning rate was multiplied by 0.9 every 1,000 epochs using StepLR. Both the forward integration and the adjoint solver were based on RK4 in torchdyn [100]. During training, the measurement grid was used directly for the illustrative example, whereas each measurement interval was subdivided into steps no larger than 10 −2 for the Duffing and Lorenz runs. Dense evaluation was performed on the 10 −4 reference grid. We used this fixed-step solver throughout and did not use adaptive error tolerances. For early stopping, we monitored the component-averaged training error accumulated during each logged epoch. We checked this criterion at epoch 1, at each logging interval, and at the final epoch, and terminated training after five consecutive checks without a strict improvement (i.e., a tie was counted as a non-improvement), subject to the maximum epoch count. We retained both the checkpoint with the lowest logged training error and the final checkpoint, and evaluated them separately. In the comparison, we used the errors of the former on the additional initial conditions. 38 Table S5: Neural ODE training settings for the numerical comparisons. Measurements were sampled at intervals of 0 .1. The integration steps used during training are listed separately. Setting Illustrative Duffing Lorenz Hidden widths 128 , 256 , 128 256 , 512 , 256 256 , 512 , 256 Training trajectories 36 1,000 100 Minibatches per epoch 5 4 4Training integration step 0.1 ≤ 10 −2 ≤ 10 −2         
+
+> Maximum epochs 10,000 3,000 3,000 Logging interval (epochs) 100 50 50 Additional evaluation trajectories 8200 20
+
+For periodic replay, the model was first integrated with the original time as its input. After a prescribed switching time, the integration proceeded in segments, using time modulo the repetition interval. Each segment started from the preceding predicted endpoint, without further observations. For the illustrative example, we switched at t = 3 and continued the integration to t = 10 with period 3, whereas for the Duffing oscillator, we switched at t = 4 and continued to t = 20 with period 4. For the replay, we also used the checkpoint with the lowest logged training error. 
+
+2.6.2 Time-varying SINDy (TVSINDy) 
+
+The TVSINDy baseline [61] fits time-varying coefficients to a library consisting of a constant and all state monomials of total degree at most three. In this formulation, the time dependence enters through the coefficients, and not through an explicit time variable in the library. This construction gives 10 terms for the two-dimensional systems and 20 terms for the Lorenz system. We estimated the time derivatives from the sampled trajectories using centered finite differences at interior points and one-sided differences at the endpoints, and did so before selecting the fitting windows. For each forward window [ s, s + w], the observations and derivatives from all training trajectories were pooled, and the fitted coefficient matrix was assigned to the left endpoint s. We used a window width of w = 1 and advanced successive windows by 0.1 time units. To support these windows, the data were generated up to one window width beyond the nominal fitting endpoint. The coefficients were estimated by sequentially thresholded ridge regression, without library-column normalization. Starting from a ridge solution, the coefficients with absolute value below the threshold were set to zero, and the remaining coefficients were refitted separately for each state equation. This iteration was repeated until the zero pattern no longer changed or the maximum iteration count was reached. The fitting settings are given in Table S6. 39 Table S6: TVSINDy fitting settings for the numerical comparisons. The fitting parameters were shared across the three numerical systems. Trajectory counts and time intervals were set separately for each experiment. Setting Value Polynomial degree 3, including a constant Sine terms Disabled Derivative estimator Finite differences Forward-window width / advance 1 / 0.1 Absolute coefficient threshold 5 × 10 −2    
+
+> Ridge penalty 10 −8
+> Maximum threshold–refit iterations 20 Coefficient interpolation Linear Reference and rollout integration RK4, step 10 −4
+
+Between the fitted times, the coefficient matrices were linearly interpolated, and outside the fitted range, the endpoint values were used. During trajectory integration, we evaluated the coefficients at the periodic time coordinate τ (t) = s0 + (( t − s0) mod Trep ), where s0 is the first fitted coefficient time and Trep is a prescribed repetition interval. This mapping was applied throughout the rollout, including the nominal fitting interval, and the state was carried forward without resets at repetition boundaries. In the runs with a sampling interval of 0 .1, the nominal fitting endpoints were 3, 8, and 5 for the illustrative, Duffing, and Lorenz systems, respectively. Because of the forward windows, the corresponding observed-data endpoints were 4, 9, and 6. The evaluation endpoints were 10, 20, and 5, and the repetition intervals were 3, 4, and 5. We computed the errors separately over the nominal fitting interval, the full evaluation interval, and the times strictly beyond the nominal fitting endpoint. For the additional trajectories, we computed the errors over the latter two intervals. 
+
+2.6.3 Evaluation across initial conditions and seeds 
+
+We evaluated KIND, neural ODE [62], and TVSINDy [61] against dense reference trajectories. For an evaluation grid containing Neval times, the component-averaged MSE for one trajectory is defined as MSE = 1
+
+nN eval 
+
+> Neval ∑︂
+> k=1
+
+∥ˆ︁ x(tk) − x(tk)∥22. (39) The measurement-grid and dense-grid errors follow the same definition, each on its respective grid. In addition to the trajectory used for visualization, we evaluated each method on qextra = ⌈0.2q⌉
+
+additional initial conditions, which amounts to 8, 200, and 20 trajectories for the illustrative, Duffing, and Lorenz systems, respectively. To obtain them, we generated q + qextra initial conditions from the seed of each run and retained the final qextra samples. Consequently, for the same seed, ensemble size, and uniform-sampling domain, all methods were evaluated on the same additional initial conditions. The plotted distributions consist of the trajectory-level errors on these initial conditions. For the Duffing oscillator, all methods were evaluated over [0 , 4] in-distribution and (4 , 20] out-of-distribution, where the dynamics over [0 , 4] were repeated for extrapolation. Although the neural ODE and TVSINDy models for this system were trained on measurements through t = 8, we used only their dynamics over [0 , 4] in this evaluation. In the comparison, we used 36, 1,000, and 100 training trajectories for the illustrative, Duffing, and Lorenz systems, respectively, with a baseline sampling interval of 0 .1. We used four random seeds: 42, 84, 126, and 168. The baseline ensemble sizes and Hankel parameters are listed in Table S1. 40 To obtain the error distributions, we pooled, for each method and plotted condition, the trajectory-level errors across the runs. Among these, we retained the finite, nonnegative values and removed the errors below Q1 − 3 IQR or above Q3 + 3 IQR, where IQR = Q3 − Q1 is the interquartile range and Q1 and Q3 are the first and third quartiles. When the IQR was zero, no additional values were removed. For the sampling-interval plots, we applied this procedure separately at each sampling interval and summarized the retained values by their median and interquartile range. As described in Materials and Methods in the main text, we measured the wall-clock time for the full analysis workflow, which includes data generation, model training or fitting, trajectory evaluation, plotting, and metric calculation. All timing comparisons were performed in the computational environment described there. Each run used eight CPU cores. In addition, KIND and neural ODE used the NVIDIA RTX PRO 6000 Blackwell GPU, whereas TVSINDy ran entirely on the CPUs. 
+
+2.7 EEG feature construction and model analysis 
+
+In the EEG analysis, we compared three types of 16-s segments, all of which begin in non-rapid eye movement (NREM) sleep. The segments centered on a transition contained 8 s of data on either side of the onset of wakefulness (NR:W) or rapid eye movement sleep (NR:R). For sustained NREM sleep (NR:NR), we selected the centers within uninterrupted NREM bouts, giving priority to the times with the longest uninterrupted NREM duration on both sides. For each segment, we constructed Hankel matrices with 30 columns, where each column stacks 40 consecutive feature vectors and adjacent columns are shifted by one sample. In TVERA, we retained two singular directions, which yields a pair of Koopman eigenvalues at each time step. At the rank-two cutoff, however, the modes that are retained can change over time, which can make the individual eigenvalues difficult to track. We therefore used a heuristic continuity criterion for autoencoder training: at every pair of adjacent time points, the two eigenvalues had to admit a one-to-one matching in which both distances in the complex plane were at most 0.3. 
+
+2.7.1 EEG feature extraction 
+
+The full feature list is given in Supplementary Table 1 in Li et al. [77]. We advanced a 1,500-sample window by 10 samples at a time and assigned each feature vector to the window center. Each vector therefore incorporated 3 s of EEG on either side of its timestamp, including at sleep-state transitions and segment boundaries. We standardized each feature using its mean and standard deviation over the recording. We computed the differences between consecutive EEG samples and applied a zero-phase, second-order Butterworth bandpass filter (0.1–32 Hz) to the resulting signal. We used the processed signal for band powers and their ratios, peak frequencies, temporal coherence, phase–amplitude coupling, and catch22 descriptors [78]. We estimated power spectra using seven tapers with a time–bandwidth product of 4. For temporal coherence, we divided each window into six 1-s subsegments and estimated magnitude-squared coherence for all 15 pairs using 55-sample Hamming windows with 50% overlap. We averaged the spectra across pairs, interpolated the result onto a 0.5-Hz grid from 0 to 30 Hz, and averaged the bins within each band. For phase–amplitude coupling, we paired the phase of each lower-frequency band with the amplitude of each higher-frequency band. We used the raw EEG for normalized Lempel–Ziv complexity and spectral slope. For complexity, we binarized each window at its mean and normalized the LZ76 parsing count C as C log 2(N )/N , with 
+
+N = 1 ,500 [101]. For spectral slope, we fitted a straight line to log 10 power against log 10 frequency over 0.1–32 Hz and used the negative of the fitted slope. 41 2.7.2 Koopman and latent spectral summaries 
+
+We fitted a separate Koopman-matrix autoencoder to each retained segment. As preprocessing, we matched the eigenvalues at successive times by minimum total distance, imposed a lower bound of 0.1 on their moduli, subtracted each mode’s temporal mean, and divided by a common scale of 0.0093. The encoder and the decoder each had three hidden layers of width 256 with SiLU activations, and the latent space comprised 30 complex components. The model was trained on all overlapping windows of 20 consecutive spectra, with a batch size of 128. We used AdamW with initial learning rates of 10 −3 for the networks and 10 −2 for M , weight decay of 10 −4, and gradient norm clipping at 1, and halved the learning rates every 1,000 epochs. We trained each model for 10,000 epochs. For the latent summaries, we used the checkpoint with the lowest total training loss. For each retained segment, we calculated the Koopman eigenvalue variability SΛ and the normalized Frobenius distance ∥M − I∥F, effect as defined in Materials and Methods of the main text. For segments with no effective components, this distance was undefined. For each animal and group (NR:NR, NR:W, and NR:R), we took the median of each measure across the retained segments with finite values, requiring at least five such segments. The three pairs of groups were then compared using two-sided Wilcoxon signed-rank tests on the animal medians, paired within animal, where each comparison required at least five animals with values in both groups. 
+
+2.7.3 Frequency-dependent weighting 
+
+In practice, a strict latent consistency constraint can cause the model to neglect the high-frequency components of λ(t), driving the latent matrix M toward the identity. Since these high-frequency components also play an important role in sleep-stage transitions, we relaxed the latent consistency constraint on them by using frequency-dependent weights. Specifically, the coefficient for component 
+
+j was 
+
+ω′ 
+
+> j, lin
+
+= ωlin 
+
+1 + ( fj /f s)2 , fj = | arg( mj )|
+
+2π∆t , (40) where the sampling interval was ∆ t = 0 .04 s, the reference frequency was fs = 2 Hz, and the latent consistency coefficient was ωlin = 10. The weights were computed from the current latent multipliers, without propagating gradients through them. Finally, we divided the weighted consistency error by the weighted mean squared deviation of the encoded targets about the per-coordinate mean across the batch and time steps, adding 10 −12 to the denominator. 
+
+# 3 Supplementary Figures 
+
+Here, we provide seven supplementary figures. They illustrate the persistence of spatial patterns in the learned Koopman coordinates and the extrapolation of Koopman eigenvalues through latent evolution. They also show how estimation accuracy and computational cost vary with the number of training trajectories and how the sampling interval affects estimation accuracy. 42 0 1Normalized value 
+
+> 10
+> 1
+
+Fig. S1: Persistence of spatial patterns in the learned Koopman coordinates. Heat maps show the real parts (top), imaginary parts (middle), and moduli (bottom) of the three Koopman coordinates in the illustrative example at t = 0 , 1, 2, and 3. The displayed heat maps contract toward the origin since the dynamics of the illustrative example converge to zero, but the characteristic spatial patterns of each coordinate persist across the four times. 
+
+43 20 
+
+-20 
+
+0
+
+25 
+
+-25 
+
+0
+
+50 
+
+10 
+
+30 
+
+0 1 2 3 4 5
+
+-20 
+
+0
+
+20  -25 
+
+0
+
+25 
+
+10 
+
+30 
+
+50 
+
+20 
+
+-20 
+
+0
+
+25 
+
+-25 
+
+0
+
+50 
+
+10 
+
+30 
+
+0 1 2 3 4 5
+
+-20 
+
+0
+
+20  -25 
+
+0
+
+25 
+
+10 
+
+30 
+
+50 
+
+True 
+
+Neural ODE 
+
+True 
+
+TVSINDy 
+
+a
+
+bFig. S2: Baseline trajectory estimates for the non-autonomous Lorenz system. True and estimated trajectories from baseline methods, neural ODE (a) and TVSINDy (b) . Neural ODE follows the broad trajectory trend but smooths out rapid oscillations, whereas TVSINDy deviates in both the timing and amplitude of the oscillations. 
+
+44 10 -5 
+
+> 10 -4
+> 10 -3
+> MSE
+
+a
+
+b      
+
+> 10 -5
+> 10 -4
+> 10 -3
+> MSE
+> 918 27 36 72 108 144
+> Number of training trajectories
+> 100
+> 200
+> 300
+> Wall-clock time (min)
+
+c       
+
+> 10 -5
+> 10 -4
+> 10 -3
+> 10 -5
+> 10 -4
+> 10 -3
+> 0100 200 300 0100 200 300
+> Wall-clock time (min)
+> MSE
+> KIND
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+
+Fig. S3: Dependence on training trajectory count for the illustrative example. Training ensembles contain 9, 18, 27, 36, 72, 108, or 144 trajectories. Blue, red, and green denote KIND, neural ODE, and TVSINDy, respectively. All results were evaluated on 20% additional trajectories. To prevent outliers from distorting the figure, a 3-IQR filter was applied once when computing the error bars in (a) and (b) . (a) Median MSE with interquartile ranges for the in-distribution (top) and out-of-distribution (bottom) comparisons. (b) 
+
+Mean wall-clock time, with error bars showing one sample standard deviation. (c) Wall-clock time versus median MSE for individual runs in the in-distribution (left) and out-of-distribution (right) comparisons. Larger circles indicate more training trajectories. The seeds, evaluation intervals, and filtering are described in Section 2.6.3. For KIND, increasing the training ensemble from 9 to 18 trajectories sharply reduced the median MSE in both evaluation intervals. Further increases yielded smaller improvements, while the wall-clock time changed relatively little across the tested ensemble sizes. These results indicate that KIND can learn the illustrative dynamics from a relatively small training ensemble. 
+
+45 250  500  750  1000  1200  1400  1600 
+
+> Number of training trajectories
+> 100
+> 200
+> 300
+> 10 -4
+> 10 -2
+> 10 0
+> 10 -4
+> 10 -2
+> 10 0
+> MSE MSE Wall-clock time (min)
+
+c        
+
+> 10 -4
+> 10 -2
+> 10 0
+> 10 -2
+> 10 0
+> 0100 200 300 0100 200 300
+> Wall-clock time (min)
+> MSE
+> 400 400
+
+a
+
+b KIND 
+
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+
+Fig. S4: Dependence on training trajectory count for the Duffing oscillator. Training ensembles contain 250, 500, 750, 1,000, 1,200, 1,400, or 1,600 trajectories. Blue, red, and green denote KIND, neural ODE, and TVSINDy, respectively. To prevent outliers from distorting the figure, a 3-IQR filter was applied once when computing the error bars in (a) and (b) . (a) Median MSE across additional initial conditions, with interquartile ranges, for the in-distribution (top) and out-of-distribution (bottom) comparisons. (b) Mean wall-clock time, with error bars showing one sample standard deviation. (c) Wall-clock time versus median MSE for individual runs in the in-distribution (left) and out-of-distribution (right) comparisons. Larger squares indicate more training trajectories. The seeds and evaluation intervals are described in Section 2.6.3. For KIND, the in-distribution error decreased as the training ensemble grew, whereas the out-of-distribution error remained high for 250–750 trajectories and dropped sharply at 1,000 trajectories. Further increases yielded comparatively modest error reductions while generally increasing the wall-clock time. Thus, in these experiments, accurate extrapolation of the Duffing dynamics requires a larger training ensemble than reconstruction within the training interval. 
+
+46 10 0        
+
+> 10 1
+> 10 2
+> MSE
+> 0
+> 40
+> 80
+> 30 50 70 100 200 300 400
+> Wall-clock time (min)
+> Number of training trajectories
+> Wall-clock time (min)
+> 040 80
+> 10 0
+> 10 1
+> 10 2
+> MSE
+
+c
+
+a
+
+b
+
+> KIND
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+
+Fig. S5: Dependence on training trajectory count for the non-autonomous Lorenz system. Training ensembles contain 30, 50, 70, 100, 200, 300, or 400 trajectories. Blue, red, and green denote KIND, neural ODE, and TVSINDy, respectively. To prevent outliers from distorting the figure, a 3-IQR filter was applied once when computing the error bars in (a) and (b) . (a) Median MSE across additional initial conditions, with interquartile ranges. (b) Mean wall-clock time, with error bars showing one sample standard deviation. (c) 
+
+Wall-clock time versus median MSE for individual runs. Larger triangles indicate more training trajectories. The seeds and evaluation intervals are described in Section 2.6.3. For KIND, the median MSE decreased as the training ensemble grew to 200 trajectories, with little further reduction at 300 or 400 trajectories despite the additional computation time. In contrast, the median errors of neural ODE and TVSINDy changed comparatively little over the tested range. These results show diminishing gains from increasing the training ensemble under the model and training settings used here. 
+
+47 10 -5 
+
+> 10 -4
+> 10 -3
+> MSE
+> KIND
+> Neural ODE
+> TVSINDy
+
+a
+
+b
+
+> 10 -4
+> 10 -2
+> 10 0
+> MSE
+> Illustrative example
+> Duffing oscillator
+> Lorenz attractor
+> 10 0
+> 10 1
+> 10 2
+> MSE
+
+c      
+
+> 0.08 0.1 0.12 0.14 0.16 0.18 0.2
+> Sampling interval
+> KIND
+> Neural ODE
+> TVSINDy
+> KIND
+> Neural ODE
+> TVSINDy
+
+Fig. S6: Estimation error across sampling intervals. Panels (a–c) show the illustrative example, Duffing oscillator, and non-autonomous Lorenz system, using 36, 1,000, and 100 training trajectories, respectively. The sampling interval ranges from 0.08 to 0.20 in increments of 0.02. Blue, red, and green denote KIND, neural ODE, and TVSINDy, respectively. At each interval, points show the median MSE across additional initial conditions pooled over the runs, and error bars span the first and third quartiles. Finite, nonnegative errors were retained, and the 3-IQR rule was applied before summarization, as defined in Section 2.6.3. The errors were computed over the evaluation intervals described in that section. For KIND, the median MSE generally decreased as the sampling interval became smaller in the illustrative example and the non-autonomous Lorenz system, indicating that the reconstruction becomes more accurate as the measurements become more densely spaced. This decrease was particularly pronounced for the Lorenz system. In contrast, the Duffing error decreased when the sampling interval was reduced from its largest value, and remained relatively stable over the rest of the tested range. These results show that the sensitivity to temporal sampling depends on the system being reconstructed. 
+
+48 1 2 3 3.7 0
+
+> 0.4
+> 0.7
+> 1
+> Estim.
+> Data
+
+Fig. S7: Extrapolation of Koopman eigenvalues through latent evolution. The real parts of three Koopman eigenvalue components are shown for the illustrative example. Black points show sampled eigenvalues, and blue and red curves show estimates within and beyond the training interval, respectively. The Koopman-matrix autoencoder was trained using eigenvalues up to t = 3. Beyond this time, predictions were obtained as v(M (t−3) /∆tu(Λ ∗)), where Λ ∗ is the final training matrix at t = 3 and ∆ t is the sampling interval. The predictions followed the eigenvalue trajectories through t = 3 .7, showing that latent evolution can extend the Koopman-matrix sequence without periodically replaying it. This continuation can help recover the estimation interval that is lost near the end of the observations because of the measurements required for Hankel construction. 
+
+49

@@ -1,0 +1,856 @@
+Title: IG-FM: Imputation-Guided Flow Matching for Multivariate Time-Series Generation
+
+URL Source: https://arxiv.org/pdf/2612.23917v1
+
+Published Time: Wed, 16 Dec 2026 02:25:23 GMT
+
+Number of Pages: 14
+
+Markdown Content:
+# IG-FM: Imputation-Guided Flow Matching for Multivariate Time-Series Generation 
+
+Ling Cheng ∗, Kexin Wei ∗, Viktor Schlegel ∗¶∥ , Qian Shao †, Anna Bird ∗, Wei Wei ‡, Nick Oliver ∗§ ,and Anil Anthony Bharath ∗¶ ∗Imperial College London, Imperial Global Singapore, Singapore 
+
+†Singapore Management University, Singapore 
+
+‡Huazhong University of Science and Technology, China 
+
+§Department of Metabolism, Digestion and Reproduction, Imperial College London, UK 
+
+¶Department of Biomedical Engineering, Imperial College London, UK 
+
+∥Department of Computer Science, University of Manchester, UK 
+
+{l.cheng1, k.wei, v.schlegel, a.bird, nick.oliver, a.bharath }@imperial.ac.uk, qianshao.2020@smu.edu.sg, weiw@hust.edu.cn 
+
+Abstract —High-fidelity multivariate time-series generation re-quires preserving not only per-channel marginals and temporal dynamics, but also cross-channel dependencies and latent factor structure. Existing methods often address this challenge with frequency-domain losses or dedicated channel-wise modules, which add separate inductive components while underusing the conditional structure already available in the training windows. We propose IG-FM (Imputation-Guided Flow Matching ), a gen-erative flow-matching framework that uses imputation as an auxiliary task. Under the flow matching framework, at each step, a shared flow velocity predictor (analogous to the noise predictor in Denoising Diffusion Probabilistic Models-DDPM) is trained with both an unconditional generation loss and a masked conditional velocity loss. The auxiliary branch randomly masks observed cells across variables and time, conditions on the remaining cells, and predicts the clean-data velocity on the hidden targets, while a detached clean-sample estimate from the unconditional branch is reused as a soft prior. This design keeps the auxiliary signal tied to the generation path, stabilizes masked recovery, and encourages the model to learn diverse temporal and cross-channel dependencies through random masking. We further introduce bottleneck decorrelation and cross-correlation-map regularization to encourage non-redundant, correlation-aware latent factors. On four public multivariate time-series benchmarks, IG-FM achieves the best result in 14 of 16 headline comparisons, outperforming the strongest baseline with an average reduction of 45.4% in Context-FID, while obtaining the best predictive score on all four datasets and the best correlation score on three of four datasets. Long-horizon, ablation, and feature- and population-level analyses further indicate that the gains are mainly driven by the imputation-guided co-task and extend to temporal, marginal, and cross-channel dependency statistics. 
+
+Index Terms —time-series synthesis, imputation, generative models, flow matching, data management. 
+
+I. I NTRODUCTION 
+
+Multivariate time-series generation is useful for data aug-mentation, simulation, and privacy-preserving data release [1]– [5]. Each channel generated should match the feature-wise value distribution and within-channel temporal dynamics of the real data, while the generated window as a whole should also preserve lagged relations and cross-channel dependen-cies [6]. These joint structures are especially important in Unconditional diffusion with spectral and channel enhancements Imputation co-task enriches flow matching generation  
+
+> Complete window Noised state Unconditional denoising Synthetic window
+> Spectral Fourier loss Channel-wise sequence module
+> Temporal regularity Inter-channel interaction …
+> Velocity predictor
+> Sample noise Masked intermediate state Neural vector field
+> = masked target
+> Intermediate state
+> Masked-target velocity Velocity predictor
+
+Fig. 1. Existing time-series generators typically enhance temporal and inter-channel structure with spectral losses or channel-wise modules. IG-FM augments generation with an simple auxiliary imputation task. During the training, a detached prediction from the generation branch serves as a soft prior for an auxiliary imputation branch, which predicts the velocity target on masked cells. 
+
+domains where variables co-evolve, such as energy, finance, and environmental monitoring. Compared to text or image generation, large-scale pretrain-ing corpora are less common in many time-series domains, due to the heterogeneity across time-series datasets. Therefore, encoding priors in architecture is still important for modeling temporal and cross-channel dependencies. Recent generators explicitly encode such priors through frequency-domain ob-jectives for temporal structure and channel-aware sequence modules for cross-channel dependency modeling [3], [6]–[9]. However, rather than adding a spectral loss or a dedicated channel-wise inference module, we ask whether the complete training windows themselves can provide this supervision on dependency structure through randomized masked recovery. A possible way to expose such dependencies during training is to ask whether part of a complete window can be inferred arXiv:2612.23917v1 [cs.LG] 15 Dec 2026 from the remaining observed values using only time-domain supervision. This idea is related to masked modeling in lan-guage and vision, where recovering hidden tokens or patches from visible context has been used to learn contextual repre-sentations [10]–[12], and to conditional recovery in missing-data and time-series imputation settings [13]–[26], but is rarely used as an auxiliary training signal for unconditional time-series generation. In our scheme, the masked task is not a standalone pretraining or imputation objective, but an aux-iliary flow-matching task for unconditional generation. Each complete training window is converted into multiple masked reconstruction problems, encouraging the shared generator to exploit periodic cues, lagged relations, and cross-channel evidence while leaving the inference-time sampler unchanged. Based on this idea, we thus propose IG-FM ( Imputation-Guided Flow Matching ), a generative linear-path flow-matching framework as shown in Fig. 1. Flow matching learns the transformation from a simple noise distribution to the data distribution by regressing a time-dependent velocity field [27]. Compared with denoising or score matching diffusion mod-els [28], [29], flow matching directly supervises the vector field that transports samples along a prescribed probability path. A shared velocity predictor is trained with two losses on fully observed windows. The generation branch uses the usual unconditional flow-matching objective on the whole window. The imputation-guided branch samples a target mask and a complementary context mask, and asks the same predictor to recover the clean-data velocity on the hidden target cells. Thus, the auxiliary branch supplies additional supervised signal of the same flow field while the inference path remains the original unconditional generator. The two branches are coupled through a detached clean-sample estimate from the generation branch, adapting the masked-modeling intuition of recovering hidden content from visible context [10]–[12] to an auxiliary velocity-matching task for unconditional generation. We also introduce lightweight bottleneck regularizers inspired by redundancy-reduction and factor-separation objectives [30]–[32]. The effect of these training-time signals is analyzed in Sec. V. Our contributions are summarized as follows:  
+
+> •
+
+We propose IG-FM, an imputation-guided flow-matching framework for unconditional multivariate time-series gen-eration. It trains a shared velocity predictor with both full-window generation and masked conditional velocity losses, using a detached sample estimate from the gener-ation branch as a soft prior for masked recovery.  
+
+> •
+
+We introduce correlation-aware bottleneck regularization through Ldec and Lcm , which discourage redundant bot-tleneck dimensions and encourage the predicted clean window to preserve input–latent dependency maps ob-served in the ground truth.  
+
+> •
+
+We show that IG-FM achieves state-of-the-art perfor-mance under the complete-data protocol used by recent baselines. On four public benchmarks, we obtain the best result in 14 of 16 headline comparisons, including all Context-FID and predictive-score comparisons. II. R ELATED WORK 
+
+A. Multivariate time-series generation. 
+
+Multivariate time-series generation aims to synthesize tem-poral windows that match real data in feature-wise marginals, within-channel dynamics, and cross-channel dependencies. It has been studied with adversarial, autoencoder, diffusion, score-based, and flow-based models [1], [2], [5], [28], [29], [33]–[35]. Recent generators further introduce structural priors for temporal and channel modeling, such as Fourier-domain supervision in Diffusion-TS [3], population-level property preservation in PaD-TS [4], and frequency-domain, channel-correlation, and Mamba-based modules in DiM-TS [6], [9], [36], [37]. Related diffusion imputation work such as SSD-TS [8] also uses bidirectional and channel-aware Mamba blocks to model intra-channel and inter-channel dependencies. These methods motivate our focus on temporal and cross-channel structure, but they typically encode it through addi-tional spectral objectives or specialized channel-wise modules. 
+
+B. Reconstruction-aided and masked representation learning. 
+
+Reconstruction-based objectives are widely used to learn contextual representations. Masked language and span pre-diction in BERT and SpanBERT [10], [11], masked patch reconstruction in vision [12], and masked latent prediction in speech [38] all use visible context to infer hidden content. Time-series imputation studies a related conditional recovery problem, with classical, neural, and diffusion-based methods inferring missing values from observed temporal and cross-channel context [13]–[26], [39]–[41]. Our use of masks differs from both masked pretraining and imputation-specific modeling. The training windows are complete, the target task is unconditional generation, and the masked recovery problem is created artificially as an auxiliary velocity-matching task for the same generator used at sampling time. It also differs from generic conditional generation recipes such as classifier-free guidance [42]–[44] and conditional flow matching [45]: IG-FM conditions on partial views of the target time series itself and couples that conditional view to the unconditional linear-path velocity field through a detached clean-sample prior. 
+
+C. Flow matching and correlation-aware representations. 
+
+Flow matching offers a simulation-free alternative to diffusion-style score learning by regressing a time-dependent velocity field from a base distribution to the data distribution. Linear-path flow matching [27], [46], [47] uses a simple interpolation between noise and data, yielding a closed-form target velocity. Later extensions study richer couplings and conditional settings: multisample flow matching [48] improves noise–data couplings within minibatches, while conditional flow matching [45] learns velocity fields under additional conditioning variables. These methods establish flow matching as a flexible generative objective, but they do not address how incomplete or masked views can be used to strengthen dependency modeling in multivariate time-series generation. IG-FM builds on the linear-path identity ˆx0 = xt −
+
+t v θ (xt, t ) and reuses the resulting clean-sample estimate as a stop-gradient soft prior for an auxiliary masked branch. We also introduce representation-level regularization inspired by CausalDiff [32], which uses a Causal Information Bottleneck objective to separate task-relevant factors from nuisance infor-mation in conditional diffusion. Related redundancy-reduction objectives such as Barlow Twins [30] and VICReg [31] also motivate penalizing redundant representation dimensions. In our setting, Ldec and Lcm serve as lightweight correlation-aware biases. They discourage redundant latent dimensions and encourage stable input–latent dependency maps, without making an explicit causal identification claim. III. P RELIMINARIES 
+
+A. Linear-Path Flow Matching 
+
+In flow matching, the model predicts the velocity field that transports a noisy sample toward the data endpoint, analogous to the role of noise predictor in DDPM-style diffusion models. In this work, we use the linear-path formulation [27], [46], [47], which provides a simple interpolation between data and noise and yields a closed-form velocity target. 
+
+Training: Let x0 ∈ RT ×D denote a complete multivariate time-series data drawn from the real data distribution p⋆, and let x1 ∼ N (0 , I ) denote an independent noise endpoint. For a sampled time t ∼ U[0 , 1] under a uniform distribution, the linear interpolant is defined as 
+
+xt = (1 − t)x0 + tx 1, t ∈ [0 , 1] . (1) The corresponding target velocity is constant along this path: 
+
+v⋆ = x1 − x0. (2) A velocity predictor vθ is trained to match this target: 
+
+LFM (θ) = Ex0,x 1,t [︁ ∥vθ (xt, t ) − v⋆∥22]︁ . (3) Thus, the model learns how to move an intermediate point xt
+
+along the path between data and noise. 
+
+Inference: After training, generation is performed by numeri-cally integrating the learned velocity field. Under our conven-tion, x0 denotes the data endpoint and x1 denotes the Gaussian noise endpoint. Therefore, we initialize x1 ∼ N (0 , I ) and integrate the learned ODE backward from t = 1 to t = 0 :
+
+dx t
+
+dt = vθ (xt, t ). (4) Using an Euler solver with step size ∆t, this can be written as 
+
+xt−∆t = xt − ∆t v θ (xt, t ), t : 1 → 0. (5) The endpoint at t = 0 is returned as the generated sample. 
+
+One-step clean estimate: The linear path also provides an algebraic estimate of the clean endpoint at any intermediate time. Since 
+
+xt = (1 − t)x0 + tx 1 = x0 + t(x1 − x0) = x0 + tv ⋆, (6) we have 
+
+x0 = xt − tv ⋆. (7) Replacing the oracle velocity v⋆ with the model prediction gives 
+
+ˆx0(xt, t ) = xt − t v θ (xt, t ). (8) This estimate is not used as the final sampler. Instead, IG-FM uses it during training as a detached soft prior for the masked auxiliary branch. At inference, samples are still generated by multi-step ODE integration using only the unconditional generation branch. 
+
+B. Generation Setting and Masked Auxiliary Views 
+
+Let x0 ∼ p⋆ denote a time series of shape T × D. The goal is to learn a generator ˆpθ whose samples match p⋆ in temporal and cross-channel statistics. Since the benchmarks considered in this paper follow the standard complete-data generation protocol, all training cells are available. We therefore use 
+
+Mobs ≡ 1 as a notational mask. Additionally, we randomly partition the observed cells of each complete window into context and target cells. Given a target rate ¯ρ ∈ (0 , 1) , we sample P ∼ Bern(¯ ρ)T ×D independently of x0 and define 
+
+Mtgt = Mobs ⊙ P, Mcond = Mobs ⊙ (1 − P ),Xcond = Mcond ⊙ x0. (9) The auxiliary branch observes the context values Xcond and is trained to predict the same flow-matching velocity v⋆ =
+
+x1 − x0 only on the hidden target cells Mtgt . The masked view (Mcond , X cond , M tgt ) is used only during training, and during inference, the model performs unconditional generation without masks or context inputs. For compact notation, we define the mask-restricted average of a cell-wise loss as 
+
+⟨ℓ⟩M =∑︁ 
+
+> Ti=1
+
+∑︁ Dj=1 ℓij Mij 
+
+max (︂∑︁ Ti=1 ∑︁ Dj=1 Mij , 1)︂ 
+
+. (10) This averages the cell-wise loss ℓij only over active cells in M .Concretely, the generation loss uses Mobs , while the auxiliary masked-velocity loss uses Mtgt . Following standard complete-data time-series generation benchmarks, we use fixed-length windows and a fixed preprocessing pipeline for all generation metrics. IV. M ETHODOLOGY 
+
+The pipeline of IG-FM is shown in Fig. 2. Given acomplete training window, IG-FM constructs two training tasks. The unconditional generation branch receives only the noised sample, with zero mask, context, and prior inputs, and learns the standard full-window linear-path velocity. Its clean-sample estimate is detached and used as a soft prior for the masked auxiliary branch, which also receives the visible context values under a random mask. The auxiliary branch pre-dicts the clean-data velocity on the hidden target cells and pro-vides the bottleneck representation used by the decorrelation and correlation-map losses, encouraging non-redundant and correlation-faithful latent factors. At inference time, IG-FM reduces to the standard unconditional call vθ (Xt, t, 0, 0, 0) ,with no mask, context, soft prior, or auxiliary objectives. 1 Input complete window    
+
+> Complete training window 𝑋 !
+> 𝒕 𝟏 𝒕 𝟐 𝒕 𝑻
+
+…    
+
+> 𝒅 𝟏
+> 𝒅 𝟐 …
+> 𝒅 𝑫
+> Construct two training views Random auxiliary partition 𝑀 "#$%
+> Visible context cells (condition) Hidden target cells (predict)
+> 𝒕 𝟏 𝒕 𝟐 𝒕 𝑻
+
+… 
+
+> 𝒅 𝟏
+> 𝒅 𝟐 …
+> 𝒅 𝑫
+
+𝑋 !"#$ = 𝑋 % ⨀ 𝑀 !"#$ 
+
+𝑀 &'& = 1 − 𝑀 !"#$  
+
+> 2
+
+Dual-pass training with a shared backbone 
+
+> Unconditional generation branch (main objective)
+
+𝑋 &'
+
+> (noise sample)
+
+0 mask 
+
+> (all zeros)
+
+0 context 
+
+> (all zeros)
+
+0 prior 
+
+> (all zeros)
+
+𝜈 !
+
+> Velocity Predi ctor
+
+𝑉 '(# 
+
+> (velocity field)
+
+𝑋 )%')* 
+
+> (clean sample estimate)
+> Auxiliary imputation branch (train only)
+
+𝑋 &+
+
+> (noise sample)
+
+𝑀 !"#$ 
+
+> (mask: 1=visible)
+
+𝑋 !"#$ 
+
+> (context value)
+
+sg 𝑋 )%')* 
+
+> (soft prior)
+
+𝜈 !
+
+> Velocity Predi ctor
+
+𝑉 +,-
+
+> (velocity field)
+
+𝑧   
+
+> (bottleneck Representation)
+> shared weights (same 𝜃 )
+> 3
+
+Training objectives …
+
+Loss components 
+
+ℒ!"# 
+
+> (generation loss)
+
+ℒ$%& 
+
+> (imputation loss)
+
+ℒ'"( 
+
+> (decorrelation loss)
+
+ℒ(% 
+
+> (correlation map loss)
+
+𝜆    
+
+> (dynamic)
+> penalize off-diagonal latent correlations align input latent correlation maps match 𝑉 %&' on hidden cells (conditioned) predict all cells 𝑉 ()*
+> (unconditioned)
+
+ℒ)*)+,  
+
+> (total training loss)
+> Model is trained jointly with generation as the primary objective. Auxiliary view improves the shared velocity field without changing inference.
+> 4
+
+Inference / Deployment 
+
+Only the generation branch is used at inference time Start from Gaussian noise 
+
+𝑋 !~𝑁(0, 𝑰) 
+
+Unconditional flow-matching sampler 
+
+𝜈 !(𝑋 ", 𝑡, 0, 0, 0) 
+
+Generated sample 
+
+𝑋 " 
+
+> (synthetic time-series window) Inference architecture is identical to the generation path in training; no auxiliary inputs are used.
+> 𝜀 &𝒟 +
+
+𝑧  
+
+> 𝜀 &𝒟 +
+
+𝑧 Fig. 2. Overall training and inference design of IG-FM. Each complete training window yields an unconditional generation view and a random masked auxiliary view. Both branches share the same velocity predictor: the generation branch learns the standard full-window velocity field, while the auxiliary branch uses visible context and a stop-gradient soft prior to predict hidden target-cell velocities. The auxiliary pass also provides the bottleneck representation for decorrelation and correlation-map regularization. Inference uses only the unconditional flow-matching sampler, with no masks, context values, soft prior, or auxiliary objectives. 
+
+A. Shared Velocity Predictor 
+
+Flow matching learns a time-indexed velocity field from a noised state Xt toward the data endpoint. IG-FM uses a single shared velocity predictor for both the unconditional generation branch and the masked auxiliary branch. Since the auxiliary masked branch is designed to improve the same generation field rather than introduce a separate imputation model, the two branches share one predictor and differ only in their conditioning inputs. The predictor is written as vθ (Xt, t, M cond , X cond , X prior ).Its input stem separates the noised state from the conditioning information. We first define the conditioning stem as 
+
+hcond = Wmask Mcond + Wcond Xcond + Wprior Xprior , (11) where Mcond indicates visible context cells, Xcond contains the corresponding context values, Xprior is the detached soft prior from the generation branch, and W∗ are the correspond-ing learnable projection matrices. The full stem representation is then transformed as follow: 
+
+hstem = Win Xt + hcond ,h(0) = hstem + e(t) + Epos . (12) Here e(t) is a sinusoidal flow-time embedding followed by a small MLP, and Epos ∈ RT ×H is a learnable positional embedding. The stem output is processed by a stack of temporal self-attention encoder blocks. The scaled attention of the dot-product used inside each block follows the Transformer attention formulation [49]–[51]. Concretely, given a hidden sequence h ∈ RT ×H , we form: 
+
+(Q, K, V ) = ( hW Q, hW K , hW V ). (13) The scaled dot-product attention is then 
+
+Attn( h) = softmax (︃ QK ⊤
+
+√dk)︃ V. (14) The attention is applied along the temporal dimension, so each time step can attend to other time steps within the same window. We use a pre-normalized residual block: 
+
+h′ = h + MHA(LN( h)) ,
+
+Block enc (h) = h′ + FFN(LN( h′)) , (15) where MHA denotes multi-head self-attention built from Eq. 14, and FFN is a position-wise feed-forward network. The full encoder is a stack of such blocks: 
+
+henc = Eθ (h(0) ) = Block (nenc )enc ◦ · · · ◦ Block (1) enc (h(0) ). (16) The bottleneck representation is obtained by a dedicated bottleneck layer normalization: 
+
+z = LN bot (henc ). (17) Here LN bot is applied independently at each time step over the hidden dimension. For a hidden vector henc ,t, :, it is 
+
+zt,h = γh
+
+henc ,t,h − μt√︁ 
+
+σ2
+
+t + ϵ + βh, (18) where μt and σ2
+
+t are the mean and variance of henc ,t, : across hidden channels. Thus z ∈ RT ×H preserves the temporal resolution of the input while exposing a normalized hidden representation to the decorrelation loss Ldec and the cross-correlation-map loss Lcm , which will be discussed in later section. The decoder maps the bottleneck representation back to a hidden sequence with the same temporal resolution. We use a stack of decoder sequence blocks with the same pre-normalized self-attention and feed-forward structure: 
+
+hdec = Dθ (z) = Block (ndec )dec ◦ · · · ◦ Block (1) dec (z). (19) The velocity head then projects the decoded hidden sequence back to the velocity field in time-series channel space: 
+
+vθ (Xt, t, M cond , X cond , X prior ) = Wout hdec . (20) The prior projection Wprior is initialized with zero weights and no bias. Therefore, the prior stream is inert at initializa-tion and also inactive under unconditional sampling, where 
+
+(Mcond , X cond , X prior ) = (0 , 0, 0) . This design keeps the inference interface identical to a standard unconditional linear-path velocity predictor while still allowing masked condition-ing during training. 
+
+B. Imputation-Guided Dual-Pass Training 
+
+Given the shared predictor above, training should expose the same velocity field to both complete-window generation and conditional hidden-cell recovery. We do this with two linear-path flow-matching views of each complete window: each view draws a noise endpoint, forms Xt = (1 − t)X0 + tX 1,and supervises the constant target velocity X1 − X0 on the cells where that view is responsible. The generation branch supervises all observed cells, while the masked auxiliary branch uses the same velocity target only on hidden cells. For each complete window X0, the generation branch samples time tg ∼ U [0 , 1] and noise Xg 
+
+> 1
+
+∼ N (0 , I ), forms 
+
+Xgt = (1 − tg )X0 + tg Xg 
+
+> 1
+
+, and predicts 
+
+V gen = vθ (Xgt , t g , 0, 0, 0) , (21) 
+
+Lgen =⟨︁ ∥V gen − (Xg 
+
+> 1
+
+− X0)∥22⟩︁ Mobs 
+
+, (22) where ⟨f ⟩M denotes the mask-restricted average over active cells as mentioned in Eq. 10. On fully observed generation benchmarks, Mobs = 1.The same forward pass also gives a clean-sample estimate through the linear-path identity: 
+
+ˆXgen 0 = Xgt − tg V gen . (23) As illustrated in Eq. 8, this estimate is not used as a hard replacement. It is detached and used only as a soft prior for the auxiliary masked view. Under the linear-path objective, 
+
+Xt − tV is the one-step clean-window estimate implied by the predicted velocity; passing it to the masked branch therefore gives the auxiliary task a generation-consistent prior without changing the unconditional sampler. Independently, the masked auxiliary imputation branch draws ti ∼ U [0 , 1] , Xi 
+
+> 1
+
+∼ N (0 , I ), and Xit = (1 − ti)X0 +
+
+tiXi
+
+> 1
+
+. A random partition (Mcond , M tgt ) hides target cells and leaves the remaining cells as context: 
+
+Xcond = Mcond ⊙ X0, (24) 
+
+Xprior = (1 − Mcond ) ⊙ sg[ ˆXgen 0 ], (25) where ⊙ denotes element-wise multiplication. The auxiliary prediction and loss are 
+
+V imp = vθ (Xit , t i, M cond , X cond , X prior ), (26) 
+
+Limp =⟨︁ ∥V imp − (Xi 
+
+> 1
+
+− X0)∥22⟩︁ Mtgt 
+
+. (27) The stop-gradient sg[ ∗] in (25) is essential, since the auxiliary loss can train how the shared predictor uses the prior, but it cannot back-propagate through the generation pass that produced the prior. Across masks, this branch asks the model to recover many conditional views of the same complete sequence, giving the generation model additional supervision on temporal and cross-channel dependencies. 
+
+C. Objective and Correlation-Aware Bottleneck 
+
+The dual-pass construction provides useful masked super-vision, but it also changes the relative amount of supervised signal contributed by the two branches. In addition, without an explicit representation bias, the bottleneck may encode redun-dant or noise-sensitive channel patterns. We therefore com-bine the generation and auxiliary objectives with lightweight correlation-aware bottleneck regularization. The training objective is 
+
+Ltotal = λLgen + Limp + Ldec + Lcm . (28) Here Lgen is the generation loss, Limp is the masked aux-iliary imputation loss, Ldec is the bottleneck decorrelation loss, and Lcm is the cross-correlation-map loss. The coeffi-cient λ balances full-window generation supervision against masked auxiliary supervision. In practice, we use an empirical piecewise-constant schedule that increases λ later in training. This gives the model stronger masked conditional supervision during the early phase and then places more weight on the unconditional generation objective as the sampler-facing velocity field becomes more stable. The training process is summarized in Algo. 1. The two bottleneck regularizers are computed from each masked-branch window independently and then averaged over the minibatch. The first regularizer, Ldec , suppresses redun-dancy within the bottleneck channels, following the general redundancy-reduction principle used in decorrelation-based representation learning [30], [31]. For one window, let z ∈
+
+RT ×H denote the auxiliary-pass bottleneck representation. We temporally standardize each bottleneck channel: 
+
+¯zt,h = zt,h − μzh
+
+σzh + ϵ , μzh = 1
+
+T∑︂ t
+
+zt,h . (29) The within-window bottleneck correlation matrix is the em-pirical temporal correlation between standardized bottleneck channels: 
+
+Ch,h ′ = 1
+
+T∑︂ t
+
+¯zt,h ¯zt,h ′ . (30) 1 Decorrelation regularization (suppresses noisy & redundant relationship) 
+
+> bottleneck representation
+
+𝑧 
+
+𝑇 × 𝐻 
+
+time steps (𝑇 )
+
+latent channels ( 𝐻 )
+
+> standardize (per channel)
+
+𝑧̅ 
+
+𝑇 × 𝐻 
+
+> latent correlation matrix
+
+𝐶 
+
+𝐻 × 𝐻 keep only off-diagonal entries off-diagonal correlation (penalized) penalize 
+
+## ℒ!"#      
+
+> decorrelation loss
+> (e.g., mean squared off-diagonal entries)
+> diagonal (self-correlation) ➔ignored off-diagonal (cross-correlation) ➔penalized
+> 2
+
+Cross-correlation-map regularization (preserves correlation-faithful representations)   
+
+> real window 𝑿 𝟎
+> predicted window 𝑿 "𝟎 𝒊𝒎𝒑
+
+𝑇 × 𝐷 Velocity Predi ctor  
+
+> 𝜀 %𝒟 !
+
+𝑧 
+
+𝑇 × 𝐻 
+
+bottleneck representation 
+
+𝑧 
+
+cross-correlation map (real vs. 𝒛 )
+
+𝑀 !"#$ 
+
+𝐻 × 𝐷 𝑀 %!"& 
+
+cross-correlation map (prediction vs. 𝒛 )
+
+difference between correlation map 
+
+∆= 𝑀 !"#$ − 𝑀 %!"& 
+
+magnitude ℒ#$   
+
+> correlation-map loss
+> (e.g., MSE, ∆"#)
+
+Fig. 3. Correlation-aware bottleneck regularization. The decorrelation loss Ldec suppresses redundant bottleneck dimensions by penalizing off-diagonal latent correlations. The cross-correlation-map loss Lcm matches the H × D input–latent correlation maps computed from the real and reconstructed clean windows. The two losses encourage channel-decomposed and correlation-faithful representations using the already-computed masked-branch bottleneck, without adding another velocity-network forward pass. 
+
+We penalize redundant latent channels by suppressing off-diagonal correlations in C ∈ RH×H :
+
+Ldec = 1
+
+H2∑︂ h̸=h′(︁ 
+
+Ch,h ′)︁ 2, (31) with the final loss averaged over the minibatch. The second regularizer Lcm preserves the input–latent de-pendency structure induced by the bottleneck. Let 
+
+ˆXimp 0 = Xit − tiV imp (32) denote the clean-window estimate from the masked auxiliary branch. We compare how the real clean window and the reconstructed clean window correlate with the bottleneck: 
+
+M real 
+
+d,h = 1
+
+T∑︂ t
+
+ζ(X0)t,d ζ(z)t,h ,M rec 
+
+d,h = 1
+
+T∑︂ t
+
+ζ( ˆXimp 0 )t,d ζ(z)t,h ,
+
+Lcm = MSE (︁ M rec , M real )︁ , (33) where M real , M rec ∈ RD×H . Here ζ(·) denotes per-window temporal standardization along the time axis. For a window tensor U ∈ RT ×D,
+
+ζ(U )t,d = Ut,d − μUd
+
+σUd + ϵ , μUd = 1
+
+T∑︂ t
+
+Ut,d . (34) 
+
+D. Sampling Interface 
+
+Unconditional generation follows Algo. 2: it starts from Gaussian noise and integrates the probability-flow ODE with zero conditioning streams: 
+
+Xt−∆t = Xt − ∆t v θ (Xt, t, 0, 0, 0) . (35) 
+
+Algorithm 1: One training step of IG-FM. 
+
+input : Batch X0, mask sampler, generation weight λ.
+
+output: updated velocity predictor vθ .
+
+1 // Draw masks and flow endpoints 
+
+2 Sample masks (Mcond , M tgt );
+
+3 Sample generation pair (tg , X g 
+
+> 1
+
+);
+
+4 Sample auxiliary pair (ti, X i
+
+> 1
+
+);
+
+5 // Generation branch 
+
+6 Xgt ← (1 − tg )X0 + tg Xg 
+
+> 1
+
+;
+
+7 V gen ← vθ (Xgt , t g , 0, 0, 0) ;
+
+8 Rg ← V gen − (Xg 
+
+> 1
+
+− X0);
+
+9 Lgen ← ⟨∥ Rg ∥22⟩Mobs ;
+
+10 ˆXgen 0 ← Xgt − tg V gen ;
+
+11 // Masked auxiliary branch 
+
+12 Xit ← (1 − ti)X0 + tiXi
+
+> 1
+
+;
+
+13 Xcond ← Mcond ⊙ X0;
+
+14 ¯Xg 
+
+> 0
+
+← sg[ ˆXgen 0 ];
+
+15 Xprior ← (1 − Mcond ) ⊙ ¯Xg 
+
+> 0
+
+;
+
+16 V imp , z ← vθ (Xit , t i, M cond , X cond , X prior );
+
+17 Ri ← V imp − (Xi 
+
+> 1
+
+− X0);
+
+18 Limp ← ⟨∥ Ri∥22⟩Mtgt ;
+
+19 // Correlation-aware bottleneck update 
+
+20 Compute Ldec (z) and Lcm (z, ˆXimp 0 , X 0);
+
+21 Ltotal ← λLgen + Limp + Ldec + Lcm ;
+
+22 Update θ with ∇θ Ltotal ;
+
+23 return vθ
+
+Because the prior and context streams are zeroed, this is the same sampler used by a standard unconditional flow-matching model. The same predictor can also be called with observed cells as context for optional masked conditional sampling. At each step, a generation-mode forward produces ˆx0 = Xt −Algorithm 2: Unconditional sampling.                                                 
+
+> input : Velocity predictor vθ, step count N.
+> output: synthetic window ˆX0.
+> 1// Initialize from the prior
+> 2Xt∼ N (0 , I );
+> 3t←1,∆t←1/N ;
+> 4// Euler integration with zero conditioning
+> 5for k←1to Ndo
+> 6V←vθ(Xt, t, 0,0,0) ;
+> 7Xt←Xt−∆t V ;
+> 8t←t−∆t;
+> 9return ˆX0←Xt
+
+Algorithm 3: Masked conditional sampling.                                                                                        
+
+> input : Observation Xobs , mask Mobs , predictor vθ, steps N.
+> output: conditional sample ˆX0.
+> 1// Initialize context and latent state
+> 2Xcond ←Mobs ⊙Xobs ;
+> 3Xt∼ N (0 , I );
+> 4t←1,∆t←1/N ;
+> 5// Alternate prior refresh and masked update
+> 6for k←1to Ndo
+> 7Vg←vθ(Xt, t, 0,0,0) ;
+> 8ˆx0←Xt−tV g;
+> 9Xprior ←(1 −Mobs )⊙ˆx0;
+> 10 Vi←vθ(Xt, t, M obs , X cond , X prior );
+> 11 Xt←Xt−∆t V i;
+> 12 t←t−∆t;
+> 13 // Enforce exact context preservation
+> 14 ˆX0←Mobs ⊙Xobs ;
+> 15 ˆX0←ˆX0+ (1 −Mobs )⊙Xt;
+> 16 return ˆX0
+
+t v θ (Xt, t, 0, 0, 0) ; the masked-conditioning forward then uses 
+
+Xcond = Mobs ⊙Xobs and Xprior = (1 −Mobs )⊙ ˆx0 to update the hidden cells. The final projection is calculated as: X0 =
+
+Mobs ⊙Xobs +(1 −Mobs )⊙X0. It guaranties exact preservation of the provided context. This interface, summarized in Algo. 3, is included to clarify how the trained predictor can be extended to masked conditional tasks. V. E XPERIMENTS 
+
+We perform empirical evaluation to answer the following research questions:  
+
+> •
+
+RQ1: Does IG-FM improve unconditional multivariate time-series generation quality over representative recent baselines under the standard short-window setting?  
+
+> •
+
+RQ2: Can IG-FM preserve temporal dynamics and cross-channel dependencies when the generation horizon becomes longer?  
+
+> •
+
+RQ3: How much does each component of the imputation-guided dual-pass training recipe contribute to the final generation performance?  
+
+> •
+
+RQ4: Beyond aggregate scalar metrics, does IG-FM better align feature-level, population-level, and latent dis-tributional structure with real time-series data?                     
+
+> TABLE I BENCHMARK DATASETS .
+> Dataset Sample Channel Frequency Content Stocks 3685 61 day Google stock prices and volume. ETTh 17420 71 hour Electricity load and oil temperature. Energy 19735 28 10 min Appliance energy and conditions. KDD-Cup 10920 59 1 hour London air-quality measurements.
+
+A. Experimental Settings 
+
+We follow the complete-data generation protocol established by recent time-series generation work [3], [6]. All models re-ceive complete training windows. Unless otherwise stated, the window length T is 64 , and synthetic samples are generated with 200 Euler steps from X1 ∼ N (0 , I ).
+
+Datasets. Table I lists the statistics of the datasets in our experiments. We utilize four public datasets spanning diverse domains, including finance, electricity, energy, and environ-ment. These datasets are publicly available online [52]–[54]. 
+
+Baselines. We compare IG-FM with representative time-series generation models that cover VAE-based, diffusion-based, and state-space-based generative frameworks. We reuse the released checkpoints and sampling protocol of each baseline when available, window all samples to the same length as the real reference set, and recompute all metrics under one unified evaluation pipeline.  
+
+> •
+
+DiffWave (2021) [55] is a diffusion generator originally proposed for waveform synthesis and adapted as a time-series diffusion baseline.  
+
+> •
+
+TimeVAE (2022) [33] is a variational autoencoder de-signed for multivariate time-series generation.  
+
+> •
+
+Diffusion-TS (2024) [3] generates time series with a diffusion model enhanced by temporal representation and Fourier-domain objectives.  
+
+> •
+
+FourierDiff (2024) [7] performs diffusion-based time-series generation in the frequency domain.  
+
+> •
+
+PaD-TS (2025) [4] introduces population-aware diffusion to improve distributional fidelity of generated time series.  
+
+> •
+
+DiM-TS (2026) [6] uses Mamba-based lag-fusion and channel-permutation modules for multivariate time-series generation. 
+
+Metrics. We evaluate the performance from three aspects: distributional fidelity, temporal and cross-channel dependency preservation, and downstream utility. The four headline met-rics follow prior time-series generation work [1], [3], [4]; the feature and population-level metrics follow TSGBench [56] and PaD-TS [4]. All reported metrics are lower-is-better. 
+
+Distributional fidelity.  
+
+> •
+
+Context-FID score. This metric replaces the original FID feature space with a time-series representation learned by a pretrained TS2Vec model [3], [57]. Real and synthetic windows are first encoded by TS2Vec, and the Fr´ echet distance is then computed between the two representation distributions. A lower score indicates that the synthetic distribution is closer to the real data, which is generally more beneficial for downstream forecasting. TABLE II GENERATION RESULTS WITH LENGTH 64. C-FID, C ORR ., D ISC ., AND PRED . DENOTE CONTEXT -FID, C ORRELATIONAL , D ISCRIMINATIVE , AND    
+
+> PREDICTIVE ,RESPECTIVELY . A LL METRICS ARE LOWER -IS -BETTER . T HE BEST SCORES AND THE SECOND BEST ARE IN BOLD AND UNDERLINED .
+
+Metric Dataset IG-FM (Ours) DiM-TS PaD-TS FourierDiff Diffusion-TS DiffWave TimeVAE C-FID Stocks 0.0111 ±0.0109 0.0419 ±0.0133 0.0884 ±0.5099 0.4967 ±0.2857 0.5502 ±0.1034 3.3776 ±1.1240 0.3487 ±0.0193 ETTh 0.0112 ±0.0034 0.0262 ±0.0040 1.3183 ±0.0971 0.0321 ±0.0003 0.3191 ±0.0099 1.3731 ±0.0376 0.9113 ±0.0247 Energy 0.0221 ±0.0022 0.0315 ±0.0035 0.0643 ±0.0070 0.1960 ±0.0073 0.1318 ±0.0071 4.8899 ±0.5101 3.1035 ±0.0636 KDD-Cup 0.0207 ±0.0012 0.0262 ±0.0017 0.1267 ±0.0184 0.2406 ±0.0099 0.7598 ±0.0555 3.6910 ±0.8172 1.7430 ±0.0984 Corr. Stocks 0.0048 ±0.0011 0.0061 ±0.0033 0.0082 ±0.0014 0.0244 ±0.0085 0.0064 ±0.0010 0.0194 ±0.0039 0.0944 ±0.0052 ETTh 0.0223 ±0.0022 0.0275 ±0.0017 0.1233 ±0.0117 0.0186 ±0.0008 0.0555 ±0.0022 0.2553 ±0.0266 0.0660 ±0.0121 Energy 0.2955 ±0.0346 0.3657 ±0.0313 1.1906 ±0.0798 0.9519 ±0.0173 0.6157 ±0.0903 7.1113 ±0.2673 1.9497 ±0.0706 KDD-Cup 1.5796 ±0.2061 3.0807 ±0.3045 6.0532 ±0.1449 8.4280 ±0.2532 8.6494 ±0.1623 30.6564 ±2.8533 24.5815 ±1.3278 Disc. Stocks 0.0110 ±0.0141 0.0292 ±0.0258 0.0587 ±0.0623 0.0405 ±0.0116 0.1884 ±0.0191 0.1929 ±0.0233 0.1286 ±0.0251 ETTh 0.0043 ±0.0012 0.0147 ±0.0122 0.2155 ±0.0258 0.0114 ±0.0016 0.1005 ±0.0049 0.2028 ±0.0109 0.2039 ±0.0679 Energy 0.2055 ±0.0035 0.2116 ±0.0176 0.3014 ±0.0109 0.1605 ±0.0015 0.3136 ±0.0098 0.4319 ±0.0100 0.4999 ±0.0001 KDD-Cup 0.0263 ±0.0185 0.0937 ±0.1239 0.4200 ±0.0059 0.3681 ±0.0010 0.2281 ±0.0117 0.4860 ±0.0073 0.4605 ±0.0053 Pred. Stocks 0.0363 ±0.0001 0.0368 ±0.0002 0.0393 ±0.0010 0.0364 ±0.0011 0.0402 ±0.0005 0.0376 ±0.0007 0.0387 ±0.0007 ETTh 0.1127 ±0.0011 0.1134 ±0.0020 0.1204 ±0.0006 0.1129 ±0.0024 0.1182 ±0.0020 0.1258 ±0.0007 0.1180 ±0.0026 Energy 0.2462 ±0.0005 0.2477 ±0.0004 0.2591 ±0.0015 0.2511 ±0.0003 0.2500 ±0.0001 0.2547 ±0.0003 0.2945 ±0.0028 KDD-Cup 0.0240 ±0.0002 0.0247 ±0.0001 0.0268 ±0.0002 0.0269 ±0.0001 0.0330 ±0.0008 0.0301 ±0.0009 0.0295 ±0.0002  
+
+> •
+
+Discriminative score. A two-layer GRU classifier is trained to distinguish synthetic windows from real win-dows, where synthetic samples are labeled as 0 and real samples as 1. Given S real samples {xrn}Sn=1 and S
+
+synthetic samples {xfn}Sn=1 , the score is the absolute distance between the classifier accuracy and random guessing. A score of 0 means the two distributions are indistinguishable and 0.5 means trivial separability.  
+
+> •
+
+Marginal Distribution Difference (MDD). For each dimension and time step, histograms of generated values are constructed using the bin centers and widths from the real series. The average absolute bin-wise difference quantifies marginal distribution alignment.  
+
+> •
+
+Skewness Difference (SD). Skewness measures distri-butional asymmetry. We compute skewness for real and generated time series and report their absolute difference.  
+
+> •
+
+Kurtosis Difference (KD). Kurtosis measures tail be-havior and the presence of extreme deviations from the mean. The kurtosis difference is the absolute difference between the real and generated kurtosis values.  
+
+> •
+
+Value Distribution Shift (VDS). This metric measures population-level value-distribution shift by comparing the value distribution of each channel in real data with its counterpart in synthetic data and averaging the distribu-tion distances across channels. 
+
+Temporal and cross-channel dependency preservation.  
+
+> •
+
+Correlational score. This metric measures whether syn-thetic data preserves cross-channel dependency. We com-pute Pearson correlation matrices for real and synthetic data and report the average absolute element-wise differ-ence between the two matrices.  
+
+> •
+
+Autocorrelation Difference (ACD). This metric com-pares the autocorrelation of real and generated time series, measuring whether the synthetic data preserves temporal dependency patterns.  
+
+> •
+
+Functional Dependency Distribution Shift (FDDS). 
+
+This metric measures population-level dependency shift by comparing the distribution of functional dependency scores between every pair of channels in real and syn-thetic data. It captures whether the generated population preserves the cross-channel dependency structure of the real population. 
+
+Downstream utility.  
+
+> •
+
+Predictive score. This metric uses the same GRU-based architecture as the discriminative score but evaluates downstream utility under the Train-Synthetic-Test-Real protocol. A predictor is trained on generated data and evaluated on real held-out windows using mean absolute prediction error. 
+
+B. Main Generation Results 
+
+To answer RQ1, we evaluate generation performance with time window size as 64, as shown in Table II. 
+
+Distributional fidelity and sample realism. IG-FM achieves the best C-FID on all four datasets, reducing the score over the best-performing baseline by 73 .5% on Stocks, 57 .3% on ETTh, 29 .8% on Energy, and 21 .0% on KDD-Cup. This indicates that the imputation-guided auxiliary view improves representation-level alignment between real and generated time series, even on lower-channel datasets where several baselines already capture local temporal patterns. The Disc. score provides a complementary view of sample realism. IG-FM achieves the lowest Disc. on Stocks, ETTh, and KDD-Cup, with relative reductions of 62 .3% , 62 .3% ,and 71 .9% over the second-best method, respectively. On Energy, FourierDiff obtains the lowest Disc., while IG-FM ranks second and remains ahead of DiM-TS. This pattern suggests that the advantage of IG-FM is broadly consistent, TABLE III LONG -TERM TIME -SERIES GENERATION RESULTS AT T =128 AND T =256 . A LL METRICS ARE LOWER -IS -BETTER . T O SAVE SPACE , WE OMIT DIFF WAVE ,   
+
+> THE LEAST COMPETITIVE BASELINE IN THE MAIN GENERATION RESULTS . T HE BEST SCORES ARE IN BOLD AND THE SECOND BEST ARE UNDERLINED .N.A. WHERE MODELS DID NOT CONVERGE DURING TRAINING .
+
+Metric Length Dataset IG-FM (Ours) DiM-TS PaD-TS FourierDiff Diffusion-TS TimeVAE C-FID 128 Stocks 0.0125 ±0.0029 0.0757 ±0.0069 1.2670 ±0.4906 1.4171 ±0.7916 0.6258 ±0.0505 0.5099 ±0.0545 ETTh 0.0228 ±0.0007 0.0758 ±0.0071 3.3307 ±0.3042 0.0909 ±0.0114 1.1468 ±0.4840 1.0704 ±0.0853 Energy 0.0279 ±0.0003 0.0503 ±0.0048 0.2314 ±0.0221 0.3049 ±0.0055 0.1281 ±0.0133 4.9616 ±0.0568 KDD-Cup 0.0504 ±0.0015 0.0554 ±0.0108 0.6618 ±0.0552 0.4597 ±0.0206 0.9509 ±0.0176 4.7677 ±0.3250 256 Stocks 0.0228 ±0.0016 0.0496 ±0.0193 1.4392 ±0.3416 65.8895 ±51.4320 0.7050 ±0.1288 0.4554 ±0.0403 ETTh 0.0953 ±0.0007 0.1276 ±0.0047 3.5495 ±0.4307 0.1769 ±0.0028 2.2896 ±0.1282 1.2165 ±0.1305 Energy 0.0211 ±0.0022 0.0492 ±0.0025 0.3889 ±0.0573 0.6262 ±0.0054 0.1527 ±0.0076 8.2126 ±0.2181 KDD-Cup 0.0261 ±0.0008 0.0711 ±0.0004 1.5343 ±0.1683 N.A. 0.9115 ±0.0328 10.3354 ±0.4932 Corr. 128 Stocks 0.0032 ±0.0004 0.0036 ±0.0016 0.0171 ±0.0104 0.0584 ±0.0068 0.0091 ±0.0050 0.0903 ±0.0077 ETTh 0.0187 ±0.0005 0.0262 ±0.0019 0.1690 ±0.0223 0.0236 ±0.0028 0.0909 ±0.0135 0.0604 ±0.0057 Energy 0.3122 ±0.0259 0.4600 ±0.0493 1.1730 ±0.0243 1.2029 ±0.0751 0.4646 ±0.0504 2.2677 ±0.0702 KDD-Cup 1.8307 ±0.3416 2.9358 ±0.8437 7.1981 ±0.3366 9.9427 ±0.2693 8.9940 ±0.3300 27.3692 ±0.5421 256 Stocks 0.0040 ±0.0003 0.0037 ±0.0017 0.0102 ±0.0021 0.0319 ±0.0218 0.0114 ±0.0045 0.0658 ±0.0013 ETTh 0.0143 ±0.0010 0.0282 ±0.0002 0.1574 ±0.0219 0.0305 ±0.0027 0.1296 ±0.0050 0.0556 ±0.0142 Energy 0.1833 ±0.0314 0.3076 ±0.0469 0.8885 ±0.1663 1.6418 ±0.0076 0.4706 ±0.0572 2.5432 ±0.0426 KDD-Cup 1.9163 ±0.2075 3.0634 ±0.3444 7.9613 ±0.1650 139.2076 ±0.0000 8.9947 ±0.3347 17.6538 ±1.5141 Disc. 128 Stocks 0.0131 ±0.0023 0.0879 ±0.0425 0.1698 ±0.0642 0.0510 ±0.0055 0.1961 ±0.0186 0.1067 ±0.0547 ETTh 0.0047 ±0.0003 0.0296 ±0.0031 0.2621 ±0.0362 0.0256 ±0.0036 0.1614 ±0.0394 0.2178 ±0.0440 Energy 0.2601 ±0.0027 0.4165 ±0.0205 0.3910 ±0.0176 0.2618 ±0.0071 0.3880 ±0.0152 0.4998 ±0.0001 KDD-Cup 0.0933 ±0.0025 0.3568 ±0.1193 0.4518 ±0.0231 0.4454 ±0.0052 0.2781 ±0.0433 0.4621 ±0.0107 256 Stocks 0.0070 ±0.0028 0.0520 ±0.0181 0.1881 ±0.0189 0.2110 ±0.0599 0.2094 ±0.0191 0.0670 ±0.0418 ETTh 0.0045 ±0.0017 0.0163 ±0.0045 0.2527 ±0.0468 0.0296 ±0.0016 0.2304 ±0.0082 0.1892 ±0.0714 Energy 0.3586 ±0.0062 0.4735 ±0.0020 0.3956 ±0.0377 0.3714 ±0.0162 0.3954 ±0.0517 0.4998 ±0.0001 KDD-Cup 0.0148 ±0.0071 0.3025 ±0.1262 0.4156 ±0.0537 N.A. 0.2546 ±0.0129 0.4803 ±0.0039 Pred. 128 Stocks 0.0358 ±0.0001 0.0361 ±0.0001 0.0379 ±0.0014 0.0360 ±0.0000 0.0389 ±0.0002 0.0374 ±0.0006 ETTh 0.1007 ±0.0033 0.1101 ±0.0063 0.1206 ±0.0029 0.1068 ±0.0045 0.1178 ±0.0045 0.1155 ±0.0017 Energy 0.2446 ±0.0006 0.2458 ±0.0008 0.2555 ±0.0008 0.2520 ±0.0005 0.2500 ±0.0008 0.3124 ±0.0009 KDD-Cup 0.0233 ±0.0002 0.0237 ±0.0003 0.0306 ±0.0003 0.0269 ±0.0002 0.0345 ±0.0006 0.0285 ±0.0002 256 Stocks 0.0350 ±0.0001 0.0351 ±0.0001 0.0382 ±0.0008 0.0363 ±0.0017 0.0371 ±0.0003 0.0357 ±0.0003 ETTh 0.0996 ±0.0008 0.1120 ±0.0066 0.1239 ±0.0091 0.0997 ±0.0061 0.1232 ±0.0054 0.1090 ±0.0040 Energy 0.2439 ±0.0007 0.2451 ±0.0007 0.2526 ±0.0000 0.2522 ±0.0002 0.2538 ±0.0047 0.3260 ±0.0037 KDD-Cup 0.0228 ±0.0001 0.0227 ±0.0001 0.0319 ±0.0003 N.A. 0.0293 ±0.0016 0.0273 ±0.0000 
+
+although not every discriminator-based comparison yields the same ordering as C-FID. 
+
+Dependency preservation and downstream utility. IG-FM obtains the best Corr. score on Stocks, Energy, and KDD-Cup, reducing the score by 21 .3% , 19 .2% , and 48 .7% , respectively, relative to the best-performing baseline in each case. On ETTh, IG-FM ranks second behind FourierDiff. These results indicate that the proposed training objective is associated with better marginal sample fidelity and preservation of cross-channel covariance structure. The distinction is more pronounced on Energy and KDD-Cup, which contain 28 and 59 channels, respectively. On these two datasets, DiM-TS is the strongest baseline on C-FID and Corr., yet IG-FM still achieves better scores on both metrics. This suggests that masked conditional views provide useful dependency-related supervision during training, without requiring a separate channel-specific module at infer-ence time. For Pred., IG-FM achieves the lowest score on all four datasets, reducing the score over the strongest baseline by 0.3% on Stocks, 0.2% on ETTh, 0.6% on Energy, and 
+
+2.8% on KDD-Cup. Since Pred. values are tightly clustered across methods, we interpret this metric mainly as evidence of preserved downstream utility rather than as the primary source of method separation. 
+
+C. Long-Horizon Generation 
+
+We further evaluate IG-FM and the baselines under longer generation windows T ∈ { 128 , 256 } on all four benchmarks to answer RQ2. This setting evaluates whether a model can maintain temporal dynamics and cross-channel dependencies as the generated horizon increases. Compared with the T =64 
+
+setting in Table II, longer windows provide more opportunities Stocks ETTh Energy KDD-Cup             
+
+> 0.000 0.025 0.050 0.075 0.100 0.125
+> Context-FID score (lower better)
+> Stocks ETTh Energy KDD-Cup
+> 10 3
+> 10 2
+> 10 1
+> 10 0
+> 10 1
+> Correlational score (lower better)
+> V1: raw FM V2: + imp branch V3: + decor loss V4: + corrmap (Full) Fig. 4. Ablation study on four datasets at T=64 . Each component is added progressively from V1 (raw flow matching) to V4 (full IG-FM). All variants share the same backbone architecture and training protocol. Lower is better for both C-FID and Corr.; the Corr. axis is shown in log scale because KDD-Cup has a larger magnitude.
+
+for temporal drift and dependency mismatch, making them a useful stress test for multivariate generation. 
+
+Long-horizon fidelity and dependency preservation. Ta-ble III shows that IG-FM achieves the lowest C-FID in all eight dataset-length settings. Compared with the best-performing non-IG-FM baseline in each row, IG-FM reduces C-FID by 50 .8% on average. For Corr., IG-FM obtains the best score in seven of eight settings, with an average reduction of 32 .7% on those rows. The only exception is Stocks at 
+
+T =256 , where IG-FM ranks second and remains within 8.1% 
+
+of DiM-TS. The C-FID advantage remains large at both horizons: the average reduction over the best-performing baseline is 51 .7% 
+
+at T =128 and 49 .9% at T =256 . These results indicate that the auxiliary imputation view is not limited to short-window gen-eration, and continues to support representation-level fidelity as the horizon increases. 
+
+Sample realism and forecasting utility. IG-FM also obtains the lowest Disc. score in all eight settings, with an average reduction of 60 .0% over the best-performing non-IG-FM baseline. A lower Disc. score indicates that synthetic and real samples are less distinguishable by the evaluation classifier, supporting the sample realism observed under longer horizons. Pred. is less separable across methods: IG-FM is best in seven of eight settings and remains within 0.4% of the best method on T =256 KDD-Cup. Therefore, Pred. mainly supports the conclusion that the generated data retain downstream fore-casting utility, while C-FID, Corr., and Disc. provide clearer separation among the generators. 
+
+D. Ablation Study 
+
+To answer RQ3, we progressively add the proposed compo-nents to V1, which is a raw flow-matching baseline. V2 adds the imputation branch with soft prior cross-talk, V3 adds Ldec ,and V4 adds Lcm to obtain the full IG-FM model. All other settings are fixed. As shown in Fig. 4, the higher-dimensional datasets benefit consistently as components are added. On ETTh, Energy, and KDD-Cup, both C-FID and Corr. improve monotonically from V1 to V4. The largest single jump generally comes from V1 to V2, where the imputation branch with soft prior cross-talk reduces C-FID by 52 .5% –55 .1% and Corr. by 23 .5% –
+
+55 .0% . This indicates that the main benefit does not come merely from adding regularization, but from exposing the shared velocity predictor to conditional recovery views that remain coupled to generation. Unlike a stand-alone imputation objective, the soft prior makes the auxiliary branch condition on the generation branch’s own clean-window estimate. The auxiliary task therefore regularizes the same velocity field used at sampling time, which is consistent with the simultaneous improvement in representation fidelity (C-FID) and channel dependency preservation (Corr.). The two feature-decoupling losses provide further gains after the imputation branch. Adding Ldec reduces C-FID by 
+
+15 .3% –24 .2% on ETTh, Energy, and KDD-Cup, and also improves Corr. on all three datasets. This suggests that dis-couraging redundant bottleneck dimensions helps the model allocate capacity to distinct temporal and channel factors. Adding Lcm gives the final improvement, especially on C-FID, because it directly matches the dependency map between the reconstructed clean window and the bottleneck representation. Thus, V3 mainly sharpens the latent representation, while V4 explicitly anchors that representation to cross-channel statistics. As a result, V4 achieves the best score on every metric cell for ETTh, Energy, and KDD-Cup, reducing C-FID by 73 .1% –79 .0% and Corr. by 39 .7% –67 .9% relative to V1. Stocks is the main exception. Because it has only six chan-nels, the raw flow-matching baseline is already competitive and the absolute margins are small. V2 gives the lowest C-FID, reducing it from 0.0113 to 0.0103 , whereas V3 gives the lowest Corr., reducing it from 0.0047 to 0.0039 . The full V4 model preserves the strong C-FID of V3 at 0.0111 , but its Corr. rises to 0.0048 . This suggests that when the number of channel pairs is small, explicit feature disentanglement can slightly compete with the representation-level alignment learned from the imputation view. Overall, the ablation indi-cates that imputation-guided training is the dominant source of improvement across datasets, while the feature-decoupling losses are most useful when the data contain richer cross-channel structure. 
+
+E. Feature- and Population-Level Statistical Analysis 
+
+The headline metrics report a single scalar per (dataset, model), so they do not reveal which statistical properties are being preserved or lost. We therefore complement the main comparison with six fine-grained statistics in Fig. 5. The first four axes are feature-level statistics computed per (channel, time step) and then averaged; the remaining two are population-level statistics that compare dataset-wide value distributions and channel-pair dependency distributions. Fol-lowing convention, each axis is min–max normalized across models and inverted, so larger values are better and the outer hexagon denotes the best score on each axis. 
+
+Statistical property preservation. Fig. 5 shows that the advantage is not concentrated on a single diagnostic. Its polygon stays close to the outer hexagon across both feature-MDD ACD SD KD VDS FDDS                    
+
+> Stocks
+> MDD ACD SD KD VDS FDDS
+> ETTh
+> MDD ACD SD KD VDS FDDS
+> Energy
+> MDD ACD SD KD VDS FDDS
+> KDD-Cup
+> IG-FM DiM-TS PaD-TS Diffusion-TS FourierDiff TimeVAE DiffWave Fig. 5. Feature- and population-level radar for the seven generators on the four benchmarks at T=64 . MDD, ACD, SD, and KD denote Marginal Distribution Difference, Autocorrelation Difference, Skewness Difference, and Kurtosis Difference; VDS and FDDS denote Value Distribution Shift and Functional Dependency Distribution Shift. Each polygon is one model. Axes are normalized and inverted, the outer hexagon marks the best per-axis score. Stocks IG-FM DiM-TS PaD-TS Diffusion-TS FourierDiff TimeVAE
+> ETTh Energy KDD-Cup
+> Fig. 6. Full t-SNE grid across all (dataset, baseline) cells. Each window is flattened and embedded into 2-D; each subplot overlays real (red) and synthetic (blue) windows.
+
+level axes (MDD, ACD, SD, KD) and population-level axes (VDS, FDDS), which means the improvement is not just a representation-level effect captured by C-FID. The generated samples also preserve temporal autocorrelation, tail behavior, value population, and cross-channel dependency population more uniformly than the baselines. 
+
+High-dimensional dependency structure. The radar panels provide additional evidence for where the gap between meth-ods becomes larger on Energy and KDD-Cup. On Stocks and ETTh, the polygons are relatively clustered because the datasets have fewer channels and several baselines can match either marginal statistics or short-range temporal structure. On the high-dimensional datasets, DiffWave and TimeVAE obtain lower normalized scores on MDD, ACD, VDS, and FDDS, indicating that their errors involve both pointwise value mismatch and population-level dependency mismatch. DiM-TS and PaD-TS mitigate this effect, but IG-FM remains closest to the outer envelope. This pattern supports the role of masked conditional training: by repeatedly conditioning on partially observed channels and time steps, the model is encouraged to learn how features co-vary across the whole population, rather than only matching individual windows. 
+
+F. Distributional Visualizations 
+
+Following previous visualization protocols, we compare real and synthetic samples with t-SNE and pooled KDE. These visualizations are not used as independent rankings, but as qualitative evidence for the distributional patterns summarized by the quantitative metrics. 
+
+Latent-space overlap. Fig. 6 flattens each multivariate win-dow and maps real and synthetic windows jointly into a two-dimensional t-SNE space. Better models produce synthetic point clouds that overlap the real-data support, whereas weaker 0.00 0.25 0.50 0.75 1.00 02
+
+> Stocks
+
+IG-FM     
+
+> 0.00 0.25 0.50 0.75 1.00 024
+
+DiM-TS     
+
+> 0.00 0.25 0.50 0.75 1.00 02
+
+PaD-TS     
+
+> 0.00 0.25 0.50 0.75 1.00 024
+
+Diffusion-TS     
+
+> 0.00 0.25 0.50 0.75 1.00 02
+
+FourierDiff     
+
+> 0.00 0.25 0.50 0.75 1.00 02
+
+TimeVAE                                                                         
+
+> 0.00 0.25 0.50 0.75 1.00 012
+> ETTh
+> 0.00 0.25 0.50 0.75 1.00 0120.00 0.25 0.50 0.75 1.00 0120.00 0.25 0.50 0.75 1.00 0120.00 0.25 0.50 0.75 1.00 0120.00 0.25 0.50 0.75 1.00 0120.00 0.25 0.50 0.75 1.00 0.0 0.5 1.0 1.5
+> Energy
+> 0.00 0.25 0.50 0.75 1.00 0.0 0.5 1.0 1.5 0.00 0.25 0.50 0.75 1.00 0.0 0.5 1.0 1.5 0.00 0.25 0.50 0.75 1.00 0.0 0.5 1.0 1.5 0.00 0.25 0.50 0.75 1.00 0.0 0.5 1.0 1.5 0.00 0.25 0.50 0.75 1.00 0120.00 0.25 0.50 0.75 1.00 0246
+> KDD-Cup
+> 0.00 0.25 0.50 0.75 1.00 02460.00 0.25 0.50 0.75 1.00 02460.00 0.25 0.50 0.75 1.00 02460.00 0.25 0.50 0.75 1.00 02460.00 0.25 0.50 0.75 1.00 0246
+
+Fig. 7. Pooled scalar-value KDE grid across all (dataset, baseline) cells. Each subplot pools all values across windows, time steps, and channels for real (red) and synthetic (blue) samples. TABLE IV MODEL SIZE AND RUNTIME COST (SECOND PER 1K TRAINING STEPS AND 
+
+500 SAMPLING WINDOWS ) ON THE ENERGY DATASET (LENGTH 64). Method Size (M) Train (s/1k) Sample (s/500) C-FID Diffusion-TS 1.17 120.5 80.64 0.1318 FourierDiff 3.77 18.5 35.26 0.1960 PaD-TS 2.32 86.9 7.04 0.0643 DiM-TS 10.29 404.5 46.64 0.0315 IG-FM 6.50 25.3 4.67 0.0221 
+
+baselines exhibit shifted centroids or compressed support. These patterns are consistent with the C-FID and Corr. scores, since both metrics are sensitive to representation-level mis-match and dependency distortion. 
+
+Pooled value-density alignment. Fig. 7 compares global scalar-value distributions pooled over windows, time steps, and channels. Most methods match the bulk of this density, while the tails remain harder to preserve. This coarse check complements the feature-level radar in Fig. 5. 
+
+G. Model Size and Runtime Cost 
+
+Table IV reports model size, training cost, sampling cost, and generation quality for IG-FM and the four strongest baselines on a single NVIDIA L40S. ‘Train’ denotes the time cost for 1,000 training iterations with a batch size of 64 ,and ‘Sample’ denotes the wall-clock time to generate 500 
+
+windows. Each method is evaluated using its own per-dataset configuration. We report the results on Energy in the main text, the same trend is observed on the remaining datasets. IG-FM provides a favorable quality-efficiency trade-off. Its 200 -step flow-matching sampler generates 500 windows in 4.7s, compared with 46 .6s for DiM-TS and 80 .6s for Diffusion-TS. The training cost is also substantially lower than that of DiM-TS ( 25 .3 vs. 404 .5s per 1,000 iterations), while IG-FM achieves the best Context-FID among the compared methods. These results suggest that the imputation-guided aux-iliary objective improves sample quality without introducing additional inference-time complexity, since sampling uses only the unconditional generation branch. The parameter count of IG-FM is not the smallest among the compared methods, as the backbone capacity scales with the dimensionality of the dataset. Nevertheless, on Energy, IG-FM remains smaller than DiM-TS ( 6.5M vs. 10 .3M parame-ters) while being more efficient in both training and sampling. This indicates that the observed gains are not obtained by simply increasing model size, but by using the auxiliary masked training signal more effectively. VI. C ONCLUSION 
+
+We presented IG-FM, an imputation-guided flow-matching framework for multivariate time-series generation. By con-structing masked conditional views from complete training windows, IG-FM provides dependency-aware supervision to the same velocity model used for unconditional sampling, without adding a frequency-domain loss or a dedicated channel-wise inference module. Experiments on four public benchmarks show that IG-FM improves distributional fidelity, dependency preservation, and long-horizon generation quality over representative genera-tive baselines. Additional feature-level, population-level, and distributional analyses further indicate that the gains are not concentrated on a single metric. Future work will extend this idea to irregular sampling, real missingness, and domain-specific conditioning settings. AI-G ENERATED CONTENT ACKNOWLEDGEMENT 
+
+The authors used ChatGPT solely for grammar checking and language polishing during manuscript preparation. The authors are fully responsible for the content of this manuscript. REFERENCES [1] J. Yoon, D. Jarrett, and M. van der Schaar, “Time-series generative adversarial networks,” in Advances in Neural Information Processing Systems , vol. 32, 2019, pp. 5509–5519. [2] H. Ni, L. Szpruch, M. Wiese, S. Liao, and B. Xiao, “Conditional Sig-Wasserstein GANs for time series generation,” in arXiv preprint , 2020, arXiv:2006.05421. [3] X. Yuan and Y. Qiao, “Diffusion-TS: Interpretable diffusion for gen-eral time series generation,” in International Conference on Learning Representations , 2024. [4] Y. Li, H. Meng, Z. Bi, I. T. Urnes, and H. Chen, “Population aware diffusion for time series generation,” in Proceedings of the AAAI Conference on Artificial Intelligence , vol. 39, no. 17, 2025, pp. 18 520– 18 529. [5] Y. Hu, X. Wang, Z. Ding, L. Wu, H. Zhang, S. Z. Li, S. Wang, J. Zhang, Z. Li, and T. Chen, “FlowTS: Time series generation via rectified flow,” 
+
+arXiv preprint arXiv:2411.07506 , 2024. [6] Z. Yao, J. Zuo, and Y. Zhang, “DiM-TS: Bridge the gap between selective state space models and time series for generative modeling,” in 
+
+Proceedings of the AAAI Conference on Artificial Intelligence , vol. 40, no. 19, 2026, pp. 16 137–16 144. [7] J. Crabb´ e, N. Huynh, J. Stanczuk, and M. van der Schaar, “Time series diffusion in the frequency domain,” arXiv preprint arXiv:2402.05933 ,2024. [8] H. Gao, W. Shen, X. Qiu, R. Xu, J. Hu, and B. Yang, “SSD-TS: Exploring the potential of linear state space models for diffusion models in time series imputation,” in Proceedings of the 31st ACM SIGKDD Conference on Knowledge Discovery and Data Mining , 2025. [9] A. Gu and T. Dao, “Mamba: Linear-time sequence modeling with selective state spaces,” in International Conference on Learning Rep-resentations , 2024. [10] J. Devlin, M.-W. Chang, K. Lee, and K. Toutanova, “BERT: Pre-training of deep bidirectional transformers for language understanding,” in NAACL-HLT , 2019. [11] M. Joshi, D. Chen, Y. Liu, D. S. Weld, L. Zettlemoyer, and O. Levy, “SpanBERT: Improving pre-training by representing and predicting spans,” Transactions of the Association for Computational Linguistics ,vol. 8, pp. 64–77, 2020. [12] K. He, X. Chen, S. Xie, Y. Li, P. Doll´ ar, and R. Girshick, “Masked autoencoders are scalable vision learners,” in CVPR , 2022. [13] R. J. A. Little and D. B. Rubin, Statistical Analysis with Missing Data ,3rd ed. Wiley, 2019. [14] J. L. Schafer, Analysis of Incomplete Multivariate Data . Chapman & Hall, 1997. [15] O. Troyanskaya, M. Cantor, G. Sherlock, P. Brown, T. Hastie, R. Tibshi-rani, D. Botstein, and R. B. Altman, “Missing value estimation methods for DNA microarrays,” Bioinformatics , vol. 17, no. 6, pp. 520–525, 2001. [16] S. van Buuren and K. Groothuis-Oudshoorn, “MICE: Multivariate imputation by chained equations in R,” Journal of Statistical Software ,vol. 45, no. 3, 2011. [17] W. Cao, D. Wang, J. Li, H. Zhou, L. Li, and Y. Li, “BRITS: Bidirectional recurrent imputation for time series,” in Advances in Neural Information Processing Systems , vol. 31, 2018, pp. 6775–6785. [18] Z. Che, S. Purushotham, K. Cho, D. Sontag, and Y. Liu, “Recurrent neural networks for multivariate time series with missing values,” 
+
+Scientific Reports , vol. 8, no. 1, p. 6085, 2018. [19] J. Yoon, W. R. Zame, and M. van der Schaar, “Estimating missing data in temporal data streams using multi-directional recurrent neural networks,” in ICML , 2018. [20] V. Fortuin, D. Baranchuk, G. R¨ atsch, and S. Mandt, “GP-VAE: Deep probabilistic time series imputation,” in AISTATS , 2020. [21] W. Du, D. Cˆ ot´ e, and Y. Liu, “SAITS: Self-attention-based imputation for time series,” Expert Systems with Applications , vol. 219, p. 119619, 2023. [22] Y. Tashiro, J. Song, Y. Song, and S. Ermon, “CSDI: Conditional score-based diffusion models for probabilistic time series imputation,” in 
+
+Advances in Neural Information Processing Systems , vol. 34, 2021, pp. 24 804–24 816. [23] J. L. Alcaraz and N. Strodthoff, “Diffusion-based time series imputation and forecasting with structured state space models,” Transactions on Machine Learning Research (TMLR) , 2023. [24] Y. Ouyang, L. Xie, C. Li, and G. Cheng, “MissDiff: Training diffusion models on tabular data with missing values,” in ICML Workshop on Structured Probabilistic Inference and Generative Modeling , 2023, arXiv:2307.00467. [25] S. C.-X. Li, B. Jiang, and B. M. Marlin, “MisGAN: Learning from incomplete data with generative adversarial networks,” in International Conference on Learning Representations , 2019. [26] P.-A. Mattei and J. Frellsen, “MIWAE: Deep generative modelling and imputation of incomplete data sets,” in Proceedings of the 36th International Conference on Machine Learning , ser. Proceedings of Machine Learning Research, vol. 97. PMLR, 2019, pp. 4413–4423. [27] Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, and M. Le, “Flow matching for generative modeling,” in ICLR , 2023. [28] J. Ho, A. Jain, and P. Abbeel, “Denoising diffusion probabilistic models,” in Advances in Neural Information Processing Systems , vol. 33, 2020. [29] Y. Song, J. Sohl-Dickstein, D. P. Kingma, A. Kumar, S. Ermon, and B. Poole, “Score-based generative modeling through stochastic differ-ential equations,” in International Conference on Learning Representa-tions , 2021. [30] J. Zbontar, L. Jing, I. Misra, Y. LeCun, and S. Deny, “Barlow twins: Self-supervised learning via redundancy reduction,” in Proceedings of the 38th International Conference on Machine Learning , ser. Proceedings of Machine Learning Research, vol. 139. PMLR, 2021, pp. 12 310– 12 320. [31] A. Bardes, J. Ponce, and Y. LeCun, “VICReg: Variance-invariance-covariance regularization for self-supervised learning,” in International Conference on Learning Representations , 2022. [32] M. Zhang, K. Bi, W. Chen, Q. Chen, J. Guo, and X. Cheng, “CausalDiff: Causality-inspired disentanglement via diffusion model for adversarial defense,” in NeurIPS , 2024. [33] A. Desai, C. Freeman, Z. Wang, and I. Beaver, “TimeVAE: A variational auto-encoder for multivariate time series generation,” arXiv preprint arXiv:2111.08095 , 2021. [34] K. Rasul, C. Seward, I. Schuster, and R. Vollgraf, “Autoregressive denoising diffusion models for multivariate probabilistic time series forecasting,” in Proceedings of the 38th International Conference on Machine Learning , ser. Proceedings of Machine Learning Research, vol. 139. PMLR, 2021, pp. 8857–8868. [35] L. Shen and J. T. Kwok, “Non-autoregressive conditional diffusion models for time series prediction,” in ICML , 2023. [36] A. Gu, T. Dao, S. Ermon, A. Rudra, and C. R´ e, “HiPPO: Recurrent memory with optimal polynomial projections,” in Advances in Neural Information Processing Systems , vol. 33, 2020. [37] A. Gu, K. Goel, and C. R´ e, “Efficiently modeling long sequences with structured state spaces,” in International Conference on Learning Representations , 2022. [38] A. Baevski, Y. Zhou, A. Mohamed, and M. Auli, “wav2vec 2.0: A framework for self-supervised learning of speech representations,” in 
+
+Advances in Neural Information Processing Systems , vol. 33, 2020, pp. 12 449–12 460. [39] E. J. Cand` es and T. Tao, “The power of convex relaxation: near-optimal matrix completion,” IEEE Transactions on Information Theory , vol. 56, no. 5, pp. 2053–2080, 2010. [40] R. Mazumder, T. Hastie, and R. Tibshirani, “Spectral regularization algorithms for learning large incomplete matrices,” Journal of Machine Learning Research , vol. 11, pp. 2287–2322, 2010. [41] A. Kotelnikov, D. Baranchuk, I. Rubachev, and A. Babenko, “TabD-DPM: Modelling tabular data with diffusion models,” in ICML , 2023. [42] J. Ho and T. Salimans, “Classifier-free diffusion guidance,” in NeurIPS Workshop on Deep Generative Models , 2022. [43] A. Lugmayr, M. Danelljan, A. Romero, F. Yu, R. Timofte, and L. Van Gool, “RePaint: Inpainting using denoising diffusion probabilistic models,” in CVPR , 2022. [44] Y. Li, S. Akbar, and J. B. Oliva, “ACFlow: Flow models for arbitrary conditional likelihoods,” in Proceedings of the 37th International Con-ference on Machine Learning , ser. Proceedings of Machine Learning Research, vol. 119. PMLR, 2020, pp. 5831–5841. [45] A. Tong, N. Malkin, G. Huguet, Y. Zhang, J. Rector-Brooks, K. Fa-tras, G. Wolf, and Y. Bengio, “Improving and generalizing flow-based generative models with minibatch optimal transport,” in ICML , 2024. [46] X. Liu, C. Gong, and Q. Liu, “Flow straight and fast: Learning to generate and transfer data with rectified flow,” in ICLR , 2023. [47] M. S. Albergo, N. M. Boffi, and E. Vanden-Eijnden, “Stochastic in-terpolants: A unifying framework for flows and diffusions,” in ICLR ,2023. [48] A.-A. Pooladian, H. Ben-Hamu, C. Domingo-Enrich, B. Amos, Y. Lip-man, and R. T. Q. Chen, “Multisample flow matching: Straightening flows with minibatch couplings,” in ICML , 2023. [49] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N. Gomez, L. Kaiser, and I. Polosukhin, “Attention is all you need,” in Advances in Neural Information Processing Systems , vol. 30, 2017. [50] G. Zerveas, S. Jayaraman, D. Patel, A. Bhamidipaty, and C. Eickhoff, “A transformer-based framework for multivariate time series representation learning,” in KDD , 2021. [51] Y. Nie, N. H. Nguyen, P. Sinthong, and J. Kalagnanam, “A time series is worth 64 words: Long-term forecasting with transformers,” in ICLR ,2023. [52] R. W. Godahewa, C. Bergmeir, G. I. Webb, R. J. Hyndman, and P. Montero-Manso, “Monash time series forecasting archive,” in Ad-vances in Neural Information Processing Systems Datasets and Bench-marks Track , 2021. [53] L. M. Candanedo, V. Feldheim, and D. Deramaix, “Data driven predic-tion models of energy use of appliances in a low-energy house,” Energy and Buildings , vol. 140, pp. 81–97, 2017. [54] H. Zhou, S. Zhang, J. Peng, S. Zhang, J. Li, H. Xiong, and W. Zhang, “Informer: Beyond efficient transformer for long sequence time-series forecasting,” in Proceedings of the AAAI Conference on Artificial Intelligence , vol. 35, no. 12, 2021, pp. 11 106–11 115. [55] Z. Kong, W. Ping, J. Huang, K. Zhao, and B. Catanzaro, “DiffWave: A versatile diffusion model for audio synthesis,” in International Confer-ence on Learning Representations , 2021. [56] Y. Ang, Q. Huang, Y. Bao, A. K. H. Tung, and Z. Huang, “TSGBench: Time series generation benchmark,” Proceedings of the VLDB Endow-ment , vol. 17, no. 3, pp. 305–318, 2024. [57] Z. Yue, Y. Wang, J. Duan, T. Yang, C. Huang, Y. Tong, and B. Xu, “TS2Vec: Towards universal representation of time series,” in Proceed-ings of the AAAI Conference on Artificial Intelligence , vol. 36, no. 8, 2022, pp. 8980–8987.

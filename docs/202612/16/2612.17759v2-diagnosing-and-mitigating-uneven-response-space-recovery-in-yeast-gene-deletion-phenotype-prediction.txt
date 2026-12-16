@@ -1,0 +1,1608 @@
+Title: Diagnosing and Mitigating Uneven Response-Space Recovery in Yeast Gene-Deletion Phenotype Prediction
+
+URL Source: https://arxiv.org/pdf/2612.17759v2
+
+Published Time: Wed, 16 Dec 2026 01:34:44 GMT
+
+Number of Pages: 23
+
+Markdown Content:
+# Diagnosing and Mitigating Uneven Response-Space Recovery in Yeast Gene-Deletion Phenotype Prediction 
+
+## Zheng Zheng 1, Yuwei Miao 1, Jingquan Yan 1, Hehuan Ma 1, Yuzhi Guo 2, Siyuan Zhang 3, Lin Xu 3,Junzhou Huang 1∗
+
+> 1
+
+University of Texas at Arlington, Arlington, TX, USA 
+
+> 2
+
+Kent State University, Kent, OH, USA 
+
+> 3
+
+UT Southwestern Medical Center, Dallas, TX, USA 
+
+Abstract 
+
+Predicting the condition-specific phenotypic effects of gene deletions in yeast is a central task in functional genomics for characterizing gene function and prioritizing unmeasured perturbations. However, these prediction tasks are commonly formulated as regression problems and optimized and evalu-ated using sample-averaged objectives and metrics. Such av-eraging can place greater emphasis on densely populated re-sponse regions while obscuring systematic prediction failures in sparsely observed but potentially informative portions of the response range. We study this problem across ten yeast pheno-type datasets, multiple sequence-derived gene representations, and several predictive architectures, and find that favorable aggregate performance consistently coexists with substan-tially poorer recovery in few-shot response regions. We intro-duce Response-Space Error-Adaptive Reweighting (RSER), which allocates baseline optimization effort according to nu-merical response-space coverage and dynamically adapts re-gional weights using a smoothed response-conditioned resid-ual profile. Across the evaluated datasets, predictive back-bones, and sequence-derived representations, RSER consis-tently improves prediction in under-recovered few-shot re-sponse regions. We further show that these improvements extend to biologically meaningful sparse responses. Code is available at https://github.com/uta-smile/RSER. 
+
+## Introduction 
+
+Understanding how genes contribute to biological function is a longstanding goal of functional genomics. Saccharomyces cerevisiae , the first eukaryote with a completely sequenced genome, provides a particularly valuable system for studying gene function because of its tractable genetics, extensive functional annotation, large-scale experimental resources, and importance in industrial biotechnology (Goffeau et al. 1996; Paddon et al. 2013; Ro et al. 2006). A direct way to investigate gene function is through controlled genetic perturbation. In particular, deleting a gene creates a loss-of-function intervention, and the resulting growth phenotype provides evidence about the biological processes in which that gene participates. Systematic gene-deletion collections in yeast have enabled this strategy at genome scale, generat-ing extensive growth phenotype profiles of deletion strains across diverse chemical, environmental, and genetic con-ditions. Predicting these phenotypes can be formulated as a continuous regression task in which a representation of 
+
+> ∗
+
+Corresponding author: Junzhou Huang: jzhuang@uta.edu Copyright © 2027, Association for the Advancement of Artificial Intelligence (www.aaai.org). All rights reserved. 
+
+a deleted gene is used to predict the quantitative growth phenotype of the resulting deletion strain under a specified experimental condition. However, experimentally measuring the growth phenotype of every gene-deletion strain across the full range of conditions remains prohibitively costly and infeasible. Computational and machine learning methods are therefore increasingly important for predicting growth phe-notypes of unmeasured gene-condition combinations from sequence-derived features, functional annotations, interac-tion networks, and learned gene representations. Despite their different biological interpretations, these pre-diction tasks are commonly formulated as continuous regres-sion and evaluated using aggregate metrics such as mean squared error, R2, Pearson correlation, and Spearman cor-relation (Agarwal and Shendure 2018; Avsec et al. 2021; Dallago et al. 2021; Notin et al. 2023; Yan et al. 2026; Miao et al. 2025; Zheng et al. 2026). However, the underlying response distributions are often highly non-uniform, with most observations concentrated around neutral or small-magnitude responses and relatively few occupying large-magnitude or condition-specific regions (Hillenmeyer et al. 2008; Costanzo et al. 2016). Under sample-averaged training objectives such as mean squared error, regions containing more observations contribute proportionally more to model optimization. Global evaluation metrics can likewise obscure region-specific errors by summarizing performance over the empirical response distribution as a whole. Consequently, a model may achieve favorable overall performance by ac-curately fitting the densely populated central range while remaining inaccurate in sparsely sampled portions of the re-sponse space. These less populated regions might neverthe-less contain informative signals about gene function, pathway organization, and context-specific functional dependencies. In imbalance regression, a broad family of imbalanced regression methods has been developed to address the un-even influence of response regions under non-uniform target distributions. Distribution-based methods use label smooth-ing, density estimation, or probabilistic reformulation to re-duce the dominance of frequent targets (Yang et al. 2021; Steininger et al. 2021; Ren et al. 2022), whereas utility-based methods use relevance functions or resampling to em-phasize responses considered important(Torgo and Ribeiro 2007; Torgo et al. 2013; Ribeiro and Nuno 2020). These methods provide different principles for changing the im-arXiv:2612.17759v2 [cs.LG] 14 Dec 2026 Figure 1: Overview of random split gene deletion growth phenotype prediction and response-range imbalance across ten yeast datasets (Viéitez et al. 2022; Parsons et al. 2006; Ericson et al. 2008; Wong et al. 2018; Galardini et al. 2019; Davis-Kaplan et al. 2004; Brown et al. 2006; Berry et al. 2011; Lee et al. 2005; Guan et al. 2020). a, A gene representation is mapped to a condition-specific quantitative growth phenotype using a regression model. b, Summary of the ten datasets; K denotes the number of experimental conditions per gene (log scale). c, Pearson correlation achieved by four representative prediction models on each dataset. d, Corresponding mean squared error relative to the MLP baseline. e, Response-conditioned prediction behavior on Galardini et al. (2019). The solid curve denotes the conditional median prediction, the shaded region denotes the 95% prediction band, and the dashed line denotes ideal prediction. Predictions are more accurate and concentrated in the densely populated central range but become less accurate and more uncertain toward sparse responses. f, Empirical response distribution of Galardini et al. (2019), showing the transition from dense central regions to sparsely populated extremes. Together, the results show that favorable aggregate performance can coexist with substantial prediction errors in sparse response ranges. portance of individual observations, primarily according to target frequency or predefined relevance. By contrast, the continuous response range itself has received less attention as the unit over which learning effort is allocated. Under a unified random-split setting, we study ten publicly available yeast gene-deletion growth phenotype datasets, each accessible through the resources provided by its original publication (Viéitez et al. 2022; Parsons et al. 2006; Ericson et al. 2008; Wong et al. 2018; Galardini et al. 2019; Davis-Kaplan et al. 2004; Brown et al. 2006; Berry et al. 2011; Lee et al. 2005; Guan et al. 2020), and evaluate four representative prediction models using both conventional aggregate metrics and response-conditioned analyses across regions with dif-ferent sample densities (Figure 1). Our analysis shows that fa-vorable aggregate performance can conceal substantial errors in sparsely populated response ranges and that this pattern persists across datasets, gene representations, and prediction models. Guided by this finding, we propose Response-Space Error-Adaptive Reweighting (RSER), a training objective de-signed to mitigate response-range imbalance. RSER reallo-cates learning effort across the response axis while adapting to regional prediction difficulty during training. Extensive experiments across datasets and model architectures show that RSER improves sparse-range recovery while making the associated aggregate-performance trade-off explicit. Biolog-ical enrichment analysis further shows that these sparsely represented responses can correspond to functionally coher-ent gene groups and that RSER improves prediction for such biologically meaningful sparse responses. 
+
+## Related Work 
+
+Gene representations for yeast gene-deletion growth phe-notype prediction. Predicting the growth phenotype of a yeast gene-deletion strain under a specified experimen-tal condition requires a representation that captures func-tionally relevant properties of the deleted gene. Previous studies have represented yeast genes using sequence-derived features, functional annotations, interaction networks, and learned embeddings to predict deletion effects, condition-specific growth, genetic interactions, and related functional phenotypes (Mehdi et al. 2014; Ding et al. 2023; Chao et al. 2025; Rodríguez-López et al. 2023; Khaiwal et al. 2025; Madhukar, Elemento, and Pandey 2015; Zubek et al. 2015). More recently, large-scale biological sequence mod-els have provided transferable representations that can be adapted to gene-function and quantitative phenotype pre-diction (Lin et al. 2023; Avsec et al. 2021; Agarwal and Shendure 2018; Dallago et al. 2021; Notin et al. 2023). In gene-deletion growth prediction, these representations are mapped to condition-specific continuous growth responses, and predictive performance is commonly summarized using aggregate measures such as MSE, R2, Pearson correlation, and Spearman correlation. Although these metrics charac-terize overall predictive utility, they do not reveal whether prediction errors vary across the growth-response range. A model may therefore achieve favorable aggregate perfor-mance while recovering densely populated growth responses substantially better than sparsely observed growth defects or advantages. 
+
+Deep imbalanced regression. Deep imbalanced regres-sion considers continuous prediction problems in which the target distribution is highly uneven. One line of work ad-dresses this imbalance through the empirical target distri-bution. LDS and FDS smooth neighboring label and fea-ture distributions to reduce local distributional irregularities, density-based weighting increases the contribution of infre-quent targets, and Balanced MSE reformulates the regres-sion objective with respect to a balanced target distribution (Yang et al. 2021; Steininger et al. 2021; Ren et al. 2022). A complementary line of work defines importance through task-specific utility rather than frequency alone. Relevance functions identify target regions of interest, SMOTER in-creases their representation through synthetic resampling, and SERA summarizes or optimizes prediction error across relevance levels (Torgo and Ribeiro 2007; Torgo et al. 2013; Ribeiro and Nuno 2020). Together, these methods show that learning importance can be determined either from the ob-served target distribution or from a prespecified notion of relevance. In our experiments, MSE, LDS, and SERA repre-sent conventional sample-averaged, distribution-based, and utility-based objectives, respectively. 
+
+## Method 
+
+Problem setting. 
+
+We study continuous growth phenotype prediction on ten yeast datasets (Viéitez et al. 2022; Parsons et al. 2006; Er-icson et al. 2008; Wong et al. 2018; Galardini et al. 2019; Davis-Kaplan et al. 2004; Brown et al. 2006; Berry et al. 2011; Lee et al. 2005; Guan et al. 2020). Each dataset mea-sures the phenotype of yeast gene-deletion strains under a collection of chemical, environmental, or genetic conditions. For a given dataset, let N denote the number of assayed genes and K the number of experimental conditions, both of which may vary across datasets. We index genes by i ∈ { 1, . . . , N }
+
+and conditions by k ∈ { 1, . . . , K }, and denote the pheno-type response of gene i under condition k by zki . Because some gene-condition measurements are unavailable, all train-ing and evaluation procedures are performed using only the observed responses. For each gene, a pretrained biological sequence encoder transforms its sequence into a fixed-dimensional representa-tion. Depending on the representation setting, we use ESM-650M (Lin et al. 2023) to encode the protein sequence, Shorkie (Chao et al. 2025) to encode the DNA sequence, or Yorzoi (Schneider et al. 2025) to encode the regulatory sequence. We denote the resulting representation of gene i by 
+
+xi ∈ Rd, where d depends on the selected encoder. For each dataset, we train a single multi-output predictor f (·; θ), pa-rameterized by θ, to jointly predict the phenotype responses across all K conditions. Given the representation of gene i,the predictor produces ˆ︁ 
+
+zi = f (xi; θ) ∈ RK ,
+
+where ˆ︁ z ki = [ f (xi; θ)] k denotes the predicted phenotype under condition k. The prediction loss is computed only over observed gene-condition responses. For random-split evaluation, the genes with observed re-sponses are divided separately for each condition k into dis-joint training, validation, and test sets, indexed by Itrain  
+
+> k
+
+,
+
+Ival  
+
+> k
+
+, and Itest  
+
+> k
+
+, respectively. Because the split is performed independently for each condition, the same gene may be-long to different splits under different conditions. The same condition-specific partitions are used across representations, prediction backbones, training objectives, and optimization seeds. The predictor fk is fitted using Itrain  
+
+> k
+
+, selected using 
+
+Ival  
+
+> k
+
+, and evaluated using Itest  
+
+> k
+
+. All response-space quantities used by RSER are computed separately for each condition using only the responses indexed by Itrain  
+
+> k
+
+.
+
+Response-Space Allocation 
+
+Under ordinary squared-error training, the optimization bud-get assigned to a portion of the response range grows with the number of observations it contains. RSER instead assigns a baseline budget according to the numerical range repre-sented by each observed response value. This allocation is constructed separately for each condition. For condition k, let Rk denote the number of distinct responses observed among the training genes in Itrain  
+
+> k
+
+. We arrange these distinct response locations in ascending order as uk1 < u k2 < · · · < u kR k , where ukr is the r-th response location and r ∈ { 1, . . . , R k}. For each response location 
+
+ukr , we define its multiplicity as 
+
+mkr =∑︂ 
+
+> i∈I train
+> k
+
+1[zki = ukr ] , (1) where mkr is the number of training genes sharing that re-sponse location. Each distinct response value is associated with a one-dimensional cell bounded by the midpoints be-tween adjacent response locations. We define the width of the cell represented by ukr as 
+
+ℓkr =
+
+⎧⎪⎪⎪⎨⎪⎪⎪⎩
+
+uk2 − uk1, r = 1 ,uk,r +1 − uk,r −1
+
+2 , 1 < r < R k,ukR k − uk,R k −1, r = Rk.
+
+(2) For a training gene i with zki = ukr , we define its baseline response-space allocation as 
+
+aki = ℓkr 
+
+mkr 
+
+. (3) The cell width determines the total baseline budget assigned to ukr , and division by mkr distributes that budget among the training genes sharing the same response location. Its total allocation therefore depends only on its numerical coverage. 
+
+Dynamic Response-Conditioned Error Estimation 
+
+For each condition k, training begins with ordinary MSE for Ewarm epochs, producing the warm-up parameters θ(0)  
+
+> k
+
+.RSER then enters a dynamic reweighting stage in which the response-conditioned error profile and sample weights are repeatedly updated as the predictor evolves. Let s ∈{1, . . . , S } index these reweighting updates. At reweighting update s, the absolute residual of training gene i ∈ I train  
+
+> k
+
+is 
+
+e(s) 
+
+> ki
+
+=⃓⃓⃓ fk(︂ xi; θ(s−1) 
+
+> k
+
+)︂ − zki ⃓⃓⃓ . (4) For each distinct response location ukr , we then average the residuals of the training genes sharing that response lo-cation: 
+
+e(s) 
+
+> kr
+
+= 1
+
+mkr ∑︂ i∈I train 
+
+> k
+> zki =ukr
+
+e(s) 
+
+> ki
+
+. (5) This yields one residual estimate for each response location and prevents repeated observations of the same response lo-cation from receiving additional influence when fitting the error profile. The location-level residuals e(s) 
+
+> kr
+
+provide dis-crete estimates of the current prediction discrepancy across the response space. The log-transformed residual at response location ukr is ˜︁ 
+
+e (s) 
+
+> kr
+
+= log (︂ e(s) 
+
+> kr
+
++ δ(s)
+
+> k
+
+)︂ , (6) where the log offset is 
+
+δ(s) 
+
+> k
+
+= α median i∈I train  
+
+> k
+
+e(s) 
+
+> ki
+
+. (7) Here α > 0 controls the offset relative to the current residual scale. If the median residual is zero, it is replaced by 1 in Eqs. (7) and (12), so that both δ(s) 
+
+> k
+
+and ϵ(s) 
+
+> k
+
+remain positive. Let b(z) = [b1(z), . . . , b J (z)] ⊤ ∈ RJ denote a J-dimensional spline basis evaluated at response location z.The vector β ∈ RJ contains the corresponding spline coef-ficients, so that b(z)⊤β gives the fitted transformed residual at ukr . Let P ∈ RJ×J denote the roughness-penalty matrix. At reweighting update s, we fit the penalized objective 
+
+J(s) 
+
+> k
+
+(β) = 
+
+> Rk
+
+∑︂ 
+
+> r=1
+
+ℓkr [︂˜︁ e (s) 
+
+> kr
+
+− b(ukr )⊤β]︂ 2
+
++ λ(s) 
+
+> k
+
+β⊤Pβ, (8) and take the spline coefficients to be its minimizer, ˆ︁ 
+
+β(s) 
+
+> k
+
+= arg min  
+
+> β
+
+J(s) 
+
+> k
+
+(β). (9) where λ(s) 
+
+> k
+
+≥ 0 controls the smoothness of the fitted profile. Weighting each location by ℓkr makes the fit reflect its nu-merical coverage along the response space. The fitted profile is then transformed back to the original residual scale: ˆ︁ 
+
+d(s) 
+
+> k
+
+(z) = max {︃ exp (︃ b(z)⊤ˆ︁ β(s)
+
+> k
+
+)︃ − δ(s) 
+
+> k
+
+, 0}︃ . (10) The function ˆ︁ d(s) 
+
+> k
+
+(z) provides a smooth estimate of the cur-rent absolute residual at response location z.
+
+RSER Objective and Optimization 
+
+RSER combines the fixed response-space allocation with the dynamically updated error profile. For training gene i ∈Itrain  
+
+> k
+
+, the unnormalized weight at reweighting update s is ˜︁ 
+
+w (s) 
+
+> ki
+
+= aki 
+
+⏞⏟⏟⏞ 
+
+> response-space allocation
+
+[︂ˆ︁ 
+
+d(s) 
+
+> k
+
+(zki ) + ϵ(s)
+
+> k
+
+]︂ ⏞ ⏟⏟ ⏞
+
+> error adaptation
+
+, (11) where the adaptive floor is 
+
+ϵ(s) 
+
+> k
+
+= η median i∈I train  
+
+> k
+
+e(s) 
+
+> ki
+
+. (12) with η > 0 controlling the baseline contribution of the error-adaptation term. This floor preserves the response-space al-location when the estimated regional residual is close to zero. The weights are normalized separately for each readout: 
+
+w(s) 
+
+> ki
+
+=˜︁ w (s)
+
+> ki
+
+∑︂ 
+
+> j∈I train
+> k
+
+˜︁ 
+
+w (s)
+
+> kj
+
+,∑︂ 
+
+> i∈I train
+> k
+
+w(s) 
+
+> ki
+
+= 1 . (13) Using these weights, the RSER objective for readout k is 
+
+L(s) 
+
+> k
+
+=∑︂ 
+
+> i∈I train
+> k
+
+sg (︂ w(s)
+
+> ki
+
+)︂ [fk (xi; θk) − zki ]2 , (14) where sg( ·) denotes the stop-gradient operation. The weights are treated as constants during model optimization and are recomputed as the predictor evolves. After the MSE warm-up, each reweighting update recom-putes the training residuals, aggregates them at the observed response locations, refits the smooth error profile, and up-dates the RSER weights. The resulting weights are retained until the next reweighting update. The complete training pro-cedure is provided in Appendix C (Training Algorithm sub-section). The response-cell construction, spline configuration, smoothing-parameter selection, nonnegativity operation, warm-up duration, and reweighting interval are determined using training or validation data only. Further implemen-tation details and hyperparameter settings are provided in Appendices C and A. 
+
+Allocation Identity 
+
+Let ˜︂ W (s) 
+
+> kr
+
+denote the total unnormalized weight assigned to the training genes at response location ukr .
+
+Equal allocation for equal response space coverage. For two sets of response locations R1 and R2 over which the fitted error profile takes the same constant value, their total allocations satisfy ∑︁ 
+
+> r∈R 1
+
+˜︂ W (s)
+
+> kr
+
+∑︁ 
+
+> r∈R 2
+
+˜︂ W (s)
+
+> kr
+
+=∑︁ r∈R 1 ℓkr ∑︁  
+
+> r∈R 2
+
+ℓkr 
+
+. (15) The total allocation is therefore proportional to the numerical response space covered by each set. Sets with equal total coverage receive equal optimization budgets regardless of their sample counts. 
+
+Invariance to exact sample replication. For q exact copies of all training observations sharing response value 
+
+ukr , let ˜︂ W (s) 
+
+> kr
+
+(q) denote the resulting total allocation at that response location. Holding the current error profile and adap-tive floor fixed, the total allocation does not depend on q,˜︂ 
+
+W (s) 
+
+> kr
+
+(q) = ˜︂ W (s) 
+
+> kr
+
+(1) , ∀q ∈ N+, (16) Thus, the total allocation at a response location is indepen-dent of the number of exact copies. Replication only dis-tributes the same optimization budget among more observa-tions. Recovery of the baseline allocation under uniform error. 
+
+For a fitted error profile that is constant across the training response range, such that ˆ︁ d(s) 
+
+> k
+
+(z) = c, the normalized RSER weights satisfy 
+
+w(s) 
+
+> ki
+
+= aki ∑︂ 
+
+> j∈I train
+> k
+
+akj 
+
+. (17) Thus, when prediction error does not vary across the response range, the common error adaptation factor cancels during normalization. RSER then recovers the original response space allocation without introducing unnecessary regional redistribution. Formal statements and proofs are provided in Appendix C (Theoretical Properties subsection). 
+
+Experimental Setup 
+
+We evaluate quantitative gene-deletion phenotype predic-tion on ten independently published yeast growth phenotype datasets (Viéitez et al. 2022; Parsons et al. 2006; Ericson et al. 2008; Wong et al. 2018; Galardini et al. 2019; Davis-Kaplan et al. 2004; Brown et al. 2006; Berry et al. 2011; Lee et al. 2005; Guan et al. 2020). The datasets were ob-tained from their original publications and processed fol-lowing the harmonization procedure introduced by the Yeast Phenome (Turco et al. 2022). Within each dataset, the ob-served genes within each experimental condition are ran-domly divided into training, validation, and test subsets using a 68%/12%/20% split. All observed training entries across conditions are then used jointly to train a single model, which is evaluated on all held-out test entries. We repeat the parti-tioning procedure using five random seeds and use the same split across all sequence-derived representations, predictive backbones, and training objectives within each seed. We use ESM-650M protein embeddings as the primary gene representation in the main experiments. We additionally evaluate Shorkie DNA embeddings and Yorzoi regulatory-sequence embeddings to examine whether the observed response-space imbalance and the effect of RSER transfer across sequence representations. We use an MLP as the pri-mary backbone for controlled comparisons among training objectives. AttentionPool, GAT, and Hypergraph models are additionally evaluated to assess transfer across predictive ar-chitectures. We compare ordinary MSE with LDS (Yang et al. 2021), Balanced MSE (Ren et al. 2022), SERA (Ribeiro and Nuno 2020), and the proposed RSER objective. Within each backbone and random seed, all objectives use the same data split, model initialization, optimization schedule, and back-bone hyperparameters. Objective-specific hyperparameters are selected using only the validation set, with the search spaces and selected values reported in Appendix A. Each metric is first averaged over five random seeds within each dataset and then averaged equally across the ten datasets. Un-less stated otherwise, we report the standard deviation across the ten dataset-level means. We report R2, MAE, and Spearman correlation as ag-gregate measures of predictive performance. To evaluate performance across the response range, we define many-shot, medium-shot, and few-shot regions separately within each experimental condition using only its training responses (Yang et al. 2021). Validation and test observations are as-signed to these training-defined regions according to their true response values. We report MAE within each region and its percentage change relative to ordinary MSE train-ing. We additionally report NID, which quantifies systematic contraction of predictions toward the center of the response range. Following the shot-based evaluation framework of Yang et al. (2021), we partition the training response range within each experimental condition into B=30 equal-width bins. We classify bins containing at least 100 training observa-tions as many-shot, bins containing 20 to 99 observations as medium-shot, and bins containing 1 to 19 observations as few-shot. Each validation or test observation inherits the shot category of the training-defined bin containing its true response value. Held-out observations do not influence the bin boundaries or shot assignments. NID measures the deviation of the smoothed response-conditioned prediction profile from the identity function across the response range. It is normalized by response vari-ance and weighted by response-space coverage rather than sample frequency, so densely populated regions do not dom-inate the metric. The complete NID definition, treatment of empty bins, and Few W/T/L are provided in Appendix B (Evaluation Protocol). 
+
+Aggregate Accuracy Masks Uneven Response-Space Recovery 
+
+Before comparing training objectives, we examine whether aggregate metrics mask uneven performance across the re-sponse range. Under ordinary MSE training, few-shot MAE is 1.3× to 8.8× larger than many-shot MAE across the evalu-ated datasets and backbones (Figure 2). This pattern persists across MLP, AttentionPool, GAT, and Hypergraph models. 
+
+Trade-off Between Overall and Few-Shot MAE 
+
+Table 1 shows the trade-off between overall MAE and few-shot MAE. For each objective, we set its strength so that its overall MAE exceeds that of MSE by a fixed percentage, and report the resulting few-shot MAE change. RSER gives the largest few-shot reduction at every level, from 4.08% at 
+
++2 .5% to 9.52% at +15% . LDS, SERA, and DenseLoss re-duce few-shot MAE by at most 4.72% at any level. Balanced MSE increases few-shot MAE at +2 .5% , but its reduction grows with the overall MAE increase and approaches that of RSER at +15% .
+
+Component Analysis of the Regional-Performance Trade-off 
+
+Table 2 shows that response-space allocation provides the main few-shot improvement, while residual adaptation and smoothing improve the trade-off. RSER reduces few-shot MAE by 7.6% , outperforming the individual component variants while maintaining a lower overall cost than Static RSER and Response-space only. Figure 2: Regional errors under MSE across ten yeast gene-deletion phenotype datasets and four backbones. Medium- and few-shot MAE are normalized by many-shot MAE within each dataset, backbone, and seed; points and error bars show the five-seed mean and standard deviation. Absolute regional errors, aggregate metrics, and NID are reported in Appendix D. Table 1: Few-shot MAE change (%) relative to MSE at matched increases in overall MAE, MLP backbone. For each column, the strength of every objective is set so that its overall MAE is the stated percentage above that of MSE. Values are averaged over the ten datasets; ± is the standard deviation over five seeds. Bold marks the largest reduction. 
+
+Few-shot MAE ∆% ↓ Overall +2.5% Overall +5% Overall +7.5% Overall +10% Overall +12.5% Overall +15% Balanced MSE +0.80 ± 0.66 -1.58 ± 0.65 -3.93 ± 0.82 -6.14 ± 0.82 -7.65 ± 0.59 -9.09 ± 0.91 LDS -1.94 ± 0.72 -2.54 ± 0.40 -2.82 ± 0.71 -2.88 ± 0.59 -2.72 ± 0.69 -2.89 ± 0.57 SERA -1.41 ± 0.44 -2.26 ± 0.50 -2.95 ± 0.62 -3.17 ± 0.59 -3.30 ± 0.64 -3.45 ± 0.45 DenseLoss -1.34 ± 0.46 -2.49 ± 0.54 -3.58 ± 0.59 -4.17 ± 0.44 -4.62 ± 0.40 -4.72 ± 0.44 
+
+RSER -4.08 ± 0.56 -6.21 ± 0.37 -7.81 ± 0.39 -8.49 ± 0.84 -9.43 ± 1.34 -9.52 ± 0.45 
+
+Table 2: MLP component ablation across ten yeast gene-deletion phenotype datasets. Few and Overall report MAE changes relative to MSE, while NID and R2 are absolute values. Bold denotes the best value in each column.                                                                               
+
+> Variant Few ∆% ↓Overall ∆% ↓NID ↓R2↑
+> MSE 0.0 0.0 0.391 ±0.157 0.367 ±0.170
+> Error-only -2.4 ±2.8 +5.4 ±3.3 0.379 ±0.154 0.323 ±0.187 Response-space only -4.4 ±4.3 +22.9 ±4.9 0.371 ±0.164 0.145 ±0.240
+> Static RSER -8.0 ±6.0 +29.4 ±13.6 0.364 ±0.175 0.078 ±0.219 Unsmoothed RSER -5.3 ±3.8 +18.6 ±3.9 0.364 ±0.164 0.199 ±0.196
+> RSER -7.6 ±2.1 +14.0 ±2.9 0.343 ±0.149 0.240 ±0.185
+
+Table 3: RSER versus MSE across four predictive backbones on the ten yeast gene-deletion phenotype datasets.                                                            
+
+> Backbone Few ∆% ↓NID Reduction ↑Overall ∆% ↓Few W/T/L MLP -7.6 ±2.1 14.0% ±6.9 +14.0 ±2.9 10/0/0 AttentionPool -6.4 ±4.3 10.4% ±10.5 +19.8 ±3.8 9/0/1 GAT -12.9 ±13.1 10.8% ±18.2 +37.2 ±13.9 7/0/3 Hypergraph -12.6 ±7.4 3.8% ±13.4 +38.2 ±15.8 10/0/0
+> Average -9.9 ±8.2 9.7% ±13.0 +27.3 ±14.9 36/0/4
+
+The Effect of RSER Transfers Across Architectures 
+
+Across four backbones, RSER improves few-shot MAE in 36 of 40 dataset-backbone combinations and reduces NID for every backbone (Table 3). The magnitude of the gain and the aggregate-performance cost varies across architectures. Table 4: RSER versus MSE across three input representations using the MLP backbone.                                        
+
+> Embedding Few ∆% ↓NID Reduction ↑Overall ∆% ↓Few W/T/L ESM-650M -7.6 ±2.1 14.0% ±6.9 +14.0 ±2.9 10/0/0
+> Shorkie -11.2 ±8.0 10.7% ±10.6 +36.6 ±8.0 9/0/1 Yorzoi -5.0 ±4.1 1.8% ±10.1 +15.7 ±10.9 10/0/0
+
+RSER Transfers Across Input Representations 
+
+Across three input representations, RSER improves few-shot MAE in 29 of 30 dataset-representation comparisons (Ta-ble 4). Shorkie achieves the largest few-shot improvement (11 .2% ), while ESM-650M provides the best trade-off be-tween few-shot gain, NID reduction, and overall cost. Yorzoi yields a smaller 5.0% improvement. 
+
+RSER Improves Prediction for Biologically Meaningful Sparse Responses 
+
+Few-shot regions are defined by training-sample density. To characterize the biological functions associated with these regions, GO Biological Process enrichment was performed independently on each of the ten datasets using all evaluable genes as the background and the corresponding few-shot genes as the foreground (one-sided binomial test followed by Fisher’s exact test; Benjamini–Hochberg FDR < 0.05 ). GO terms with substantially overlapping annotated genes were merged into functional modules. For visualization and com-parison, the ten modules containing the largest numbers of Figure 3: Biological modules enriched in few-shot response regions. a, Functional modules ranked by the number of few-shot observations. b, Few-shot MAE under MSE and RSER for the same modules. c, Prediction bias under MSE and RSER for genes in the translation module; labeled genes show the largest bias reductions. few-shot observations were selected for subsequent analysis. Among the selected modules, the translation mod-ule (GO:0006412 translation and GO:0002181 cytoplas-mic translation ) is significantly enriched in 7 of the 10 datasets (odds ratio 2.8×–7.6×, FDR 5.3 × 10 −12 –0.014 ), while mitochondrial translation (GO:0032543) is enriched in 6 datasets. The remaining selected modules include tRNA aminoacylation, Golgi protein retention, and DNA repair/recombination-related processes (Figure 3a). These results suggest that genes in sparse response regions are as-sociated with recurrent biological functions across multiple datasets. The translation module was used as a representative ex-ample for further analysis. Pooling its 108 genes across the 7 datasets where it is significantly enriched (1,877 few-shot test observations), RSER reduces few-shot MAE from 1.721 to 
+
+1.475 , corresponding to a 14 .3% improvement (Figure 3b). Positive improvements are observed across all ten selected modules, with gains ranging from 3.4% to 14 .3% . For the 108 translation-module genes, the mean absolute bias decreases from 0.99 under MSE to 0.78 under RSER when each gene is weighted equally, corresponding to a 21% reduction (Fig-ure 3c). Together, these results suggest that RSER provides more accurate predictions than conventional MSE optimiza-tion for genes belonging to biological modules enriched in sparse response regions. 
+
+## Discussion 
+
+Aggregate accuracy does not imply uniform response-space recovery. Models trained with ordinary MSE show substantial variation in error across the response range de-spite nontrivial aggregate predictive performance (Figures 1 and 2). Across the evaluated datasets and backbones, few-shot MAE is 1.3× to 8.8× larger than many-shot MAE. Thus, sample-averaged metrics alone do not fully character-ize predictive performance in sparsely represented response regions. 
+
+Training objectives produce different regional trade-offs. 
+
+The evaluated objectives differ in how they distribute error across the response range (Table 1). At every level of overall MAE increase, RSER gives the largest few-shot reduction, and LDS, SERA, and DenseLoss give smaller reductions. Balanced MSE gains more few-shot reduction as the overall MAE increase grows and approaches RSER at the highest level. These results suggest that improved sparse-range recov-ery is not generally obtained without changes in performance elsewhere. 
+
+Sparse response regions can contain recurring biological structure. Although shot regions are defined only by re-sponse density, the few-shot genes are enriched for recurring biological modules across datasets. Translation is the most recurrent module, appearing in 7 of 10 datasets, and RSER reduces its pooled few-shot MAE by 14 .3% . All ten recur-rent modules show nonnegative improvement under RSER. These results suggest that sparse response regions are not necessarily biologically arbitrary, although the enrichment analysis does not establish a causal relationship between module membership and prediction difficulty. 
+
+## Conclusion 
+
+Across ten yeast growth phenotype datasets, aggregate met-rics mask substantially larger errors in sparsely represented response regions across architectures and sequence represen-tations. RSER dynamically balances response-space cover-age and regional prediction error, providing the strongest and most consistent medium- and few-shot recovery among the evaluated objectives, albeit at some aggregate-performance cost, while also improving biologically meaningful sparse responses. These findings motivate reporting regional er-rors alongside aggregate metrics, although generalizability beyond the evaluated yeast phenotypes and architectures re-mains to be established. Acknowledgments 
+
+This work was partially supported by US National Sci-ence Foundation IIS-2412195, CCF-2400785, the Cancer Prevention and Research Institute of Texas (CPRIT) award (RP230363), the National Institutes of Health (NIH) R01 awards (1R01AI190103-01 and 1R01LM015497-01). 
+
+## References 
+
+Agarwal, V.; and Shendure, J. 2018. Predicting mRNA abun-dance directly from genomic sequence using deep convolu-tional neural networks. BioRxiv , 416685. Avsec, Ž.; Agarwal, V.; Visentin, D.; Ledsam, J. R.; Grabska-Barwinska, A.; Taylor, K. R.; Assael, Y.; Jumper, J.; Kohli, P.; and Kelley, D. R. 2021. Effective gene expression prediction from sequence by integrating long-range interactions. Nature methods , 18(10): 1196–1203. Berry, D. B.; Guan, Q.; Hose, J.; Haroon, S.; Gebbia, M.; Heisler, L. E.; Nislow, C.; Giaever, G.; and Gasch, A. P. 2011. Multiple means to the same end: the genetic basis of acquired stress resistance in yeast. PLoS genetics , 7(11): e1002353. Brown, J. A.; Sherlock, G.; Myers, C. L.; Burrows, N. M.; Deng, C.; Wu, H. I.; McCann, K. E.; Troyanskaya, O. G.; and Brown, J. M. 2006. Global analysis of gene function in yeast by quantitative phenotypic profiling. Molecular systems biology , 2. Chao, K.-H.; Magzoub, M. M.; Stoops, E.; Hackett, S.; Lin-der, J.; and Kelley, D. R. 2025. Predicting dynamic expres-sion patterns in budding yeast with a fungal DNA language model. bioRxiv .Costanzo, M.; VanderSluis, B.; Koch, E. N.; Baryshnikova, A.; Pons, C.; Tan, G.; Wang, W.; Usaj, M.; Hanchard, J.; Lee, S. D.; et al. 2016. A global genetic interaction network maps a wiring diagram of cellular function. Science , 353(6306): aaf1420. Dallago, C.; Mou, J.; Johnston, K. E.; Wittmann, B. J.; Bhat-tacharya, N.; Goldman, S.; Madani, A.; and Yang, K. K. 2021. FLIP: Benchmark tasks in fitness landscape inference for proteins. 2021–11. Cold Spring Harbor Laboratory. Davis-Kaplan, S. R.; Ward, D. M.; Shiflett, S. L.; and Kaplan, J. 2004. Genome-wide analysis of iron-dependent growth reveals a novel yeast gene required for vacuolar acidification. 
+
+Journal of Biological Chemistry , 279(6): 4322–4329. Ding, K.; Dixit, G.; Parker, B. J.; and Wen, J. 2023. CRMnet: A deep learning model for predicting gene expression from large regulatory sequence datasets. Frontiers in Big Data , 6: 1113402. Ericson, E.; Gebbia, M.; Heisler, L. E.; Wildenhain, J.; Tyers, M.; Giaever, G.; and Nislow, C. 2008. Off-target effects of psychoactive drugs revealed by genome-wide assays in yeast. 
+
+PLoS genetics , 4(8): e1000151. Feng, Y.; You, H.; Zhang, Z.; Ji, R.; and Gao, Y. 2019. Hypergraph neural networks. In Proceedings of the AAAI conference on artificial intelligence , volume 33, 3558–3565. Galardini, M.; Busby, B. P.; Vieitez, C.; Dunham, A. S.; Ty-pas, A.; and Beltrao, P. 2019. The impact of the genetic back-ground on gene deletion phenotypes in Saccharomyces cere-visiae. Molecular Systems Biology , 15(12): MSB198831. Goffeau, A.; Barrell, B. G.; Bussey, H.; Davis, R. W.; Dujon, B.; Feldmann, H.; Galibert, F.; Hoheisel, J. D.; Jacq, C.; Johnston, M.; et al. 1996. Life with 6000 genes. Science ,274(5287): 546–567. Guan, M.; Xia, P.; Tian, M.; Chen, D.; and Zhang, X. 2020. Molecular fingerprints of conazoles via functional genomic profiling of Saccharomyces cerevisiae. Toxicology in Vitro ,69: 104998. Hillenmeyer, M. E.; Fung, E.; Wildenhain, J.; Pierce, S. E.; Hoon, S.; Lee, W.; Proctor, M.; St. Onge, R. P.; Tyers, M.; Koller, D.; et al. 2008. The chemical genomic portrait of yeast: uncovering a phenotype for all genes. Science ,320(5874): 362–365. Khaiwal, S.; De Chiara, M.; Barré, B. P.; Barrio-Hernandez, I.; Stenberg, S.; Beltrao, P.; Warringer, J.; and Liti, G. 2025. Predicting natural variation in the yeast phenotypic landscape with machine learning. Molecular Systems Biology , 21(11): 1466. Lee, W.; St. Onge, R. P.; Proctor, M.; Flaherty, P.; Jordan, M. I.; Arkin, A. P.; Davis, R. W.; Nislow, C.; and Giaever, G. 2005. Genome-wide requirements for resistance to func-tionally distinct DNA-damaging agents. PLoS genetics , 1(2): e24. Lin, Z.; Akin, H.; Rao, R.; Hie, B.; Zhu, Z.; Lu, W.; Smetanin, N.; Verkuil, R.; Kabeli, O.; Shmueli, Y.; et al. 2023. Evolutionary-scale prediction of atomic-level protein structure with a language model. Science , 379(6637): 1123– 1130. Madhukar, N. S.; Elemento, O.; and Pandey, G. 2015. Pre-diction of genetic interactions using machine learning and network properties. Frontiers in bioengineering and biotech-nology , 3: 172. Mehdi, A. M.; Patrick, R.; Bailey, T. L.; and Bodén, M. 2014. Predicting the dynamics of protein abundance. Molecular & Cellular Proteomics , 13(5): 1330–1340. Miao, Y.; Guo, Y.; Ma, H.; Yan, J.; Jiang, F.; Liao, R.; and Huang, J. 2025. GoBERT: Gene Ontology Graph Informed BERT for Universal Gene Function Prediction. In Proceed-ings of the AAAI Conference on Artificial Intelligence , vol-ume 39, 622–630. Notin, P.; Kollasch, A.; Ritter, D.; Van Niekerk, L.; Paul, S.; Spinner, H.; Rollins, N.; Shaw, A.; Orenbuch, R.; Weitzman, R.; et al. 2023. Proteingym: Large-scale benchmarks for protein fitness prediction and design. volume 36, 64331– 64379. Paddon, C. J.; Westfall, P. J.; Pitera, D. J.; Benjamin, K.; Fisher, K.; McPhee, D.; Leavell, M.; Tai, A.; Main, A.; Eng, D.; et al. 2013. High-level semi-synthetic production of the potent antimalarial artemisinin. Nature , 496(7446): 528– 532. Parsons, A. B.; Lopez, A.; Givoni, I. E.; Williams, D. E.; Gray, C. A.; Porter, J.; Chua, G.; Sopko, R.; Brost, R. L.; Ho, C.-H.; et al. 2006. Exploring the mode-of-action of bioactive compounds by chemical-genetic profiling in yeast. 
+
+Cell , 126(3): 611–625. Ren, J.; Zhang, M.; Yu, C.; and Liu, Z. 2022. Balanced mse for imbalanced visual regression. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition , 7926–7935. Ribeiro, R. P.; and Nuno, M. 2020. Imbalanced regression and extreme value prediction. Machine Learning , 109(9-10): 1803–1835. Ro, D.-K.; Paradise, E. M.; Ouellet, M.; Fisher, K. J.; New-man, K. L.; Ndungu, J. M.; Ho, K. A.; Eachus, R. A.; Ham, T. S.; Kirby, J.; et al. 2006. Production of the antimalarial drug precursor artemisinic acid in engineered yeast. Nature ,440(7086): 940–943. Rodríguez-López, M.; Bordin, N.; Lees, J.; Scholes, H.; Has-san, S.; Saintain, Q.; Kamrad, S.; Orengo, C.; and Bähler, J. 2023. Broad functional profiling of fission yeast proteins using phenomics and machine learning. Elife , 12: RP88229. Schneider, T.; Rafi, A. M.; Jensen, C.; Liao, D.; Zhao, Y.; de Boer, C.; and Ellis, T. 2025. Yorzoi: Predicting RNA-seq coverage from DNA sequence in yeast. bioRxiv , 2025–09. Steininger, M.; Kobs, K.; Davidson, P.; Krause, A.; and Hotho, A. 2021. Density-based weighting for imbalanced regression. Machine Learning , 110(8): 2187–2211. Torgo, L.; and Ribeiro, R. 2007. Utility-based regression. In European conference on principles of data mining and knowledge discovery , 597–604. Springer. Torgo, L.; Ribeiro, R. P.; Pfahringer, B.; and Branco, P. 2013. Smote for regression. In Portuguese conference on artificial intelligence , 378–389. Springer. Turco, G.; Chang, C.; Wang, R. Y.; Kim, G.; Stoops, E.; Richardson, B.; Sochat, V.; Rust, J.; Oughtred, R.; Thayer, N.; et al. 2022. Global analysis of the yeast knock-out phenome. 
+
+bioRxiv , 2022–12. Velickovic, P.; Cucurull, G.; Casanova, A.; Romero, A.; Lio, P.; Bengio, Y.; et al. 2017. Graph attention networks. stat ,1050(20): 10–48550. Viéitez, C.; Busby, B. P.; Ochoa, D.; Mateus, A.; Memon, D.; Galardini, M.; Yildiz, U.; Trovato, M.; Jawed, A.; Geiger, A. G.; et al. 2022. High-throughput functional characteriza-tion of protein phosphorylation sites in yeast. Nature biotech-nology , 40(3): 382–390. Wong, B. G.; Mancuso, C. P.; Kiriakov, S.; Bashor, C. J.; and Khalil, A. S. 2018. Precise, automated control of condi-tions for high-throughput growth of yeast and bacteria with eVOLVER. Nature biotechnology , 36(7): 614–623. Yan, J.; Miao, Y.; Yu, L.; Guo, Y.; Xiao, X.; Xu, L.; and Huang, J. 2026. GenePheno: Interpretable Gene Knockout-Induced Phenotype Abnormality Prediction from Gene Se-quences. In Proceedings of the AAAI Conference on Artificial Intelligence , volume 40, 1400–1408. Yang, Y.; Zha, K.; Chen, Y.; Wang, H.; and Katabi, D. 2021. Delving into deep imbalanced regression. In International conference on machine learning , 11842–11851. PMLR. Zheng, Z.; Guo, Y.; Hu, X.; Miao, Y.; Ma, H.; Gao, J.; and Huang, J. 2026. Heterogeneous Aligned Fusion for Survival Classification with Missing Modalities. In Proceedings of the 9th International Conference on Medical Imaging with Deep Learning , volume 315 of Proceedings of Machine Learning Research , 2529–2546. PMLR. Zubek, J.; Tatjewski, M.; Boniecki, A.; Mnich, M.; Basu, S.; and Plewczynski, D. 2015. Multi-level machine learning prediction of protein–protein interactions in Saccharomyces cerevisiae. PeerJ , 3: e1041. Appendix A: Experimental and Implementation Details 
+
+Dataset Sources and Preprocessing 
+
+The ten yeast gene-deletion phenotype datasets used through-out the main text (Viéitez et al. 2022; Parsons et al. 2006; Ericson et al. 2008; Wong et al. 2018; Galardini et al. 2019; Davis-Kaplan et al. 2004; Brown et al. 2006; Berry et al. 2011; Lee et al. 2005; Guan et al. 2020) are ten independently published chemical-genomic and colony-growth screens, each measuring the growth phenotype of a gene-deletion col-lection under a set of experimental conditions specific to its own publication. Each dataset’s K columns correspond to the distinct experimental conditions (compound, dose, tempera-ture, or timepoint) reported in its source publication. All ten were processed through the same harmonization pipeline, in-troduced by the Yeast Phenome resource (Turco et al. 2022), which reindexes every dataset onto a common gene axis and applies the same mode-relative growth-phenotype-scoring convention; the gene (row) axis is shared and fixed across all ten datasets at N = 4554 S. cerevisiae genes (system-atic ORF names). Missing gene–condition pairs are retained as missing rather than imputed. Table 5 reports per-dataset provenance and coverage statistics. Each response value zki is the processed growth-phenotype score produced by the Yeast Phenome pipeline from the original colony-size or pooled-culture measurements. These processed scores are used for model training, model selection, and evaluation. The ten datasets span a range of experimental designs and missingness levels: pooled-culture (barseq or microar-ray) competition assays (Berry, Ericson, Guan, Parsons, Wong) and individual colony-size assays (Galardini, Vieitez) in homozygous or haploid deletion collections, with condi-tion axes ranging from single-mechanism dose series (e.g. Davis-Kaplan: iron/copper chelation; Guan: azole antifun-gals targeting a single enzyme) to broad chemical-genomic compound panels (Parsons) and a temperature-gradient de-sign (Vieitez). Missingness ranges from 3.40% (Vieitez) to 37.35% (Guan), the latter reflecting incomplete gene cover-age. 
+
+Data Splitting and Joint Prediction 
+
+For each dataset, condition k ∈ { 1, . . . , K }, and repeat seed 
+
+s ∈ { 0, . . . , 4}, we construct a condition-specific partition of the full set of N = 4554 genes. A pseudo-random generator is initialized from a deterministic hash of (s, dataset , k ), and the gene indices are uniformly shuffled. The first 20% are assigned to Itest  
+
+> k
+
+. Of the remaining 80%, 15% are assigned to 
+
+Ival  
+
+> k
+
+, and the rest to Itrain  
+
+> k
+
+. Before restricting the partitions to genes with observed responses under condition k, this yields 
+
+ntrain = 3098 (68 .0%) ,nval = 546 (12 .0%) ,ntest = 910 (20 .0%) .
+
+Training, model selection, and evaluation use only ob-served responses zki from the corresponding partition. Within each repeat, all methods use the same condition-specific splits. 
+
+Joint multi-output training. For a given dataset, back-bone, seed, and training objective, a single model f (·; θ)
+
+(the main paper’s Method section) is fit once, with a K-dimensional output head producing a prediction for every condition of that dataset simultaneously. Every observed training gene-condition pair (k, i ) with i ∈ I train  
+
+> k
+
+contributes its own condition-specific loss term to the shared param-eters θ, both directly and, for backbones with condition-shared hidden layers (Appendix A), through those shared layers. Model selection (early stopping, Appendix A) and every response-space quantity used by RSER (Appendix C) are likewise computed condition-by-condition from Ival  
+
+> k
+
+and 
+
+Itrain  
+
+> k
+
+respectively. 
+
+Sequence Representations 
+
+Each gene is represented using one of three frozen, pretrained sequence encoders, computed once and held fixed during downstream training. Table 6 summarizes all three. ESM-650M is the primary representation used for all main re-sults; Shorkie and Yorzoi are used only in the representation-robustness comparison (Appendix D). 
+
+Predictive Backbones 
+
+For each dataset, a single model jointly predicts the responses under all K experimental conditions. Given the representa-tion xi ∈ Rd of gene i, each backbone outputs ˆ︁ yi ∈ RK . A separate model is trained for each dataset, backbone, random seed, and training objective. We denote by MLP( din , h, d out )
+
+a decoder with two hidden layers: 
+
+Linear( din , h )
+
+→ ReLU 
+
+→ Linear( h, h )
+
+→ ReLU 
+
+→ Linear( h, d out ),
+
+where the output layer is linear. This decoder is applied di-rectly to the input gene representation for the MLP baseline and serves as the prediction head following the relational encoders for AttentionPool, GAT, and Hypergraph. 
+
+MLP. The MLP baseline predicts each gene independently, without exchanging information between genes: ˆ︁ 
+
+yi = MLP( d, 256 , K )( xi). (18) 
+
+AttentionPool. AttentionPool allows each query gene to aggregate information from the complete gene set. For each gene i, separate linear projections produce query, key, value, and own-gene representations:                
+
+> qi=WQxi,ki=WKxi,vi=WVxi,oi=WOxi,(19)
+
+where WQ, W K , W V , W O ∈ R128 ×d. Four-head scaled dot-product attention, with a head dimension of 32, is used to aggregate keys and values from all N = 4554 genes: 
+
+ci = MultiHeadAttn (︁ qi, {kj }Nj=1 , {vj }Nj=1 )︁ . (20) The attention output ci ∈ R128 summarizes the information retrieved for gene i from all genes in the dataset. Because Table 5: Provenance and coverage statistics for the ten yeast gene-deletion phenotype datasets used throughout the main paper’s experiments. K is the number of experimental conditions (readout columns); missingness is the fraction of gene–condition pairs without an observed response. All ten datasets share the same N = 4554 genes (rows).                                                             
+
+> Dataset PMID KObserved pairs Missing % Response range Viéitez et al. (2022) 34663920 102 448,695 / 464,508 3.40 [-16.42, 7.02] Parsons et al. (2006) 16901791 82 327,864 / 373,428 12.20 [-18.14, 10.46] Ericson et al. (2008) 18688276 81 312,556 / 368,874 15.27 [-11.13, 5.16] Wong et al. (2018) 29889214 48 191,982 / 218,592 12.17 [-5.27, 3.50] Galardini et al. (2019) 31885205 38 165,245 / 173,052 4.51 [-14.31, 6.99] Davis-Kaplan et al. (2004) 14594803 30 126,572 / 136,620 7.35 [-4.78, 3.58] Brown et al. (2006) 16738548 27 101,297 / 122,958 17.62 [-15.45, 10.58] Berry et al. (2011) 22102822 18 71,554 / 81,972 12.71 [-19.08, 18.19] Lee et al. (2005) 16121259 16 69,104 / 72,864 5.16 [-17.10, 7.11] Guan et al. (2020) 32919014 16 45,648 / 72,864 37.35 [-4.79, 30.59] Total –458 1,860,517 / 2,085,732 10.80 [-19.08, 30.59]
+
+Table 6: Configuration of the three frozen input representations compared in the main paper’s Table 4 (RSER transfer across input representations) and in Appendix D’s representation-robustness tables. All representations cover the same 4,554 genes.                         
+
+> Representation Checkpoint Input Feature extraction d
+> ESM-650M ESM2-650M (Lin et al. 2023) Protein sequence, truncated to 1,022 residues Mean pooling of the final hidden-layer representations over non-padding tokens 1280 Shorkie Shorkie_LM (Chao et al. 2025) A 16,384-bp sequence window centered at the gene midpoint Mean pooling of the final transformer-block representa-tions over bins covering the gene body 384 Yorzoi Yorzoi (Schneider et al. 2025) A 4,992-bp sequence window aligned to the ATG start codon Mean pooling of the predicted cov-erage tracks over the central 3,000-bp region 162 ESM-650M uses facebook/esm2_t33_650M_UR50D . Shorkie uses the masked-DNA-language-model checkpoint
+> shorkie_lm/train/model_best.h5 , rather than the supervised fine-tuned model. Yorzoi uses tom-ellis-lab/yorzoi . For Yorzoi, reverse-strand genes are reverse-complemented so that all sequences share the same orientation relative to the ATG.
+
+this aggregation may dilute information specific to the query gene, we retain a separate direct representation 
+
+oi = WO xi ∈ R128 , (21) which depends only on the embedding of gene i and does not pass through the attention operation. We then combine the global context and the query-specific representation by concatenation: 
+
+zi = Concat( ci, oi) ∈ R256 . (22) The resulting representation is passed to the condition-specific prediction head: ˆ︁ 
+
+yi = MLP(256 , 512 , K )( zi). (23) Thus, the prediction head receives both the context re-trieved from the full gene set through attention and a direct pathway preserving the original information of the query gene. 
+
+Graph Attention Network. Following Velickovic et al. (2017), for each active gene representation, we construct a k-nearest-neighbor graph using cosine similarity, with k = 15 .The directed neighbor relation is symmetrized according to 
+
+A ← 1[A + A⊤ > 0] , (24) and self-loops are added. Gene representations are processed by three graph-attention layers. Each layer uses four atten-tion heads with a head dimension of 32, resulting in a 128-dimensional representation per gene. Attention coefficients are computed only over neighbors in the k-NN graph, us-ing a LeakyReLU activation with slope 0.2, followed by a neighborhood-masked softmax. Attention parameters are ini-tialized with Xavier uniform initialization, and dropout with probability 0.2 is applied between layers. The final node rep-resentation is passed to ˆ︁ 
+
+yi = MLP(128 , 512 , K )( z(3)  
+
+> i
+
+), (25) where z(3)  
+
+> i
+
+denotes the output of the third graph-attention layer. 
+
+Hypergraph Network. The hypergraph backbone uses the same cosine-based k = 15 neighborhoods as the GAT back-bone. For each gene i, one hyperedge is formed from the gene itself and its 15 nearest neighbors, yielding one hyperedge per gene and N overlapping hyperedges in total. Following the node–hyperedge–node propagation struc-ture of HGNN (Feng et al. 2019), each layer first aggregates the representations of nodes incident to each hyperedge and then propagates the resulting hyperedge representation back to its incident nodes. Both stages use degree-normalized mean aggregation followed by a learnable linear transfor-mation. Three such layers are used, with 128-dimensional hidden representations and dropout 0.2 between layers. The final representation is mapped to the condition-specific pre-dictions through ˆ︁ 
+
+yi = MLP(128 , 512 , K )( z(3)  
+
+> i
+
+). (26) 
+
+Transductive Feature Aggregation AttentionPool, GAT, and Hypergraph operate transductively over the complete set of 4554 genes. Gene features associated with training, validation, and test entries are therefore available when con-structing the attention context, k-NN graph, and hypergraph, as well as during relational message passing. Response la-bels assigned to validation or test entries are never used for structure construction, model fitting, early stopping, or rep-resentation propagation. We adopt this feature-transductive protocol because the per-condition random split assigns gene–condition entries independently across the K conditions. Consequently, the set of genes with observed training labels can differ across con-ditions, and there is no single train-only gene subset shared by all output dimensions. 
+
+Training Objectives 
+
+For condition k, let Tk denote the set of observed training entries. MSE, LDS, SERA, and RSER can all be expressed as condition-wise weighted squared-error objectives, 
+
+Lk =∑︂ 
+
+> i∈T k
+
+wki (ˆ︁ z ki − zki )2 , w ki =˜︁ w ki ∑︁ 
+
+> j∈T k
+
+˜︁ w kj 
+
+. (27) MSE, LDS, and SERA use static weights that remain fixed throughout training, whereas RSER updates its weights ac-cording to the evolving prediction errors. The shared pa-rameters are trained on the average of the condition-wise objectives, 1
+
+> K
+
+∑︁ Kk=1 Lk. Because the weights of each con-dition sum to one, every condition contributes equally to the joint loss, and MSE, LDS, SERA, and RSER use the same condition-level normalization. 
+
+MSE. Ordinary MSE assigns equal weight to every ob-served training entry: 
+
+wki = 1
+
+|T k| . (28) 
+
+LDS. Following Yang et al. (2021), label distribution smoothing is performed separately for each condition using only its natural-scale training responses. A smoothed empir-ical response density ˆ︁ p k(z) is estimated from a Gaussian-smoothed histogram, and entries are assigned square-root inverse-density weights: 
+
+wki ∝ˆ︁ p k(zki )−1/2. (29) 
+
+SERA. Following Ribeiro and Nuno (2020), we construct a condition-specific relevance function ϕk(z) ∈ [0 , 1] from the training-response distribution. The relevance function assigns higher importance to responses in the two tails and lower importance near the center. Training entries are weighted according to 
+
+wki ∝ ϕk(zki ). (30) 
+
+Balanced MSE. Balanced MSE (Ren et al. 2022) is applied separately to each condition. For a batch of n training entries, each prediction is compared with all n target values in the batch. The target paired with that prediction is treated as the correct match, while the remaining target values serve as alternative matches. 
+
+LBMC  
+
+> k
+
+= − 1
+
+n
+
+> n
+
+∑︂ 
+
+> a=1
+
+log exp [︂ − (ˆ︁ z k,a −zk,a )2
+
+> 2σ2
+> k
+
+]︂∑︁  
+
+> nb=1
+
+exp [︂ − (ˆ︁ z k,a −zk,b )2
+
+> 2σ2
+> k
+
+]︂ 
+
+. (31) Thus, the target paired with each prediction is treated as the correct match among the target values in the sampled batch. The condition-specific scale σ2 
+
+> k
+
+> 0 is optimized jointly with the predictive backbone. 
+
+RSER. RSER retains the weighted-MSE form in Equa-tion 27, but combines response-space allocation with an error profile estimated from the current training residuals. Unlike LDS and SERA, its weights are recomputed during training to adapt emphasis toward response regions that remain dif-ficult to predict. The complete construction is provided in Appendix C. 
+
+Training and Model Selection 
+
+Unless otherwise specified, all backbones and training objec-tives use the same optimization protocol. Models are trained with Adam using a learning rate of 10 −3, weight decay 10 −5,and global gradient-norm clipping at 1.0, without learning-rate scheduling. Training is full-batch: each forward pass produces K-dimensional predictions for all genes, while the loss for condition k is evaluated only over its observed train-ing entries Itrain  
+
+> k
+
+. For Balanced MSE, 1024 training entries are sampled per condition and epoch because its pairwise loss has quadratic complexity in the batch size. Models are trained for at most 250 total epochs, including the 60-epoch warm-up. Validation is performed every five epochs, and training stops after eight consecutive evaluations without improvement. The selected checkpoint minimizes 
+
+13 (MAE many + MAE medium + MAE few ) (32) on the validation split, giving equal importance to the three response regions. Table 7 lists the hyperparameter search ranges for every training objective. Unless otherwise spec-ified, all experiments use the configuration selected on the validation split as described below. 
+
+Hyperparameter selection. For each training objective, we selected a single shared hyperparameter configuration us-ing only the validation splits of the primary MLP backbone with ESM-650M representations. For each candidate con-figuration, we first computed the equally weighted mean of validation many-, medium-, and few-shot MAE within each dataset, and then macro-averaged this criterion across the ten Table 7: Hyperparameter search ranges for every training objective. A single value marks a hyperparameter that is held fixed. 
+
+Objective Hyperparameter Search range MSE (uniform weight) LDS Strength γ [0 .1, 1] 
+
+Response-range bin count [30 , 100] 
+
+Gaussian smoothing kernel σ [1 , 4] bins Density floor 10 −6
+
+SERA Strength α [0 .25 , 1] 
+
+Center quantile ( SERA_CENTER_Q ) {0.3, 0.5, 0.7}
+
+Relevance function {quantile, boxplot }
+
+Boxplot coefficient [0 .5, 3] 
+
+Tail {both, low, high }
+
+Skewness adjustment {yes, no }
+
+Balanced MSE 
+
+σ2 init. multiplier ( BMSE_SIGMA2_INIT_MULT ) [0 .01 , 1] 
+
+σ2 learnable ( BMSE_SIGMA2_LEARNABLE ) {yes, no }
+
+Rows per group ( BMSE_MAX_NEG ) [256 , 1024] 
+
+MSE-mixing weight ( BMSE_MSE_WEIGHT ) 0.0 DenseLoss Strength α [0 .25 , 4] 
+
+KDE bandwidth [0 .25 , 4] × Silverman Weight floor ϵ [10 −6, 0.2] 
+
+RSER Strength α [0 .1, 1] 
+
+Warm-up length Ewarm [60 , 240] epochs Width-clipping quantile qclip (CLIP_Q ) [0 .85 , 0.95] 
+
+Error-term clipping quantile ( ERR_CLIP_Q ) [0 .8, 1] 
+
+Reweighting update interval 1 epoch Residual floor coefficient ( EPS_FRAC ) 0.05 Log-offset coefficient ( DELTA_FRAC ) 0.05 Spline degree / max. interior knots 3 (cubic) / 30 Spline smoothness λe 13 log-spaced values in [10 −3, 10 3]
+
+datasets. The configuration minimizing this dataset-macro-averaged validation criterion was selected. Once selected, the configuration was frozen and reused across all datasets, random seeds, predictive backbones, input representations, and test evaluations. 
+
+Random seeds. The repeat index determines both the condition-specific data partitions and the model initializa-tion using separate deterministic seed derivations. The five reported repeats therefore capture variability from both data partitioning and model initialization. 
+
+Computational Resources and Reproducibility 
+
+• Hardware. Single-GPU training throughout. Runs were dispatched on the group cluster’s NVIDIA H100 nodes. 
+
+• Software. Python 3.10, PyTorch 2.6 (CUDA 12.4), NumPy 2.2, SciPy 1.15. 
+
+• Training time. Individual runs are short: full-batch train-ing over at most 4554 genes for at most 250 epochs com-pletes in a few seconds to low tens of seconds per run on a single H100 GPU. 
+
+• Random-seed handling. A single integer seed value (0, . . . , 4) determines the per-condition gene partition (in-dependent of objective and backbone) and, jointly with the dataset, the model initialization. 
+
+• Code and configuration release. Code will be released under the MIT license upon acceptance. 
+
+## Appendix B: Evaluation Protocol 
+
+This appendix defines every metric reported in the main text and specifies the exact order in which per-condition values are aggregated into the dataset- and corpus-level numbers reported in the main paper’s Tables 1-3 and Figure 2, and in Table 10. 
+
+Aggregate Metrics and Aggregation Order 
+
+For condition k, let Dtest  
+
+> k
+
+= {(zki ,ˆ︁ z ki ) : i ∈ I test  
+
+> k
+
+} denote the held-out prediction pairs: 
+
+R2 
+
+> k
+
+= 1 −∑︁ i∈I test 
+
+> k
+
+(zki −ˆ︁ z ki )2∑︁ 
+
+> i∈I test
+> k
+
+(zki − ¯zk )2 ,ρk = corr (︁ rank( zki ), rank( ˆ︁ z ki ))︁ ,
+
+(33) 
+
+along with the plain mean absolute error MAE overall  
+
+> k
+
+= 
+
+> 1
+> |I test
+> k|
+
+∑︁ i |ˆ︁ z ki − zki |. The regional MAEs and NID are like-wise computed once per condition. 
+
+Aggregation order. Metrics were first computed indepen-dently for each experimental condition. Within each dataset and seed, condition-level metrics were combined using an un-weighted arithmetic mean, so every condition received equal weight regardless of its number of observed test responses. Dataset-level values were then macro-averaged across the ten datasets, assigning equal weight to each dataset regardless of its number of conditions or observations. This produced one corpus-level value for each random seed, and the final result was obtained by averaging the five seed-level corpus val-ues. For ∆% -type columns (relative to MSE), the percentage change (Mmethod − MMSE )/M MSE × 100 is computed from the paired dataset-seed values of the method and MSE (same dataset, same seed) before the dataset-level macro-average, not from already-averaged quantities. 
+
+Many-, Medium-, and Few-Shot Construction 
+
+For condition k, the training response range 
+
+[min i∈I train  
+
+> k
+
+zki , max i∈I train  
+
+> k
+
+zki ] is partitioned into B = 30 
+
+equal-width bins. Let nk,b denote the number of training genes whose response falls in bin b. Bin b is classified 
+
+shot( b) = 
+
+⎧⎪⎪⎨⎪⎪⎩
+
+many , nk,b ≥ 100 ,
+
+medium , 20 ≤ nk,b < 100 ,
+
+few , 1 ≤ nk,b < 20 ,
+
+zero , nk,b = 0 ,
+
+(34) Every held-out gene condition pairs i ∈ I val  
+
+> k
+
+∪ I test  
+
+> k
+
+inherits the classification of the training-defined bin containing its true response zki . Held-out observations falling in zero-count bins or outside the training response range are excluded from regional MAEs but retained in Overall MAE. Table 8: Test entries and few-shot test entries per dataset under the default shot definition, averaged over five seeds. 
+
+Dataset Test entries Few-shot entries (%) berry2011 14,316 460 (3.2%) brown2006 20,244 676 (3.3%) daviskaplan2004 25,300 214 (0.8%) ericson2008 62,396 1,868 (3.0%) galardini2019 33,007 880 (2.7%) guan2020 9,074 283 (3.1%) leew2005 13,805 276 (2.0%) parsons2006 65,563 1,876 (2.9%) vieitez2021 87,892 2,168 (2.5%) wong2018 38,382 1,252 (3.3%) 
+
+Regional MAE and Relative Change 
+
+For shot region r ∈ { many , medium , few } and condition k,          
+
+> MAE rk=1
+> |{ i∈ I test
+> k: shot( i) = r}| ∑︂ i:shot( i)= r
+> |ˆ︁ zki −zki |,
+
+(35) a plain average absolute error over held-out gene-condition responses assigned to that region. MAE overall  
+
+> k
+
+is the plain mean absolute error over all held-out gene-condition re-sponses of condition k, regardless of shot region. Relative change against MSE is computed as ∆% = (MAE method −
+
+MAE MSE )/MAE MSE × 100 .
+
+Normalized Identity Deviation 
+
+NID quantifies systematic displacement of the smoothed response-conditioned prediction profile from the identity line weighted by response-space coverage. 
+
+Central support. NID is computed only among test genes whose true response falls within condition k’s own training-set central support, 
+
+Zk, central =[︁ Q0.01 (Ztrain  
+
+> k
+
+), Q 0.99 (Ztrain  
+
+> k
+
+)]︁ , (36) estimated once from Itrain  
+
+> k
+
+; genes with zki /∈ Z k, central are excluded from the NID computation for that condition. Every quantity below is restricted to i ∈ I test  
+
+> k
+
+with zki ∈ Z k, central .Across the ten datasets, this restriction excludes 1.94% of test entries (0.24%–2.10% per dataset), and the zero-count bins excluded from regional MAE contain 0.08% (0.01%– 0.14%). 
+
+Test-side integration cells. Let uk, 1 < · · · < u k,G k de-note the distinct true response values observed among this restricted test set, with multiplicities mk,g (the main paper’s Equation 1) and half-gap cell widths ℓk,g (the main paper’s Equation 2), constructed the same way but over these test-side response locations. Each width is clipped, 
+
+ℓk,g ← min {ℓk,g , c k}, ck = Q0.95 (︁ {ℓtrain  
+
+> k,r
+
+}Rk
+
+> r=1
+
+)︁ , (37) by the same training-cell-width 95th-percentile threshold 
+
+ck used by RSER’s response-space allocation (the main paper’s Response-Space Allocation subsection), estimated from Itrain  
+
+> k
+
+only. This prevents an isolated tail response value from dominating the metric. 
+
+Smoothed response-conditioned prediction profile. At each distinct location ukg , let med kg = median {ˆ︁ z ki : zki =
+
+ukg }. A cubic B-spline ˆ︁ q k, 1/2(z) = b(z)⊤ˆ︁ θk is fit by penal-ized weighted least squares, ˆ︁          
+
+> θk= arg min
+> θ
+> Gk∑︂
+> g=1
+> ℓk,g [︁ med k,g −b(uk,g )⊤θ]︁ 2+λkθ⊤Pθ
+
+(38) with up to 30 interior knots and smoothness λk selected by generalized cross-validation, using the identical spline ma-chinery as RSER’s error profile (Appendix C) but fit to the per-location median prediction rather than a log-transformed residual. The proportion of observed responses whose value repeats within a condition varies across datasets: its me-dian over conditions ranges from 0.1% (vieitez2021, galar-dini2019) to 99.9% (daviskaplan2004). When response val-ues are unique, each med k,g is a single prediction, and the fit is a weighted least-squares smoothing of individual pre-dictions. 
+
+NID. Let ¯uℓk =∑︁ g ℓk,g uk,g /∑︁ g ℓk,g denote the cell-width-weighted mean response location. Then 
+
+NID k =∑︁  
+
+> Gk
+> g=1
+
+ℓk,g [︁ˆ︁ q k, 1/2(uk,g ) − uk,g ]︁ 2∑︁  
+
+> Gk
+> g=1
+
+ℓk,g [︁ ¯uℓk − uk,g ]︁ 2 . (39) 
+
+NID k = 0 indicates exact agreement with the identity line over the evaluated support; NID k = 1 matches the deviation of a constant predictor at the response-space mean; NID k >
+
+1 indicates greater systematic displacement than this constant reference. Few W/T/L Summary 
+
+Win/tie/loss against MSE on few-shot MAE (the “Few W/T/L” column of the main paper’s Tables 3 and 4 and of Table 10) is determined separately for each dataset from the mean performance across the five random seeds. Specifi-cally, we first compute the five-seed mean MAE few for each method and for MSE. A method is counted as a win when its mean few-shot MAE is lower than that of MSE, as a loss when it is higher, and as a tie when the two means are equal. The reported W/T/L triple counts these descriptive outcomes across the ten datasets and does not represent a statistical significance test. 
+
+Response-Conditioned Prediction Curve (Main Paper Figure 1) 
+
+The main paper’s Figure 1 (e-f) visualizes response-conditioned prediction behavior for one representative dataset (Galardini et al. 2019), pooling held-out predictions across all K = 38 conditions of that dataset and every com-pleted seed, under the MLP backbone trained with ordinary MSE. For quantile level τ ∈ (0 , 1) , the conditional prediction quantile is qτ (z) = Qτ (ˆ︁ Z | Z = z), represented by a cubic B-spline qτ (z) = b(z)⊤θτ (8 interior knots) fit by penalized quantile regression using the pinball loss ρτ (u) = u(︁ τ −
+
+1[u < 0] )︁ ,ˆ︁ 
+
+θ(λ) 
+
+> τ
+
+= arg min 
+
+> θ
+
+∑︂ i
+
+ρτ(︁ˆ︁ z i − b(zi)⊤θ)︁ + λ θ⊤Ωθ (40) solved by iteratively reweighted least squares (a Hunter-Lange majorize-minimize algorithm on the pinball loss), with Ω a second-order difference roughness penalty. The three curves shown use T0.95 = {0.025 , 0.5, 0.975 } (a 95% prediction band around the conditional median), sharing a single smoothing parameter λ∗ selected by 5-fold cross-validation of the summed pinball loss across all three quantile levels jointly, over a log-spaced grid of 8 candidates; all three curves are then refit on the complete pooled sample using λ∗.The three fitted curves are pointwise sorted (rearranged) at each evaluation grid point to enforce ˆ︁ q 0.025 (z) ≤ˆ︁ q 0.5(z) ≤ˆ︁ 
+
+q 0.975 (z) wherever the unconstrained fit would otherwise cross. Curve and band opacity in the figure are modulated by a Gaussian kernel density estimate of the pooled true-response distribution (denser regions rendered more opaquely). 
+
+## Appendix C: Response-Space Error-Adaptive Reweighting 
+
+This appendix gives implementation detail, the complete training algorithm, the component-variant definitions used in the ablation of the main paper’s Component Analysis sub-section, and formal proofs of the allocation identities stated in the main paper’s Allocation Identity subsection, for the RSER objective defined in the main paper’s Method section. 
+
+RSER Implementation Details 
+
+All response-dependent quantities used by RSER are esti-mated separately for each condition from its training entries only. The notation and core construction follow Equations 1–14 of the main paper; here we provide the implementation details omitted from the main text. 
+
+Response cells and residual aggregation. Distinct training-response values, their multiplicities, and their cell widths are constructed as in Equations 1–2 of the main paper. Before computing the baseline allocation in Equation 3, cell widths are clipped at the condition-specific qclip -quantile: 
+
+ℓkr ← min {ℓkr , c k}, ck = Qqclip (︂ {ℓkr }Rk
+
+> r=1
+
+)︂ , (41) with qclip = 0.95 . This prevents isolated tail responses from receiving disproportionately large response-space al-locations. At each reweighting update, per-gene residuals are first averaged over genes sharing the same response value, as in Equations 4–5. The error profile is then fitted to these location-level residuals rather than to individual genes, pre-venting frequently repeated response values from dominating the fit. 
+
+Error-profile estimation and weight updates. The log-domain error profile in Equations 6–10 is represented us-ing a cubic B-spline with up to 30 interior knots and a second-order finite-difference penalty. At each reweighting update, the smoothing parameter is selected by general-ized cross-validation over 13 logarithmically spaced val-ues in [10 −3, 10 3]. The resulting profile is combined with the response-space allocation according to Equations 11–13. Weights are recomputed independently for every condition at each reweighting update and are treated as constants dur-ing the subsequent gradient update through the stop-gradient operator. 
+
+Joint training and warm-up. Because one model jointly predicts all K conditions, the condition-wise RSER losses are averaged: 
+
+L(s)(θ) = 1
+
+K
+
+> K
+
+∑︂ 
+
+> k=1
+
+L(s) 
+
+> k
+
+(θ). (42) RSER is initialized by training the model with ordinary MSE for Ewarm = 60 epochs. The initial error profiles are fitted from the residuals of this warm-up checkpoint, after which dynamic reweighting begins. Early-stopping patience is counted from the start of the reweighting stage. After warm-up, the condition-specific error profiles and sample weights are recomputed at the beginning of every training epoch. 
+
+Training Algorithm 
+
+Algorithm 1 summarizes RSER training for one dataset, backbone, and random seed. 
+
+Component Variants 
+
+The component analysis varies the two multiplicative factors of the unnormalized RSER weight: ˜︁ 
+
+w (s) 
+
+> ki
+
+= aki 
+
+⏞⏟⏟⏞ 
+
+> response-space allocation
+
+· r(s)
+
+> ki
+
+⏞⏟⏟⏞ 
+
+> residual-adaptive term
+
+. (43) Algorithm 1 Response-Space Error-Adaptive Reweighting 
+
+Require: Training entries {(xi, z ki ) : i ∈ Itrain  
+
+> k
+
+}Kk=1 ;model f (·; θ); warm-up length Ewarm ; update interval 
+
+Eupdate 
+
+1: Construct the response cells and baseline allocations aki 
+
+for every condition k
+
+2: Initialize θ
+
+3: for e = 1 , . . . , E warm do 
+
+4: Update θ using the condition-macro-averaged MSE 
+
+5: end for 
+
+6: for each post-warm-up epoch e = 1 , 2, . . . do 
+
+7: if e is a reweighting epoch then 
+
+8: for k = 1 , . . . , K do 
+
+9: Compute training residuals and aggregate them by response location 
+
+10: Fit the log-domain error profile ˆ︁ dk(z)
+
+11: Compute and normalize the RSER weights wki 
+
+12: end for 
+
+13: end if 
+
+14: Update θ using the joint weighted objective in Equa-tion (42), treating wki as stop-gradient 
+
+15: At each validation epoch, evaluate the validation cri-terion and update early stopping 
+
+16: end for 
+
+17: return Best validation checkpoint Table 9: Definitions of the RSER component variants used in the component ablation of the main paper’s Table 2. 
+
+Variant Unnormalized weight Update rule Error-only r(s) 
+
+> ki
+
+Dynamic Response-space only aki Fixed Static RSER aki r(1)  
+
+> ki
+
+Fixed after warm-up Unsmoothed RSER aki [e(s) 
+
+> ki
+
++ ϵ(s) 
+
+> k
+
+] Dynamic RSER aki r(s) 
+
+> ki
+
+Dynamic 
+
+The residual-adaptive term is 
+
+r(s) 
+
+> ki
+
+=ˆ︁ d(s) 
+
+> k
+
+(zki ) + ϵ(s) 
+
+> k
+
+. (44) Here aki is fixed (the response-space allocation), while r(s)
+
+> ki
+
+is recomputed at every reweighting update. Error-only removes the response-space allocation. Response-space only retains the allocation but does not de-pend on model residuals and therefore requires no MSE warm-up. Static RSER fits the complete weight once after warm-up and then freezes it. Unsmoothed RSER replaces the location-averaged spline profile with the raw per-gene resid-ual, thereby removing both location aggregation and error-profile smoothing. All remaining training and optimization settings are held fixed across variants. 
+
+Proofs of the RSER Weighting Identities 
+
+We provide proofs of the three weighting identities stated in the main paper. Fix a condition k and a reweighting update 
+
+s. For each distinct training-response location ukr , we have 
+
+Ikr ={︁ i ∈ I train  
+
+> k
+
+: zki = ukr }︁ , and |I kr | = mkr . Define the error-adaptation factor at ukr as 
+
+ϕ(s) 
+
+> kr
+
+=ˆ︁ d(s) 
+
+> k
+
+(ukr ) + ϵ(s) 
+
+> k
+
+. (45) Because ϵ(s) 
+
+> k
+
+is defined once per condition and update, it is shared across all response locations within condition k.For every training observation i ∈ Ikr , the baseline response-space allocation and unnormalized RSER weight are 
+
+aki = ℓkr 
+
+mkr 
+
+,˜︁ w (s) 
+
+> ki
+
+= ℓkr 
+
+mkr 
+
+ϕ(s) 
+
+> kr
+
+. (46) Summing over all mkr observations at response location ukr 
+
+gives its total unnormalized allocation: ˜︂ 
+
+W (s) 
+
+> kr
+
+=∑︂ 
+
+> i∈I kr
+
+˜︁ 
+
+w (s) 
+
+> ki
+
+(47) 
+
+= mkr 
+
+ℓkr 
+
+mkr 
+
+ϕ(s) 
+
+> kr
+
+(48) 
+
+= ℓkr ϕ(s) 
+
+> kr
+
+. (49) Thus, the multiplicity mkr determines how the location-level allocation is divided among observations, but cancels from the total allocation assigned to that response location. For later use, define the condition-specific normalization constant 
+
+S(s) 
+
+> k
+
+=
+
+> Rk
+
+∑︂ 
+
+> r=1
+
+˜︂ 
+
+W (s) 
+
+> kr
+
+=
+
+> Rk
+
+∑︂ 
+
+> r=1
+
+ℓkr ϕ(s) 
+
+> kr
+
+. (50) The normalized sample weight is therefore 
+
+w(s) 
+
+> ki
+
+=˜︁ 
+
+w (s)
+
+> ki
+
+S(s)
+
+> k
+
+= ℓkr ϕ(s)
+
+> kr
+
+mkr S(s)
+
+> k
+
+, i ∈ I kr . (51) 
+
+Equal allocation for equal response-space coverage. Let 
+
+R1 and R2 be two sets of response locations such that the fitted error profile takes the same constant value cd over their union: ˆ︁ 
+
+d(s) 
+
+> k
+
+(ukr ) = cd, r ∈ R 1 ∪ R 2. (52) Because the stabilizing floor ϵ(s) 
+
+> k
+
+is shared across all response locations within condition k, the error-adaptation factor is the same constant 
+
+cϕ = cd + ϵ(s) 
+
+> k
+
+(53) for every r ∈ R 1 ∪ R 2.By Equation (49), the total unnormalized allocation as-signed to response location ukr is ˜︂ 
+
+W (s) 
+
+> kr
+
+= ℓkr cϕ. (54) Therefore, for j ∈ { 1, 2},∑︂ 
+
+> r∈R j
+
+˜︂ 
+
+W (s) 
+
+> kr
+
+= cϕ∑︂ 
+
+> r∈R j
+
+ℓkr . (55) Taking the ratio of the two total allocations gives ∑︁ 
+
+> r∈R 1
+
+˜︂ W (s)
+
+> kr
+
+∑︁ 
+
+> r∈R 2
+
+˜︂ W (s)
+
+> kr
+
+=∑︁ r∈R 1 ℓkr ∑︁  
+
+> r∈R 2
+
+ℓkr 
+
+. (56) Hence, when the fitted error profile is constant across the two sets, their total allocation is proportional to the numerical response-space coverage they represent. In particular, sets with equal total coverage receive equal optimization budgets, regardless of the numbers of observations they contain. Invariance to exact sample replication. Fix a response location ukr , and suppose that each of its mkr observations is replicated q times: 
+
+mkr (q) = qm kr , q ∈ N+. (57) Holding the fitted error profile and adaptive floor fixed, the error-adaptation factor ϕ(s) 
+
+> kr
+
+is unchanged. Each replicated copy therefore receives ˜︁ 
+
+w (s) 
+
+> ki
+
+(q) = ℓkr 
+
+qm kr 
+
+ϕ(s) 
+
+> kr
+
+= 1
+
+q˜︁ 
+
+w (s) 
+
+> ki
+
+(1) . (58) Summing over all qm kr copies gives ˜︂ 
+
+W (s) 
+
+> kr
+
+(q) = qm kr 
+
+ℓkr 
+
+qm kr 
+
+ϕ(s) 
+
+> kr
+
+(59) 
+
+= ℓkr ϕ(s) 
+
+> kr
+
+(60) 
+
+=˜︂ W (s) 
+
+> kr
+
+(1) . (61) Thus, exact replication leaves the total allocation represented by the response-space cell unchanged and only divides it among more identical observations. 
+
+Recovery of the baseline allocation under uniform error. 
+
+Suppose the fitted error profile is constant across the com-plete training response range: ˆ︁ 
+
+d(s) 
+
+> k
+
+(z) = cd for all training-response locations z. 
+
+(62) Since the adaptive floor is independent of response location, the error-adaptation factor is the same positive constant for every training observation: 
+
+ϕ(s) 
+
+> kr
+
+= cd + ϵ(s) 
+
+> k
+
+= cϕ > 0. (63) The unnormalized RSER weight then becomes ˜︁ 
+
+w (s) 
+
+> ki
+
+= aki cϕ. (64) Normalizing within condition k gives 
+
+w(s) 
+
+> ki
+
+= aki cϕ∑︂ 
+
+> j∈I train
+> k
+
+akj cϕ
+
+(65) 
+
+= aki ∑︂ 
+
+> j∈I train
+> k
+
+akj 
+
+. (66) The shared error-adaptation factor cϕ cancels between the nu-merator and denominator. Therefore, when fitted prediction error is uniform across the response range, the normalized RSER weights coincide exactly with the normalized baseline response-space allocation. RSER consequently introduces no additional error-dependent regional redistribution. 
+
+## Appendix D: Complete Quantitative Results 
+
+This appendix provides per-dataset and per-backbone break-downs supporting the main-text results; each table caption indicates the corresponding main-text figure or table. The central observation is RSER improves few-shot MAE in most dataset-backbone and dataset-representation combina-tions. Table 10 reports the comparison of training objectives under the default hyperparameter range. Paired by dataset and seed, the few-shot improvement of RSER over Balanced MSE, LDS, and SERA is significant at the 95% confidence level across the ten datasets, and RSER has the lower few-shot MAE on all ten datasets in each comparison. Table 14 quantifies the few-/many-shot MAE disparity underlying Fig-ure 2 for every dataset and backbone. Table 15 shows that the few-shot improvement of RSER (Table 10) is lower few-shot MAE in all ten MLP dataset comparisons, although its magnitude varies. Table 16 presents the per-dataset com-ponent ablations (the main paper’s Table 2), confirming that response-space allocation drives few-shot gains, while residual adaptation and smoothing regulate the associated trade-off. Table 17 extends the cross-architecture compari-son (the main paper’s Table 3) to the per-dataset level for the three non-MLP backbones. Table 18 provides the per-dataset results underlying the representation-transfer analysis (the main paper’s Table 4). 
+
+Functional modules in Figure 3. For each dataset, a gene is called few-shot if its test observations fall in the few-shot region more often than the dataset base rate (one-sided exact binomial test, at least three observations, Benjamini– Hochberg FDR < 0.05 within the dataset), which gives 121– 480 genes per dataset. The background is all genes with at least one measured value in that dataset (2,853–4,453 genes). GO Biological Process terms are taken from SGD direct an-notations and restricted to terms with at least three annotated genes. Over-representation is tested with one-sided Fisher’s exact tests (Benjamini–Hochberg FDR < 0.05 within each dataset). Significant terms whose gene sets have a Jaccard similarity of at least 0.25 are connected, and the connected components form 93 modules; the main paper’s Figure 3 shows the ten modules with the most pooled few-shot obser-vations. RSER reduces pooled few-shot MAE in the transla-tion module by 14.3% (95% CI 8.6%–19.1%, crossed gene– dataset bootstrap), improving 6 of 7 datasets and 88 of 108 genes; leaving out any one dataset gives 12.0%–15.2%. 
+
+## Appendix E: Sensitivity and Robustness 
+
+This appendix sweeps two of RSER’s hyperparameters, which are the response-cell clipping quantile qclip and the warm-up duration Ewarm . All sweeps below use the MLP backbone with every other hyperparameter held at its default value, macro-averaged over the ten datasets (5-seed mean ±
+
+SD across datasets). It also evaluates alternative shot defi-nitions (Table 12) and isolated extreme training labels (Ta-ble 13). Table 10: Comparison of training objectives under the default hyperparameter range, MLP backbone, across ten yeast gene-deletion phenotype datasets. Regional and overall columns report MAE changes relative to MSE. ± is the standard deviation across the ten dataset-level means. Few W/T/L summarizes dataset-level comparisons on few-shot MAE. 
+
+Objective Many ∆% ↓ Medium ∆% ↓ Few ∆% ↓ Overall ∆% ↓ NID ↓ R2 ↑ Spearman ρ ↑ Few W/T/L MSE 0.0 0.0 0.0 0.0 0.391 ± 0.157 0.367 ± 0.170 0.499 ± 0.149 –LDS +16.4 ± 7.0 +1.1 ± 3.8 -3.2 ± 2.9 +11.1 ± 4.2 0.392 ± 0.162 0.266 ± 0.194 0.437 ± 0.150 9/0/1 SERA +22.7 ± 2.9 -2.3 ± 3.0 -3.8 ± 4.1 +15.6 ± 4.0 0.361 ± 0.163 0.222 ± 0.182 0.450 ± 0.139 8/0/2 Balanced MSE +9.9 ± 3.6 -3.6 ± 2.1 -2.6 ± 2.0 +5.8 ± 1.4 0.351 ± 0.154 0.325 ± 0.178 0.495 ± 0.142 10/0/0 
+
+RSER +21.9 ± 7.0 -3.7 ± 3.0 -7.6 ± 2.1 +14.0 ± 2.9 0.343 ± 0.149 0.240 ± 0.185 0.453 ± 0.133 10/0/0 
+
+Table 11: Sensitivity of RSER to two of its hyperparameters, the response-cell clipping quantile qclip and the warm-up du-ration Ewarm . Entries are mean ± SD across the ten datasets. 
+
+Parameter Value Few MAE ↓ NID ↓ R2 ↑
+
+qclip 
+
+0.80 1.715 ± 0.585 0.351 ± 0.153 0.244 ± 0.192 
+
+0.90 1.695 ± 0.583 0.349 ± 0.157 0.196 ± 0.200 0.95 1.680 ± 0.588 0.343 ± 0.149 0.240 ± 0.185 0.99 1.672 ± 0.597 0.395 ± 0.178 0.114 ± 0.202 
+
+Ewarm 
+
+30 1.708 ± 0.587 0.367 ± 0.161 0.149 ± 0.218 60 1.680 ± 0.588 0.343 ± 0.149 0.240 ± 0.185 120 1.645 ± 0.561 0.345 ± 0.150 0.222 ± 0.196 
+
+Table 12: Few-shot MAE change (%) relative to MSE under alternative shot definitions, MLP backbone, configurations of Table 10. Each row changes either the number of equal-width bins (default 30) or the few-shot threshold (default fewer than 20 training observations); all other evaluation rules are unchanged. Few count is the median / minimum number of few-shot test entries across the ten datasets. 
+
+Setting Few count RSER Balanced MSE LDS SERA 20 bins 537/183 -7.54 -2.37 -3.52 -3.48 30 bins 778/214 -7.60 -2.63 -3.24 -3.76 50 bins 1224/212 -7.23 -3.38 -2.62 -3.78 Few < 10 386/72 -7.92 -1.93 -3.67 -3.28 Few < 50 1741/582 -6.57 -3.18 -2.07 -3.26 
+
+Table 13: Robustness to isolated extreme training labels, MLP backbone. In each condition, 0.5% or 1% of the train-ing labels are replaced with isolated values placed 1.5–3 in-terquartile ranges outside the training range; validation and test labels and the shot regions are unchanged. Values are MAE changes (%) relative to MSE trained on the same la-bels, averaged over ten datasets and five seeds. RSER hy-perparameters are selected on the validation split within the ranges of Table 7. 
+
+0.5% corrupted 1% corrupted Method Few ∆% ↓ Overall ∆% Few ∆% ↓ Overall ∆% 
+
+Balanced MSE -4.52 +7.59 -5.17 +9.98 LDS +9.85 +33.70 +17.40 +45.77 SERA -2.11 +21.36 +0.04 +23.54 RSER -7.94 +10.75 -7.10 +10.19 Table 14: Complete regional-disparity table under ordinary MSE training, underlying the main paper’s Figure 2 claim that few-shot MAE is 1.3×–8.8× larger than many-shot MAE: Many/Medium/Few/Overall MAE (natural scale, mean ± SD over five seeds); the few-to-many MAE ratio, NID, and R2 are dimensionless, for all ten datasets and all four backbones. The smallest few/many ratio in the panel is 1.327 × (daviskaplan2004, AttentionPool) and the largest is 8.764 × (berry2011, Hypergraph). 
+
+Dataset Backbone Many MAE ↓ Medium MAE ↓ Few MAE ↓ Overall MAE ↓ Few/Many ↓ NID ↓ R2 ↑
+
+vieitez2021 MLP 0.429 ±0.001 1.008 ±0.012 1.934 ±0.035 0.514 ±0.001 4.503 × 0.332 ±0.003 0.433 ±0.004 AttentionPool 0.428 ±0.002 0.925 ±0.008 1.770 ±0.039 0.502 ±0.002 4.132 × 0.271 ±0.005 0.455 ±0.004 GAT 0.505 ±0.004 1.554 ±0.018 2.863 ±0.026 0.651 ±0.004 5.671 × 0.793 ±0.016 0.113 ±0.008 Hypergraph 0.515 ±0.006 1.628 ±0.006 3.056 ±0.014 0.672 ±0.006 5.935 × 0.881 ±0.009 0.054 ±0.012 parsons2006 MLP 0.492 ±0.003 1.218 ±0.008 2.316 ±0.033 0.608 ±0.002 4.708 × 0.485 ±0.003 0.230 ±0.010 AttentionPool 0.498 ±0.003 1.187 ±0.018 2.149 ±0.044 0.605 ±0.002 4.315 × 0.437 ±0.005 0.232 ±0.009 GAT 0.482 ±0.005 1.553 ±0.017 3.057 ±0.021 0.653 ±0.005 6.337 × 0.802 ±0.007 0.079 ±0.012 Hypergraph 0.484 ±0.005 1.606 ±0.008 3.226 ±0.024 0.664 ±0.003 6.669 × 0.872 ±0.010 0.045 ±0.003 ericson2008 MLP 0.351 ±0.001 0.742 ±0.002 1.317 ±0.027 0.423 ±0.001 3.753 × 0.181 ±0.003 0.622 ±0.005 AttentionPool 0.348 ±0.002 0.683 ±0.007 1.176 ±0.019 0.410 ±0.003 3.379 × 0.136 ±0.003 0.641 ±0.006 GAT 0.471 ±0.006 1.339 ±0.030 2.334 ±0.036 0.622 ±0.007 4.957 × 0.655 ±0.033 0.222 ±0.016 Hypergraph 0.496 ±0.007 1.509 ±0.015 2.851 ±0.052 0.678 ±0.009 5.746 × 0.865 ±0.025 0.070 ±0.020 wong2018 MLP 0.395 ±0.004 0.960 ±0.016 1.446 ±0.031 0.559 ±0.006 3.664 × 0.564 ±0.007 0.186 ±0.015 AttentionPool 0.390 ±0.007 0.913 ±0.017 1.357 ±0.033 0.542 ±0.004 3.479 × 0.478 ±0.022 0.218 ±0.021 GAT 0.405 ±0.020 1.116 ±0.017 1.754 ±0.040 0.611 ±0.014 4.334 × 0.911 ±0.037 0.084 ±0.015 Hypergraph 0.457 ±0.020 1.127 ±0.014 1.819 ±0.040 0.654 ±0.012 3.984 × 0.995 ±0.016 0.032 ±0.005 galardini2019 MLP 0.434 ±0.002 0.973 ±0.018 1.885 ±0.047 0.519 ±0.002 4.346 × 0.338 ±0.001 0.406 ±0.009 AttentionPool 0.431 ±0.002 0.879 ±0.010 1.679 ±0.033 0.503 ±0.002 3.892 × 0.254 ±0.008 0.434 ±0.007 GAT 0.489 ±0.004 1.518 ±0.020 2.815 ±0.025 0.640 ±0.007 5.757 × 0.788 ±0.021 0.120 ±0.015 Hypergraph 0.502 ±0.006 1.585 ±0.018 3.061 ±0.063 0.665 ±0.006 6.101 × 0.883 ±0.020 0.054 ±0.007 daviskaplan2004 MLP 0.438 ±0.004 0.566 ±0.015 0.653 ±0.073 0.450 ±0.004 1.489 × 0.134 ±0.010 0.603 ±0.005 AttentionPool 0.424 ±0.002 0.493 ±0.006 0.563 ±0.056 0.431 ±0.002 1.327 × 0.087 ±0.010 0.634 ±0.005 GAT 0.550 ±0.009 1.057 ±0.043 1.264 ±0.046 0.596 ±0.011 2.296 × 0.558 ±0.061 0.272 ±0.030 Hypergraph 0.590 ±0.012 1.323 ±0.011 1.595 ±0.070 0.658 ±0.010 2.702 × 0.939 ±0.021 0.119 ±0.016 brown2006 MLP 0.484 ±0.004 1.201 ±0.020 2.246 ±0.040 0.618 ±0.006 4.639 × 0.574 ±0.013 0.166 ±0.008 AttentionPool 0.497 ±0.005 1.147 ±0.019 2.068 ±0.056 0.617 ±0.004 4.156 × 0.490 ±0.017 0.159 ±0.016 GAT 0.440 ±0.006 1.409 ±0.020 2.638 ±0.088 0.616 ±0.002 5.997 × 0.817 ±0.014 0.127 ±0.012 Hypergraph 0.447 ±0.005 1.455 ±0.023 2.903 ±0.047 0.636 ±0.003 6.499 × 0.914 ±0.016 0.064 ±0.016 berry2011 MLP 0.415 ±0.005 1.236 ±0.032 2.614 ±0.068 0.554 ±0.004 6.304 × 0.552 ±0.020 0.185 ±0.010 AttentionPool 0.426 ±0.003 1.206 ±0.017 2.420 ±0.010 0.556 ±0.005 5.679 × 0.469 ±0.015 0.166 ±0.022 GAT 0.378 ±0.014 1.498 ±0.049 3.088 ±0.212 0.561 ±0.016 8.168 × 0.805 ±0.051 0.104 ±0.044 Hypergraph 0.389 ±0.009 1.548 ±0.033 3.412 ±0.055 0.585 ±0.007 8.764 × 0.929 ±0.032 0.037 ±0.008 leew2005 MLP 0.458 ±0.005 1.167 ±0.027 2.147 ±0.161 0.541 ±0.009 4.682 × 0.434 ±0.020 0.372 ±0.024 AttentionPool 0.462 ±0.004 1.056 ±0.013 1.871 ±0.170 0.530 ±0.004 4.051 × 0.336 ±0.012 0.398 ±0.019 GAT 0.462 ±0.006 1.600 ±0.033 2.732 ±0.173 0.585 ±0.007 5.919 × 0.794 ±0.024 0.235 ±0.034 Hypergraph 0.479 ±0.005 1.687 ±0.018 3.290 ±0.149 0.621 ±0.010 6.865 × 0.878 ±0.009 0.063 ±0.035 guan2020 MLP 0.401 ±0.005 0.869 ±0.008 1.526 ±0.088 0.483 ±0.003 3.800 × 0.312 ±0.012 0.466 ±0.013 AttentionPool 0.410 ±0.004 0.784 ±0.023 1.336 ±0.097 0.475 ±0.005 3.259 × 0.241 ±0.013 0.479 ±0.024 GAT 0.440 ±0.008 1.377 ±0.022 2.276 ±0.078 0.589 ±0.011 5.170 × 0.703 ±0.032 0.234 ±0.030 Hypergraph 0.471 ±0.011 1.549 ±0.060 2.855 ±0.116 0.649 ±0.012 6.067 × 0.907 ±0.043 0.024 ±0.045 Table 15: Complete per-dataset objective comparison, MLP backbone, underlying Table 10: Many/Medium/Few/Overall MAE (natural scale), together with NID, R2, and Spearman ρ (dimensionless); mean ± SD over five seeds throughout. Bold marks the best value in each column within each dataset. 
+
+Dataset Objective Many MAE Medium MAE Few MAE Overall MAE NID R2 ρ
+
+vieitez2021 MSE 0.429 ±0.001 1.008 ±0.012 1.934 ±0.035 0.514 ±0.001 0.332 ±0.003 0.433 ±0.004 0.585 ±0.001 
+
+LDS 0.531 ±0.004 1.056 ±0.008 1.810 ±0.043 0.605 ±0.003 0.356 ±0.002 0.269 ±0.005 0.466 ±0.004 SERA 0.522 ±0.003 0.942 ±0.015 1.779 ±0.040 0.587 ±0.003 0.279 ±0.004 0.309 ±0.007 0.531 ±0.004 Balanced MSE 0.460 ±0.002 0.976 ±0.013 1.922 ±0.046 0.539 ±0.002 0.304 ±0.007 0.393 ±0.006 0.570 ±0.004 RSER 0.542 ±0.003 0.968 ±0.012 1.770 ±0.035 0.606 ±0.003 0.287 ±0.006 0.269 ±0.007 0.506 ±0.003 parsons2006 MSE 0.492 ±0.003 1.218 ±0.008 2.316 ±0.033 0.608 ±0.002 0.485 ±0.003 0.230 ±0.010 0.396 ±0.002 
+
+LDS 0.577 ±0.002 1.274 ±0.017 2.269 ±0.034 0.686 ±0.001 0.508 ±0.006 0.069 ±0.013 0.306 ±0.004 SERA 0.615 ±0.002 1.200 ±0.018 2.211 ±0.042 0.711 ±0.001 0.451 ±0.007 0.035 ±0.011 0.345 ±0.001 Balanced MSE 0.524 ±0.002 1.195 ±0.019 2.279 ±0.030 0.632 ±0.003 0.454 ±0.006 0.193 ±0.008 0.390 ±0.003 RSER 0.592 ±0.004 1.191 ±0.014 2.172 ±0.040 0.688 ±0.004 0.429 ±0.004 0.075 ±0.012 0.358 ±0.005 ericson2008 MSE 0.351 ±0.001 0.742 ±0.002 1.317 ±0.027 0.423 ±0.001 0.181 ±0.003 0.622 ±0.005 0.741 ±0.004 
+
+LDS 0.424 ±0.005 0.765 ±0.004 1.230 ±0.030 0.486 ±0.005 0.176 ±0.003 0.526 ±0.007 0.664 ±0.006 SERA 0.431 ±0.002 0.691 ±0.005 1.189 ±0.024 0.483 ±0.002 0.138 ±0.003 0.535 ±0.002 0.691 ±0.003 Balanced MSE 0.384 ±0.002 0.707 ±0.007 1.286 ±0.030 0.447 ±0.002 0.150 ±0.007 0.589 ±0.005 0.724 ±0.005 RSER 0.420 ±0.004 0.700 ±0.004 1.184 ±0.036 0.474 ±0.003 0.132 ±0.003 0.549 ±0.006 0.693 ±0.005 wong2018 MSE 0.395 ±0.004 0.960 ±0.016 1.446 ±0.031 0.559 ±0.006 0.564 ±0.007 0.186 ±0.015 0.394 ±0.007 LDS 0.506 ±0.010 0.915 ±0.021 1.334 ±0.023 0.626 ±0.005 0.514 ±0.014 0.112 ±0.010 0.376 ±0.006 SERA 0.492 ±0.002 0.963 ±0.009 1.328 ±0.020 0.629 ±0.002 0.489 ±0.007 0.058 ±0.017 0.377 ±0.002 Balanced MSE 0.462 ±0.008 0.909 ±0.014 1.383 ±0.022 0.595 ±0.003 0.519 ±0.005 0.177 ±0.015 0.410 ±0.002 
+
+RSER 0.553 ±0.007 0.915 ±0.017 1.313 ±0.025 0.659 ±0.007 0.477 ±0.005 0.045 ±0.019 0.374 ±0.010 galardini2019 MSE 0.434 ±0.002 0.973 ±0.018 1.885 ±0.047 0.519 ±0.002 0.338 ±0.001 0.406 ±0.009 0.558 ±0.003 
+
+LDS 0.516 ±0.003 1.012 ±0.014 1.837 ±0.036 0.594 ±0.005 0.358 ±0.004 0.282 ±0.005 0.463 ±0.003 SERA 0.524 ±0.003 0.948 ±0.018 1.802 ±0.030 0.596 ±0.003 0.315 ±0.007 0.273 ±0.007 0.492 ±0.004 Balanced MSE 0.472 ±0.003 0.943 ±0.010 1.853 ±0.045 0.550 ±0.004 0.300 ±0.007 0.364 ±0.008 0.547 ±0.003 RSER 0.528 ±0.002 0.932 ±0.010 1.715 ±0.027 0.595 ±0.000 0.300 ±0.008 0.281 ±0.014 0.494 ±0.005 daviskaplan2004 MSE 0.438 ±0.004 0.566 ±0.015 0.653 ±0.073 0.450 ±0.004 0.134 ±0.010 0.603 ±0.005 0.651 ±0.004 
+
+LDS 0.464 ±0.003 0.533 ±0.009 0.650 ±0.056 0.471 ±0.003 0.116 ±0.009 0.574 ±0.004 0.634 ±0.003 SERA 0.568 ±0.002 0.572 ±0.008 0.674 ±0.079 0.570 ±0.002 0.116 ±0.010 0.390 ±0.004 0.571 ±0.003 Balanced MSE 0.467 ±0.006 0.567 ±0.014 0.646 ±0.062 0.476 ±0.007 0.109 ±0.018 0.573 ±0.009 0.639 ±0.013 RSER 0.525 ±0.004 0.511 ±0.005 0.587 ±0.079 0.525 ±0.004 0.101 ±0.010 0.482 ±0.005 0.583 ±0.003 brown2006 MSE 0.484 ±0.004 1.201 ±0.020 2.246 ±0.040 0.618 ±0.006 0.574 ±0.013 0.166 ±0.008 0.321 ±0.005 LDS 0.553 ±0.006 1.226 ±0.013 2.235 ±0.030 0.678 ±0.004 0.585 ±0.010 0.050 ±0.011 0.258 ±0.003 SERA 0.585 ±0.004 1.210 ±0.023 2.264 ±0.064 0.706 ±0.002 0.592 ±0.024 -0.011 ±0.018 0.270 ±0.010 Balanced MSE 0.533 ±0.005 1.169 ±0.010 2.209 ±0.024 0.655 ±0.004 0.541 ±0.009 0.100 ±0.015 0.322 ±0.009 
+
+RSER 0.567 ±0.005 1.221 ±0.018 2.146 ±0.032 0.687 ±0.005 0.531 ±0.006 0.018 ±0.021 0.293 ±0.005 berry2011 MSE 0.415 ±0.005 1.236 ±0.032 2.614 ±0.068 0.554 ±0.004 0.552 ±0.020 0.185 ±0.010 0.301 ±0.008 LDS 0.485 ±0.004 1.273 ±0.020 2.636 ±0.059 0.620 ±0.006 0.568 ±0.009 0.060 ±0.017 0.252 ±0.009 SERA 0.498 ±0.009 1.230 ±0.030 2.605 ±0.069 0.627 ±0.008 0.539 ±0.016 0.056 ±0.021 0.279 ±0.003 Balanced MSE 0.478 ±0.008 1.204 ±0.026 2.573 ±0.058 0.606 ±0.008 0.507 ±0.009 0.110 ±0.013 0.304 ±0.010 
+
+RSER 0.477 ±0.010 1.228 ±0.034 2.485 ±0.062 0.605 ±0.007 0.495 ±0.016 0.087 ±0.018 0.292 ±0.006 leew2005 MSE 0.458 ±0.005 1.167 ±0.027 2.147 ±0.161 0.541 ±0.009 0.434 ±0.020 0.372 ±0.024 0.440 ±0.009 LDS 0.506 ±0.011 1.181 ±0.015 2.081 ±0.127 0.584 ±0.014 0.452 ±0.015 0.298 ±0.010 0.379 ±0.020 SERA 0.553 ±0.011 1.149 ±0.022 2.081 ±0.143 0.625 ±0.014 0.417 ±0.011 0.216 ±0.024 0.389 ±0.009 Balanced MSE 0.498 ±0.003 1.098 ±0.037 2.040 ±0.115 0.571 ±0.005 0.372 ±0.008 0.322 ±0.025 0.443 ±0.002 
+
+RSER 0.550 ±0.012 1.126 ±0.034 2.012 ±0.135 0.620 ±0.011 0.400 ±0.010 0.234 ±0.035 0.384 ±0.007 guan2020 MSE 0.401 ±0.005 0.869 ±0.008 1.526 ±0.088 0.483 ±0.003 0.312 ±0.012 0.466 ±0.013 0.600 ±0.006 LDS 0.434 ±0.002 0.852 ±0.016 1.462 ±0.100 0.507 ±0.002 0.289 ±0.009 0.421 ±0.015 0.576 ±0.008 SERA 0.486 ±0.007 0.820 ±0.023 1.474 ±0.154 0.550 ±0.006 0.274 ±0.009 0.355 ±0.018 0.555 ±0.009 Balanced MSE 0.437 ±0.006 0.807 ±0.020 1.425 ±0.102 0.505 ±0.005 0.255 ±0.010 0.432 ±0.024 0.603 ±0.014 
+
+RSER 0.479 ±0.014 0.831 ±0.035 1.417 ±0.125 0.545 ±0.010 0.280 ±0.029 0.363 ±0.019 0.548 ±0.011 Table 16: Per-dataset component ablation, MLP backbone, underlying the main paper’s Table 2: absolute regional MAE (natural scale); NID and R2 are dimensionless. Mean ± SD over five seeds throughout. Bold marks the best value in each column within each dataset. 
+
+Dataset Variant Many MAE Medium MAE Few MAE Overall MAE NID R2
+
+vieitez2021 MSE 0.429 ±0.001 1.008 ±0.012 1.934 ±0.035 0.514 ±0.001 0.332 ±0.003 0.433 ±0.004 
+
+Error-only 0.481 ±0.003 1.001 ±0.008 1.824 ±0.040 0.556 ±0.003 0.318 ±0.004 0.363 ±0.008 Response-space only 0.591 ±0.002 0.977 ±0.009 1.755 ±0.032 0.650 ±0.002 0.304 ±0.003 0.186 ±0.009 Static RSER 0.728 ±0.007 0.989 ±0.009 1.656 ±0.036 0.771 ±0.005 0.298 ±0.005 -0.101 ±0.018 Unsmoothed RSER 0.576 ±0.002 0.972 ±0.014 1.738 ±0.051 0.636 ±0.002 0.292 ±0.007 0.218 ±0.009 RSER 0.542 ±0.003 0.968 ±0.012 1.770 ±0.035 0.606 ±0.003 0.287 ±0.006 0.269 ±0.007 parsons2006 MSE 0.492 ±0.003 1.218 ±0.008 2.316 ±0.033 0.608 ±0.002 0.485 ±0.003 0.230 ±0.010 
+
+Error-only 0.536 ±0.003 1.223 ±0.011 2.254 ±0.030 0.645 ±0.003 0.474 ±0.003 0.159 ±0.008 Response-space only 0.667 ±0.004 1.236 ±0.011 2.212 ±0.022 0.760 ±0.003 0.467 ±0.005 -0.081 ±0.010 Static RSER 0.789 ±0.004 1.247 ±0.020 2.124 ±0.017 0.866 ±0.005 0.432 ±0.006 -0.351 ±0.010 Unsmoothed RSER 0.645 ±0.002 1.222 ±0.025 2.195 ±0.018 0.739 ±0.003 0.449 ±0.008 -0.028 ±0.009 RSER 0.592 ±0.004 1.191 ±0.014 2.172 ±0.040 0.688 ±0.004 0.429 ±0.004 0.075 ±0.012 ericson2008 MSE 0.351 ±0.001 0.742 ±0.002 1.317 ±0.027 0.423 ±0.001 0.181 ±0.003 0.622 ±0.005 
+
+Error-only 0.382 ±0.002 0.732 ±0.004 1.232 ±0.027 0.447 ±0.001 0.164 ±0.002 0.589 ±0.003 Response-space only 0.473 ±0.003 0.711 ±0.004 1.184 ±0.021 0.521 ±0.002 0.142 ±0.002 0.472 ±0.003 Static RSER 0.568 ±0.006 0.716 ±0.011 1.101 ±0.025 0.601 ±0.006 0.121 ±0.003 0.322 ±0.011 Unsmoothed RSER 0.463 ±0.004 0.711 ±0.007 1.175 ±0.028 0.512 ±0.005 0.140 ±0.003 0.492 ±0.005 RSER 0.420 ±0.004 0.700 ±0.004 1.184 ±0.036 0.474 ±0.003 0.132 ±0.003 0.549 ±0.006 wong2018 MSE 0.395 ±0.004 0.960 ±0.016 1.446 ±0.031 0.559 ±0.006 0.564 ±0.007 0.186 ±0.015 
+
+Error-only 0.492 ±0.006 0.925 ±0.017 1.365 ±0.029 0.619 ±0.003 0.516 ±0.010 0.133 ±0.006 Response-space only 0.589 ±0.005 0.925 ±0.013 1.318 ±0.022 0.689 ±0.005 0.510 ±0.008 -0.016 ±0.013 Static RSER 0.545 ±0.030 0.932 ±0.009 1.418 ±0.016 0.661 ±0.021 0.571 ±0.009 0.076 ±0.042 Unsmoothed RSER 0.575 ±0.032 0.940 ±0.015 1.347 ±0.048 0.683 ±0.023 0.527 ±0.032 0.010 ±0.052 RSER 0.553 ±0.007 0.915 ±0.017 1.313 ±0.025 0.659 ±0.007 0.477 ±0.005 0.045 ±0.019 galardini2019 MSE 0.434 ±0.002 0.973 ±0.018 1.885 ±0.047 0.519 ±0.002 0.338 ±0.001 0.406 ±0.009 
+
+Error-only 0.465 ±0.003 0.967 ±0.016 1.829 ±0.036 0.545 ±0.003 0.329 ±0.008 0.366 ±0.009 Response-space only 0.577 ±0.004 0.973 ±0.012 1.778 ±0.033 0.643 ±0.001 0.335 ±0.008 0.190 ±0.016 Static RSER 0.670 ±0.006 0.961 ±0.021 1.709 ±0.042 0.722 ±0.007 0.324 ±0.005 0.014 ±0.024 Unsmoothed RSER 0.542 ±0.002 0.943 ±0.022 1.778 ±0.024 0.610 ±0.002 0.316 ±0.005 0.256 ±0.015 RSER 0.528 ±0.002 0.932 ±0.010 1.715 ±0.027 0.595 ±0.000 0.300 ±0.008 0.281 ±0.014 daviskaplan2004 MSE 0.438 ±0.004 0.566 ±0.015 0.653 ±0.073 0.450 ±0.004 0.134 ±0.010 0.603 ±0.005 
+
+Error-only 0.444 ±0.004 0.561 ±0.008 0.664 ±0.049 0.455 ±0.004 0.131 ±0.012 0.597 ±0.006 Response-space only 0.542 ±0.004 0.537 ±0.004 0.669 ±0.047 0.543 ±0.004 0.121 ±0.006 0.447 ±0.006 Static RSER 0.557 ±0.010 0.523 ±0.005 0.605 ±0.057 0.555 ±0.009 0.098 ±0.009 0.422 ±0.016 Unsmoothed RSER 0.507 ±0.009 0.538 ±0.012 0.641 ±0.035 0.510 ±0.009 0.114 ±0.007 0.513 ±0.017 RSER 0.525 ±0.004 0.511 ±0.005 0.587 ±0.079 0.525 ±0.004 0.101 ±0.010 0.482 ±0.005 brown2006 MSE 0.484 ±0.004 1.201 ±0.020 2.246 ±0.040 0.618 ±0.006 0.574 ±0.013 0.166 ±0.008 
+
+Error-only 0.500 ±0.004 1.197 ±0.011 2.246 ±0.035 0.631 ±0.005 0.574 ±0.009 0.141 ±0.011 Response-space only 0.693 ±0.009 1.248 ±0.026 2.215 ±0.032 0.799 ±0.005 0.588 ±0.015 -0.217 ±0.023 Static RSER 0.564 ±0.010 1.256 ±0.024 2.292 ±0.052 0.693 ±0.005 0.599 ±0.019 0.020 ±0.026 Unsmoothed RSER 0.574 ±0.019 1.243 ±0.029 2.261 ±0.039 0.699 ±0.014 0.584 ±0.009 0.009 ±0.028 RSER 0.567 ±0.005 1.221 ±0.018 2.146 ±0.032 0.687 ±0.005 0.531 ±0.006 0.018 ±0.021 berry2011 MSE 0.415 ±0.005 1.236 ±0.032 2.614 ±0.068 0.554 ±0.004 0.552 ±0.020 0.185 ±0.010 
+
+Error-only 0.476 ±0.023 1.242 ±0.017 2.614 ±0.074 0.609 ±0.020 0.538 ±0.011 0.093 ±0.022 Response-space only 0.580 ±0.007 1.245 ±0.031 2.638 ±0.079 0.701 ±0.007 0.556 ±0.014 -0.088 ±0.034 Static RSER 0.486 ±0.007 1.248 ±0.024 2.575 ±0.067 0.617 ±0.005 0.534 ±0.015 0.082 ±0.011 Unsmoothed RSER 0.501 ±0.008 1.240 ±0.027 2.574 ±0.052 0.630 ±0.004 0.533 ±0.016 0.052 ±0.021 RSER 0.477 ±0.010 1.228 ±0.034 2.485 ±0.062 0.605 ±0.007 0.495 ±0.016 0.087 ±0.018 leew2005 MSE 0.458 ±0.005 1.167 ±0.027 2.147 ±0.161 0.541 ±0.009 0.434 ±0.020 0.372 ±0.024 
+
+Error-only 0.477 ±0.006 1.166 ±0.029 2.112 ±0.135 0.557 ±0.004 0.433 ±0.012 0.344 ±0.024 Response-space only 0.572 ±0.018 1.147 ±0.025 2.070 ±0.123 0.641 ±0.016 0.415 ±0.013 0.186 ±0.033 Static RSER 0.648 ±0.026 1.114 ±0.031 1.909 ±0.080 0.707 ±0.027 0.393 ±0.012 0.048 ±0.069 Unsmoothed RSER 0.584 ±0.044 1.143 ±0.020 1.985 ±0.151 0.651 ±0.036 0.413 ±0.016 0.167 ±0.100 RSER 0.550 ±0.012 1.126 ±0.034 2.012 ±0.135 0.620 ±0.011 0.400 ±0.010 0.234 ±0.035 guan2020 MSE 0.401 ±0.005 0.869 ±0.008 1.526 ±0.088 0.483 ±0.003 0.312 ±0.012 0.466 ±0.013 
+
+Error-only 0.416 ±0.005 0.867 ±0.016 1.502 ±0.081 0.495 ±0.004 0.308 ±0.008 0.446 ±0.010 Response-space only 0.475 ±0.008 0.824 ±0.021 1.454 ±0.104 0.541 ±0.006 0.275 ±0.008 0.372 ±0.008 Static RSER 0.547 ±0.018 0.831 ±0.019 1.341 ±0.089 0.603 ±0.017 0.269 ±0.017 0.244 ±0.047 Unsmoothed RSER 0.512 ±0.022 0.836 ±0.018 1.445 ±0.071 0.575 ±0.020 0.276 ±0.011 0.306 ±0.042 RSER 0.479 ±0.014 0.831 ±0.035 1.417 ±0.125 0.545 ±0.010 0.280 ±0.029 0.363 ±0.019 Table 17: Per-dataset architecture transfer, underlying the main paper’s Table 3: RSER vs. MSE, AttentionPool/GAT/Hypergraph backbones. Each cell reports mean ± SD over five seeds under ordinary MSE training, then under RSER (MSE →RSER): Few and Overall MAE are in the dataset’s own natural scale, NID is dimensionless. Bold marks the RSER value where it improves over MSE (lower MAE or NID). 
+
+Dataset Backbone Few MAE Overall MAE NID vieitez2021 AttentionPool 1.770 ±0.039 →1.590 ±0.042 0.502 ±0.002 →0.622 ±0.005 0.271 ±0.005 →0.231 ±0.003 
+
+GAT 2.863 ±0.026 →2.458 ±0.052 0.651 ±0.004 →0.968 ±0.020 0.793 ±0.016 →0.801 ±0.026 Hypergraph 3.056 ±0.014 →2.618 ±0.018 0.672 ±0.006 →0.995 ±0.012 0.881 ±0.009 →0.924 ±0.036 parsons2006 AttentionPool 2.149 ±0.044 →2.055 ±0.020 0.605 ±0.002 →0.721 ±0.003 0.437 ±0.005 →0.393 ±0.004 
+
+GAT 3.057 ±0.021 →2.849 ±0.156 0.653 ±0.005 →0.942 ±0.083 0.802 ±0.007 →0.843 ±0.076 Hypergraph 3.226 ±0.024 →2.908 ±0.079 0.664 ±0.003 →0.946 ±0.032 0.872 ±0.010 →0.943 ±0.049 ericson2008 AttentionPool 1.176 ±0.019 →1.068 ±0.020 0.410 ±0.003 →0.493 ±0.005 0.136 ±0.003 →0.101 ±0.001 
+
+GAT 2.334 ±0.036 →1.815 ±0.097 0.622 ±0.007 →0.870 ±0.027 0.655 ±0.033 →0.547 ±0.053 
+
+Hypergraph 2.851 ±0.052 →2.364 ±0.050 0.678 ±0.009 →0.976 ±0.022 0.865 ±0.025 →0.851 ±0.020 
+
+wong2018 AttentionPool 1.357 ±0.033 →1.212 ±0.032 0.542 ±0.004 →0.678 ±0.019 0.478 ±0.022 →0.430 ±0.022 
+
+GAT 1.754 ±0.040 →1.761 ±0.043 0.611 ±0.014 →0.723 ±0.018 0.911 ±0.037 →0.950 ±0.012 Hypergraph 1.819 ±0.040 →1.770 ±0.020 0.654 ±0.012 →0.722 ±0.013 0.995 ±0.016 →0.961 ±0.009 
+
+galardini2019 AttentionPool 1.679 ±0.033 →1.600 ±0.043 0.503 ±0.002 →0.587 ±0.005 0.254 ±0.008 →0.240 ±0.008 
+
+GAT 2.815 ±0.025 →2.342 ±0.071 0.640 ±0.007 →0.954 ±0.016 0.788 ±0.021 →0.710 ±0.018 
+
+Hypergraph 3.061 ±0.063 →2.569 ±0.061 0.665 ±0.006 →1.011 ±0.014 0.883 ±0.020 →0.890 ±0.050 daviskaplan2004 AttentionPool 0.563 ±0.056 →0.512 ±0.054 0.431 ±0.002 →0.521 ±0.012 0.087 ±0.010 →0.063 ±0.005 
+
+GAT 1.264 ±0.046 →0.929 ±0.072 0.596 ±0.011 →0.824 ±0.040 0.558 ±0.061 →0.324 ±0.011 
+
+Hypergraph 1.595 ±0.070 →1.168 ±0.051 0.658 ±0.010 →0.961 ±0.021 0.939 ±0.021 →0.583 ±0.056 
+
+brown2006 AttentionPool 2.068 ±0.056 →2.040 ±0.036 0.617 ±0.004 →0.716 ±0.012 0.490 ±0.017 →0.495 ±0.015 GAT 2.638 ±0.088 →2.812 ±0.062 0.616 ±0.002 →0.659 ±0.010 0.817 ±0.014 →0.845 ±0.018 Hypergraph 2.903 ±0.047 →2.813 ±0.048 0.636 ±0.003 →0.683 ±0.008 0.914 ±0.016 →0.833 ±0.015 
+
+berry2011 AttentionPool 2.420 ±0.010 →2.481 ±0.120 0.556 ±0.005 →0.626 ±0.030 0.469 ±0.015 →0.492 ±0.043 GAT 3.088 ±0.212 →3.175 ±0.112 0.561 ±0.016 →0.780 ±0.098 0.805 ±0.051 →0.859 ±0.034 Hypergraph 3.412 ±0.055 →3.168 ±0.096 0.585 ±0.007 →0.845 ±0.143 0.929 ±0.032 →0.908 ±0.060 
+
+leew2005 AttentionPool 1.871 ±0.170 →1.712 ±0.094 0.530 ±0.004 →0.641 ±0.010 0.336 ±0.012 →0.320 ±0.023 
+
+GAT 2.732 ±0.173 →2.137 ±0.124 0.585 ±0.007 →0.865 ±0.020 0.794 ±0.024 →0.603 ±0.040 
+
+Hypergraph 3.290 ±0.149 →2.690 ±0.264 0.621 ±0.010 →0.914 ±0.092 0.878 ±0.009 →0.813 ±0.050 
+
+guan2020 AttentionPool 1.336 ±0.097 →1.219 ±0.088 0.475 ±0.005 →0.581 ±0.019 0.241 ±0.013 →0.214 ±0.025 
+
+GAT 2.276 ±0.078 →1.564 ±0.100 0.589 ±0.011 →0.824 ±0.011 0.703 ±0.032 →0.439 ±0.044 
+
+Hypergraph 2.855 ±0.116 →2.538 ±0.121 0.649 ±0.012 →0.907 ±0.108 0.907 ±0.043 →0.986 ±0.052 Table 18: Per-dataset breakdown of RSER vs. MSE, by representation: absolute regional MAE (natural scale) and NID, mean 
+
+± SD over five seeds, MSE →RSER. Bold marks the RSER value where it improves over MSE (lower MAE or NID). 
+
+Dataset Embedding Few MAE Overall MAE NID vieitez2021 ESM-650M 1.934 ±0.035 →1.770 ±0.035 0.514 ±0.001 →0.606 ±0.003 0.332 ±0.003 →0.287 ±0.006 
+
+Shorkie 2.386 ±0.025 →2.048 ±0.025 0.563 ±0.001 →0.812 ±0.005 0.508 ±0.003 →0.472 ±0.005 
+
+Yorzoi 3.244 ±0.020 →3.165 ±0.014 0.687 ±0.007 →0.718 ±0.001 1.002 ±0.018 →0.967 ±0.002 
+
+parsons2006 ESM-650M 2.316 ±0.033 →2.172 ±0.040 0.608 ±0.002 →0.688 ±0.004 0.485 ±0.003 →0.429 ±0.004 
+
+Shorkie 2.658 ±0.031 →2.396 ±0.028 0.618 ±0.002 →0.888 ±0.006 0.609 ±0.005 →0.557 ±0.008 
+
+Yorzoi 3.392 ±0.034 →3.344 ±0.034 0.675 ±0.002 →0.700 ±0.003 0.980 ±0.002 →0.968 ±0.002 
+
+ericson2008 ESM-650M 1.317 ±0.027 →1.184 ±0.036 0.423 ±0.001 →0.474 ±0.003 0.181 ±0.003 →0.132 ±0.003 
+
+Shorkie 1.749 ±0.021 →1.339 ±0.025 0.487 ±0.002 →0.653 ±0.007 0.321 ±0.004 →0.236 ±0.005 
+
+Yorzoi 2.999 ±0.025 →2.760 ±0.023 0.684 ±0.002 →0.880 ±0.009 0.952 ±0.003 →1.019 ±0.014 wong2018 ESM-650M 1.446 ±0.031 →1.313 ±0.025 0.559 ±0.006 →0.659 ±0.007 0.564 ±0.007 →0.477 ±0.005 
+
+Shorkie 1.494 ±0.035 →1.286 ±0.031 0.543 ±0.004 →0.783 ±0.008 0.610 ±0.015 →0.547 ±0.008 
+
+Yorzoi 1.865 ±0.031 →1.753 ±0.026 0.644 ±0.004 →0.764 ±0.008 1.057 ±0.006 →0.968 ±0.008 
+
+galardini2019 ESM-650M 1.885 ±0.047 →1.715 ±0.027 0.519 ±0.002 →0.595 ±0.000 0.338 ±0.001 →0.300 ±0.008 
+
+Shorkie 2.271 ±0.022 →2.010 ±0.043 0.558 ±0.003 →0.774 ±0.003 0.479 ±0.003 →0.445 ±0.005 
+
+Yorzoi 3.266 ±0.045 →3.159 ±0.037 0.677 ±0.009 →0.710 ±0.005 1.017 ±0.014 →0.970 ±0.005 
+
+daviskaplan2004 ESM-650M 0.653 ±0.073 →0.587 ±0.079 0.450 ±0.004 →0.525 ±0.004 0.134 ±0.010 →0.101 ±0.010 
+
+Shorkie 0.831 ±0.087 →0.670 ±0.075 0.479 ±0.002 →0.623 ±0.005 0.218 ±0.014 →0.158 ±0.018 
+
+Yorzoi 1.785 ±0.065 →1.521 ±0.109 0.681 ±0.002 →0.873 ±0.072 1.231 ±0.014 →0.972 ±0.054 
+
+brown2006 ESM-650M 2.246 ±0.040 →2.146 ±0.032 0.618 ±0.006 →0.687 ±0.005 0.574 ±0.013 →0.531 ±0.006 
+
+Shorkie 2.385 ±0.052 →2.524 ±0.292 0.617 ±0.003 →0.795 ±0.104 0.654 ±0.010 →0.713 ±0.106 Yorzoi 3.194 ±0.061 →3.149 ±0.058 0.650 ±0.004 →0.676 ±0.006 1.057 ±0.006 →1.014 ±0.008 
+
+berry2011 ESM-650M 2.614 ±0.068 →2.485 ±0.062 0.554 ±0.004 →0.605 ±0.007 0.552 ±0.020 →0.495 ±0.016 
+
+Shorkie 2.700 ±0.067 →2.586 ±0.073 0.557 ±0.003 →0.808 ±0.018 0.625 ±0.026 →0.599 ±0.027 
+
+Yorzoi 3.560 ±0.083 →3.460 ±0.079 0.591 ±0.004 →0.670 ±0.004 1.040 ±0.008 →0.977 ±0.007 
+
+leew2005 ESM-650M 2.147 ±0.161 →2.012 ±0.135 0.541 ±0.009 →0.620 ±0.011 0.434 ±0.020 →0.400 ±0.010 
+
+Shorkie 2.172 ±0.099 →1.934 ±0.122 0.542 ±0.004 →0.736 ±0.031 0.511 ±0.017 →0.459 ±0.019 
+
+Yorzoi 3.606 ±0.272 →3.382 ±0.128 0.622 ±0.008 →0.796 ±0.267 0.946 ±0.016 →1.088 ±0.342 guan2020 ESM-650M 1.526 ±0.088 →1.417 ±0.125 0.483 ±0.003 →0.545 ±0.010 0.312 ±0.012 →0.280 ±0.029 
+
+Shorkie 1.468 ±0.070 →1.317 ±0.045 0.481 ±0.004 →0.585 ±0.002 0.337 ±0.014 →0.287 ±0.010 
+
+Yorzoi 2.821 ±0.143 →2.701 ±0.068 0.638 ±0.009 →0.785 ±0.149 0.923 ±0.007 →1.000 ±0.142
