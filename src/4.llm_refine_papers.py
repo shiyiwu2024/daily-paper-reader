@@ -8,9 +8,10 @@ import random
 import re
 import time
 from datetime import datetime, timezone
+from threading import Event
 from typing import Any, Callable, Dict, List
 
-from llm import DeepSeekClient, resolve_max_output_tokens
+from llm import DeepSeekClient, LLMQuotaExceeded, resolve_max_output_tokens
 from subscription_plan import build_pipeline_inputs
 
 SCRIPT_DIR = os.path.dirname(__file__)
@@ -630,6 +631,8 @@ def recover_filter_results(
         try:
             raw_results = runner(batch_docs, attempt, retry_note)
             return validate_filter_results(batch_docs, raw_results)
+        except LLMQuotaExceeded:
+            raise
         except Exception as exc:
             last_error = exc
             log(f"[WARN] filter {debug_tag} attempt {attempt}/{max_attempts} invalid: {exc}")
@@ -760,8 +763,10 @@ def _filter_batch(
     filter_model: str,
     max_output_tokens: int,
     debug_dir: str,
+    quota_exhausted: Event,
 ) -> tuple[int, List[Dict[str, str]], List[Dict[str, Any]]]:
     client = _make_filter_client(api_key, filter_model, max_output_tokens)
+    client.quota_exhausted = quota_exhausted
     runner = _make_filter_runner(
         client,
         all_requirements=all_requirements,
@@ -855,6 +860,44 @@ def process_file(
         group_end()
         return
 
+    try:
+        merged = _score_candidates(
+            docs.copy(), batch_size, user_requirements, api_key, filter_model,
+            max_output_tokens, filter_concurrency,
+        )
+    except LLMQuotaExceeded:
+        # The Actions artifact contains only public metadata, in retrieval order.
+        # Never feed it to Step 5 or store it in the published archive.
+        report = os.getenv("DPR_QUOTA_REPORT")
+        if report:
+            with open(report, "x", encoding="utf-8") as out:
+                out.write(f"{TODAY_STR} · 候选论文 {len(docs)} 篇 · API 额度不足，未完成 AI 评分\n")
+                for index, doc in enumerate(docs, 1):
+                    paper = paper_map[doc["id"]]
+                    title = " ".join(str(paper.get("title") or "").split())
+                    link = paper.get("link") or paper.get("pdf_url") or ""
+                    out.write(f"\n{index}. {title}\n{doc['id']}  {link}\n")
+        raise
+    finally:
+        group_end()
+
+    if not merged:
+        raise RuntimeError(f"Scoring returned no usable results for {len(docs)} candidate papers after recovery.")
+
+    data["llm_ranked"] = sorted(merged.values(), key=lambda x: x.get("score", 0), reverse=True)
+    data["llm_ranked_at"] = datetime.now(timezone.utc).isoformat()
+    save_json(data, output_path)
+
+
+def _score_candidates(
+    docs: List[Dict[str, str]],
+    batch_size: int,
+    user_requirements: List[Dict[str, str]],
+    api_key: str,
+    filter_model: str,
+    max_output_tokens: int,
+    filter_concurrency: int,
+) -> Dict[str, Dict[str, Any]]:
     random.shuffle(docs)
     batches = chunk_list(docs, batch_size)
     log(
@@ -869,6 +912,7 @@ def process_file(
     max_workers = max(1, filter_concurrency)
     total_batches = len(batches)
     failed_docs: List[Dict[str, str]] = []
+    quota_exhausted = Event()
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         for idx, batch in enumerate(batches, start=1):
             log(f"[INFO] filter batch {idx}/{total_batches} dispatch docs={len(batch)}")
@@ -881,11 +925,17 @@ def process_file(
                 filter_model,
                 max_output_tokens,
                 debug_dir,
+                quota_exhausted,
             )] = (idx, batch)
         for future in as_completed(pending):
             idx, batch = pending[future]
             try:
                 _, batch_docs, results = future.result()
+            except LLMQuotaExceeded:
+                quota_exhausted.set()
+                for other in pending:
+                    other.cancel()
+                raise
             except Exception as exc:
                 log(f"[WARN] filter batch {idx}/{total_batches} failed: {exc}")
                 failed_docs.extend(batch)
@@ -922,22 +972,15 @@ def process_file(
                     max_attempts=MAX_FILTER_RETRIES,
                     debug_tag=f"recover_{doc_id}",
                 )
+            except LLMQuotaExceeded:
+                raise
             except Exception as exc:
                 log(f"[WARN] single-doc recovery failed for {doc_id}: {exc}")
                 continue
             for item in recovered_results:
                 merge_filter_result(merged, item, requirement_by_index)
 
-    if not merged:
-        group_end()
-        raise RuntimeError(f"Scoring returned no usable results for {len(docs)} candidate papers after recovery.")
-
-    llm_ranked = sorted(merged.values(), key=lambda x: x.get("score", 0), reverse=True)
-    data["llm_ranked"] = llm_ranked
-
-    data["llm_ranked_at"] = datetime.now(timezone.utc).isoformat()
-    save_json(data, output_path)
-    group_end()
+    return merged
 
 
 def main() -> None:
@@ -1027,4 +1070,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except LLMQuotaExceeded as exc:
+        log(f"[WARN] {exc}. Skipping selection and publication.")
+        raise SystemExit(78) from None

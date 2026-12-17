@@ -1,7 +1,20 @@
 import importlib.util
+import json
+import os
 import pathlib
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
+
+import requests
+
+
+def _response(status, payload):
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps(payload).encode()
+    return response
 
 
 def _load_module(module_name: str, path: pathlib.Path):
@@ -36,6 +49,66 @@ class LlmRefineRecoveryTest(unittest.TestCase):
             "conclusion_cn": "论文结论表明该方向具有继续探索价值，并能为用户关注的问题提供可复用思路。",
             "score": score,
         }
+
+    def _check_quota_report(self, error, max_calls):
+        from llm import LLMQuotaExceeded
+
+        papers = [
+            {
+                "id": f"p-{i:03}",
+                "title": f"候选论文 {i:03}",
+                "link": f"https://arxiv.org/abs/2612.{i:05}",
+                "abstract": "private abstract",
+            }
+            for i in range(77)
+        ]
+        ranked = [{"paper_id": p["id"], "star_rating": 4} for p in papers[:-1]]
+        ranked.append({"paper_id": papers[-1]["id"], "star_rating": 3})
+        query = {"query_text": "private query", "ranked": ranked}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            source, output = root / "rank.json", root / "rank.llm.json"
+            source.write_text(json.dumps({"papers": papers, "queries": [query, query]}))
+            report = root / "candidates.txt"
+            env = {"DEEPSEEK_API_KEY": "private key", "DPR_QUOTA_REPORT": str(report)}
+            with patch.dict(os.environ, env, clear=True), patch(
+                "requests.post", return_value=_response(429, {"error": error})
+            ) as post, self.assertRaises(LLMQuotaExceeded):
+                self.mod.process_file(
+                    str(source), str(output), str(root / "config.yaml"), min_star=4,
+                    batch_size=10, max_chars=500, filter_model="gpt-4.1-mini",
+                    max_output_tokens=16384, filter_concurrency=4,
+                )
+            self.assertGreaterEqual(post.call_count, 1)
+            self.assertLessEqual(post.call_count, max_calls)
+            self.assertFalse(output.exists())
+            text = report.read_text(encoding="utf-8")
+            for paper in papers[:-1]:
+                self.assertIn(paper["id"], text)
+                self.assertEqual(text.count(paper["title"]), 1)
+                self.assertIn(paper["link"], text)
+            self.assertNotIn(papers[-1]["title"], text)
+            self.assertNotIn("private", text)
+
+    def test_quota_stops_parallel_batches_and_exports_only_candidates(self):
+        for error in ({"type": "insufficient_quota"}, {"code": "credit_balance_exhausted"}):
+            with self.subTest(error=error):
+                self._check_quota_report(error, max_calls=4)
+
+    def test_quota_during_single_doc_recovery_stops_remaining_requests(self):
+        with patch.object(self.mod, "_filter_batch", side_effect=ValueError("invalid batch")):
+            self._check_quota_report({"code": "credit_balance_exhausted"}, max_calls=1)
+
+    def test_transient_rate_limit_still_retries(self):
+        client = self.mod.DeepSeekClient("test-key", "gpt-4.1-mini", "https://example.invalid")
+        responses = [
+            _response(429, {"error": {"code": "rate_limit_exceeded"}}),
+            _response(200, {"choices": [{"message": {"content": "ok"}}]}),
+        ]
+        with patch("requests.post", side_effect=responses) as post:
+            result = client.chat([{"role": "user", "content": "test"}])
+        self.assertEqual(result["content"], "ok")
+        self.assertEqual(post.call_count, 2)
 
     def test_recover_filter_results_retries_for_missing_ids(self):
         docs = [

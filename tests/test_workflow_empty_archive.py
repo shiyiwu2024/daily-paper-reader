@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,38 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class EmptyArchiveWorkflowTest(unittest.TestCase):
+    def test_quota_export_is_separate_from_publication(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/daily-paper-reader.yml").read_text())
+        steps = {s["name"]: s for s in workflow["jobs"]["run"]["steps"]}
+        pipeline = steps["Run Retrieval and Embedding"]
+        script = re.sub(r"\$\{\{ github.event.inputs.\w+ \}\}", "", pipeline["run"])
+        upload = steps["Save unscored candidates (quota exhausted)"]
+        self.assertEqual(upload["with"]["path"], pipeline["env"]["DPR_QUOTA_REPORT"])
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        for name in ("Commit results", "Cleanup non-recommend archives", "Upload long-range report"):
+            self.assertIn("steps.pipeline.outputs.quota_exhausted != 'true'", steps[name]["if"])
+
+        # Only a quota exit *and* a nonempty export can skip publication.
+        for code, exported, expected in [(0, False, 0), (78, True, 0), (78, False, 78), (1, True, 1)]:
+            with self.subTest(code=code, exported=exported), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "docs").mkdir()
+                (root / "config.yaml").write_text("test")
+                report = root / "candidates.txt"
+                if exported:
+                    report.write_text("unscored")
+                output = root / "output"
+                output.touch()
+                result = subprocess.run(
+                    ["bash", "-e", "-c", f"python() {{ return {code}; }}\n" + script],
+                    cwd=root, capture_output=True, text=True,
+                    env=dict(os.environ, DPR_QUOTA_REPORT=str(report), GITHUB_OUTPUT=str(output),
+                             GITHUB_STEP_SUMMARY=str(root / "summary")),
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(output.read_text().strip(), "quota_exhausted=true" if code == 78 and exported else "")
+                self.assertEqual((root / "docs/config.yaml").exists(), code == 0)
+
     def test_conference_staging_accepts_no_publishable_paper_directory(self):
         workflow = yaml.safe_load(
             (ROOT / ".github/workflows/conference-paper-retrieval.yml").read_text()

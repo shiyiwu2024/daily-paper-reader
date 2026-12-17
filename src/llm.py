@@ -2,6 +2,7 @@ import json
 import os
 import re
 import time
+from threading import Event
 from typing import List, Dict, Tuple, Any, Optional
 
 import requests
@@ -37,6 +38,25 @@ GLOBAL_TOKENS = {
 GLOBAL_TIME_SECONDS: float = 0.0
 
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+
+
+class LLMQuotaExceeded(requests.HTTPError):
+    """The provider rejected this account's quota, independent of the input."""
+
+
+def _quota_error_code(response: requests.Response) -> str | None:
+    # Ordinary HTTP 429 rate limits must keep their retry path.
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        for field in ("code", "type"):
+            code = error.get(field)
+            if code in ("credit_balance_exhausted", "insufficient_quota"):
+                return code
+    return None
 
 
 def reset_global_tokens():
@@ -82,6 +102,7 @@ class LLMClient:
         self.api_key = api_key
         self.model = model
         self.base_url = base_url
+        self.quota_exhausted: Event | None = None
         self._base_urls = self._normalize_base_urls([base_url])
         # 实例级别的累计统计（无需显式 reset；通常每个实验构造一个 client）
         self._call_index = 0
@@ -560,6 +581,8 @@ class LLMClient:
         request_bases = self._iter_retry_bases(total_attempts=6)
         last_error: Exception | None = None
         for attempt_idx, req_base in enumerate(request_bases, start=1):
+            if self.quota_exhausted is not None and self.quota_exhausted.is_set():
+                raise LLMQuotaExceeded("LLM insufficient quota for this batch")
             request_url = self._build_chat_completions_url(req_base)
             try:
                 response = requests.post(request_url, headers=headers, json=payload, timeout=120)
@@ -666,6 +689,13 @@ class LLMClient:
 
             except Exception as e:
                 last_error = e
+                response = getattr(e, "response", None)
+                if getattr(response, "status_code", None) in (402, 429):
+                    code = _quota_error_code(response)
+                    if code:
+                        if self.quota_exhausted is not None:
+                            self.quota_exhausted.set()
+                        raise LLMQuotaExceeded(f"LLM insufficient quota ({code})", response=response) from e
                 if self._is_authentication_error(e):
                     print(
                         "LLM 鉴权失败：当前 API Key 无效或无权限，请在本地配置中更新 DeepSeek API Key 后重试。"
@@ -751,6 +781,8 @@ class LLMClient:
             try:
                 request_messages = self._ensure_json_instruction(messages, format_name)
                 response = self.chat(messages=request_messages, response_format=response_format)
+            except LLMQuotaExceeded:
+                raise
             except Exception as exc:
                 last_error = exc
                 if (

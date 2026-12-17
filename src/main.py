@@ -753,10 +753,16 @@ def main() -> None:
     if trace_ids:
         print_trace_retrieval("RERANK", rerank_path, trace_ids)
     status_reporter.report(step_code="step4", step_label="Step 4 DeepSeek 精排", force=True)
-    run_step(
-        "Step 4 - LLM refine",
-        [python, os.path.join(SRC_DIR, "4.llm_refine_papers.py")],
-    )
+    try:
+        run_step(
+            "Step 4 - LLM refine",
+            [python, os.path.join(SRC_DIR, "4.llm_refine_papers.py")],
+        )
+    except subprocess.CalledProcessError as exc:
+        # Preserve Step 4's quota signal for the daily workflow only.
+        if exc.returncode == 78:
+            raise SystemExit(exc.returncode) from None
+        raise
     if trace_ids:
         print_trace_llm("LLM", llm_path, trace_ids)
     status_reporter.report(step_code="step5", step_label="Step 5 筛选精读与速读", force=True)

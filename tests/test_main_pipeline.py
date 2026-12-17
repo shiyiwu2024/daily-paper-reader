@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,6 +26,22 @@ class MainPipelineTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.mod = _load_module()
+
+    def test_quota_exit_stops_before_selection_and_preserves_signal(self):
+        calls = []
+
+        def run_step(label, args, env=None):
+            calls.append(label)
+            if label.startswith("Step 4 "):
+                raise subprocess.CalledProcessError(78, args)
+
+        with patch.object(self.mod, "run_step", side_effect=run_step), patch.dict(
+            os.environ, {"DPR_WORKFLOW_STATUS_DISABLE": "1"}, clear=True
+        ), patch.object(sys, "argv", ["main.py", "--skip-fetch", "--fetch-days", "9"]):
+            with self.assertRaises(SystemExit) as stopped:
+                self.mod.main()
+        self.assertEqual(stopped.exception.code, 78)
+        self.assertEqual(calls[-1], "Step 4 - LLM refine")
 
     def _write_rrf_input(self, root: Path, token: str) -> Path:
         filtered_dir = root / "archive" / token / "filtered"
